@@ -123,45 +123,77 @@ func TestDumpKeepsEarlierBackupOfTheSameSecond(t *testing.T) {
 	}
 }
 
-func TestSplitPassword(t *testing.T) {
+func envOf(t *dumpTarget, name string) (string, bool) {
+	for _, kv := range t.Env {
+		if k, v, _ := strings.Cut(kv, "="); k == name {
+			return v, true
+		}
+	}
+	return "", false
+}
+
+func TestDumpTargetKeepsSecretsOutOfDSN(t *testing.T) {
 	t.Setenv("PGPASSWORD", "")
 	t.Setenv("PGPASSFILE", os.DevNull)
 	t.Setenv("PGSERVICE", "")
+	environ := []string{"PATH=/bin", "PGHOSTADDR=10.0.0.9", "PGSYSCONFDIR=/x", "PGSSLMODE=disable", "PGPASSWORD=old"}
 	for _, c := range []struct{ in, dsn, password string }{
 		{"postgres://u:p%40ss@h:5432/db?sslmode=disable", "postgres://u@h:5432/db?sslmode=disable", "p@ss"},
-		{"postgresql://u@h/db", "postgresql://u@h/db", ""},
-		{"postgres://u@h/db?password=q&sslmode=disable", "postgres://u@h/db?sslmode=disable", "q"},
-		{"postgres://u:p@h/db?password=q", "postgres://u@h/db", "q"},
-		// 残りの query は元の符号化のまま (組み直すと dbname=issue+hub になり、libpq は別の DB を読む)
-		{"postgres://u@h/db?dbname=issue%20hub&password=dummy", "postgres://u@h/db?dbname=issue%20hub", "dummy"},
+		{"postgresql://u@h/db", "postgresql://u@h/db", "old"},
+		// 残りは元の符号化のまま (組み直すと dbname=issue+hub になり、libpq は別の DB を読む)
+		{"postgres://u:dummy@h/db?dbname=issue%20hub", "postgres://u@h/db?dbname=issue%20hub", "dummy"},
 		{"postgres://u:a+b@h/db", "postgres://u@h/db", "a+b"},
-		{"postgres://u@h/db?password=a+b", "postgres://u@h/db", "a+b"},
-		{"host=h user=u password=p dbname=db", "host=h user=u  dbname=db", "p"},
-		{"host = h password = 'a b\\'c' dbname=d\\ b", "host = h  dbname=d\\ b", "a b'c"},
-		{"password=a password=b host=h", "  host=h", "b"},
+		{"host=h user=u dbname=db", "host=h user=u dbname=db", "old"},
 	} {
-		got, err := splitPassword(c.in)
-		if err != nil || got.DSN != c.dsn || got.Password != c.password {
-			t.Errorf("%s = %s %q %v", c.in, got.DSN, got.Password, err)
+		got, err := dumpTargetOf(c.in, environ)
+		if err != nil || got.DSN != c.dsn {
+			t.Errorf("%s = %s %v", c.in, got.DSN, err)
 			continue
 		}
-		// migration (pgx) が元の指定で読む接続先と、dump に渡す指定とパスワードで読む接続先が同じ
+		if p, _ := envOf(&got, "PGPASSWORD"); p != c.password {
+			t.Errorf("%s: PGPASSWORD = %q", c.in, p)
+		}
+		// pgx が読まない PG の環境変数は渡さない (libpq は PGHOSTADDR があると接続先のアドレスをそれにする)
+		for _, name := range []string{"PGHOSTADDR", "PGSYSCONFDIR"} {
+			if _, ok := envOf(&got, name); ok {
+				t.Errorf("%s: %s を渡す", c.in, name)
+			}
+		}
+		if v, _ := envOf(&got, "PGSSLMODE"); v != "disable" {
+			t.Errorf("%s: pgx の読む PGSSLMODE を落とした", c.in)
+		}
+		if v, _ := envOf(&got, "PATH"); v != "/bin" {
+			t.Errorf("%s: PATH を落とした", c.in)
+		}
+		// migration (pgx) が元の指定で読む接続先と、dump に渡す指定で読む接続先が同じ
 		want, err1 := pgconn.ParseConfig(c.in)
-		t.Setenv("PGPASSWORD", got.Password)
 		have, err2 := pgconn.ParseConfig(got.DSN)
-		t.Setenv("PGPASSWORD", "")
-		if err1 != nil || err2 != nil {
-			t.Errorf("%s: %v %v", c.in, err1, err2)
-			continue
-		}
-		if want.Host != have.Host || want.Port != have.Port || want.Database != have.Database || want.User != have.User || want.Password != have.Password {
-			t.Errorf("%s: 接続先が変わる: %s %d %q %q %q / %s %d %q %q %q", c.in, want.Host, want.Port, want.Database, want.User, want.Password, have.Host, have.Port, have.Database, have.User, have.Password)
+		if err1 != nil || err2 != nil || want.Host != have.Host || want.Port != have.Port || want.Database != have.Database || want.User != have.User {
+			t.Errorf("%s: 接続先が変わる %v %v", c.in, err1, err2)
 		}
 	}
-	for _, in := range []string{"", "h:5432/db", "host=h password='p", "host", "postgres://u@h/db?sslpassword=x", "host=h sslpassword=x", "postgres://u:%zz@h/db"} {
-		if _, err := splitPassword(in); err == nil {
+	// パスワードを userinfo の外に書いた指定は、引数に出うるので止める
+	for _, in := range []string{
+		"postgres://u@h/db?password=q",
+		"postgres://u@h/db?%20password%20=q",
+		"postgres://u@h/db?pass%77ord=q",
+		"postgres://u@h/db?sslpassword=x",
+		"postgres://u:p@h/db?password=q",
+		"host=h password=p",
+		"host=h sslpassword=p",
+		"postgres://u:p@h/db?service=s",
+		"postgres://u:%zz@h/db",
+	} {
+		if _, err := dumpTargetOf(in, nil); err == nil {
 			t.Errorf("%q を止めない", in)
 		}
+	}
+	if _, err := dumpTargetOf("postgres://u:p@h/db", []string{"PGSERVICE=s"}); err == nil {
+		t.Error("PGSERVICE があるのにパスワードを PGPASSWORD で渡した")
+	}
+	// userinfo のパスワードに生の ? があっても、dump の指定にパスワードを残さない (止めるか、切り取る)
+	if got, err := dumpTargetOf("postgres://u:p?w@h/db", nil); err == nil && strings.Contains(got.DSN, "p?w") {
+		t.Errorf("パスワードが dump の指定に残る: %s", got.DSN)
 	}
 }
 
@@ -171,18 +203,17 @@ func TestDumpKeepsPasswordOutOfArgs(t *testing.T) {
 		t.Skip("偽の pg_dump は sh で書く")
 	}
 	t.Setenv("PGSERVICE", "")
+	t.Setenv("PGHOSTADDR", "10.0.0.9")
 	dir := t.TempDir()
 	record := filepath.Join(dir, "record")
 	fake := filepath.Join(dir, "pg_dump")
-	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > " + record + "\nprintf 'PGPASSWORD=%s\\n' \"$PGPASSWORD\" >> " + record + "\nfor a in \"$@\"; do case \"$a\" in --file=*) : > \"${a#--file=}\";; esac; done\n"
+	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > " + record + "\nprintf 'PGHOSTADDR=%s\\n' \"$PGHOSTADDR\" >> " + record + "\nprintf 'PGPASSWORD=%s\\n' \"$PGPASSWORD\" >> " + record + "\nfor a in \"$@\"; do case \"$a\" in --file=*) : > \"${a#--file=}\";; esac; done\n"
 	if err := os.WriteFile(fake, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	for _, dsn := range []string{
 		"postgres://u:secret1@h/db",
-		"postgres://u@h/db?password=secret1",
-		"host=h user=u password=secret1 dbname=db",
-		"host=h password='secret1' dbname=db",
+		"postgresql://u:secret1@h:5432/db?sslmode=disable",
 	} {
 		out, err := dumpBefore(context.Background(), MigrateOptions{DatabaseURL: dsn, BackupDir: filepath.Join(dir, "b"), PgDump: fake, Now: time.Now})
 		if err != nil {
@@ -194,8 +225,11 @@ func TestDumpKeepsPasswordOutOfArgs(t *testing.T) {
 			t.Fatal(err)
 		}
 		lines := strings.Split(strings.TrimSpace(string(b)), "\n")
-		env := lines[len(lines)-1]
-		for _, a := range lines[:len(lines)-1] {
+		env, hostaddr := lines[len(lines)-1], lines[len(lines)-2]
+		if hostaddr != "PGHOSTADDR=" {
+			t.Errorf("%s: pg_dump に PGHOSTADDR が渡る: %s", dsn, hostaddr)
+		}
+		for _, a := range lines[:len(lines)-2] {
 			if strings.Contains(a, "secret1") {
 				t.Errorf("%s: 引数にパスワードが出る: %s", dsn, a)
 			}
@@ -204,7 +238,7 @@ func TestDumpKeepsPasswordOutOfArgs(t *testing.T) {
 			t.Errorf("%s: 環境変数で渡らない: %s", dsn, env)
 		}
 	}
-	for _, dsn := range []string{"h/db password=secret1", "host=h sslpassword=secret1", "postgres://u:secret1@h/db?service=s", "service=s password=secret1"} {
+	for _, dsn := range []string{"host=h password=secret1", "postgres://u@h/db?password=secret1", "host=h sslpassword=secret1", "postgres://u:secret1@h/db?service=s"} {
 		if _, err := dumpBefore(context.Background(), MigrateOptions{DatabaseURL: dsn, BackupDir: filepath.Join(dir, "c"), PgDump: fake, Now: time.Now}); err == nil {
 			t.Fatalf("%s: パスワードが効かない・引数に出る指定で pg_dump を起動した", dsn)
 		}

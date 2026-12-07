@@ -144,7 +144,7 @@ func (s *Store) Import(ctx context.Context, spec ProjectSpec, in core.Input, com
 	return out, err
 }
 
-// invalidRecords は DB の制約で入らない記録を並べる (同じ ID の記録・UTF-8 でないか NUL を含む本文と名前・int4 に収まらない番号・読めない ID)。
+// invalidRecords は DB の制約で入らない記録を並べる (同じ ID の記録・UTF-8 でないか NUL を含む本文と名前・次の番号が int4 に収まらない番号・読めない ID)。
 func invalidRecords(records []core.Record) []string {
 	out := []string{}
 	names := map[string]string{}
@@ -154,7 +154,8 @@ func invalidRecords(records []core.Record) []string {
 			out = append(out, fmt.Sprintf("%s: 同じ ID の記録が 2 本ある (%s と %s)", r.ID, prev, r.Name))
 		}
 		names[id] = r.Name
-		if _, number, ok := idParts(id); !ok || number > math.MaxInt32 {
+		// 次の番号 (最大 + 1) も number_counters の int4 に入る範囲
+		if _, number, ok := idParts(id); !ok || number >= math.MaxInt32 {
 			out = append(out, r.ID+": 記録の ID が読めないか、番号が大きすぎる")
 		}
 		for what, text := range map[string]string{"本文": r.Text, "名前": r.Name} {

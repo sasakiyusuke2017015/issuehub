@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"issuehub/migrations"
 )
@@ -174,20 +175,13 @@ func dumpBefore(ctx context.Context, opts MigrateOptions) (string, error) {
 		pgDump = "pg_dump"
 	}
 	file := filepath.Join(dir, "db.dump")
-	target, err := splitPassword(opts.DatabaseURL)
-	if err == nil && target.Password != "" && (target.Service || os.Getenv("PGSERVICE") != "") {
-		// libpq は service のパスワードを PGPASSWORD より先に使うので、指定のパスワードが dump に効かない
-		err = errors.New("service (pg_service.conf) を使う接続の指定にはパスワードを書かない (pg_service.conf か .pgpass に書く)")
-	}
+	target, err := dumpTargetOf(opts.DatabaseURL, os.Environ())
 	if err != nil {
 		os.RemoveAll(dir)
 		return "", err
 	}
-	dbname, password := target.DSN, target.Password
-	cmd := exec.CommandContext(ctx, pgDump, "--format=custom", "--file="+file, "--dbname="+dbname)
-	if password != "" {
-		cmd.Env = append(os.Environ(), "PGPASSWORD="+password)
-	}
+	cmd := exec.CommandContext(ctx, pgDump, "--format=custom", "--file="+file, "--dbname="+target.DSN)
+	cmd.Env = target.Env
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
@@ -197,180 +191,115 @@ func dumpBefore(ctx context.Context, opts MigrateOptions) (string, error) {
 	return dir, nil
 }
 
-// dumpTarget は pg_dump に渡す接続の指定。パスワードは引数に出さず環境変数で渡す (pg_dump の引数はほかの利用者からも ps で見える)。
+// dumpTarget は pg_dump に渡す接続の指定と環境変数。パスワードは引数に出さず環境変数で渡す
+// (pg_dump の引数はほかの利用者からも ps で見える)。
 type dumpTarget struct {
-	DSN, Password string
-	// Service は接続の指定が service (pg_service.conf) を使う
-	Service bool
+	DSN string
+	Env []string
 }
 
-// splitPassword は接続の指定からパスワードの部分だけを切り取る。ほかの部分は元の文字列のまま残す
-// (組み直すと符号化が変わり、migration と dump が別の DB や別の利用者を指しうる)。
-// 読むのは libpq の 2 つの形: URL (`postgres://u:p@h/db?password=p`) とキーワード (`host=h password=p`)。
-// libpq と同じく、URL では query の password が userinfo より勝ち、後の password が勝つ。
-// 環境変数で渡せない sslpassword と、どちらの形にも読めない指定は止める。
-func splitPassword(dsn string) (dumpTarget, error) {
-	if rest, ok := cutScheme(dsn); ok {
-		return splitURLPassword(dsn, rest)
-	}
-	pairs, err := parseConninfo(dsn)
+// pgxEnv は pgx (pgconn の parseEnvSettings) が読む環境変数。pg_dump にはこれだけを渡す。
+// pgx が読まず libpq だけが読む変数 (PGHOSTADDR・PGSYSCONFDIR など) は、migration と dump の接続先を食い違わせる。
+var pgxEnv = map[string]bool{
+	"PGHOST": true, "PGPORT": true, "PGDATABASE": true, "PGUSER": true, "PGPASSWORD": true, "PGPASSFILE": true,
+	"PGAPPNAME": true, "PGCONNECT_TIMEOUT": true, "PGSSLMODE": true, "PGSSLKEY": true, "PGSSLCERT": true,
+	"PGSSLCERTMODE": true, "PGSSLSNI": true, "PGSSLROOTCERT": true, "PGSSLPASSWORD": true, "PGSSLNEGOTIATION": true,
+	"PGTARGETSESSIONATTRS": true, "PGSERVICE": true, "PGSERVICEFILE": true, "PGTZ": true, "PGOPTIONS": true,
+	"PGMINPROTOCOLVERSION": true, "PGMAXPROTOCOLVERSION": true, "PGCHANNELBINDING": true, "PGREQUIREAUTH": true,
+}
+
+var errSecretInDSN = errors.New("接続の指定のパスワードは URL の userinfo (postgres://<利用者>:<パスワード>@<host>/<DB>) か、PGPASSWORD・.pgpass で渡す (ほかの書き方は pg_dump の引数に出うるので止める)")
+
+// dumpTargetOf は migration の接続の指定 (dsn) と環境 (environ) から、pg_dump に渡す指定と環境変数を作る。
+// 指定の中のパスワードは URL の userinfo だけを受け付け、その部分だけを元の文字列から切り取る (組み直すと符号化が変わり、別の DB を指しうる)。
+// 切り取った後に password の語が残る指定 (query・キーワードの形・sslpassword など) は、引数に出うるので止める。
+// 切り取る前と後で pgx の読む接続先が変わる指定も止める。
+func dumpTargetOf(dsn string, environ []string) (dumpTarget, error) {
+	stripped, password, err := cutUserinfoPassword(dsn)
 	if err != nil {
 		return dumpTarget{}, err
 	}
-	out := dumpTarget{DSN: dsn}
-	for i := len(pairs) - 1; i >= 0; i-- {
-		switch kv := pairs[i]; kv.key {
-		case "sslpassword":
-			return dumpTarget{}, errSSLPassword
-		case "service":
-			out.Service = true
-		case "password":
-			out.DSN = out.DSN[:kv.start] + out.DSN[kv.end:]
+	lower := strings.ToLower(stripped)
+	if decoded, err := url.PathUnescape(stripped); err == nil {
+		lower += "\x00" + strings.ToLower(decoded)
+	}
+	if strings.Contains(lower, "password") {
+		return dumpTarget{}, errSecretInDSN
+	}
+	env := make([]string, 0, len(environ)+1)
+	service := strings.Contains(lower, "service")
+	for _, kv := range environ {
+		name, value, _ := strings.Cut(kv, "=")
+		if strings.HasPrefix(name, "PG") && !pgxEnv[name] {
+			continue
 		}
+		if name == "PGSERVICE" && value != "" {
+			service = true
+		}
+		if password != "" && name == "PGPASSWORD" {
+			continue
+		}
+		env = append(env, kv)
 	}
-	if p := lastValue(pairs, "password"); p != nil {
-		out.Password = *p
+	if password != "" {
+		if service {
+			// libpq は service のパスワードを PGPASSWORD より先に使うので、指定のパスワードが dump に効かない
+			return dumpTarget{}, errors.New("service (pg_service.conf) を使う接続の指定にはパスワードを書かない (pg_service.conf か .pgpass に書く)")
+		}
+		if err := sameServer(dsn, stripped); err != nil {
+			return dumpTarget{}, err
+		}
+		env = append(env, "PGPASSWORD="+password)
 	}
-	return out, nil
+	return dumpTarget{DSN: stripped, Env: env}, nil
 }
 
-var errSSLPassword = errors.New("接続の指定の sslpassword は pg_dump に安全に渡せない (引数に出る)。鍵のパスフレーズを外した鍵を使う")
-
-func cutScheme(dsn string) (string, bool) {
-	for _, scheme := range []string{"postgres://", "postgresql://"} {
-		if strings.HasPrefix(dsn, scheme) {
-			return dsn[len(scheme):], true
+// cutUserinfoPassword は URL の userinfo のパスワードを切り取る。libpq と同じく、userinfo は最初の `@` が最初の `/` より前にあるときの `@` まで、
+// パスワードはその中の最初の `:` の後。値は %XX だけを戻す (+ は + のまま)。URL でない指定はそのまま返す。
+func cutUserinfoPassword(dsn string) (string, string, error) {
+	var scheme string
+	for _, sc := range []string{"postgres://", "postgresql://"} {
+		if strings.HasPrefix(dsn, sc) {
+			scheme = sc
 		}
 	}
-	return "", false
+	if scheme == "" {
+		return dsn, "", nil
+	}
+	rest := dsn[len(scheme):]
+	at := strings.IndexAny(rest, "@/")
+	if at < 0 || rest[at] != '@' {
+		return dsn, "", nil
+	}
+	user, rawPassword, ok := strings.Cut(rest[:at], ":")
+	if !ok {
+		return dsn, "", nil
+	}
+	password, err := url.PathUnescape(rawPassword)
+	if err != nil {
+		return "", "", errors.New("接続の URL のパスワードが読めない")
+	}
+	return scheme + user + rest[at:], password, nil
 }
 
-// splitURLPassword は URL の userinfo のパスワードと query の password を切り取る。値の %XX だけを戻す (libpq と同じく + は + のまま)。
-func splitURLPassword(dsn, rest string) (dumpTarget, error) {
-	scheme := dsn[:len(dsn)-len(rest)]
-	authEnd := strings.IndexAny(rest, "/?")
-	if authEnd < 0 {
-		authEnd = len(rest)
+// sameServer は、パスワードを切り取る前と後の指定を pgx が同じ接続先 (host・port・DB・利用者) に読むことを確かめる。
+func sameServer(dsn, stripped string) error {
+	a, err1 := pgconn.ParseConfig(dsn)
+	b, err2 := pgconn.ParseConfig(stripped)
+	if err1 != nil || err2 != nil {
+		return errors.New("接続の指定が読めない")
 	}
-	authority, tail := rest[:authEnd], rest[authEnd:]
-	out := dumpTarget{}
-	if at := strings.LastIndex(authority, "@"); at >= 0 {
-		userinfo := authority[:at]
-		if colon := strings.Index(userinfo, ":"); colon >= 0 {
-			p, err := url.PathUnescape(userinfo[colon+1:])
-			if err != nil {
-				return dumpTarget{}, errors.New("接続の URL のパスワードが読めない")
-			}
-			out.Password = p
-			authority = userinfo[:colon] + authority[at:]
+	key := func(c *pgconn.Config) string {
+		k := fmt.Sprintf("%s\x00%d\x00%s\x00%s", c.Host, c.Port, c.Database, c.User)
+		for _, f := range c.Fallbacks {
+			k += fmt.Sprintf("\x00%s\x00%d", f.Host, f.Port)
 		}
+		return k
 	}
-	path, query, hasQuery := strings.Cut(tail, "?")
-	if hasQuery {
-		kept := []string{}
-		for _, item := range strings.Split(query, "&") {
-			rawKey, rawValue, _ := strings.Cut(item, "=")
-			key, err1 := url.PathUnescape(rawKey)
-			value, err2 := url.PathUnescape(rawValue)
-			if err1 != nil || err2 != nil {
-				return dumpTarget{}, errors.New("接続の URL の query が読めない")
-			}
-			switch key {
-			case "sslpassword":
-				return dumpTarget{}, errSSLPassword
-			case "password":
-				out.Password = value
-				continue
-			case "service":
-				out.Service = true
-			}
-			kept = append(kept, item)
-		}
-		if len(kept) > 0 {
-			path += "?" + strings.Join(kept, "&")
-		}
-	}
-	out.DSN = scheme + authority + path
-	return out, nil
-}
-
-// conninfoPair はキーワードの形の 1 組。start と end は指定の中の位置 (key から value の終わりまで)。
-type conninfoPair struct {
-	key, value string
-	start, end int
-}
-
-func lastValue(pairs []conninfoPair, key string) *string {
-	for i := len(pairs) - 1; i >= 0; i-- {
-		if pairs[i].key == key {
-			return &pairs[i].value
-		}
+	if key(a) != key(b) {
+		return errors.New("接続の指定のパスワードを切り取ると接続先が変わる。パスワードは PGPASSWORD か .pgpass で渡す")
 	}
 	return nil
-}
-
-// parseConninfo は libpq のキーワードの形 (`key = value` を空白で区切る。値は単一引用符で囲めて、\\ で 1 文字を逃がす) を読む。
-func parseConninfo(s string) ([]conninfoPair, error) {
-	space := func(c byte) bool { return strings.IndexByte(" \t\n\r\f\v", c) >= 0 }
-	var out []conninfoPair
-	i := 0
-	skip := func() {
-		for i < len(s) && space(s[i]) {
-			i++
-		}
-	}
-	for {
-		skip()
-		if i >= len(s) {
-			break
-		}
-		start := i
-		for i < len(s) && s[i] != '=' && !space(s[i]) {
-			i++
-		}
-		key := s[start:i]
-		skip()
-		if key == "" || i >= len(s) || s[i] != '=' {
-			return nil, errors.New("接続の指定が URL (postgres://) でもキーワード (key=value) の形でもない")
-		}
-		i++
-		skip()
-		var b strings.Builder
-		if i < len(s) && s[i] == '\'' {
-			i++
-			closed := false
-			for i < len(s) {
-				c := s[i]
-				i++
-				if c == '\\' && i < len(s) {
-					b.WriteByte(s[i])
-					i++
-					continue
-				}
-				if c == '\'' {
-					closed = true
-					break
-				}
-				b.WriteByte(c)
-			}
-			if !closed {
-				return nil, errors.New("接続の指定の引用符が閉じていない")
-			}
-		} else {
-			for i < len(s) && !space(s[i]) {
-				if s[i] == '\\' && i+1 < len(s) {
-					i++
-				}
-				b.WriteByte(s[i])
-				i++
-			}
-		}
-		out = append(out, conninfoPair{key: key, value: b.String(), start: start, end: i})
-	}
-	if len(out) == 0 {
-		return nil, errors.New("接続の指定が空")
-	}
-	return out, nil
 }
 
 // newBackupDir は置き場の下に、この実行だけのディレクトリを作る。同じ名前が既にあれば (同じ秒の別の実行) 後ろに -2・-3 … を付ける。

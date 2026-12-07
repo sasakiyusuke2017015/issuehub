@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -330,6 +331,20 @@ func TestImportStopsWhenCheckFails(t *testing.T) {
 	}
 	if _, err := s.GetProject(ctx, "sample"); !IsNotFound(err) {
 		t.Fatalf("検査に落ちたのにプロジェクトができた: %v", err)
+	}
+}
+
+// 番号は、次の番号 (最大 + 1) まで int4 に入る範囲だけを受け付ける。
+func TestInvalidRecordsNumberRange(t *testing.T) {
+	rec := func(n int) core.Record {
+		id := fmt.Sprintf("I-%d", n)
+		return core.Record{ID: id, Name: id + "-x", Kind: core.KindIssue, Text: "x"}
+	}
+	if got := invalidRecords([]core.Record{rec(math.MaxInt32 - 1)}); len(got) != 0 {
+		t.Fatalf("上限の 1 つ手前を止めた: %v", got)
+	}
+	if got := invalidRecords([]core.Record{rec(math.MaxInt32)}); len(got) != 1 {
+		t.Fatalf("次の番号があふれる番号を通した: %v", got)
 	}
 }
 
