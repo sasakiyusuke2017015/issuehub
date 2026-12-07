@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"issuehub/internal/dbtest"
 )
@@ -123,22 +124,42 @@ func TestDumpKeepsEarlierBackupOfTheSameSecond(t *testing.T) {
 }
 
 func TestSplitPassword(t *testing.T) {
+	t.Setenv("PGPASSWORD", "")
+	t.Setenv("PGPASSFILE", os.DevNull)
+	t.Setenv("PGSERVICE", "")
 	for _, c := range []struct{ in, dsn, password string }{
 		{"postgres://u:p%40ss@h:5432/db?sslmode=disable", "postgres://u@h:5432/db?sslmode=disable", "p@ss"},
 		{"postgresql://u@h/db", "postgresql://u@h/db", ""},
 		{"postgres://u@h/db?password=q&sslmode=disable", "postgres://u@h/db?sslmode=disable", "q"},
 		{"postgres://u:p@h/db?password=q", "postgres://u@h/db", "q"},
-		{"host=h user=u password=p dbname=db", "host='h' user='u' dbname='db'", "p"},
-		{"host = h password = 'a b\\'c' dbname=d\\ b", "host='h' dbname='d b'", "a b'c"},
-		{"password=a password=b host=h", "host='h'", "b"},
+		// 残りの query は元の符号化のまま (組み直すと dbname=issue+hub になり、libpq は別の DB を読む)
+		{"postgres://u@h/db?dbname=issue%20hub&password=dummy", "postgres://u@h/db?dbname=issue%20hub", "dummy"},
+		{"postgres://u:a+b@h/db", "postgres://u@h/db", "a+b"},
+		{"postgres://u@h/db?password=a+b", "postgres://u@h/db", "a+b"},
+		{"host=h user=u password=p dbname=db", "host=h user=u  dbname=db", "p"},
+		{"host = h password = 'a b\\'c' dbname=d\\ b", "host = h  dbname=d\\ b", "a b'c"},
+		{"password=a password=b host=h", "  host=h", "b"},
 	} {
-		dsn, password, err := splitPassword(c.in)
-		if err != nil || dsn != c.dsn || password != c.password {
-			t.Errorf("%s = %s %q %v", c.in, dsn, password, err)
+		got, err := splitPassword(c.in)
+		if err != nil || got.DSN != c.dsn || got.Password != c.password {
+			t.Errorf("%s = %s %q %v", c.in, got.DSN, got.Password, err)
+			continue
+		}
+		// migration (pgx) が元の指定で読む接続先と、dump に渡す指定とパスワードで読む接続先が同じ
+		want, err1 := pgconn.ParseConfig(c.in)
+		t.Setenv("PGPASSWORD", got.Password)
+		have, err2 := pgconn.ParseConfig(got.DSN)
+		t.Setenv("PGPASSWORD", "")
+		if err1 != nil || err2 != nil {
+			t.Errorf("%s: %v %v", c.in, err1, err2)
+			continue
+		}
+		if want.Host != have.Host || want.Port != have.Port || want.Database != have.Database || want.User != have.User || want.Password != have.Password {
+			t.Errorf("%s: 接続先が変わる: %s %d %q %q %q / %s %d %q %q %q", c.in, want.Host, want.Port, want.Database, want.User, want.Password, have.Host, have.Port, have.Database, have.User, have.Password)
 		}
 	}
-	for _, in := range []string{"", "h:5432/db", "host=h password='p", "host"} {
-		if _, _, err := splitPassword(in); err == nil {
+	for _, in := range []string{"", "h:5432/db", "host=h password='p", "host", "postgres://u@h/db?sslpassword=x", "host=h sslpassword=x", "postgres://u:%zz@h/db"} {
+		if _, err := splitPassword(in); err == nil {
 			t.Errorf("%q を止めない", in)
 		}
 	}
@@ -149,6 +170,7 @@ func TestDumpKeepsPasswordOutOfArgs(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("偽の pg_dump は sh で書く")
 	}
+	t.Setenv("PGSERVICE", "")
 	dir := t.TempDir()
 	record := filepath.Join(dir, "record")
 	fake := filepath.Join(dir, "pg_dump")
@@ -182,8 +204,14 @@ func TestDumpKeepsPasswordOutOfArgs(t *testing.T) {
 			t.Errorf("%s: 環境変数で渡らない: %s", dsn, env)
 		}
 	}
-	if _, err := dumpBefore(context.Background(), MigrateOptions{DatabaseURL: "h/db password=secret1", BackupDir: filepath.Join(dir, "c"), PgDump: fake, Now: time.Now}); err == nil {
-		t.Fatal("読めない接続の指定で pg_dump を起動した")
+	for _, dsn := range []string{"h/db password=secret1", "host=h sslpassword=secret1", "postgres://u:secret1@h/db?service=s", "service=s password=secret1"} {
+		if _, err := dumpBefore(context.Background(), MigrateOptions{DatabaseURL: dsn, BackupDir: filepath.Join(dir, "c"), PgDump: fake, Now: time.Now}); err == nil {
+			t.Fatalf("%s: パスワードが効かない・引数に出る指定で pg_dump を起動した", dsn)
+		}
+	}
+	t.Setenv("PGSERVICE", "s")
+	if _, err := dumpBefore(context.Background(), MigrateOptions{DatabaseURL: "postgres://u:secret1@h/db", BackupDir: filepath.Join(dir, "c"), PgDump: fake, Now: time.Now}); err == nil {
+		t.Fatal("PGSERVICE があるのにパスワードを PGPASSWORD で渡した")
 	}
 	if entries, _ := os.ReadDir(filepath.Join(dir, "c")); len(entries) > 0 {
 		t.Fatal("止めたときに置き場を残した")

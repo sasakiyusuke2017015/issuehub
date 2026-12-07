@@ -174,11 +174,16 @@ func dumpBefore(ctx context.Context, opts MigrateOptions) (string, error) {
 		pgDump = "pg_dump"
 	}
 	file := filepath.Join(dir, "db.dump")
-	dbname, password, err := splitPassword(opts.DatabaseURL)
+	target, err := splitPassword(opts.DatabaseURL)
+	if err == nil && target.Password != "" && (target.Service || os.Getenv("PGSERVICE") != "") {
+		// libpq は service のパスワードを PGPASSWORD より先に使うので、指定のパスワードが dump に効かない
+		err = errors.New("service (pg_service.conf) を使う接続の指定にはパスワードを書かない (pg_service.conf か .pgpass に書く)")
+	}
 	if err != nil {
 		os.RemoveAll(dir)
 		return "", err
 	}
+	dbname, password := target.DSN, target.Password
 	cmd := exec.CommandContext(ctx, pgDump, "--format=custom", "--file="+file, "--dbname="+dbname)
 	if password != "" {
 		cmd.Env = append(os.Environ(), "PGPASSWORD="+password)
@@ -192,54 +197,125 @@ func dumpBefore(ctx context.Context, opts MigrateOptions) (string, error) {
 	return dir, nil
 }
 
-// splitPassword は接続の指定からパスワードを外す (pg_dump の引数はほかの利用者からも ps で見えるので、パスワードは環境変数で渡す)。
+// dumpTarget は pg_dump に渡す接続の指定。パスワードは引数に出さず環境変数で渡す (pg_dump の引数はほかの利用者からも ps で見える)。
+type dumpTarget struct {
+	DSN, Password string
+	// Service は接続の指定が service (pg_service.conf) を使う
+	Service bool
+}
+
+// splitPassword は接続の指定からパスワードの部分だけを切り取る。ほかの部分は元の文字列のまま残す
+// (組み直すと符号化が変わり、migration と dump が別の DB や別の利用者を指しうる)。
 // 読むのは libpq の 2 つの形: URL (`postgres://u:p@h/db?password=p`) とキーワード (`host=h password=p`)。
-// libpq と同じく、URL では query の password が userinfo より勝ち、キーワードでは後の password が勝つ。
-// どちらの形にも読めない指定は、パスワードが引数に残りうるので止める。
-func splitPassword(dsn string) (string, string, error) {
-	if strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://") {
-		u, err := url.Parse(dsn)
-		if err != nil {
-			return "", "", errors.New("接続の URL が読めない")
-		}
-		password := ""
-		if u.User != nil {
-			password, _ = u.User.Password()
-			u.User = url.User(u.User.Username())
-		}
-		q, err := url.ParseQuery(u.RawQuery)
-		if err != nil {
-			return "", "", errors.New("接続の URL の query が読めない")
-		}
-		if v, ok := q["password"]; ok {
-			password = v[len(v)-1]
-			q.Del("password")
-			u.RawQuery = q.Encode()
-		}
-		return u.String(), password, nil
+// libpq と同じく、URL では query の password が userinfo より勝ち、後の password が勝つ。
+// 環境変数で渡せない sslpassword と、どちらの形にも読めない指定は止める。
+func splitPassword(dsn string) (dumpTarget, error) {
+	if rest, ok := cutScheme(dsn); ok {
+		return splitURLPassword(dsn, rest)
 	}
 	pairs, err := parseConninfo(dsn)
 	if err != nil {
-		return "", "", err
+		return dumpTarget{}, err
 	}
-	password := ""
-	kept := make([]string, 0, len(pairs))
-	for _, kv := range pairs {
-		if kv[0] == "password" {
-			password = kv[1]
-			continue
+	out := dumpTarget{DSN: dsn}
+	for i := len(pairs) - 1; i >= 0; i-- {
+		switch kv := pairs[i]; kv.key {
+		case "sslpassword":
+			return dumpTarget{}, errSSLPassword
+		case "service":
+			out.Service = true
+		case "password":
+			out.DSN = out.DSN[:kv.start] + out.DSN[kv.end:]
 		}
-		kept = append(kept, kv[0]+"='"+strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(kv[1])+"'")
 	}
-	return strings.Join(kept, " "), password, nil
+	if p := lastValue(pairs, "password"); p != nil {
+		out.Password = *p
+	}
+	return out, nil
 }
 
-// parseConninfo は libpq のキーワードの形 (`key = value` を空白で区切る。値は単一引用符で囲めて、\ で 1 文字を逃がす) を読む。
-func parseConninfo(s string) ([][2]string, error) {
-	var out [][2]string
+var errSSLPassword = errors.New("接続の指定の sslpassword は pg_dump に安全に渡せない (引数に出る)。鍵のパスフレーズを外した鍵を使う")
+
+func cutScheme(dsn string) (string, bool) {
+	for _, scheme := range []string{"postgres://", "postgresql://"} {
+		if strings.HasPrefix(dsn, scheme) {
+			return dsn[len(scheme):], true
+		}
+	}
+	return "", false
+}
+
+// splitURLPassword は URL の userinfo のパスワードと query の password を切り取る。値の %XX だけを戻す (libpq と同じく + は + のまま)。
+func splitURLPassword(dsn, rest string) (dumpTarget, error) {
+	scheme := dsn[:len(dsn)-len(rest)]
+	authEnd := strings.IndexAny(rest, "/?")
+	if authEnd < 0 {
+		authEnd = len(rest)
+	}
+	authority, tail := rest[:authEnd], rest[authEnd:]
+	out := dumpTarget{}
+	if at := strings.LastIndex(authority, "@"); at >= 0 {
+		userinfo := authority[:at]
+		if colon := strings.Index(userinfo, ":"); colon >= 0 {
+			p, err := url.PathUnescape(userinfo[colon+1:])
+			if err != nil {
+				return dumpTarget{}, errors.New("接続の URL のパスワードが読めない")
+			}
+			out.Password = p
+			authority = userinfo[:colon] + authority[at:]
+		}
+	}
+	path, query, hasQuery := strings.Cut(tail, "?")
+	if hasQuery {
+		kept := []string{}
+		for _, item := range strings.Split(query, "&") {
+			rawKey, rawValue, _ := strings.Cut(item, "=")
+			key, err1 := url.PathUnescape(rawKey)
+			value, err2 := url.PathUnescape(rawValue)
+			if err1 != nil || err2 != nil {
+				return dumpTarget{}, errors.New("接続の URL の query が読めない")
+			}
+			switch key {
+			case "sslpassword":
+				return dumpTarget{}, errSSLPassword
+			case "password":
+				out.Password = value
+				continue
+			case "service":
+				out.Service = true
+			}
+			kept = append(kept, item)
+		}
+		if len(kept) > 0 {
+			path += "?" + strings.Join(kept, "&")
+		}
+	}
+	out.DSN = scheme + authority + path
+	return out, nil
+}
+
+// conninfoPair はキーワードの形の 1 組。start と end は指定の中の位置 (key から value の終わりまで)。
+type conninfoPair struct {
+	key, value string
+	start, end int
+}
+
+func lastValue(pairs []conninfoPair, key string) *string {
+	for i := len(pairs) - 1; i >= 0; i-- {
+		if pairs[i].key == key {
+			return &pairs[i].value
+		}
+	}
+	return nil
+}
+
+// parseConninfo は libpq のキーワードの形 (`key = value` を空白で区切る。値は単一引用符で囲めて、\\ で 1 文字を逃がす) を読む。
+func parseConninfo(s string) ([]conninfoPair, error) {
+	space := func(c byte) bool { return strings.IndexByte(" \t\n\r\f\v", c) >= 0 }
+	var out []conninfoPair
 	i := 0
 	skip := func() {
-		for i < len(s) && strings.ContainsRune(" \t\n\r\f\v", rune(s[i])) {
+		for i < len(s) && space(s[i]) {
 			i++
 		}
 	}
@@ -249,7 +325,7 @@ func parseConninfo(s string) ([][2]string, error) {
 			break
 		}
 		start := i
-		for i < len(s) && s[i] != '=' && !strings.ContainsRune(" \t\n\r\f\v", rune(s[i])) {
+		for i < len(s) && s[i] != '=' && !space(s[i]) {
 			i++
 		}
 		key := s[start:i]
@@ -281,7 +357,7 @@ func parseConninfo(s string) ([][2]string, error) {
 				return nil, errors.New("接続の指定の引用符が閉じていない")
 			}
 		} else {
-			for i < len(s) && !strings.ContainsRune(" \t\n\r\f\v", rune(s[i])) {
+			for i < len(s) && !space(s[i]) {
 				if s[i] == '\\' && i+1 < len(s) {
 					i++
 				}
@@ -289,7 +365,7 @@ func parseConninfo(s string) ([][2]string, error) {
 				i++
 			}
 		}
-		out = append(out, [2]string{key, b.String()})
+		out = append(out, conninfoPair{key: key, value: b.String(), start: start, end: i})
 	}
 	if len(out) == 0 {
 		return nil, errors.New("接続の指定が空")

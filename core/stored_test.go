@@ -25,7 +25,8 @@ func TestStripThenRenderRestoresFixtureInputs(t *testing.T) {
 	if err != nil || len(files) == 0 {
 		t.Fatalf("fixture が無い: %v", err)
 	}
-	tested, changed, spaced := 0, 0, 0
+	tested, changed := 0, 0
+	variants := map[string]int{}
 	for _, path := range files {
 		raw, err := os.ReadFile(path)
 		if err != nil {
@@ -62,33 +63,42 @@ func TestStripThenRenderRestoresFixtureInputs(t *testing.T) {
 				}
 			}
 			tested++
-			// 生成物の行を sync の書く形と違う空白にしても sync は書き換えない。その形のまま往復する
-			spacedIn := in
-			spacedIn.Records = make([]Record, len(synced))
-			for j, r := range synced {
-				r.Text = spacedGeneratedRows(r.Text)
-				spacedIn.Records[j] = r
-			}
-			if res, err := Build(spacedIn); err != nil || len(res.Writes) > 0 || len(res.Errors) > 0 {
-				continue
-			}
-			strippedIn.Records = Strip(spacedIn.Records)
-			rendered, _, err = Render(strippedIn)
-			if err != nil {
-				t.Fatalf("%s #%d: %v", filepath.Base(path), i, err)
-			}
-			for j, r := range rendered {
-				if r.Text != spacedIn.Records[j].Text {
-					t.Errorf("%s #%d %s: 空白の違う行が元に戻らない\n--- 元\n%s\n--- 差し込み直した\n%s", filepath.Base(path), i, r.ID, spacedIn.Records[j].Text, r.Text)
+			// sync が書き換えない形に変えた集まりも、その形のまま往復する
+			for name, variant := range map[string]func(string) string{"空白の違う行": spacedGeneratedRows, "2 行ある状態": duplicatedStateRows} {
+				varied := in
+				varied.Records = make([]Record, len(synced))
+				for j, r := range synced {
+					r.Text = variant(r.Text)
+					varied.Records[j] = r
 				}
+				if res, err := Build(varied); err != nil || len(res.Writes) > 0 || len(res.Errors) > 0 {
+					continue
+				}
+				strippedIn.Records = Strip(varied.Records)
+				rendered, _, err = Render(strippedIn)
+				if err != nil {
+					t.Fatalf("%s #%d: %v", filepath.Base(path), i, err)
+				}
+				for j, r := range rendered {
+					if r.Text != varied.Records[j].Text {
+						t.Errorf("%s #%d %s: %sが元に戻らない\n--- 元\n%s\n--- 差し込み直した\n%s", filepath.Base(path), i, r.ID, name, varied.Records[j].Text, r.Text)
+					}
+				}
+				variants[name]++
 			}
-			spaced++
 		}
 	}
-	if tested < 100 || changed < 100 || spaced < 100 {
-		t.Fatalf("確かめた入力が少ない: 集まり %d・取り除いた記録 %d・空白を変えた集まり %d", tested, changed, spaced)
+	spaced, duplicated := variants["空白の違う行"], variants["2 行ある状態"]
+	if tested < 100 || changed < 100 || spaced < 100 || duplicated < 100 {
+		t.Fatalf("確かめた入力が少ない: 集まり %d・取り除いた記録 %d・空白を変えた集まり %d・状態を 2 行にした集まり %d", tested, changed, spaced, duplicated)
 	}
-	t.Logf("集まり %d・取り除いた記録 %d・空白を変えた集まり %d", tested, changed, spaced)
+	t.Logf("集まり %d・取り除いた記録 %d・空白を変えた集まり %d・状態を 2 行にした集まり %d", tested, changed, spaced, duplicated)
+}
+
+// duplicatedStateRows は起票とフローのヘッダの `状態` の行の前に、別の値の `状態` の行を足す。
+// 読む側は最後の行を使い、最後の行の値が導いた値と同じなら sync は何も書かないので、sync 済みのまま残る。
+func duplicatedStateRows(text string) string {
+	return strings.Replace(text, "\n| 状態 | ", "\n| 状態 | やらない |\n| 状態 | ", 1)
 }
 
 // spacedGeneratedRows は生成物の値を持つ行 (ヘッダの `状態` と進捗表の `統合` 行) の、キーのセルの後ろに空白を足す。

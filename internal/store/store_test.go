@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -329,6 +330,39 @@ func TestImportStopsWhenCheckFails(t *testing.T) {
 	}
 	if _, err := s.GetProject(ctx, "sample"); !IsNotFound(err) {
 		t.Fatalf("検査に落ちたのにプロジェクトができた: %v", err)
+	}
+}
+
+// DB の制約で入らない記録は、DB の誤りでなく 422 invalid で記録の名前を並べて止める。
+func TestImportRefusesRecordsTheDBCannotHold(t *testing.T) {
+	s := newStore(t)
+	in, _, sha := sample(t)
+	var dup core.Record
+	for _, r := range in.Records {
+		if r.ID == "P-0002" {
+			dup = r
+		}
+	}
+	dup.Name = "P-0002-dup"
+	in.Records = append(in.Records, dup, core.Record{ID: "I-99999999999", Name: "I-99999999999-x", Kind: core.KindIssue, Text: "# I-99999999999: x\n"})
+	for i, r := range in.Records {
+		if r.ID == "R-0001" {
+			in.Records[i].Text = r.Text + "\x00"
+		}
+	}
+	_, err := s.Import(ctx, ProjectSpec{ID: "sample"}, in, sha)
+	e := storeError(t, err)
+	if e.Status != 422 || e.Code != "invalid" {
+		t.Fatalf("入らない記録の取り込み = %+v", e)
+	}
+	got := fmt.Sprint(e.Details)
+	for _, want := range []string{"P-0002: 同じ ID の記録が 2 本ある", "I-99999999999: 記録の ID が読めないか、番号が大きすぎる", "R-0001: 本文が UTF-8 でないか NUL を含む"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("%q が無い:\n%s", want, got)
+		}
+	}
+	if _, err := s.GetProject(ctx, "sample"); !IsNotFound(err) {
+		t.Fatalf("止めたのにプロジェクトができた: %v", err)
 	}
 }
 

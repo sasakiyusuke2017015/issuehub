@@ -59,25 +59,32 @@ func HumanStateOf(r Record) HumanState {
 	return HumanNone
 }
 
-// blankHeaderValue はヘッダ表の key の行の値を空にする (行は残す)。行が sync の書く形でなければ何もしない。
+// blankHeaderValue はヘッダ表の key の行の値を空にする (行は残す)。key の行が 1 行だけで、sync の書く形のときだけ空にする。
 func blankHeaderValue(text, key string) string {
 	eol, lines := splitLines(text)
 	first, last, _ := headerBounds(lines)
 	if first < 0 {
 		return text
 	}
+	// 同じ key の行が 2 行あると、読む側 (ヘッダの map) は最後の行、sync の書く側は最初の行を使うので、どちらを空にしても戻らない
+	at := -1
 	for i := first; i <= last; i++ {
-		cells := splitTableRow(lines[i])
-		if cellAt(cells, 0) != key {
-			continue
+		if cellAt(splitTableRow(lines[i]), 0) == key {
+			if at >= 0 {
+				return text
+			}
+			at = i
 		}
-		if len(cells) != 2 || lines[i] != "| "+key+" | "+escCell(cells[1])+" |" {
-			return text
-		}
-		lines[i] = "| " + key + " |  |"
-		return strings.Join(lines, eol)
 	}
-	return text
+	if at < 0 {
+		return text
+	}
+	cells := splitTableRow(lines[at])
+	if len(cells) != 2 || lines[at] != "| "+key+" | "+escCell(cells[1])+" |" {
+		return text
+	}
+	lines[at] = "| " + key + " |  |"
+	return strings.Join(lines, eol)
 }
 
 // blankMergedRef は進捗表の `統合` 行の参照を空にする。行が sync の書く形でなければ何もしない (空にして戻すと元に戻る行だけを空にする)。

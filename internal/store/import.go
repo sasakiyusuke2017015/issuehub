@@ -3,8 +3,10 @@ package store
 import (
 	"context"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -25,6 +27,10 @@ type ImportResult struct {
 // 入れる前に、記録の集まりを中核の検査に通し、生成物を取り除いて差し込み直すと元の文書に戻ることを確かめる。
 // 入れた後に DB から読んだ文書を元の文書と比べ (一致の検査)、違えば何も入れない。
 func (s *Store) Import(ctx context.Context, spec ProjectSpec, in core.Input, commit string) (ImportResult, error) {
+	if lines := invalidRecords(in.Records); len(lines) > 0 {
+		return ImportResult{}, &Error{Status: 422, Code: "invalid",
+			Message: fmt.Sprintf("DB に入れられない記録があるので取り込まない (%d 件)", len(lines)), Details: lines}
+	}
 	in.Strict = true
 	res, err := core.Build(in)
 	if err != nil {
@@ -136,6 +142,29 @@ func (s *Store) Import(ctx context.Context, spec ProjectSpec, in core.Input, com
 		return nil
 	})
 	return out, err
+}
+
+// invalidRecords は DB の制約で入らない記録を並べる (同じ ID の記録・UTF-8 でないか NUL を含む本文と名前・int4 に収まらない番号・読めない ID)。
+func invalidRecords(records []core.Record) []string {
+	out := []string{}
+	names := map[string]string{}
+	for _, r := range records {
+		id := dbID(r)
+		if prev, ok := names[id]; ok {
+			out = append(out, fmt.Sprintf("%s: 同じ ID の記録が 2 本ある (%s と %s)", r.ID, prev, r.Name))
+		}
+		names[id] = r.Name
+		if _, number, ok := idParts(id); !ok || number > math.MaxInt32 {
+			out = append(out, r.ID+": 記録の ID が読めないか、番号が大きすぎる")
+		}
+		for what, text := range map[string]string{"本文": r.Text, "名前": r.Name} {
+			if !utf8.ValidString(text) || strings.ContainsRune(text, 0) {
+				out = append(out, r.ID+": "+what+"が UTF-8 でないか NUL を含む")
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // afterImportWrite はテストが、取り込みの書き込みの後・一致の検査の前に DB を変えるためのもの (取り戻しの確かめ)。
