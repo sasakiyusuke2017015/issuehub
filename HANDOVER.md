@@ -28,22 +28,16 @@ ai_edu のセッションで進めていた issuehub の計画を、このリポ
 
 ### 1. 計画レビュー v18 を依頼する
 
-v17（[R-0017](outputs/reviews/R-0017-extract-issueflow-review.md)）の B1・B2 は、ブランチ `docs/extract-issueflow` で P-0001 に反映した（R-0017 の `## 対応` と判断ログ）。依頼の前に残っていること:
+v17（[R-0017](outputs/reviews/R-0017-extract-issueflow-review.md)）の B1・B2 と、GitHub に置いたことで変わる前提は、ブランチ `docs/extract-issueflow` で P-0001 に反映した（R-0017 の `## 対応` と判断ログ）。
 
-- 下の 2（GitHub に寄せる範囲）を決めて P-0001 に入れる
-- ai_edu の元の Plan のうち対応を変えた 11 本（P-0247・P-0302・P-0305・P-0332・P-0336・P-0345・P-0355・P-0359・P-0362・P-0376・P-0386）のスキップの理由を、P-0001 の「巻き取る記録」の 4 の表と同じ対応に書き直す（ai_edu 側の変更。下の「ai_edu 側に残っていること」）
-- commit した版を対象版にして Review の下書き（`outputs/reviews/R-new-extract-issueflow-review.md`）を作り、人が `/ask-codex` で Codex に頼む
+- 人が `docs/extract-issueflow` で `/ask-codex plan` を打ち、Codex の計画レビュー（v18）を取る。NEEDS WORK なら反映して v19
+- APPROVE になったら、記録に番号を振って（`pnpm issueflow assign`）push し、PR 1 に着手する（push と PR は人に確かめてから）
 
-検証の手順は、既存の番号を変えないよう節の末尾に足す（いま 1b は 23・1c は 27・3b は 12 手順）。
+検証の手順は、既存の番号を変えないよう節の末尾に足す（いま 1b は 23・1c は 29・1e は 10・2a は 14・3b は 12 手順）。
 
-### 2. GitHub に移したことで見直す Plan の前提（v18 に含める）
+### 2. GitHub に置いたことで決めた前提
 
-Plan は Gitea を前提に書いてある。リポジトリを GitHub に置くことにしたので、どこまで GitHub に寄せるかを決めて判断ログに書く（人の判断）:
-
-- リポジトリの名前（Plan は `sasaki_yusuke/issuehub`（Gitea））・PR の作り方と `参照` の書き方
-- image の置き場（Plan は Gitea の Registry）
-- ブラウザのログイン（Plan は Gitea の OAuth2）・webhook と PR の状態（Plan は Gitea の API）。ai_edu は Gitea のままなので、ai_edu の PR の状態は Gitea から取る必要が残る
-- `@ai-education/ui` を Gitea の Registry に公開して使う前提（PR 5）
+P-0001 の判断ログ（2026-12-07）が正。コードのリポジトリと PR 1〜6 は GitHub、ログインは Gitea と GitHub の両方、PR の状態はプロジェクトごとに Gitea か GitHub、image と `@ai-education/ui` は Gitea の Registry のまま。
 
 ### 3. このリポジトリの整備（計画と並行してよい）
 
@@ -58,7 +52,8 @@ Plan は Gitea を前提に書いてある。リポジトリを GitHub に置く
 
 ## ai_edu 側に残っていること（このリポジトリの外）
 
-- ai_edu の worktree `temp2/ai_edu-extract`（ブランチ `docs/issuehub-ideal`・未 push）: 巻き取りの記録の変更・P-0440 の v14〜v17 の反映・R-new9・P-0440 に移した先を書いた commit。
+- ai_edu の worktree `temp2/ai_edu-extract`（ブランチ `docs/issuehub-ideal`・未 push）: 巻き取りの記録の変更・P-0440 の v14〜v17 の反映・R-new9・P-0440 に移した先を書いた commit・v18 の対応に合わせた 11 本の Plan のスキップの理由。
+  P-0001 の「巻き取る記録」の 4 の表を変えたら、同じ変更をここの Plan のスキップの理由にも当てる。
   ai_edu の develop へ直 push するのは、人に確かめてから（`pnpm issueflow assign` で仮の名前に番号を振ってから）
 - P-0435 と起票（I-0729〜I-0734）は ai_edu の #1257 のマージ待ち
 - `temp2/wanonwan-records-repo` の worktree を消すかは人の判断待ち
