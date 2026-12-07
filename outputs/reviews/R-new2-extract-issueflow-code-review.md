@@ -90,3 +90,12 @@
 - D4 の `scripts/test-history-audit.mjs` はリポジトリにないため、追加された Go テストのアサーションを差分で確認した。PR 本文はローカルで確認できる対象に含まれていない。
 
 NEEDS WORK
+
+## 対応
+
+取り込む側（Claude Code）の対応。
+
+- B3: HTML の開くタグの除外を、属性値の引用符（`"`・`'`）の中の `>` で閉じない手書きの読みにした（`core/assets.go` の `maskHTMLTags`・`htmlTagEnd`）。`<a title="確認 > 詳細" href="…">`・単一引用符の属性を誤検知しないこと、タグの後ろ・閉じないタグ・`< ` の後ろの裸の URL は拾うことをテストした
+- B5: 判断ログの関数ごとの対応の行に、`flows.mjs` の `withdrawnConditions`（flow.go: withdrawnConditions・並びを保つ版は flowstate.go: withdrawnList）と、`outputs-sync.mjs` の `loadReviews`・`loadAudits`（ファイルの木）・`provisionalFiles`（仮の名前）を足した。lib の 17 ファイルの関数と矢印関数をすべて表と突き合わせ、ほかに抜けは無い
+- NICE-TO-HAVE 1: 名前なし・入れ替えの比較を、書き出しの照合の分岐の外で流す（持ち込まない規則だけで止まる 3 件も比べる）
+- NICE-TO-HAVE 2: I-0509 の書き換えを、検査の関数（validate…）の結果と build の errors にだけ当てる
