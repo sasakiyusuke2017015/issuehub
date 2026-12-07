@@ -1,0 +1,555 @@
+package core
+
+import (
+	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+)
+
+// 検証の手順 (Plan の `## 検証` の `### <検証 ID>`・検証台帳の `## 手順` の `### V-NNN`)。仕様: issueflow の verify-steps.mjs。
+
+const stepPromoted = "手順で確認"
+
+var (
+	stepRe          = regexp.MustCompile(`^- \[([ xX!])\] (` + reDot + `*)$`)
+	partialDoneRe   = regexp.MustCompile(`^(\d{4}-\d{2}-\d{2}) (` + reNS + `+) 棚で確認（未 (\d+)）(?: · (` + reDot + `+))?$`)
+	indentedRe      = regexp.MustCompile(`^(` + reS + `{2,}|\t)`)
+	verifyIDHeading = regexp.MustCompile(`^検証 ` + reNS + `+$`)
+	subHeadingRe    = regexp.MustCompile(`^###` + reS + `+(` + reDot + `*?)` + reS + `*$`)
+	arrowRe         = regexp.MustCompile(`^(` + reDot + `*?) →(?: (` + reDot + `*))?$`)
+	stepDateRe      = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
+)
+
+var stepMarks = map[string]string{" ": "open", "x": "ok", "X": "ok", "!": "ng"}
+
+// StepRecord は手順の行末の記録 (` — YYYY-MM-DD <担当>[ · <備考>]`)。
+type StepRecord struct {
+	Date  string  `json:"date"`
+	Owner string  `json:"owner"`
+	Note  *string `json:"note"`
+}
+
+// Step は手順 1 つ。
+type Step struct {
+	Line   int         `json:"line"`
+	Mark   string      `json:"mark"`
+	Body   string      `json:"body"`
+	Action string      `json:"action"`
+	Expect *string     `json:"expect"`
+	Record *StepRecord `json:"record"`
+	More   string      `json:"more"`
+	more   []string
+}
+
+// StepSection は `### <ID>` の見出し 1 つ。
+type StepSection struct {
+	ID      string  `json:"id"`
+	Line    int     `json:"line"`
+	Preface string  `json:"preface"`
+	Steps   []*Step `json:"steps"`
+	preface []string
+}
+
+func isLineTerminator(r rune) bool { return r == '\n' || r == '\r' || r == 0x2028 || r == 0x2029 }
+
+func hasLineTerminator(s string) bool { return strings.ContainsFunc(s, isLineTerminator) }
+
+// matchStepRecord は /^(.*) — (\d{4}-\d{2}-\d{2}) (\S+)(?: · ((?:(?! — ).)+))?$/ と同じ結果を返す。
+// 本文は最後の ` — 日付` から読む。備考は ` — ` を含まない。仕様の先読みを Go の正規表現で書けないので、走査で書く。
+func matchStepRecord(text string) (body string, rec *StepRecord, ok bool) {
+	if hasLineTerminator(text) {
+		return "", nil, false
+	}
+	const sep = " — "
+	// 区切りは重なりうる (` — — ` の 2 つ目の区切りの先頭は 1 つ目の末尾の空白) ので、1 つ前の候補は p の後ろの空白まで含めて探す
+	for p := strings.LastIndex(text, sep); p >= 0; p = strings.LastIndex(text[:p+len(sep)-1], sep) {
+		rest := text[p+len(sep):]
+		if len(rest) < 12 || !stepDateRe.MatchString(rest[:10]) || rest[10] != ' ' {
+			continue
+		}
+		date := rest[:10]
+		tail := rest[11:]
+		ownerEnd := strings.IndexFunc(tail, isJSSpace)
+		if ownerEnd == 0 {
+			continue
+		}
+		if ownerEnd < 0 {
+			return text[:p], &StepRecord{Date: date, Owner: tail}, true
+		}
+		owner, after := tail[:ownerEnd], tail[ownerEnd:]
+		if note, found := strings.CutPrefix(after, " · "); found && note != "" && !strings.Contains(note, sep) {
+			return text[:p], &StepRecord{Date: date, Owner: owner, Note: &note}, true
+		}
+	}
+	return "", nil, false
+}
+
+func trimBlank(lines []string) []string {
+	a, b := 0, len(lines)
+	for a < b && jsTrim(lines[a]) == "" {
+		a++
+	}
+	for b > a && jsTrim(lines[b-1]) == "" {
+		b--
+	}
+	return lines[a:b]
+}
+
+// dedent は字下げを共通の分だけ外す。
+func dedent(lines []string) string {
+	body := trimBlank(lines)
+	cut := -1
+	for _, l := range body {
+		if jsTrim(l) == "" {
+			continue
+		}
+		if w := utf8.RuneCountInString(leadingSpace(l)); cut < 0 || w < cut {
+			cut = w
+		}
+	}
+	if cut < 0 {
+		cut = 0
+	}
+	out := make([]string, len(body))
+	for i, l := range body {
+		n := min(cut, utf8.RuneCountInString(leadingSpace(l)))
+		k := 0
+		for j := 0; j < n; j++ {
+			_, size := utf8.DecodeRuneInString(l[k:])
+			k += size
+		}
+		out[i] = l[k:]
+	}
+	return strings.Join(out, "\n")
+}
+
+func parseStep(raw string, line int) *Step {
+	m := stepRe.FindStringSubmatch(raw)
+	text := m[2]
+	s := &Step{Line: line, Mark: stepMarks[m[1]], more: []string{}}
+	body := text
+	if b, rec, ok := matchStepRecord(text); ok {
+		body = b
+		if rec.Note != nil {
+			n := jsTrim(*rec.Note)
+			if n == "" {
+				rec.Note = nil
+			} else {
+				rec.Note = &n
+			}
+		}
+		s.Record = rec
+	}
+	s.Body = jsTrim(body)
+	if a := arrowRe.FindStringSubmatchIndex(s.Body); a != nil {
+		s.Action = jsTrim(s.Body[a[2]:a[3]])
+		expect := ""
+		if a[4] >= 0 {
+			expect = jsTrim(s.Body[a[4]:a[5]])
+		}
+		s.Expect = &expect
+	} else {
+		s.Action = s.Body
+	}
+	return s
+}
+
+type stepCount struct{ open, ok, ng int }
+
+func stepCounts(steps []*Step) stepCount {
+	var c stepCount
+	for _, s := range steps {
+		switch s.Mark {
+		case "open":
+			c.open++
+		case "ok":
+			c.ok++
+		case "ng":
+			c.ng++
+		}
+	}
+	return c
+}
+
+// CloseCode は未の手順を残して済みにできない理由の種類。呼ぶ側は文言でなく種類で分ける。
+type CloseCode string
+
+const (
+	CloseOK   CloseCode = ""      // 済みにできる
+	CloseNG   CloseCode = "ng"    // 不具合の手順が残る
+	CloseNoOK CloseCode = "no-ok" // OK の手順が無い
+)
+
+// CloseCheck は CloseWithOpenSteps の答え。Open は済みにできるときの未の手順の数、Count は不具合の数。
+type CloseCheck struct {
+	Code   CloseCode
+	Open   int
+	Count  int
+	Reason string
+}
+
+// CloseWithOpenSteps は未の手順が残る行を済みにできるか (不具合が 0・OK が 1 つ以上)。
+// 検査・棚の行ごとの済み・台帳の行が、この 1 つの判定を使う。
+func CloseWithOpenSteps(steps []*Step) CloseCheck {
+	c := stepCounts(steps)
+	if c.ng > 0 {
+		return CloseCheck{Code: CloseNG, Count: c.ng, Reason: fmt.Sprintf("不具合の手順が %d つ残っている (直ったら [x] に付け直す)", c.ng)}
+	}
+	if c.ok == 0 {
+		return CloseCheck{Code: CloseNoOK, Reason: "OK の手順が無い (1 つ以上を [x] にしてから済みにする)"}
+	}
+	return CloseCheck{Code: CloseOK, Open: c.open}
+}
+
+// BoardCheckRecord は棚の行ごとの済みの参照 `<日付> <担当> 棚で確認[（未 m）][ · 備考]`。
+// 未の手順を残して済みにするときだけ open を渡す。棚の保存と検査 (partialDoneRe) の形はここが 1 か所で持つ。
+func BoardCheckRecord(date, owner string, open int, memo string) string {
+	out := date + " " + owner + " 棚で確認"
+	if open > 0 {
+		out += fmt.Sprintf("（未 %d）", open)
+	}
+	if memo != "" {
+		out += " · " + memo
+	}
+	return out
+}
+
+// partialDoneProblem は未の手順が残る `済み` の行を通せないときの理由 (通せるなら空)。
+// 参照が BoardCheckRecord の「未 m」の形で、m が `[ ]` の数と同じときだけ通す。
+func partialDoneProblem(steps []*Step, ref string) string {
+	close := CloseWithOpenSteps(steps)
+	switch close.Code {
+	case CloseNG:
+		return fmt.Sprintf("不具合の手順が %d つ残っているのに 済み (直ったら [x] に付け直す。戻すなら 未 と担当・期限を書き直す)", close.Count)
+	case CloseNoOK:
+		return "手順が残っているのに 済み (" + close.Reason + ")"
+	}
+	m := partialDoneRe.FindStringSubmatch(jsTrim(ref))
+	if m == nil {
+		return "手順が残っているのに 済み (未の手順を残して済みにするなら参照を '<日付> <担当> 棚で確認（未 m）' にする。戻すなら 未 と担当・期限を書き直す)"
+	}
+	if n, _ := strconv.Atoi(m[3]); n != close.Open {
+		return fmt.Sprintf("参照の「未 %s」が [ ] の数 (%d) と合わない", m[3], close.Open)
+	}
+	return ""
+}
+
+// unclosedStepFence は heading の節の中で開いたまま閉じないフェンスの行番号 (1 から。無ければ 0)。
+// 閉じないフェンスは後ろの `### <ID>` の節と `##` の節まで、手順の続きの行として飲み込む。
+func unclosedStepFence(text, heading string) int {
+	_, lines := splitLines(text)
+	marks := fenceMarks(lines)
+	if len(lines) == 0 {
+		return 0
+	}
+	if last := marks[len(lines)-1]; last != FenceOpen && last != FenceInside {
+		return 0
+	}
+	open := -1
+	for i := len(lines) - 1; i >= 0; i-- {
+		if marks[i] == FenceOpen {
+			open = i
+			break
+		}
+	}
+	inSection := false
+	for i := 0; i < open; i++ {
+		if marks[i] != FenceNone {
+			continue
+		}
+		if jsTrim(lines[i]) == heading {
+			inSection = true
+		} else if inSection && isHeadingLine(lines[i], 1, 2) {
+			inSection = false
+		}
+	}
+	if !inSection {
+		return 0
+	}
+	return open + 1
+}
+
+// validateStepFence は節の中で閉じないフェンスの検査。where は `## 検証` / `検証台帳 ## 手順`。
+func validateStepFence(text, heading, where string) []string {
+	n := unclosedStepFence(text, heading)
+	if n == 0 {
+		return []string{}
+	}
+	return []string{fmt.Sprintf("%s の %d 行目で開いたフェンスが閉じていない (後ろの節まで手順の続きに入る。同じ記号で閉じる)", where, n)}
+}
+
+// parseStepSections は heading (`## 検証` / `## 手順`) の節にある `### <ID>` の見出しを、前提・手順・続きの行に分ける。
+func parseStepSections(text, heading string) []*StepSection {
+	_, lines := splitLines(text)
+	marks := fenceMarks(lines)
+	at := -1
+	for i, l := range lines {
+		if marks[i] == FenceNone && jsTrim(l) == heading {
+			at = i
+			break
+		}
+	}
+	sections := []*StepSection{}
+	if at < 0 {
+		return sections
+	}
+	var section *StepSection
+	var step *Step
+	contFence := false
+	closeSection := func() {
+		if section == nil {
+			return
+		}
+		for _, s := range section.Steps {
+			s.More = dedent(s.more)
+			s.more = nil
+		}
+		section.Preface = strings.Join(trimBlank(section.preface), "\n")
+		section.preface = nil
+		sections = append(sections, section)
+	}
+	for i := at + 1; i < len(lines); i++ {
+		l := lines[i]
+		mark := marks[i]
+		if mark != FenceNone {
+			if contFence {
+				step.more = append(step.more, l)
+				if mark == FenceClose {
+					contFence = false
+				}
+				continue
+			}
+			if mark == FenceOpen && step != nil {
+				step.more = append(step.more, l)
+				contFence = true
+				continue
+			}
+			step = nil
+			if section != nil && len(section.Steps) == 0 {
+				section.preface = append(section.preface, l)
+			}
+			continue
+		}
+		if isHeadingLine(l, 1, 3) {
+			closeSection()
+			section = nil
+			step = nil
+			m := subHeadingRe.FindStringSubmatch(l)
+			if m == nil {
+				break
+			}
+			section = &StepSection{ID: m[1], Line: i, Steps: []*Step{}, preface: []string{}}
+			continue
+		}
+		if section == nil {
+			continue
+		}
+		if stepRe.MatchString(l) {
+			step = parseStep(l, i)
+			section.Steps = append(section.Steps, step)
+			continue
+		}
+		if step != nil && (jsTrim(l) == "" || indentedRe.MatchString(l)) {
+			step.more = append(step.more, l)
+			continue
+		}
+		step = nil
+		if len(section.Steps) == 0 {
+			section.preface = append(section.preface, l)
+		}
+	}
+	closeSection()
+	return sections
+}
+
+// sectionMap は見出しの ID → 節 (同じ ID の 2 つ目は検査が落とすので、1 つ目を使う)。
+func sectionMap(sections []*StepSection, ids map[string]bool) map[string]*StepSection {
+	out := map[string]*StepSection{}
+	for _, s := range sections {
+		if _, dup := out[s.ID]; ids[s.ID] && !dup {
+			out[s.ID] = s
+		}
+	}
+	return out
+}
+
+func stepErrors(where string, section *StepSection, state, ref string) []string {
+	errs := []string{}
+	steps := section.Steps
+	if len(steps) == 0 {
+		return append(errs, where+": 手順が無い (- [ ] で 1 つ以上書く。手順を書かないなら見出しごと消す)")
+	}
+	seen := map[string]bool{}
+	for _, s := range steps {
+		if seen[s.Body] {
+			errs = append(errs, where+": 同じ本文の手順が 2 つある: "+s.Body)
+		}
+		seen[s.Body] = true
+		if s.Mark == "ok" && s.Record == nil {
+			errs = append(errs, where+": 記録の無い [x] (行末に ' — YYYY-MM-DD <担当>' を書く): "+s.Body)
+		}
+		if s.Mark == "ng" && s.Record == nil {
+			errs = append(errs, where+": 記録の無い [!] (行末に ' — YYYY-MM-DD <担当> · <何が起きたか>' を書く): "+s.Body)
+		}
+		if s.Mark == "ng" && s.Record != nil && s.Record.Note == nil {
+			errs = append(errs, where+": 内容の無い [!] (記録の後ろに ' · <何が起きたか>' を書く): "+s.Body)
+		}
+		if s.Mark == "open" && s.Record != nil {
+			errs = append(errs, where+": 記録のある [ ] (記録を消すか [x] にする): "+s.Body)
+		}
+		if s.Expect != nil && *s.Expect == "" {
+			errs = append(errs, where+": → の後ろが空の手順 (期待する結果を書く): "+s.Body)
+		}
+	}
+	c := stepCounts(steps)
+	if state == "済み" && (c.open > 0 || c.ng > 0) {
+		if p := partialDoneProblem(steps, ref); p != "" {
+			errs = append(errs, where+": "+p)
+		}
+	}
+	if state == "スキップ" && c.open == 0 && c.ng == 0 {
+		errs = append(errs, where+": 全手順が [x] なのに スキップ (済み にする)")
+	}
+	return errs
+}
+
+func verifyRows(plan *Plan) (map[string]ProgressRow, map[string]bool) {
+	rows := map[string]ProgressRow{}
+	ids := map[string]bool{}
+	for _, r := range plan.Progress {
+		if r.Kind == "検証" {
+			rows[r.ID] = r
+			ids[r.ID] = true
+		}
+	}
+	return rows, ids
+}
+
+func validatePlanSteps(plan *Plan, sections []*StepSection) []string {
+	rows, _ := verifyRows(plan)
+	errs := []string{}
+	seen := map[string]bool{}
+	for _, s := range sections {
+		where := "## 検証 の ### " + s.ID
+		row, ok := rows[s.ID]
+		if !ok {
+			if verifyIDHeading.MatchString(s.ID) {
+				errs = append(errs, where+": 進捗表に無い検証の ID の見出し")
+			}
+			continue
+		}
+		if seen[s.ID] {
+			errs = append(errs, where+": 同じ ID の見出しが 2 つある")
+			continue
+		}
+		seen[s.ID] = true
+		if id := ledgerRefOf(row); id != "" {
+			errs = append(errs, fmt.Sprintf("%s: 台帳 (%s) に任せた行の手順は、台帳の ## 手順 の ### %s に書く", where, id, id))
+			continue
+		}
+		errs = append(errs, stepErrors(where, s, row.State, row.Ref)...)
+	}
+	return errs
+}
+
+func validateLedgerSteps(ledger *Ledger, sections []*StepSection) []string {
+	errs := []string{}
+	seen := map[string]bool{}
+	for _, s := range sections {
+		where := "検証台帳 ## 手順 の ### " + s.ID
+		row, ok := ledger.Rows[s.ID]
+		if !ok {
+			errs = append(errs, where+": 台帳に無い ID の見出し")
+			continue
+		}
+		if seen[s.ID] {
+			errs = append(errs, where+": 同じ ID の見出しが 2 つある")
+			continue
+		}
+		seen[s.ID] = true
+		errs = append(errs, stepErrors(where, s, row.State, row.Record)...)
+	}
+	return errs
+}
+
+func promotedRecord(section *StepSection, state string) string {
+	if state != "未" || len(section.Steps) == 0 {
+		return ""
+	}
+	for _, s := range section.Steps {
+		if s.Mark != "ok" || s.Record == nil {
+			return ""
+		}
+	}
+	last := section.Steps[len(section.Steps)-1].Record
+	return last.Date + " " + last.Owner + " " + stepPromoted
+}
+
+// sectionsInOrder は sectionMap を節の書いた順に返す (JavaScript の Map の順)。
+func sectionsInOrder(sections []*StepSection, m map[string]*StepSection) []*StepSection {
+	out := []*StepSection{}
+	for _, s := range sections {
+		if m[s.ID] == s {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func mustSet(text, heading string, idColumn int, id string, column int, value string) string {
+	out, err := setTableCell(text, heading, idColumn, id, column, value)
+	if err != nil {
+		panic(err)
+	}
+	return out
+}
+
+// promotePlanSteps は全手順 `[x]` の `未` の検証行を `済み` に上げた本文。
+func promotePlanSteps(text string, plan *Plan, sections []*StepSection) string {
+	rows, ids := verifyRows(plan)
+	counts := map[string]int{}
+	for _, r := range plan.Progress {
+		counts[r.ID]++
+	}
+	out := text
+	for _, section := range sectionsInOrder(sections, sectionMap(sections, ids)) {
+		row := rows[section.ID]
+		if ledgerRefOf(row) != "" || counts[section.ID] > 1 {
+			continue
+		}
+		record := promotedRecord(section, row.State)
+		if record == "" {
+			continue
+		}
+		out = mustSet(out, "## 進捗", 1, section.ID, 3, "済み")
+		out = mustSet(out, "## 進捗", 1, section.ID, 4, record)
+	}
+	return out
+}
+
+// promoteLedgerSteps は検証台帳の、全手順 `[x]` の `未` の行を `済み` に上げた本文。
+func promoteLedgerSteps(text string, ledger *Ledger, sections []*StepSection) string {
+	dup := map[string]bool{}
+	for _, id := range ledger.DuplicateIDs {
+		dup[id] = true
+	}
+	ids := map[string]bool{}
+	for id := range ledger.Rows {
+		ids[id] = true
+	}
+	out := text
+	for _, section := range sectionsInOrder(sections, sectionMap(sections, ids)) {
+		if dup[section.ID] {
+			continue
+		}
+		record := promotedRecord(section, ledger.Rows[section.ID].State)
+		if record == "" {
+			continue
+		}
+		out = mustSet(out, "", 0, section.ID, 4, "済み")
+		out = mustSet(out, "", 0, section.ID, 5, record)
+	}
+	return out
+}

@@ -17,7 +17,7 @@ pnpm issueflow check
 pnpm issueflow assign
 ```
 
-（[package.json](package.json) の `issueflow` が `../ai_edu-extract/packages/issueflow` を指す。ai_edu の worktree を変えたらここも直す）
+（[package.json](package.json) の `issueflow` が `../ai_edu/packages/issueflow` を指す。ai_edu の本体を読むだけで、書き込まない）
 
 ## 規約
 
