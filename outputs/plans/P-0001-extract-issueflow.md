@@ -1229,6 +1229,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 2026-12-08 | コードレビュー v3（Codex・BLOCKED）の B7 の残件を反映した。`issueflow.config.json` の `outputsDir`・`baseBranch`・`reviewTargetSince` は、issueflow の `config.mjs` と同じに前後の空白を落とし、形を検査して読む | 取り込みは commit の記録の設定を issueflow と同じに読む必要がある |
 | 2026-12-08 | Codex の v4 の前に Claude Code のコードレビュー（NEEDS WORK）を挟み、C1・CN1〜CN3・DN1〜DN6 を反映し、DN7 は見送って I-new-note-kind-enum に起票した。撤回の Plan と統合先のある Plan の `統合` 行の参照は人の値として改訂に残す。`issueflow.config.json` は `config.mjs` と同じ形の検査で読む。API はクライアントが送った形の違う値を DB に渡さずに 400 か 404 にする。`pg_dump` にはパスワードを環境変数で渡す | sync はその 2 つの Plan の進捗表を検査しないので、子の無い参照が sync 済みとして通る。DN7 はメモを足す PR の範囲 |
 | 2026-12-08 | DB を使うテストは使い捨ての DB を作って流す（`ISSUEHUB_TEST_DATABASE_URL`。CI は Postgres 16 の service）。migrate の dump の検査は runner の `pg_dump`（16）を使うので、テストの DB は 16 にそろえる。image（PR 6）は DB の版（ai_edu の DB の image は 18）と同じ版の `pg_dump` を入れる | `pg_dump` は自分より新しいサーバを dump できない |
+| 2026-12-08 | コードレビュー v4（Codex・BLOCKED）の DN6・C1 の残件と CN2 の残件を反映した（見送りなし）。`統合` 行の参照は、撤回・統合先の有無で分けず、記録の集まりから切り出した子が 1 本に決まり参照がその子の ID のときだけ改訂から取り除く（2026-12-08 の Claude Code のレビューの行の「撤回の Plan と統合先のある Plan の参照は改訂に残す」を置き換える）。`pg_dump` に渡す接続の指定は、URL の query とキーワードの形の `password` も外し、読めない指定は dump の前に止める。`issueflow.config.json` の `forge` の中身も `config.mjs` と同じに検査する | sync は撤回・統合先のある Plan の `統合` 行の参照も、子が 1 本に決まれば書き戻す。子の無い・2 本以上の行の参照は sync が触らない |
 
 ## 進捗
 

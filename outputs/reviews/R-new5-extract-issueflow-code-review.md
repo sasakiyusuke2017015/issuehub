@@ -94,3 +94,13 @@
 - [ ] DB テストの再実行。`ISSUEHUB_TEST_DATABASE_URL` が未設定で DB 接続を要するテストはスキップされた。該当するコードとテスト、および実装側の Postgres 16 での再取り込み・照合の記録を確認した。
 
 BLOCKED
+
+## 対応
+
+取り込む側（Claude Code）の対応。直した版は 29ef85f。
+
+- DN6（残件）: [migrate.go](../../internal/db/migrate.go) の `splitPassword` が libpq の 2 つの形を読むようにした。URL は userinfo と query の `password` を外し（libpq と同じく query が勝つ）、キーワードの形（`key = value`・単一引用符と `\` の逃がし）は `password` を除いて組み直す（後の `password` が勝つ）。どちらにも読めない指定は、pg_dump を起動する前に止め、作った置き場を消す。引数と `PGPASSWORD` を書き出す偽の pg_dump で、4 つの形の指定のどれでも引数にパスワードが出ず環境変数で渡ることをテストした（直す前は query とキーワードの形で落ちる）。本物の pg_dump 16 でもキーワードの形と query の形で dump できることを確かめた
+- C1（残件）: 撤回・統合先の有無で分けるのをやめた。[stored.go](../../core/stored.go) の `Strip` は集まりの全 Plan から子を引き、`統合` 行の子が 1 本に決まり参照がその子の ID と同じ行だけを空にする（sync が書き戻す条件と同じ）。子の無い・2 本以上の行は人の値として残す。実装中・撤回・統合先のある Plan のそれぞれで、子がある集まりでは改訂の本文から参照が消え、子が無い集まりでは残ることと、撤回の Plan の取り除き → 差し込み直しで元の文書に戻ることをテストした（直す前は落ちる）
+- CN2（残件）: 見送らずに直した。`forge` の中身も `config.mjs` の `forgeOf` と同じに検査する（`type` は `gitea`・`apiBase` は `?` `#` の無い http(s) の URL・`tokenFrom.teaLogin` は空でない文字列・知らない項目は誤り）。issueflow が通す形が通り、外れた 8 つの形で止まることをテストした
+
+`go test ./...`（Postgres 16 の DB を使うテストを含む）が緑、`issuehub dev parity` は 4,149 件で違い 0 件。ai_edu の 243759e4 を作り直した DB に取り込み直し（37 秒）、`projects parity` 違い 0 件。
