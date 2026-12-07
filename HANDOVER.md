@@ -4,7 +4,7 @@ ai_edu のセッションで進めていた issuehub の計画を、このリポ
 
 ## 流れ
 
-1. このリポジトリで P-0001 の計画レビューを APPROVE まで進める（v25 で APPROVE 済み）
+1. このリポジトリで P-0001 の計画レビューを APPROVE まで進める（v26 のレビュー待ち。v25 は APPROVE 済み）
 2. P-0001 の実装計画（PR 1〜PR 6）を、このリポジトリの PR として作る
 3. build した issuehub を立て、ai_edu の記録を取り込んで切り替える（P-0001 の PR 7・PR 8。ai_edu 側の PR）
 4. 続けて wanonwan の記録も issuehub に持たせる（P-0001 の「この後の段」。別の Plan）
@@ -26,16 +26,18 @@ ai_edu のセッションで進めていた issuehub の計画を、このリポ
 
 ## 次にやること
 
-### 1. PR 1 に着手する（巻き取りの当て方は P-0435 の分を残して済み）
+### 1. 計画レビュー v26 → PR 1
 
-P-0001 の計画レビュー v25（Codex・`outputs/reviews/R-new8-extract-issueflow-review.md`）が APPROVE。計画行は `承認`。
+P-0001 は v26 のレビュー待ち。v25（Codex・`outputs/reviews/R-new8-extract-issueflow-review.md`）は APPROVE だったが、別の端末で決めた Go の採用（論点 18）・forge なしのプロジェクト・AI を内包しない・名詞 → 動詞のコマンドが入っていなかったので、v25 に書き足して v26 にした（判断ログ）。
+別の端末の commit は merge で取り込み済み（中身は v25 を基にした）。別の端末の v18 の Review は `R-new9-…`、v19 の下書きは `R-new10-…`（v26 の依頼の下書きに使う）。
+人が `/ask-codex plan` を打ち、v26 の APPROVE を取ってから PR 1（Go の module・`core/` の書き直し・照合の fixture・parity）に着手する。
 v25 の N1（NICE-TO-HAVE）は `outputs/issues/I-new-restore-kept-target-test.md` に起票して見送った（PR 3 の自動テストで足す）。
 
 「巻き取る記録」の「当て方」は ai_edu の develop に直 push した（`243759e43`）。P-0440 は受け皿の形、F-0732 の起票の対応 52 行に確認の印、
 巻き取った 18 本の Plan の 42 行はスキップの理由つきで廃止。未マージのブランチ P-0383 PR 6・P-0362 PR 5 も廃止のまま（持ち主のセッションに知らせる）。
 残りは P-0435 と I-0729〜I-0734 の分で、ai_edu の #1257 が develop に入った後に洗い出し直して当てる。
 
-次は PR 1。Plan を変えたら計画レビューを取り直す。このブランチ（docs/extract-issueflow）は未 push。push と GitHub の PR は人に確かめてから（仮の名前の記録は push の直前に `issueflow assign` で番号を振る）。
+origin の `docs/extract-issueflow` は別の端末が push した v19 の下書きまで。手元はそれを merge した先にあり、push は fast-forward で済む（未 push）。push と GitHub の PR は人に確かめてから（仮の名前の記録は push の直前に `issueflow assign` で番号を振る）。
 
 ### 3. このリポジトリの整備（計画と並行してよい）
 
