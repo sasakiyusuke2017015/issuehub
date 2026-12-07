@@ -26,11 +26,11 @@ ai_edu のセッションで進めていた issuehub の計画を、このリポ
 
 ## 次にやること
 
-### 1. 計画レビュー v21 を Codex に頼む
+### 1. 計画レビュー v22 を Codex に頼む
 
-v20（`outputs/reviews/R-new3-extract-issueflow-review.md`・NEEDS WORK）の B1〜B5 と N1・N2 を反映した（`## 対応` と P-0001 の判断ログの最後の行）。往復が続くことは笹木さんに確かめ、直して v21 を取ると決めた。
-主な変更: レビュー待ちに出すのは `new R` で作った「依頼中」の Review だけ・3b で計画の承認を揃える操作・F-0732 と F-0001 の起票の対応に `確認` を書く工程・切り替えの 3 では担当だけに書く権限・1c の Plan を 1e の確認待ちの起票のフローに入れる。
-次は人が `/ask-codex` を打って v21 の計画レビューを取る（下書きは `R-new4-extract-issueflow-review.md`。頼む前に進捗表の計画行を `計画 v21`・`レビュー待ち` に置き換えて commit する。行を足すと「承認でない計画行は 1 本まで」で sync が落ちる）。APPROVE なら計画行を `承認` にし、「巻き取る記録」の当て方（ai_edu 側の docs の変更）→ PR 1 に進む。
+v21（`outputs/reviews/R-new4-extract-issueflow-review.md`・NEEDS WORK・BLOCKER 3 件）の B1〜B3 と N1・N2 を反映した（`## 対応` と P-0001 の判断ログの最後の行）。
+主な変更: 依頼中の印を写しの manifest で持ち `restore-snapshot` で戻す・1c の依頼は `new R` で作る・両フローの `解決済み` は PR 8 の後に確かめる。
+次は人が `/ask-codex` を打って v22 の計画レビューを取る（下書きは `R-new5-extract-issueflow-review.md`。頼む前に進捗表の計画行を `計画 v22`・`レビュー待ち` に置き換えて commit する。行を足すと「承認でない計画行は 1 本まで」で sync が落ちる）。APPROVE なら計画行を `承認` にし、「巻き取る記録」の当て方（ai_edu 側の docs の変更）→ PR 1 に進む。
 
 ### 3. このリポジトリの整備（計画と並行してよい）
 
