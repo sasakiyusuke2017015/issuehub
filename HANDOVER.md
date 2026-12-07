@@ -28,15 +28,15 @@ ai_edu のセッションで進めていた issuehub の計画を、このリポ
 
 ### 1. PR 1（実装中）
 
-ブランチ `feature/extract-issueflow-pr1`（`docs/extract-issueflow` の上。どちらも未 push）。中核（`core/`）・fixture と照合のテスト・`issuehub dev parity`・CI はそろった。
+ブランチ `feature/extract-issueflow-pr1`（`docs/extract-issueflow` の上。計画と記録は #1 で main へ、PR 1 はこのブランチの PR で `docs/extract-issueflow` へ出した）。中核（`core/`）・fixture と照合のテスト・`issuehub dev parity`・CI はそろった。
 仕様の sha・対応の表・照合の結果は P-0001 の判断ログ（2026-12-08）。
 
 - 検査: `go test ./...`（Go は `$HOME/sdk/go/bin`）。parity: `go run ./cmd/issuehub dev parity ../ai_edu 243759e436bc24d33ae9e8c77b81473a525732f9` → 違い 0 件
 - fixture の作り直し: ai_edu の仕様の sha の `packages/issueflow` を手元に取り出して（`git archive`）、`node tools/fixtures/export.mjs <その絶対パス> <sha>`
-- 次: コードレビュー（最後の APPROVE は Codex。人の `/ask-codex pr`）→ GitHub のリポジトリを作って push・PR（人に確かめてから）。PR 本文の下書きは判断ログの対応の表から作る
+- コードレビューは v7（Codex）で APPROVE（R-0038）。次は #1 とこのブランチの PR のマージ（#1 を先に）
 - ai_edu の P-0440 の PR 1 の説明（「issueflow から写す」）は Go で書き直す内容に合わせて直す（ai_edu の worktree で。push は人に確かめてから）
 
-見送った NICE-TO-HAVE の起票: v25 の N1 は `outputs/issues/I-new-restore-kept-target-test.md`、v30 の N1 は `outputs/issues/I-new-reuse-test-base-sha.md`。
+見送った NICE-TO-HAVE の起票: v25 の N1 は I-0003、v30 の N1 は I-0004。
 
 「巻き取る記録」の「当て方」は ai_edu の develop に直 push した（`243759e43`）。P-0440 は受け皿の形、F-0732 の起票の対応 52 行に確認の印、
 巻き取った 18 本の Plan の 42 行はスキップの理由つきで廃止。未マージのブランチ P-0383 PR 6・P-0362 PR 5 も廃止のまま（持ち主のセッションに知らせる）。
