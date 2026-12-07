@@ -1,0 +1,32 @@
+{"spec":"243759e436bc24d33ae9e8c77b81473a525732f9","test":"lib/__tests__/documents.test.mjs",
+"inputs":[
+
+],
+"calls":[
+{"test":"search matches word-final sigma and compatibility forms without throwing","file":"search.mjs","fn":"sections","args":["## Test\nΌΣ"],"result":[{"sec":0,"heading":"","text":""},{"sec":1,"heading":"Test","text":"## Test\nΌΣ\n"}]},
+{"test":"search matches word-final sigma and compatibility forms without throwing","file":"search.mjs","fn":"sections","args":["## Test\nﬃΟΣ"],"result":[{"sec":0,"heading":"","text":""},{"sec":1,"heading":"Test","text":"## Test\nﬃΟΣ\n"}]},
+{"test":"search matches word-final sigma and compatibility forms without throwing","file":"search.mjs","fn":"sections","args":["## Test\nΟΣ"],"result":[{"sec":0,"heading":"","text":""},{"sec":1,"heading":"Test","text":"## Test\nΟΣ\n"}]},
+{"test":"sections ignore fences, quotes, Setext and HTML headings","file":"search.mjs","fn":"sections","args":["# Title\n## One\n```md\n## not a heading\n```\n> ## quote\nOther\n-----\n<h2>HTML</h2>\n## Two"],"result":[{"sec":0,"heading":"","text":"# Title\n"},{"sec":1,"heading":"One","text":"## One\n```md\n## not a heading\n```\n> ## quote\nOther\n-----\n<h2>HTML</h2>\n"},{"sec":2,"heading":"Two","text":"## Two\n"}]},
+{"test":"fuzzy words, AND across sections, ID boost, types and original strings","file":"search.mjs","fn":"sections","args":["## 認証\nログインのタイムアウト\n## 対策\n再試行"],"result":[{"sec":0,"heading":"","text":""},{"sec":1,"heading":"認証","text":"## 認証\nログインのタイムアウト\n"},{"sec":2,"heading":"対策","text":"## 対策\n再試行\n"}]},
+{"test":"fuzzy words, AND across sections, ID boost, types and original strings","file":"search.mjs","fn":"sections","args":["ログオン 再試行"],"result":[{"sec":0,"heading":"","text":"ログオン 再試行\n"}]},
+{"test":"fuzzy words, AND across sections, ID boost, types and original strings","file":"search.mjs","fn":"sections","args":["ログインタイムアウト"],"result":[{"sec":0,"heading":"","text":"ログインタイムアウト\n"}]},
+{"test":"snapshot cache follows current view and additions, edits, renames and deletion","file":"search.mjs","fn":"sections","args":["# 台帳"],"result":[{"sec":0,"heading":"","text":"# 台帳\n"}]},
+{"test":"snapshot cache follows current view and additions, edits, renames and deletion","file":"search.mjs","fn":"sections","args":["# title\nalpha"],"result":[{"sec":0,"heading":"","text":"# title\nalpha\n"}]},
+{"test":"snapshot cache follows current view and additions, edits, renames and deletion","file":"search.mjs","fn":"sections","args":["# changed\nbeta"],"result":[{"sec":0,"heading":"","text":"# changed\nbeta\n"}]},
+{"test":"short words do not accept a typo; repetition does not inflate bigram coverage; sections and result limit stay stable","file":"search.mjs","fn":"sections","args":["## 一\nログオン\n## 二\n別の語"],"result":[{"sec":0,"heading":"","text":""},{"sec":1,"heading":"一","text":"## 一\nログオン\n"},{"sec":2,"heading":"二","text":"## 二\n別の語\n"}]},
+{"test":"short words do not accept a typo; repetition does not inflate bigram coverage; sections and result limit stay stable","file":"search.mjs","fn":"sections","args":["## 一\nログイン\n## 二\n別の語"],"result":[{"sec":0,"heading":"","text":""},{"sec":1,"heading":"一","text":"## 一\nログイン\n"},{"sec":2,"heading":"二","text":"## 二\n別の語\n"}]},
+{"test":"short words do not accept a typo; repetition does not inflate bigram coverage; sections and result limit stay stable","file":"search.mjs","fn":"sections","args":["ababxxxx"],"result":[{"sec":0,"heading":"","text":"ababxxxx\n"}]},
+{"test":"short words do not accept a typo; repetition does not inflate bigram coverage; sections and result limit stay stable","file":"search.mjs","fn":"sections","args":["abababab"],"result":[{"sec":0,"heading":"","text":"abababab\n"}]},
+{"test":"short words do not accept a typo; repetition does not inflate bigram coverage; sections and result limit stay stable","file":"search.mjs","fn":"sections","args":["ab bc cd"],"result":[{"sec":0,"heading":"","text":"ab bc cd\n"}]},
+{"test":"short words do not accept a typo; repetition does not inflate bigram coverage; sections and result limit stay stable","file":"search.mjs","fn":"sections","args":["ab bc xx"],"result":[{"sec":0,"heading":"","text":"ab bc xx\n"}]},
+{"test":"short words do not accept a typo; repetition does not inflate bigram coverage; sections and result limit stay stable","file":"search.mjs","fn":"sections","args":["ab bc cd de"],"result":[{"sec":0,"heading":"","text":"ab bc cd de\n"}]},
+{"test":"short words do not accept a typo; repetition does not inflate bigram coverage; sections and result limit stay stable","file":"search.mjs","fn":"sections","args":["abcdefghXjkl"],"result":[{"sec":0,"heading":"","text":"abcdefghXjkl\n"}]},
+{"test":"short words do not accept a typo; repetition does not inflate bigram coverage; sections and result limit stay stable","file":"search.mjs","fn":"sections","args":["同点"],"result":[{"sec":0,"heading":"","text":"同点\n"}]},
+{"test":"HTTP reads the active overlay snapshot, rejects unsafe inputs, and never serves cached absolute paths","file":"search.mjs","fn":"sections","args":["# Title\nbase-only"],"result":[{"sec":0,"heading":"","text":"# Title\nbase-only\n"}]},
+{"test":"HTTP reads the active overlay snapshot, rejects unsafe inputs, and never serves cached absolute paths","file":"search.mjs","fn":"sections","args":["# Title\noverlay-only"],"result":[{"sec":0,"heading":"","text":"# Title\noverlay-only\n"}]},
+{"test":"HTTP reads the active overlay snapshot, rejects unsafe inputs, and never serves cached absolute paths","file":"search.mjs","fn":"sections","args":["# Issue\nnewly-added"],"result":[{"sec":0,"heading":"","text":"# Issue\nnewly-added\n"}]},
+{"test":"鍵 (key) が前回と同じなら、ファイルを列挙も版の計算もせずに前回の snapshot を返す","file":"search.mjs","fn":"sections","args":["# title\nbeta"],"result":[{"sec":0,"heading":"","text":"# title\nbeta\n"}]},
+{"test":"世代 (generation) が変わったら記録ごとの再利用をやめて読み直し、版が同じで本文だけ変わった記録は版に世代を付ける","file":"search.mjs","fn":"sections","args":["# one\nalpha"],"result":[{"sec":0,"heading":"","text":"# one\nalpha\n"}]},
+{"test":"世代 (generation) が変わったら記録ごとの再利用をやめて読み直し、版が同じで本文だけ変わった記録は版に世代を付ける","file":"search.mjs","fn":"sections","args":["# two\nunchanged"],"result":[{"sec":0,"heading":"","text":"# two\nunchanged\n"}]},
+{"test":"世代 (generation) が変わったら記録ごとの再利用をやめて読み直し、版が同じで本文だけ変わった記録は版に世代を付ける","file":"search.mjs","fn":"sections","args":["# one\nbravo"],"result":[{"sec":0,"heading":"","text":"# one\nbravo\n"}]}
+]}
