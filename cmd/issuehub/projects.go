@@ -68,7 +68,7 @@ func countsLine(counts map[core.Kind]int) string {
 	return strings.Join(parts, "・")
 }
 
-// notImported は記録の置き場のファイルのうち、記録として入れないもの (索引・雛形を除く)。画像の置き場のファイルは別に返す。
+// notImported は記録の置き場のファイルのうち、記録として入れないもの (索引・雛形を除く)。画像の置き場 (`shots/`) のものは別に返す。
 func notImported(in core.Input) (images, others []string) {
 	records := map[string]bool{"verification-ledger.md": true}
 	for _, r := range in.Records {
@@ -81,12 +81,12 @@ func notImported(in core.Input) (images, others []string) {
 		return nil, nil
 	}
 	for rel, f := range files {
-		if !f.Regular || records[rel] || rel == "README.md" || strings.HasPrefix(path.Base(rel), "_") {
-			continue
-		}
-		if strings.HasPrefix(rel, "shots/") {
+		switch {
+		case strings.HasPrefix(rel, "shots/") && (f.Regular || f.Symlink):
+			// 画像の置き場は、雛形の名前 (`_` で始まる) や本文から参照の無いファイル・symlink も含めて全部数える (ディレクトリは数えない)
 			images = append(images, rel)
-		} else {
+		case !f.Regular || records[rel] || rel == "README.md" || strings.HasPrefix(path.Base(rel), "_"):
+		default:
 			others = append(others, rel)
 		}
 	}

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 
 	"issuehub/internal/store"
 	"issuehub/internal/version"
@@ -72,7 +73,7 @@ func New(st *store.Store, log *slog.Logger) http.Handler {
 				for _, r := range rs {
 					methods = append(methods, r.Method)
 				}
-				w.Header().Set("Allow", fmt.Sprint(methods))
+				w.Header().Set("Allow", strings.Join(methods, ", "))
 				s.fail(w, req, &store.Error{Status: 405, Code: "method_not_allowed", Message: req.Method + " はこの口に無い"})
 				return
 			}
@@ -143,11 +144,15 @@ func (s *server) openapi(w http.ResponseWriter, _ *http.Request) error {
 }
 
 func (s *server) projects(w http.ResponseWriter, req *http.Request) error {
-	list, err := s.store.ListProjects(req.Context())
+	pg, err := page(req)
 	if err != nil {
 		return err
 	}
-	writeJSON(w, 200, map[string]any{"items": list})
+	list, err := s.store.ListProjects(req.Context(), pg)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 200, list)
 	return nil
 }
 
@@ -195,11 +200,15 @@ func (s *server) record(w http.ResponseWriter, req *http.Request) error {
 }
 
 func (s *server) revisions(w http.ResponseWriter, req *http.Request) error {
-	list, err := s.store.ListRevisions(req.Context(), req.PathValue("project"), req.PathValue("id"))
+	pg, err := page(req)
 	if err != nil {
 		return err
 	}
-	writeJSON(w, 200, map[string]any{"items": list})
+	list, err := s.store.ListRevisions(req.Context(), req.PathValue("project"), req.PathValue("id"), pg)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 200, list)
 	return nil
 }
 

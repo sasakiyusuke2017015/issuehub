@@ -28,8 +28,14 @@
       "get": {
         "operationId": "listProjects",
         "summary": "プロジェクトの一覧 (ID の順)",
+        "parameters": [
+          { "$ref": "#/components/parameters/limit" },
+          { "$ref": "#/components/parameters/cursor" }
+        ],
         "responses": {
-          "200": { "description": "一覧", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ProjectList" } } } }
+          "200": { "description": "1 ページ", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ProjectPage" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "500": { "$ref": "#/components/responses/Error" }
         }
       }
     },
@@ -40,7 +46,8 @@
         "parameters": [{ "$ref": "#/components/parameters/project" }],
         "responses": {
           "200": { "description": "プロジェクト", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ProjectDetail" } } } },
-          "404": { "$ref": "#/components/responses/Error" }
+          "404": { "$ref": "#/components/responses/Error" },
+          "500": { "$ref": "#/components/responses/Error" }
         }
       }
     },
@@ -57,7 +64,8 @@
         "responses": {
           "200": { "description": "1 ページ", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RecordPage" } } } },
           "400": { "$ref": "#/components/responses/Error" },
-          "404": { "$ref": "#/components/responses/Error" }
+          "404": { "$ref": "#/components/responses/Error" },
+          "500": { "$ref": "#/components/responses/Error" }
         }
       }
     },
@@ -73,7 +81,8 @@
         "responses": {
           "200": { "description": "文書", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RecordDoc" } } } },
           "400": { "$ref": "#/components/responses/Error" },
-          "404": { "$ref": "#/components/responses/Error" }
+          "404": { "$ref": "#/components/responses/Error" },
+          "500": { "$ref": "#/components/responses/Error" }
         }
       }
     },
@@ -83,11 +92,15 @@
         "summary": "記録の改訂の一覧 (新しい順)",
         "parameters": [
           { "$ref": "#/components/parameters/project" },
-          { "$ref": "#/components/parameters/id" }
+          { "$ref": "#/components/parameters/id" },
+          { "$ref": "#/components/parameters/limit" },
+          { "$ref": "#/components/parameters/cursor" }
         ],
         "responses": {
-          "200": { "description": "一覧", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RevisionList" } } } },
-          "404": { "$ref": "#/components/responses/Error" }
+          "200": { "description": "1 ページ", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RevisionPage" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "500": { "$ref": "#/components/responses/Error" }
         }
       }
     },
@@ -103,7 +116,8 @@
         "responses": {
           "200": { "description": "1 ページ", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ChangesetPage" } } } },
           "400": { "$ref": "#/components/responses/Error" },
-          "404": { "$ref": "#/components/responses/Error" }
+          "404": { "$ref": "#/components/responses/Error" },
+          "500": { "$ref": "#/components/responses/Error" }
         }
       }
     },
@@ -114,7 +128,8 @@
         "parameters": [{ "$ref": "#/components/parameters/project" }],
         "responses": {
           "200": { "description": "tar.gz", "content": { "application/gzip": { "schema": { "type": "string", "format": "binary" } } } },
-          "404": { "$ref": "#/components/responses/Error" }
+          "404": { "$ref": "#/components/responses/Error" },
+          "500": { "$ref": "#/components/responses/Error" }
         }
       }
     }
@@ -171,10 +186,14 @@
           }
         ]
       },
-      "ProjectList": {
+      "ProjectPage": {
         "type": "object",
-        "required": ["items"],
-        "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/Project" } } }
+        "required": ["items", "total", "nextCursor"],
+        "properties": {
+          "items": { "type": "array", "items": { "$ref": "#/components/schemas/Project" } },
+          "total": { "type": "integer" },
+          "nextCursor": { "type": ["string", "null"] }
+        }
       },
       "RecordMeta": {
         "type": "object",
@@ -226,10 +245,14 @@
           "createdAt": { "type": "string", "format": "date-time" }
         }
       },
-      "RevisionList": {
+      "RevisionPage": {
         "type": "object",
-        "required": ["items"],
-        "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/Revision" } } }
+        "required": ["items", "total", "nextCursor"],
+        "properties": {
+          "items": { "type": "array", "items": { "$ref": "#/components/schemas/Revision" } },
+          "total": { "type": "integer" },
+          "nextCursor": { "type": ["string", "null"] }
+        }
       },
       "Changeset": {
         "type": "object",

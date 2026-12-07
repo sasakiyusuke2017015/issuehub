@@ -75,6 +75,26 @@ func TestCommandsNeedTheirEnvironment(t *testing.T) {
 	}
 }
 
+// 画像の置き場にファイルがあれば、名前が `_` で始まっていても、本文から参照されていなくても取り込まない。
+func TestImportStopsOnImages(t *testing.T) {
+	src := t.TempDir()
+	if err := os.CopyFS(src, os.DirFS(filepath.Join("..", "..", "internal", "store", "testdata"))); err != nil {
+		t.Fatal(err)
+	}
+	shots := filepath.Join(src, "outputs", "shots", "P-0001")
+	if err := os.MkdirAll(shots, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(shots, "_capture.png"), []byte("png"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	repo, sha := gitRepo(t, src)
+	r := runWith(map[string]string{"ISSUEHUB_DATABASE_URL": "postgres://unused"}, "projects", "import", "sample", repo, sha)
+	if r.code != 2 || !strings.Contains(r.stderr, "画像の置き場にファイルがある (1 本)") || !strings.Contains(r.stderr, "shots/P-0001/_capture.png") {
+		t.Fatalf("画像のある取り込み = %+v", r)
+	}
+}
+
 func TestImportExportParityAndReadCommands(t *testing.T) {
 	vars := map[string]string{"ISSUEHUB_DATABASE_URL": dbtest.URL(t), "ISSUEHUB_BACKUP_DIR": t.TempDir()}
 	if r := runWith(vars, "migrate"); r.code != 0 || !strings.Contains(r.stdout, "適用した: 0001_records.sql") {

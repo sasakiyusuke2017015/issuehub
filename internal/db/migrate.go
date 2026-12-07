@@ -164,8 +164,8 @@ func appliedVersions(ctx context.Context, conn *pgx.Conn) (map[string]bool, erro
 }
 
 func dumpBefore(ctx context.Context, opts MigrateOptions) (string, error) {
-	dir := filepath.Join(opts.BackupDir, "pre-migrate-"+opts.Now().UTC().Format("20060102-150405"))
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	dir, err := newBackupDir(opts.BackupDir, "pre-migrate-"+opts.Now().UTC().Format("20060102-150405"))
+	if err != nil {
 		return "", err
 	}
 	pgDump := opts.PgDump
@@ -181,6 +181,27 @@ func dumpBefore(ctx context.Context, opts MigrateOptions) (string, error) {
 		return "", fmt.Errorf("%s: %v: %s", pgDump, err, strings.TrimSpace(stderr.String()))
 	}
 	return dir, nil
+}
+
+// newBackupDir は置き場の下に、この実行だけのディレクトリを作る。同じ名前が既にあれば (同じ秒の別の実行) 後ろに -2・-3 … を付ける。
+// 失敗したときに消すのは、ここで作ったディレクトリだけにするため。
+func newBackupDir(root, name string) (string, error) {
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		return "", err
+	}
+	for i := 1; ; i++ {
+		dir := filepath.Join(root, name)
+		if i > 1 {
+			dir += fmt.Sprintf("-%d", i)
+		}
+		err := os.Mkdir(dir, 0o700)
+		if err == nil {
+			return dir, nil
+		}
+		if !errors.Is(err, fs.ErrExist) {
+			return "", err
+		}
+	}
 }
 
 // Pending は DB に未適用の migration の名前を返す (サーバの起動の前に確かめる)。

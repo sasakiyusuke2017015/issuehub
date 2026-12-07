@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -83,6 +84,39 @@ func TestMigrateDoesNotApplyWhenDumpFails(t *testing.T) {
 	entries, _ := os.ReadDir(backup)
 	if len(entries) != 0 {
 		t.Fatalf("失敗した dump の置き場が残る: %v", entries)
+	}
+}
+
+// 同じ秒に取った前の dump を、次の実行が使い回したり、失敗で消したりしない。
+func TestDumpKeepsEarlierBackupOfTheSameSecond(t *testing.T) {
+	backup := t.TempDir()
+	at := time.Date(2026, 12, 8, 1, 2, 3, 0, time.UTC)
+	earlier := filepath.Join(backup, "pre-migrate-20261208-010203")
+	if err := os.Mkdir(earlier, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(earlier, "db.dump"), []byte("前の dump"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	opts := MigrateOptions{DatabaseURL: "postgres://unused", BackupDir: backup, Now: func() time.Time { return at }}
+	opts.PgDump = "false"
+	if _, err := dumpBefore(context.Background(), opts); err == nil {
+		t.Fatal("dump に失敗しても err にならない")
+	}
+	if got, err := os.ReadFile(filepath.Join(earlier, "db.dump")); err != nil || string(got) != "前の dump" {
+		t.Fatalf("前の dump を失った: %q %v", got, err)
+	}
+	opts.PgDump = "true"
+	dir, err := dumpBefore(context.Background(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dir != earlier+"-2" {
+		t.Fatalf("置き場 = %s", dir)
+	}
+	entries, _ := os.ReadDir(backup)
+	if len(entries) != 2 {
+		t.Fatalf("置き場の中 = %v", entries)
 	}
 }
 

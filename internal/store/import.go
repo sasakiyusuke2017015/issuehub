@@ -68,6 +68,9 @@ func (s *Store) Import(ctx context.Context, spec ProjectSpec, in core.Input, com
 		if n > 0 {
 			return &Error{Status: 409, Code: "not_empty", Message: fmt.Sprintf("プロジェクト %s は空でないので取り込まない (記録 %d 本)", p.ID, n)}
 		}
+		if err := adoptRecordSettings(ctx, tx, p, spec); err != nil {
+			return err
+		}
 		version := p.Version + 1
 		ids := make([]string, 0, len(in.Records))
 		for _, r := range in.Records {
@@ -112,18 +115,42 @@ func (s *Store) Import(ctx context.Context, spec ProjectSpec, in core.Input, com
 		if _, err := tx.Exec(ctx, "UPDATE projects SET version = $2 WHERE id = $1", p.ID, version); err != nil {
 			return err
 		}
-		// 取り込んだ後の一致の検査: DB から読んだ文書が元の文書と同じ
-		current, err := loadCurrent(ctx, tx, p.ID)
+		if afterImportWrite != nil {
+			if err := afterImportWrite(ctx, tx, p.ID); err != nil {
+				return err
+			}
+		}
+		// 取り込んだ後の一致の検査: DB の改訂とプロジェクトの設定から導き直した文書と、生成物の写しが、元の文書と同じ
+		diffs, _, err := compareStored(ctx, tx, p.ID, in.Records)
 		if err != nil {
 			return err
 		}
-		if diffs := compareTexts(in.Records, current.Rendered); len(diffs) > 0 {
-			return &Error{Status: 422, Code: "parity", Message: fmt.Sprintf("取り込んだ記録が元の文書と違うので取り込みを戻した (%d 件)", len(diffs)), Details: diffs}
+		if len(diffs) > 0 {
+			lines := make([]string, len(diffs))
+			for i, d := range diffs {
+				lines[i] = d.Record + ": " + d.What
+			}
+			return &Error{Status: 422, Code: "parity", Message: fmt.Sprintf("取り込んだ記録が元の文書と違うので取り込みを戻した (%d 件)", len(diffs)), Details: lines}
 		}
 		out.Version = version
 		return nil
 	})
 	return out, err
+}
+
+// afterImportWrite はテストが、取り込みの書き込みの後・一致の検査の前に DB を変えるためのもの (取り戻しの確かめ)。
+var afterImportWrite func(ctx context.Context, tx pgx.Tx, project string) error
+
+// adoptRecordSettings は、空のプロジェクトに、取り込む commit の記録の設定 (基準ブランチ・置き場の名前・Review の対象版の検査の始まり) を入れる。
+// 導出はプロジェクトの設定を入力にするので、検査に通した設定と DB の設定を揃える。forge の指定が今の設定と違えば止める。
+func adoptRecordSettings(ctx context.Context, tx pgx.Tx, p projectRow, spec ProjectSpec) error {
+	if spec.Forge != "" && (spec.Forge != p.Forge || spec.Repo != p.Repo) {
+		return &Error{Status: 409, Code: "settings_mismatch", Message: fmt.Sprintf("プロジェクト %s の forge (%s %s) と指定 (%s %s) が違う", p.ID, p.Forge, p.Repo, spec.Forge, spec.Repo)}
+	}
+	spec = spec.withDefaults()
+	_, err := tx.Exec(ctx, "UPDATE projects SET base_branch = $2, outputs_name = $3, review_target_since = $4 WHERE id = $1",
+		p.ID, spec.BaseBranch, spec.OutputsName, spec.ReviewTargetSince)
+	return err
 }
 
 // compareTexts は want と got を記録ごとに比べ、違う記録・片方にだけある記録を並べる。

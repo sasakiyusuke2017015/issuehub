@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+
 	"issuehub/core"
 )
 
@@ -116,6 +118,67 @@ func TestImportRefusesNonEmptyProject(t *testing.T) {
 	}
 	if p.Version != 1 {
 		t.Fatalf("版が進んだ: %d", p.Version)
+	}
+}
+
+// 先に作った空のプロジェクトへ取り込むと、検査に通した記録の設定を DB に入れる (以後の導出が同じ設定で動く)。
+func TestImportIntoEmptyProjectAdoptsRecordSettings(t *testing.T) {
+	s := newStore(t)
+	if err := s.CreateProject(ctx, ProjectSpec{ID: "sample"}); err != nil {
+		t.Fatal(err)
+	}
+	in, _, sha := sample(t)
+	in.ReviewTargetSince = "2099-01-01"
+	if _, err := s.Import(ctx, ProjectSpec{ID: "sample", BaseBranch: "develop", OutputsName: in.OutputsName, ReviewTargetSince: in.ReviewTargetSince}, in, sha); err != nil {
+		t.Fatal(err)
+	}
+	p, err := loadProject(ctx, s.Pool, "sample", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.BaseBranch != "develop" || p.OutputsName != "outputs" || p.ReviewTargetSince != "2099-01-01" {
+		t.Fatalf("設定 = %+v", p.ProjectSpec)
+	}
+}
+
+func TestImportRefusesDifferentForge(t *testing.T) {
+	s := newStore(t)
+	if err := s.CreateProject(ctx, ProjectSpec{ID: "sample", Forge: "gitea", Repo: "o/r"}); err != nil {
+		t.Fatal(err)
+	}
+	in, _, sha := sample(t)
+	_, err := s.Import(ctx, ProjectSpec{ID: "sample", Forge: "github", Repo: "o/r"}, in, sha)
+	if e := storeError(t, err); e.Status != 409 || e.Code != "settings_mismatch" {
+		t.Fatalf("forge の違う取り込み = %+v", e)
+	}
+}
+
+// 取り込みの中の一致の検査は DB の改訂から導き直す。改訂が元と違えば、記録・版・番号をまとめて戻す。
+func TestImportRollsBackWhenStoredRevisionDiffers(t *testing.T) {
+	s := newStore(t)
+	if err := s.CreateProject(ctx, ProjectSpec{ID: "sample"}); err != nil {
+		t.Fatal(err)
+	}
+	afterImportWrite = func(ctx context.Context, tx pgx.Tx, project string) error {
+		_, err := tx.Exec(ctx, "UPDATE record_revisions SET body = body || 'x' WHERE project = $1 AND record_id = 'I-0001'", project)
+		return err
+	}
+	t.Cleanup(func() { afterImportWrite = nil })
+	in, _, sha := sample(t)
+	_, err := s.Import(ctx, ProjectSpec{ID: "sample"}, in, sha)
+	if e := storeError(t, err); e.Status != 422 || e.Code != "parity" {
+		t.Fatalf("改訂の違う取り込み = %+v", e)
+	}
+	p, err := s.GetProject(ctx, "sample")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Version != 0 || len(p.Counts) != 0 || p.Next["I"] != 1 || p.Next["P"] != 1 {
+		t.Fatalf("戻っていない: 版 %d・記録 %v・次の番号 %v", p.Version, p.Counts, p.Next)
+	}
+	var n int
+	if err := s.Pool.QueryRow(ctx, "SELECT count(*) FROM changesets WHERE project = 'sample'").Scan(&n); err != nil || n != 0 {
+		t.Fatalf("版の記録が残る: %d %v", n, err)
 	}
 }
 
@@ -272,12 +335,15 @@ func TestGetRecordAtRevision(t *testing.T) {
 	if _, err := s.GetRecord(ctx, "sample", "P-0009", 0); !IsNotFound(err) {
 		t.Fatal("無い記録が 404 でない")
 	}
-	revs, err := s.ListRevisions(ctx, "sample", "P-0001")
+	revs, err := s.ListRevisions(ctx, "sample", "P-0001", Page{Limit: 50})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(revs) != 1 || revs[0].Version != 1 || revs[0].Channel != "import" {
+	if revs.Total != 1 || len(revs.Items) != 1 || revs.NextCursor != nil || revs.Items[0].Version != 1 || revs.Items[0].Channel != "import" {
 		t.Fatalf("改訂の一覧 = %+v", revs)
+	}
+	if _, err := s.ListRevisions(ctx, "sample", "P-0001", Page{Limit: 50, Cursor: "!"}); storeError(t, err).Status != 400 {
+		t.Fatal("読めない cursor が 400 でない")
 	}
 	sets, err := s.ListChangesets(ctx, "sample", Page{Limit: 50})
 	if err != nil {
@@ -346,6 +412,44 @@ func TestExportTarHasOutputsAndManifest(t *testing.T) {
 	}
 }
 
+// 書き出しは取り込みと重なっても、前 (版 0・記録なし・番号 1) か後 (版 1・全部) のどちらかに揃う。
+func TestExportDuringImportIsOneVersion(t *testing.T) {
+	s := newStore(t)
+	if err := s.CreateProject(ctx, ProjectSpec{ID: "sample"}); err != nil {
+		t.Fatal(err)
+	}
+	in, _, sha := sample(t)
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.Import(ctx, ProjectSpec{ID: "sample"}, in, sha)
+		done <- err
+	}()
+	check := func(m Manifest) {
+		t.Helper()
+		switch {
+		case m.Version == 0 && len(m.Records) == 0 && m.Next["P"] == 1 && m.Next["I"] == 1:
+		case m.Version == 1 && len(m.Records) == len(in.Records) && m.Next["P"] == 3 && m.Next["I"] == 3:
+		default:
+			t.Fatalf("版が混ざった: 版 %d・記録 %d・次の番号 %v", m.Version, len(m.Records), m.Next)
+		}
+	}
+	for finished := false; !finished; {
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+			finished = true
+		default:
+		}
+		m, err := s.ExportTar(ctx, "sample", io.Discard)
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(m)
+	}
+}
+
 func TestExportRefusesNonEmptyDir(t *testing.T) {
 	s := newStore(t)
 	importSample(t, s)
@@ -353,6 +457,39 @@ func TestExportRefusesNonEmptyDir(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "x"), nil, 0o644)
 	if _, err := s.ExportDir(ctx, "sample", dir, true); err == nil {
 		t.Fatal("空でない書き出し先に書いた")
+	}
+}
+
+func TestListProjectsPages(t *testing.T) {
+	s := newStore(t)
+	for _, id := range []string{"c", "a", "b"} {
+		if err := s.CreateProject(ctx, ProjectSpec{ID: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := []string{}
+	cursor := ""
+	for pages := 0; ; pages++ {
+		page, err := s.ListProjects(ctx, Page{Limit: 2, Cursor: cursor})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if page.Total != 3 || pages > 1 {
+			t.Fatalf("ページ = %+v", page)
+		}
+		for _, p := range page.Items {
+			got = append(got, p.ID)
+		}
+		if page.NextCursor == nil {
+			break
+		}
+		cursor = *page.NextCursor
+	}
+	if strings.Join(got, ",") != "a,b,c" {
+		t.Fatalf("一覧 = %v", got)
+	}
+	if _, err := s.ListProjects(ctx, Page{Limit: 2, Cursor: "!"}); storeError(t, err).Status != 400 {
+		t.Fatal("読めない cursor が 400 でない")
 	}
 }
 

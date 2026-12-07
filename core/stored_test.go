@@ -25,7 +25,7 @@ func TestStripThenRenderRestoresFixtureInputs(t *testing.T) {
 	if err != nil || len(files) == 0 {
 		t.Fatalf("fixture が無い: %v", err)
 	}
-	tested, changed := 0, 0
+	tested, changed, spaced := 0, 0, 0
 	for _, path := range files {
 		raw, err := os.ReadFile(path)
 		if err != nil {
@@ -62,12 +62,42 @@ func TestStripThenRenderRestoresFixtureInputs(t *testing.T) {
 				}
 			}
 			tested++
+			// 生成物の行を sync の書く形と違う空白にしても sync は書き換えない。その形のまま往復する
+			spacedIn := in
+			spacedIn.Records = make([]Record, len(synced))
+			for j, r := range synced {
+				r.Text = spacedGeneratedRows(r.Text)
+				spacedIn.Records[j] = r
+			}
+			if res, err := Build(spacedIn); err != nil || len(res.Writes) > 0 || len(res.Errors) > 0 {
+				continue
+			}
+			strippedIn.Records = Strip(spacedIn.Records)
+			rendered, _, err = Render(strippedIn)
+			if err != nil {
+				t.Fatalf("%s #%d: %v", filepath.Base(path), i, err)
+			}
+			for j, r := range rendered {
+				if r.Text != spacedIn.Records[j].Text {
+					t.Errorf("%s #%d %s: 空白の違う行が元に戻らない\n--- 元\n%s\n--- 差し込み直した\n%s", filepath.Base(path), i, r.ID, spacedIn.Records[j].Text, r.Text)
+				}
+			}
+			spaced++
 		}
 	}
-	if tested < 100 || changed < 100 {
-		t.Fatalf("確かめた入力が少ない: 集まり %d・取り除いた記録 %d", tested, changed)
+	if tested < 100 || changed < 100 || spaced < 100 {
+		t.Fatalf("確かめた入力が少ない: 集まり %d・取り除いた記録 %d・空白を変えた集まり %d", tested, changed, spaced)
 	}
-	t.Logf("集まり %d・取り除いた記録 %d", tested, changed)
+	t.Logf("集まり %d・取り除いた記録 %d・空白を変えた集まり %d", tested, changed, spaced)
+}
+
+// spacedGeneratedRows は生成物の値を持つ行 (ヘッダの `状態` と進捗表の `統合` 行) の、キーのセルの後ろに空白を足す。
+// `ステータス` の行は sync が `| ステータス |` で始まる行しか見ないので、空白を変えると sync 済みでなくなる (変えない)。
+func spacedGeneratedRows(text string) string {
+	for _, r := range [][2]string{{"\n| 状態 | ", "\n| 状態  | "}, {" | 統合 | ", " | 統合  | "}} {
+		text = strings.ReplaceAll(text, r[0], r[1])
+	}
+	return text
 }
 
 func strip(t *testing.T, kind Kind, id, text string) string {

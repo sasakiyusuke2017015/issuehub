@@ -41,15 +41,24 @@ type exportFile struct {
 }
 
 // snapshot は今の版の書き出し: 記録の置き場 (`<outputs>/<種類>/<ID>-<slug>.md`) の Markdown (生成物を差し込んだもの) と目録。
+// 版・本文・次の番号は 1 つのスナップショットで読む (取り込みと重なっても、前か後のどちらかの版に揃う)。
 func (s *Store) snapshot(ctx context.Context, project string) ([]exportFile, Manifest, error) {
-	c, err := loadCurrent(ctx, s.Pool, project)
+	type snap struct {
+		c current
+		p ProjectDetail
+	}
+	got, err := readTx(ctx, s, func(q Querier) (snap, error) {
+		c, err := loadCurrent(ctx, q, project)
+		if err != nil {
+			return snap{}, err
+		}
+		p, err := getProject(ctx, q, project)
+		return snap{c, p}, err
+	})
 	if err != nil {
 		return nil, Manifest{}, err
 	}
-	p, err := s.GetProject(ctx, project)
-	if err != nil {
-		return nil, Manifest{}, err
-	}
+	c, p := got.c, got.p
 	m := Manifest{Project: project, Version: c.Project.Version, Next: p.Next, Records: []ManifestRecord{}, Files: map[string]string{}}
 	files := []exportFile{}
 	for i, r := range c.Records {

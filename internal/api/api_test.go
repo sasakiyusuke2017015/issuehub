@@ -274,6 +274,9 @@ func TestResponsesMatchOpenAPI(t *testing.T) {
 	calls := []call{
 		{"GET", "/api/v1/version", "/api/v1/version", 200},
 		{"GET", "/api/v1/projects", "/api/v1/projects", 200},
+		{"GET", "/api/v1/projects?limit=1", "/api/v1/projects", 200},
+		{"GET", "/api/v1/projects?limit=0", "/api/v1/projects", 400},
+		{"GET", "/api/v1/projects?cursor=%21", "/api/v1/projects", 400},
 		{"GET", "/api/v1/projects/sample", "/api/v1/projects/{project}", 200},
 		{"GET", "/api/v1/projects/nothing", "/api/v1/projects/{project}", 404},
 		{"GET", "/api/v1/projects/sample/records", "/api/v1/projects/{project}/records", 200},
@@ -285,6 +288,10 @@ func TestResponsesMatchOpenAPI(t *testing.T) {
 		{"GET", "/api/v1/projects/sample/records/P-0001?at=0", "/api/v1/projects/{project}/records/{id}", 400},
 		{"GET", "/api/v1/projects/sample/records/P-0009", "/api/v1/projects/{project}/records/{id}", 404},
 		{"GET", "/api/v1/projects/sample/records/P-0001/revisions", "/api/v1/projects/{project}/records/{id}/revisions", 200},
+		{"GET", "/api/v1/projects/sample/records/P-0001/revisions?limit=1", "/api/v1/projects/{project}/records/{id}/revisions", 200},
+		{"GET", "/api/v1/projects/sample/records/P-0001/revisions?limit=101", "/api/v1/projects/{project}/records/{id}/revisions", 400},
+		{"GET", "/api/v1/projects/sample/records/P-0001/revisions?cursor=%21", "/api/v1/projects/{project}/records/{id}/revisions", 400},
+		{"GET", "/api/v1/projects/sample/records/P-0009/revisions", "/api/v1/projects/{project}/records/{id}/revisions", 404},
 		{"GET", "/api/v1/projects/sample/changesets", "/api/v1/projects/{project}/changesets", 200},
 		{"GET", "/api/v1/projects/sample/changesets?cursor=%21", "/api/v1/projects/{project}/changesets", 400},
 		{"GET", "/api/v1/projects/nothing/export", "/api/v1/projects/{project}/export", 404},
@@ -341,6 +348,9 @@ func TestErrorsHaveOneShape(t *testing.T) {
 		res.Body.Close()
 		if res.StatusCode != c.status || v["code"] != c.code {
 			t.Fatalf("%s %s = %d %v", c.method, c.path, res.StatusCode, v)
+		}
+		if c.status == 405 && res.Header.Get("Allow") != "GET" {
+			t.Fatalf("Allow = %q", res.Header.Get("Allow"))
 		}
 		if errs := s.validate(&schema{Ref: "#/components/schemas/Error"}, any(v), "誤り"); len(errs) > 0 {
 			t.Fatalf("%s: %v", c.path, errs)

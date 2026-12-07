@@ -21,6 +21,8 @@ import (
 //   - 手順のある検証行の昇格 (昇格の前の `未` と参照は sync が上書きして残っていない)
 //
 // 取り除いた値の行は消さず、値だけを空にする (差し込むときに同じ位置へ戻すため)。
+// 取り除くのは、行が sync の書く形 (`| 状態 | 値 |`) のときだけ。sync は値が導いた値と同じなら行を書き換えないので、
+// 別の形 (セルの空白の違いなど) の行は値ごと残す。差し込みでも値が同じなら行はそのままで、値が変われば sync と同じ形に書き直る。
 
 // HumanState は人が書く状態。
 type HumanState string
@@ -57,7 +59,7 @@ func HumanStateOf(r Record) HumanState {
 	return HumanNone
 }
 
-// blankHeaderValue はヘッダ表の key の行の値を空にする (行は残す)。
+// blankHeaderValue はヘッダ表の key の行の値を空にする (行は残す)。行が sync の書く形でなければ何もしない。
 func blankHeaderValue(text, key string) string {
 	eol, lines := splitLines(text)
 	first, last, _ := headerBounds(lines)
@@ -65,12 +67,29 @@ func blankHeaderValue(text, key string) string {
 		return text
 	}
 	for i := first; i <= last; i++ {
-		if cellAt(splitTableRow(lines[i]), 0) == key {
-			lines[i] = "| " + key + " |  |"
-			return strings.Join(lines, eol)
+		cells := splitTableRow(lines[i])
+		if cellAt(cells, 0) != key {
+			continue
 		}
+		if len(cells) != 2 || lines[i] != "| "+key+" | "+escCell(cells[1])+" |" {
+			return text
+		}
+		lines[i] = "| " + key + " |  |"
+		return strings.Join(lines, eol)
 	}
 	return text
+}
+
+// blankMergedRef は進捗表の `統合` 行の参照を空にする。行が sync の書く形でなければ何もしない (空にして戻すと元に戻る行だけを空にする)。
+func blankMergedRef(text string, row ProgressRow) string {
+	next, err := setTableCell(text, "## 進捗", 1, row.ID, 4, "")
+	if err != nil {
+		return text
+	}
+	if back, err := setTableCell(next, "## 進捗", 1, row.ID, 4, row.Ref); err != nil || back != text {
+		return text
+	}
+	return next
 }
 
 // StripRecord は記録 1 本から生成物を取り除く。
@@ -85,9 +104,7 @@ func StripRecord(r Record) Record {
 		}
 		for _, row := range p.Progress {
 			if row.State == "統合" && row.Ref != "" {
-				if next, err := setTableCell(text, "## 進捗", 1, row.ID, 4, ""); err == nil {
-					text = next
-				}
+				text = blankMergedRef(text, row)
 			}
 		}
 	case KindFlow:
