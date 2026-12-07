@@ -96,9 +96,11 @@ func TestAssetCheckDetails(t *testing.T) {
 		line string
 	}{
 		"次の < で打ち切る": {"# P-0001: x\n\n## 検証\n\n- [ ] <a\n  https://y.test/）を開く。参考 <https://x.test/>\n", "6 行目"},
+		"空白だけの行を挟む":  {"# P-0001: x\n\n## 検証\n\n- [ ] <a\n  \n  https://y.test/）を開く。画面右上の > を押す\n", "7 行目"},
+		"タブだけの行を挟む":  {"# P-0001: x\n\n## 検証\n\n- [ ] <a\n\t\n  https://y.test/）を開く。画面右上の > を押す\n", "7 行目"},
 		"見出しを挟む":     {"# P-0001: x\n\n## 検証\n\n- [ ] <a\n### 検証 2\n  https://y.test/）です >\n", "7 行目"},
 	} {
-		if got := validatePlanAssets("P-0001", c.text, "outputs", statFiles{}); len(got) != 1 || !strings.Contains(got[0], c.line) || !strings.HasSuffix(got[0], "https://y.test/）を開く。参考") && !strings.HasSuffix(got[0], "https://y.test/）です") {
+		if got := validatePlanAssets("P-0001", c.text, "outputs", statFiles{}); len(got) != 1 || !strings.Contains(got[0], c.line) || !strings.HasSuffix(got[0], "https://y.test/）を開く。参考") && !strings.HasSuffix(got[0], "https://y.test/）です") && !strings.HasSuffix(got[0], "https://y.test/）を開く。画面右上の") {
 			t.Errorf("%s: 裸の URL を見逃した: %v", name, got)
 		}
 	}

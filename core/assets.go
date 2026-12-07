@@ -154,7 +154,8 @@ func maskHTMLSection(lines []string, nums []int) []string {
 	return out
 }
 
-func isIndentedLine(l string) bool { return l != "" && (l[0] == ' ' || l[0] == '\t') }
+// isIndentedLine は字下げした続きの行か (空白だけの行は空行で、続きの行にしない)。
+func isIndentedLine(l string) bool { return jsTrim(l) != "" && (l[0] == ' ' || l[0] == '\t') }
 
 // htmlTagClose は lines[li][from:] から属性を読み、引用符の外の `>` の行と直後の位置を返す。
 // 引用符の外の `<` に出会ったらタグにしない。行を越えるのは、元の行番号が続く字下げした行だけ。
