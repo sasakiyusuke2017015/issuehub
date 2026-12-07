@@ -295,7 +295,9 @@ issueflow の `check` の規則を、記録の中核のライブラリ（下）�
 
 ### Review の対象版
 
-- **計画レビュー**（対象が Plan か Audit）の `対象版` は、対象の記録の改訂 `<ID>@<改訂の番号>`（例 `P-0001@17`）。検査は、その改訂が実在することを見る
+- **計画レビュー**（対象が Plan か Audit）の `対象版` は、対象の記録の改訂 `<ID>@<改訂の番号>`（例 `P-0001@17`）。検査は、その改訂が実在することを見る（写しから戻したプロジェクトでは、履歴なしの改訂も実在と同じに扱う。下の「固定」のとおり、作った後の Review に限る）
+- **`対象` と `対象版` は Review を作ったときに固定する**: 作った後の更新（全文の更新・`push`・MCP）で `## 系譜` の `対象` か `対象版` を変えると 422（`code` は対象の固定）。別の対象・別の改訂を見てほしいときは、新しい依頼を作る。
+  新しく作るときの `対象版` は本文のある改訂だけを受ける（履歴なしは 422。「取り込みと書き出し」の写しからの復元の 3）
 - **コードレビュー**の `対象版` は、今までどおりコードのリポジトリの commit の 40 桁の sha（コードはリポジトリにある）。検査は形だけを見る
 - 取り込んだ Review の `対象版`（40 桁の sha。記録が ai_edu のリポジトリにあった時の commit）は、そのまま残す
 - 「最新の Review」は、同じ `対象`・同じ種類の判定付きの Review のうち、作った版が最も新しいもの（番号の大小では決めない。取り込んだ記録どうしは、今までどおり番号の大きい方）
@@ -338,7 +340,7 @@ issueflow の `check` の規則を、記録の中核のライブラリ（下）�
   2. 記録ごとに、manifest の今の改訂の番号を持つ改訂を入れる（番号は元のまま）。manifest の `revisions/` の一覧にある改訂（依頼中の Review の対象版）も同じ番号で入れる。それ以外の前の改訂は「写しから復元・履歴なし」の印で持たない（依頼中の Review は、写しから戻した後も `review-kit` で対象の本文を取り出して判定を入れられる）。人が書く状態・依頼中の印・slug・種類ごとの次の番号・版の番号も manifest のとおりにする（復元の版は manifest の版 + 1）
   3. 記録ごとに「履歴なしの上限」（復元した今の改訂の番号 - 1）を持つ。上限は後の更新で変わらない。改訂を読むときは先に実体を探し、実体があれば（今の改訂と 2 で入れた改訂）実在する改訂と同じに読む。
      実体が無く上限以下の改訂だけが「履歴なし」で、本文の読み出し（`get --at`・API）は 410（`code` は履歴なし）を返し、`review-kit` はその改訂を一式に入れずに `kit.json` に「履歴なし」と書く（今の本文を過去の改訂の代わりに渡さない）。上限を超える無い改訂は今までどおり 422 / 404。
-     Review の `対象版` の検査: 保存済みの Review（写しから戻したもの・判定を入れる更新）は、対象版が履歴なしの改訂でも通す。新しく作る依頼（`new R`・`create_record`）は本文がある改訂だけを受け、履歴なしの改訂を指せば 422（`code` は履歴なし）。本文を渡せない依頼を待ちに載せないため
+     Review の `対象版` の検査: 写しから戻した Review が指す履歴なしの改訂は、その Review の対象版を変えない更新（判定を入れるなど）では通す。対象版は作った後に変えられない（「Review の対象版」の固定）。新しく作る依頼（`new R`・`create_record`）は本文がある改訂だけを受け、履歴なしの改訂を指せば 422（`code` は履歴なし）。本文を渡せない依頼を待ちに載せないため
   4. メモの添付は、中身の無い添付として行だけ入れる（配る口は 410 を返す。メモの検査はゆるいので書き込みは止まらない）
   5. 入れた後に、導出した表を作り、manifest の記録ごとの生成物（書き出しに差し込まれていた値）と同じことを確かめる。違えば入れたものを戻す
 
@@ -683,7 +685,7 @@ ai_edu の記録を `ai-edu` プロジェクトへ移し、ai_edu のリポジ�
 - [ ] `curl.exe -s -o C:/issuehub-pull.tar.gz "http://localhost:6020/api/v1/projects/trial/export?client=verify-pc"` を流して展開し、`manifest.json` の各ファイルの SHA-256 を `Get-FileHash` で照らす → すべて合い、`curl.exe -s http://localhost:6020/api/v1/projects/trial` の写しの最後の時刻が今で、取った PC の数が 1
 - [ ] 復元の途中で止めた状態を作る: `docker compose down -v` → `docker compose up -d postgres storage` → `restore` を流して 5 秒後に `Ctrl+C` で止める → `docker compose up -d issuehub` の後の `docker compose ps` で issuehub が起動しておらず、`docker compose logs issuehub` に「復元に失敗」とある
 - [ ] **写しだけから戻す**: `Rename-Item C:/issuehub-backup C:/issuehub-backup-aside` で同じサーバのバックアップを隠し、`New-Item -ItemType Directory C:/issuehub-backup` で空にする。`docker compose down -v` → `docker compose up -d` で前提の上限まで待ち、`docker compose cp C:/issuehub-pull.tar.gz issuehub:/tmp/pull.tar.gz` → `docker compose exec issuehub issuehub restore-snapshot trial /tmp/pull.tar.gz` を流す → 出力の最後の行が「復元済み」で、`curl.exe -s http://localhost:6020/api/v1/projects/trial` の種類ごとの次の番号が、展開した `manifest.json` の値と同じ
-- [ ] `$W2 = docker compose exec -T issuehub issuehub token create --project trial --scope write --name verify/w2` を作って `$env:ISSUEHUB_TOKEN = $W2` にし、先に `pnpm issuehub turn trial --json` を流して、検証 1c の前提で作った棚の Plan の下書き（写しを取った時点で依頼中）がレビュー待ちに出ていることを見る。続けて `pnpm issuehub review-kit trial <その下書き> --dir C:/issuehub-kit` を流す → `C:/issuehub-kit` に棚の Plan の改訂 1 の本文があり（今の改訂は 1c の保存で進んでいる）、`kit.json` に「履歴なし」が無い。`C:/issuehub-kit` の下書きの `## 判定` を APPROVE で埋めて `pnpm issuehub push C:/issuehub-kit -m "復元後の判定"` で送る → 同じ下書きの ID に判定が入り、`turn --json` のレビュー待ちから消える。`C:/issuehub-kit` は消す（写しの印と対象の改訂から戻り、同じ依頼を再開できた。取り込んだ判定の無い Review が待ちに出ないことは検証 1g の 11 行目）。
+- [ ] `$W2 = docker compose exec -T issuehub issuehub token create --project trial --scope write --name verify/w2` を作って `$env:ISSUEHUB_TOKEN = $W2` にし、先に `pnpm issuehub turn trial --json` を流して、検証 1c の前提で作った棚の Plan の下書き（写しを取った時点で依頼中）がレビュー待ちに出ていることを見る。続けて `pnpm issuehub review-kit trial <その下書き> --dir C:/issuehub-kit` を流す → `C:/issuehub-kit` に棚の Plan の改訂 1 の本文があり（今の改訂は 1c の保存で進んでいる）、`kit.json` に「履歴なし」が無い。先に `C:/issuehub-kit` の下書きの `対象版` だけを `<棚の Plan>@2` に書き換えて `pnpm issuehub push C:/issuehub-kit -m "対象版を変える"` を流す → 422（`code` は対象の固定）で、`pnpm issuehub get trial <その下書き>` の対象版が `@1` のまま、`turn --json` のレビュー待ちに残っている。`対象版` を `@1` に戻し、`## 判定` を APPROVE で埋めて `pnpm issuehub push C:/issuehub-kit -m "復元後の判定"` で送る → 同じ下書きの ID に判定が入り、`turn --json` のレビュー待ちから消える。`C:/issuehub-kit` は消す（写しの印と対象の改訂から戻り、同じ依頼を再開できた。取り込んだ判定の無い Review が待ちに出ないことは検証 1g の 11 行目）。
   続けて `pnpm issuehub get trial <棚の Plan> --json` の今の改訂が 3 以上であることを見て（1c の保存で進んでいる）、`pnpm issuehub get trial <棚の Plan> --at 2` と `pnpm issuehub new R trial --target <棚の Plan>@2 --kind review` を流す → どちらも `code` が履歴なし（`get` は 410、`new R` は 422。改訂 2 は写しに無い）。`pnpm issuehub new I trial after-snapshot` を流す → 起票の ID が manifest の次の番号。`pnpm issuehub get trial N-0001` でメモの本文が読める
 - [ ] `Remove-Item -Recurse C:/issuehub-backup` の後に `Rename-Item C:/issuehub-backup-aside C:/issuehub-backup` で戻し、5 行目の手順で `/backup/<日時>` から復元し直して起動し、`$env:ISSUEHUB_TOKEN = $W` に戻す（`verify/w2` は写しから戻した DB にだけあり、ここで消える） → `curl.exe -s http://localhost:6020/api/v1/projects/ai-edu-copy` が 4 行目で控えた出力と同じで、`pnpm issuehub list trial --json` が通る
 
@@ -1132,6 +1134,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 2026-12-08 | 計画レビュー v21（Codex・NEEDS WORK）の B1〜B3 と N1・N2 を反映した（見送りなし）。B1: 依頼中の印を写しの `manifest.json` に持ち、`restore-snapshot` は印を戻す（印を持たないのは git からの `import` だけ）。1d の 13 行目で、写しから戻した後に 1c の下書きが待ちに出ることを見る。B2: 1c の棚の Plan の依頼は `board.json` で作らず、送った後に `new R` で作る。前提で `turn` の待ちに出ることを見る。B3: 3b の 13 行目は c1 が PR 8 だけを待つ `対応中` を見る形にし、両フローの `解決済み` は PR 8 のマージの後に「片付け」で確かめる。N1: 1c の読むだけの範囲と 3a の token と 8 行目の時期を書いた。N2: 2b の 7 行目を 6 行目の起票にし、表 4 の P-0267 の参照を直した |
 | 2026-12-08 | 計画レビュー v22（Codex・NEEDS WORK）の B1・B2 を反映した（見送りなし）。B1: 写しは依頼中の Review が対象版に指す改訂の本文も `revisions/` に持ち、`restore-snapshot` はその改訂も入れる（依頼を写しから戻した後も同じ下書きに判定を入れられる）。1d の 13 行目で `review-kit` が改訂 1 の本文を取り出せることを見る。B2: 3b の 13 行目の合否を、`implRows` の未完了が c1 の PR 8 だけであることにした（PR 8 が `未着手` の間はフローの待ちに出ないため） |
 | 2026-12-08 | 計画レビュー v23（Codex・NEEDS WORK）の B1 を反映した（見送りなし）。写しからの復元で、改訂は実体を先に探し、実体の無い上限以下の改訂だけを履歴なし（410）にした。Review の対象版は、保存済みの Review は履歴なしでも通し、新しい依頼は本文のある改訂だけを受ける（履歴なしは 422）。1d の 13 行目で、戻した依頼に同じ ID で判定を入れて待ちから消えることと、写しに無い改訂 2 の読み出しと新しい依頼が履歴なしで止まることを見る。「バックアップと復元」の写しで戻るものも直した |
+| 2026-12-08 | 計画レビュー v24（Codex・NEEDS WORK）の B1 を反映した（見送りなし）。Review の `対象` と `対象版` は作ったときに固定し、後の更新で変えると 422（対象の固定）にした。写しから戻した履歴なしの改訂を通すのは、対象版を変えない更新だけ。1d の 13 行目で、戻した下書きの対象版を `@2` に変える push が 422 で止まり、`@1` と待ちが保たれることを見てから判定を入れる |
 
 ## 進捗
 

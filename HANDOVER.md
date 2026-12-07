@@ -26,11 +26,11 @@ ai_edu のセッションで進めていた issuehub の計画を、このリポ
 
 ## 次にやること
 
-### 1. 計画レビュー v24 を Codex に頼む
+### 1. 計画レビュー v25 を Codex に頼む
 
-v23（`outputs/reviews/R-new6-extract-issueflow-review.md`・NEEDS WORK・BLOCKER 1 件）の B1 を反映した（`## 対応` と P-0001 の判断ログの最後の行）。
-主な変更: 写しから戻した改訂は実体を先に読み、実体の無い改訂だけを履歴なしにする・新しい依頼は本文のある改訂だけを受ける。
-次は人が `/ask-codex` を打って v24 の計画レビューを取る（下書きは `R-new7-extract-issueflow-review.md`。頼む前に進捗表の計画行を `計画 v24`・`レビュー待ち` に置き換えて commit する。行を足すと「承認でない計画行は 1 本まで」で sync が落ちる）。APPROVE なら計画行を `承認` にし、「巻き取る記録」の当て方（ai_edu 側の docs の変更）→ PR 1 に進む。
+v24（`outputs/reviews/R-new7-extract-issueflow-review.md`・NEEDS WORK・BLOCKER 1 件）の B1 を反映した（`## 対応` と P-0001 の判断ログの最後の行）。
+主な変更: Review の `対象` と `対象版` は作ったときに固定する（後の更新で変えると 422）。
+次は人が `/ask-codex` を打って v25 の計画レビューを取る（下書きは `R-new8-extract-issueflow-review.md`。頼む前に進捗表の計画行を `計画 v25`・`レビュー待ち` に置き換えて commit する。行を足すと「承認でない計画行は 1 本まで」で sync が落ちる）。APPROVE なら計画行を `承認` にし、「巻き取る記録」の当て方（ai_edu 側の docs の変更）→ PR 1 に進む。
 
 ### 3. このリポジトリの整備（計画と並行してよい）
 
