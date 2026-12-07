@@ -26,8 +26,8 @@
 - 対象: outputs/plans/P-0001-extract-issueflow.md の PR 1（実装計画の 1、設計の「中核」、巻き取る記録の 1 で PR 1 に当てた行）。差分は git diff cd71e954e4477fce236efb0caca6db3404ef7136...HEAD（このブランチは docs/extract-issueflow の上に積んでいて、比較元はその先頭 cd71e954 です。基準のブランチ main はまだ使いません）
 - 仕様は ai_edu の develop 243759e436bc24d33ae9e8c77b81473a525732f9 の packages/issueflow/lib です。隣の ../ai_edu で git -C ../ai_edu show 243759e436bc24d33ae9e8c77b81473a525732f9:packages/issueflow/lib/<ファイル> で読めます（../ai_edu には書き込まないでください）
 - 照合の結果を手元で確かめるなら: go test ./core（fixture の再生と巻き取った要件のテスト）、go run ./cmd/issuehub dev parity ../ai_edu 243759e436bc24d33ae9e8c77b81473a525732f9（違い 0 件が期待）
-- 前回のレビューは outputs/reviews/R-new2-extract-issueflow-code-review.md（v2・NEEDS WORK・対象版 51dce0f8d4ae5083388d97a73ec2fcb9dc9d7e5c）です。その指摘（B3・B5 と NICE-TO-HAVE 2 件）への対応が十分か、対応で新しい穴ができていないかを確かめてください。取り込む側の対応は同じファイルの末尾の「対応」の節と、Plan の判断ログの 2026-12-08 の行（コードレビュー v2 の反映と、関数ごとの対応の表）にあります。前回の対象版からの差分は git diff 51dce0f8d4ae5083388d97a73ec2fcb9dc9d7e5c 44c435323bf5d5f3d4461d58bc5eb0eac9b9afe8 で見られます。v1 は outputs/reviews/R-new-extract-issueflow-code-review.md です
-- 保存先: outputs/reviews/R-new3-extract-issueflow-code-review.md（この依頼文を書いた下書きです。`## 依頼` は残し、判定と指摘を同じファイルに書いてください。仮の名前のまま、番号は振らないでください）
+- 前回のレビューは outputs/reviews/R-0033-extract-issueflow-code-review.md（v2・NEEDS WORK・対象版 51dce0f8d4ae5083388d97a73ec2fcb9dc9d7e5c）です。その指摘（B3・B5 と NICE-TO-HAVE 2 件）への対応が十分か、対応で新しい穴ができていないかを確かめてください。取り込む側の対応は同じファイルの末尾の「対応」の節と、Plan の判断ログの 2026-12-08 の行（コードレビュー v2 の反映と、関数ごとの対応の表）にあります。前回の対象版からの差分は git diff 51dce0f8d4ae5083388d97a73ec2fcb9dc9d7e5c 44c435323bf5d5f3d4461d58bc5eb0eac9b9afe8 で見られます。v1 は outputs/reviews/R-0032-extract-issueflow-code-review.md です
+- 保存先: outputs/reviews/R-0034-extract-issueflow-code-review.md（この依頼文を書いた下書きです。`## 依頼` は残し、判定と指摘を同じファイルに書いてください。仮の名前のまま、番号は振らないでください）
 - 対象版: 44c435323bf5d5f3d4461d58bc5eb0eac9b9afe8
 - 同じ対象・同じ対象版・同じ種類で、レビュアー欄が Codex の判定付き Review が既にあれば、レビューし直さずに「済み · <既存 Review のパス> · <verdict>」と返し、保存先にも同じ判定を書いてください（判定の表を同じ値で埋め、指摘の欄に「既存 Review <ID> を再利用」、末尾の verdict も同じ値）。レビュアー欄が別の製品（Claude Code など）の Review は、同じ対象版でも済みにせずレビューしてください
 - Review はこの保存先のファイルに判定を書いて完了です（「済み」も同じ）。チャットへの返答だけでは完了になりません。最後に保存先に判定があることを確かめてください

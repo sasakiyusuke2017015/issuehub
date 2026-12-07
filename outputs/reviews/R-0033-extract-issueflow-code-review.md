@@ -26,8 +26,8 @@
 - 対象: outputs/plans/P-0001-extract-issueflow.md の PR 1（実装計画の 1、設計の「中核」、巻き取る記録の 1 で PR 1 に当てた行）。差分は git diff cd71e954e4477fce236efb0caca6db3404ef7136...HEAD（このブランチは docs/extract-issueflow の上に積んでいて、比較元はその先頭 cd71e954 です。基準のブランチ main はまだ使いません）
 - 仕様は ai_edu の develop 243759e436bc24d33ae9e8c77b81473a525732f9 の packages/issueflow/lib です。隣の ../ai_edu で git -C ../ai_edu show 243759e436bc24d33ae9e8c77b81473a525732f9:packages/issueflow/lib/<ファイル> で読めます（../ai_edu には書き込まないでください）
 - 照合の結果を手元で確かめるなら: go test ./core（fixture の再生と巻き取った要件のテスト）、go run ./cmd/issuehub dev parity ../ai_edu 243759e436bc24d33ae9e8c77b81473a525732f9（違い 0 件が期待）
-- 前回のレビューは outputs/reviews/R-new-extract-issueflow-code-review.md（v1・NEEDS WORK・対象版 7372d1a728faaa21a0e39dbcc2ebd552fdda0594）です。その指摘（B1〜B5）への対応が十分か、対応で新しい穴ができていないかを確かめてください。取り込む側の対応は同じファイルの末尾の「対応」の節と、Plan の判断ログの 2026-12-08 の行（コードレビュー v1 の反映と、関数ごとの対応の表）にあります。前回の対象版からの差分は git diff 7372d1a728faaa21a0e39dbcc2ebd552fdda0594 51dce0f8d4ae5083388d97a73ec2fcb9dc9d7e5c で見られます
-- 保存先: outputs/reviews/R-new2-extract-issueflow-code-review.md（この依頼文を書いた下書きです。`## 依頼` は残し、判定と指摘を同じファイルに書いてください。仮の名前のまま、番号は振らないでください）
+- 前回のレビューは outputs/reviews/R-0032-extract-issueflow-code-review.md（v1・NEEDS WORK・対象版 7372d1a728faaa21a0e39dbcc2ebd552fdda0594）です。その指摘（B1〜B5）への対応が十分か、対応で新しい穴ができていないかを確かめてください。取り込む側の対応は同じファイルの末尾の「対応」の節と、Plan の判断ログの 2026-12-08 の行（コードレビュー v1 の反映と、関数ごとの対応の表）にあります。前回の対象版からの差分は git diff 7372d1a728faaa21a0e39dbcc2ebd552fdda0594 51dce0f8d4ae5083388d97a73ec2fcb9dc9d7e5c で見られます
+- 保存先: outputs/reviews/R-0033-extract-issueflow-code-review.md（この依頼文を書いた下書きです。`## 依頼` は残し、判定と指摘を同じファイルに書いてください。仮の名前のまま、番号は振らないでください）
 - 対象版: 51dce0f8d4ae5083388d97a73ec2fcb9dc9d7e5c
 - 同じ対象・同じ対象版・同じ種類で、レビュアー欄が Codex の判定付き Review が既にあれば、レビューし直さずに「済み · <既存 Review のパス> · <verdict>」と返し、保存先にも同じ判定を書いてください（判定の表を同じ値で埋め、指摘の欄に「既存 Review <ID> を再利用」、末尾の verdict も同じ値）。レビュアー欄が別の製品（Claude Code など）の Review は、同じ対象版でも済みにせずレビューしてください
 - Review はこの保存先のファイルに判定を書いて完了です（「済み」も同じ）。チャットへの返答だけでは完了になりません。最後に保存先に判定があることを確かめてください
@@ -78,7 +78,7 @@
 - B2 の 0 個を受け付ける判断は妥当。I-0316 の完了条件はフェンス外の表が 2 つある場合の報告を明記している。検証 1b は論点を持つ Plan の作成と、その Plan への `decide` の成功を求める。0 個の時点で中核が作成を止めると、その手順で判断ログを補う余地がなくなる。表がないときの追記は PR 3 の操作で確かめる。固定版の `board-edits.mjs` が 0 個を拒むのは追記先を取得する場面。
 - B3 の単純な HTML リンク、画像入りリンク、タグの後ろの裸の URL、修正例の文言は追加テストで確認した。引用符つき属性の残りは上表のとおり。
 - B4 は `setTableCell` の例外 fixture 4 件を理由の全文まで比較し、通過した。
-- N1 と N2 前半の見送りは `I-new-fixture-spec-sha-check` と `I-new-fixture-dedupe-files` に記録されている。
+- N1 と N2 前半の見送りは `I-0005` と `I-0006` に記録されている。
 
 ## 検証
 

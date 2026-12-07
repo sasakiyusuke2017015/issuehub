@@ -47,13 +47,13 @@
 | レビュー | R-0029 | 生成 |
 | レビュー | R-0030 | 生成 |
 | レビュー | R-0031 | 生成 |
-| レビュー | R-new-extract-issueflow-code-review | 生成 |
-| レビュー | R-new2-extract-issueflow-code-review | 生成 |
-| レビュー | R-new3-extract-issueflow-code-review | 生成 |
-| レビュー | R-new4-extract-issueflow-code-review | 生成 |
-| レビュー | R-new5-extract-issueflow-code-review | 生成 |
-| レビュー | R-new6-extract-issueflow-code-review | 生成 |
-| レビュー | R-new7-extract-issueflow-code-review | 生成 |
+| レビュー | R-0032 | 生成 |
+| レビュー | R-0033 | 生成 |
+| レビュー | R-0034 | 生成 |
+| レビュー | R-0035 | 生成 |
+| レビュー | R-0036 | 生成 |
+| レビュー | R-0037 | 生成 |
+| レビュー | R-0038 | 生成 |
 | 回収 | I-0001 | 生成 · F-0001 |
 
 ## 目的
@@ -1207,7 +1207,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 2026-12-08 | PR 1 で正規表現を手で書いた所（Go の RE2 に先読み・後読み・後方参照が無い）: ID の参照の切り出し（`findIDRefs`・`idRefAt`）・手順の記録（`matchStepRecord`）・verdict（`exactVerdict`）・バッククォートの中（`withoutCode`・`findBacktickRun`・`stripComments`）。速さのため `split(/\r?\n/)` も `splitLineBreaks` に書いた。持ち込まない規則: ファイル名の形・ファイル名と H1 の ID の一致・同じ番号のファイルが 2 本・仮の名前・`assign`・`renumber`・git の照会（`record-numbers.mjs`・`history.mjs`）・生成物のドリフト。PR 1 で書き直さないもの: 新しい記録の本文の組み立て（`issueFileText`・`flowFileText`・`addLineageRow`・`removeLineageRows`・`setIssueTitle`・`issue-text.mjs`）と確認の書き込み（`flow-confirm.mjs`）は PR 3 の操作の口、棚の形（`reviewSummary`・`recommendedAction`・`planDeps`・`stepsView`・`board-edits.mjs`）は PR 5、検索（`search.mjs` の索引・`line.mjs` の語句の検索・`documents.mjs`）は PR 4、PR の状態の照会（`audit.mjs`）は PR 3b | 対応の表の残り（I-0758 の B4） |
 | 2026-12-08 | PR 1 の照合: issueflow のテスト 13 本の入出力を `tools/fixtures/export.mjs` で `core/testdata/fixtures/` に書き出し、`core/fixture_test.go` で再生する（build 349 件のうち 346 件は書き出しまで比べた。3 件は持ち込まない規則だけで止まる入力）。P-0305 検証 2 は lifeline の「種類の違う下書き」の試験、P-0362 検証 1 は flows の「フロー ID は 1 件」（F-0001 解決済み・F-0002 検証待ち）の試験で入っている。`issuehub dev parity ../ai_edu 243759e4…` は違い 0 件（plan 435・review 2243・issue 732・audit 36・flow 702・ledger 1）。読み取りモデル（線 4148・棚の対応 1090・ライフライン 732）も issueflow と違い 0 件 | 検証 1a の前に PR 1 の中で一致を確かめる |
 | 2026-12-08 | 巻き取った要件のうち、仕様の issueflow がまだ満たしていない I-0316（判断ログの表が 2 つ）・I-0359（閉じないフェンス）・I-0509（入れ子のリンク・直し方の文言・置き場の親の symlink・デコードしたパスで数える）・I-0510（理由の種類で分ける `CloseWithOpenSteps`・参照の組み立て `BoardCheckRecord`）・I-0268（`IsSettledRow`）を PR 1 の中核で満たし、`core/takeup_test.go` で確かめる。I-0468 は仕様で既に分かれたメッセージで、fixture が比べる。I-0509 の文言は issueflow と変わるので、fixture の比較で期待の側を書き換える（`intendedChanges`）。ai_edu の記録はどれにも当たらない（parity 0 件） | 「巻き取る記録」の 1 で PR 1 に当てた要件 |
-| 2026-12-08 | PR 1 のコードレビュー v1（Codex・NEEDS WORK）の B1〜B5 を反映した。B2 は表が 0 個を断らない（`decide` が判断ログの無い Plan に通ることを検証 1b が求める。2 つ以上だけを知らせる）。N1 は I-new-fixture-spec-sha-check、N2 の前半は I-new-fixture-dedupe-files に起票して見送った | 対応は Review の「対応」の節 |
+| 2026-12-08 | PR 1 のコードレビュー v1（Codex・NEEDS WORK）の B1〜B5 を反映した。B2 は表が 0 個を断らない（`decide` が判断ログの無い Plan に通ることを検証 1b が求める。2 つ以上だけを知らせる）。N1 は I-0005、N2 の前半は I-0006 に起票して見送った | 対応は Review の「対応」の節 |
 | 2026-12-08 | PR 1 のコードレビュー v2（Codex・NEEDS WORK）の B3・B5 と NICE-TO-HAVE 2 件を反映した（見送りなし）。B3 は属性値の引用符の中の `>` でタグを閉じない。B5 は関数ごとの対応の行に `withdrawnConditions`・`loadReviews`・`loadAudits`・`provisionalFiles` を足した | 対応は Review の「対応」の節 |
 | 2026-12-08 | PR 1 のコードレビュー v3（Codex・NEEDS WORK）の B3 を反映した（見送りなし）。HTML のタグを山括弧のリンクより先に除き、行をまたぐ開くタグは次の行の `>` まで属性として読む | 対応は Review の「対応」の節 |
 | 2026-12-08 | PR 1 のコードレビュー v4（Codex・NEEDS WORK）の B4 を反映した（見送りなし）。行をまたぐ開くタグは、閉じる `>` が直後の字下げした続きの行にあるときだけ読み、Markdown のリンクをタグより先に消す | 対応は Review の「対応」の節 |

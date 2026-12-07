@@ -15,8 +15,8 @@
 | 関係 | 相手 | 備考 |
 |---|---|---|
 | 対象 | P-0001 | PR 1 v1。比較元 cd71e954（docs/extract-issueflow の先頭） |
-| 派生先 | I-new-fixture-dedupe-files | 生成 |
-| 派生先 | I-new-fixture-spec-sha-check | 生成 |
+| 派生先 | I-0005 | 生成 |
+| 派生先 | I-0006 | 生成 |
 
 ## 依頼
 
@@ -27,7 +27,7 @@
 - 対象: outputs/plans/P-0001-extract-issueflow.md の PR 1（実装計画の 1、設計の「中核」、巻き取る記録の 1 で PR 1 に当てた行）。差分は git diff cd71e954e4477fce236efb0caca6db3404ef7136...HEAD（このブランチは docs/extract-issueflow の上に積んでいて、比較元はその先頭 cd71e954 です。基準のブランチ main はまだ使いません）
 - 仕様は ai_edu の develop 243759e436bc24d33ae9e8c77b81473a525732f9 の packages/issueflow/lib です。隣の ../ai_edu で git -C ../ai_edu show 243759e436bc24d33ae9e8c77b81473a525732f9:packages/issueflow/lib/<ファイル> で読めます（../ai_edu には書き込まないでください）
 - 照合の結果を手元で確かめるなら: go test ./core（fixture の再生と巻き取った要件のテスト）、go run ./cmd/issuehub dev parity ../ai_edu 243759e436bc24d33ae9e8c77b81473a525732f9（違い 0 件が期待）
-- 保存先: outputs/reviews/R-new-extract-issueflow-code-review.md（この依頼文を書いた下書きです。`## 依頼` は残し、判定と指摘を同じファイルに書いてください。仮の名前のまま、番号は振らないでください）
+- 保存先: outputs/reviews/R-0032-extract-issueflow-code-review.md（この依頼文を書いた下書きです。`## 依頼` は残し、判定と指摘を同じファイルに書いてください。仮の名前のまま、番号は振らないでください）
 - 対象版: 7372d1a728faaa21a0e39dbcc2ebd552fdda0594
 - 同じ対象・同じ対象版・同じ種類で、レビュアー欄が Codex の判定付き Review が既にあれば、レビューし直さずに「済み · <既存 Review のパス> · <verdict>」と返し、保存先にも同じ判定を書いてください（判定の表を同じ値で埋め、指摘の欄に「既存 Review <ID> を再利用」、末尾の verdict も同じ値）。レビュアー欄が別の製品（Claude Code など）の Review は、同じ対象版でも済みにせずレビューしてください
 - Review はこの保存先のファイルに判定を書いて完了です（「済み」も同じ）。チャットへの返答だけでは完了になりません。最後に保存先に判定があることを確かめてください
@@ -95,5 +95,5 @@ NEEDS WORK
 - B3: HTML のタグの属性（`<a href="…">`・`<img src="…">`）を裸の URL の判定から除き、HTML のリンクの後ろの裸の URL は拾うことをテストした。I-0509 の 2 に合わせ、直し方に ASCII で切った値を「例」として出す
 - B4: 例外の理由を文字列で比べる（`setTableCell` の 4 件。理由の文言を変えると落ちることを確かめた）
 - B5: 関数ごとの対応の表を P-0001 の判断ログに、issueflow のファイルごとに 1 行で書いた（節を足すと APPROVE の後の Plan の変更になり、判断ログに 2 つ目の表を置くと I-0316 に当たる）
-- N1: 見送り。I-new-fixture-spec-sha-check に起票した
-- N2: 後半（書き換えを診断の行に限る）は直した。前半（重複の判定にファイルの様子を含める）は見送り、I-new-fixture-dedupe-files に起票した
+- N1: 見送り。I-0005 に起票した
+- N2: 後半（書き換えを診断の行に限る）は直した。前半（重複の判定にファイルの様子を含める）は見送り、I-0006 に起票した
