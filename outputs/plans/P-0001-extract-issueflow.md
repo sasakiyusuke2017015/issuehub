@@ -330,10 +330,10 @@ issueflow の `check` の規則を、記録の中核のライブラリ（下）�
 - `issuehub export <project> <ディレクトリ> [--legacy]` が、今の版の記録を issueflow の書式のファイル（生成物を差し込んだもの・ファイル名 `<ID>-<slug>.md`・置き場は `outputs/<種類>/`）に書き出す。
   取り込んだ commit の `outputs/` と、取り込んだ直後に書き出したものは、改行の違いと `outputs/README.md` を除いて同じになる（検証 1a）。
   `--legacy` は切り替えを戻すときの形（「ai_edu の切り替え」の「戻し方」）で、記録を `<ディレクトリ>/outputs/`、メモを別の `<ディレクトリ>/notes/` に書き出す（メモはリポジトリに入れない）
-- 同じ書き出しを、API の `GET /api/v1/projects/<id>/export` が tar.gz で返す（「バックアップと復元」の写し）。中身は、記録とメモの Markdown（生成物を差し込んだもの）・記録が参照する画像（`outputs/shots/`）・`manifest.json`（版の番号・種類ごとの次の番号・記録ごとの ID と slug と今の改訂の番号と人が書く状態と依頼中の印・各ファイルの SHA-256）。メモの添付の中身は含めない（名前と SHA-256 だけを manifest に書く）
+- 同じ書き出しを、API の `GET /api/v1/projects/<id>/export` が tar.gz で返す（「バックアップと復元」の写し）。中身は、記録とメモの Markdown（生成物を差し込んだもの）・記録が参照する画像（`outputs/shots/`）・依頼中の Review が対象版に指す記録の改訂の本文（今の改訂と違うときだけ。`revisions/<ID>@<改訂>.md`）・`manifest.json`（版の番号・種類ごとの次の番号・記録ごとの ID と slug と今の改訂の番号と人が書く状態と依頼中の印・`revisions/` に入れた改訂の一覧・各ファイルの SHA-256）。メモの添付の中身は含めない（名前と SHA-256 だけを manifest に書く）
 - **写しからの復元**は、git からの取り込みとは別のコマンド `issuehub restore-snapshot <project> <tar.gz>`（コンテナの中）。入力の検査は git の木と旧 issueflow ではなく manifest で行う:
   1. manifest と各ファイルの SHA-256 を照らす。プロジェクトが空であることを確かめる
-  2. 記録ごとに、manifest の今の改訂の番号を持つ改訂を 1 つだけ入れる（番号は元のまま。それより前の改訂は「写しから復元・履歴なし」の印で持たない）。人が書く状態・依頼中の印・slug・種類ごとの次の番号・版の番号も manifest のとおりにする（復元の版は manifest の版 + 1）
+  2. 記録ごとに、manifest の今の改訂の番号を持つ改訂を入れる（番号は元のまま）。manifest の `revisions/` の一覧にある改訂（依頼中の Review の対象版）も同じ番号で入れる。それ以外の前の改訂は「写しから復元・履歴なし」の印で持たない（依頼中の Review は、写しから戻した後も `review-kit` で対象の本文を取り出して判定を入れられる）。人が書く状態・依頼中の印・slug・種類ごとの次の番号・版の番号も manifest のとおりにする（復元の版は manifest の版 + 1）
   3. 記録ごとに「履歴なしの上限」（復元した改訂の番号 - 1）を持つ。上限は後の更新で変わらない。計画レビューの `対象版` が上限以下の改訂を指すときは、実在する改訂と同じに扱う（検査を通す）。
      その改訂の本文の読み出し（`get --at`・API）は 410（`code` は履歴なし）を返し、`review-kit` はその改訂を一式に入れずに `kit.json` に「履歴なし」と書く（今の本文を過去の改訂の代わりに渡さない）。上限を超える無い改訂は今までどおり 422 / 404
   4. メモの添付は、中身の無い添付として行だけ入れる（配る口は 410 を返す。メモの検査はゆるいので書き込みは止まらない）
@@ -484,7 +484,7 @@ ai_edu の記録を `ai-edu` プロジェクトへ移し、ai_edu のリポジ�
 5. 戻したことを知らせる。issuehub の `ai-edu` は凍結のまま残す（消さない）
 - 戻した後に残らないもの: 改訂の履歴（git には書き出した 1 つの commit として入る）・版の「書いた人」・メモ（リポジトリに入れない）。どれも issuehub の凍結したプロジェクトで読める
 
-- **片付け（PR 8。ai_edu の PR）**: PR 8 をマージした後、ai_edu の P-0440 と issuehub の P-0001 の `PR 8` の行を `マージ済み` にし、`issuehub line ai-edu F-0732 --json` と F-0001 の線で、c1〜c4 に「当て方」の表の検証の行の根拠が揃い、両フローの `状態` が `解決済み` になることを確かめる。
+- **片付け（PR 8。ai_edu の PR）**: PR 8 をマージした後、ai_edu の P-0440 と issuehub の P-0001 の `PR 8` の行を `マージ済み` にし、`issuehub line ai-edu F-0732 --json` と F-0001 の線で、c1〜c4 に「当て方」の表の検証の行の根拠が揃い、`implRows` に `done` が `false` の行が無くなり、両フローの `状態` が `解決済み` になることを確かめる。
   中身は、切り替えから 14 日、戻す必要が無ければ、`packages/issueflow`（画面のソースは PR 5 で issuehub に移し済み）・`publish-issueflow.yml`・`scripts/issueflow-publish.mjs`・stg の棚の compose と Dockerfile と nginx と volume・`docs:issueflow-assets`・戻すための PR のブランチを消す
 
 ### image と置き場
@@ -680,7 +680,7 @@ ai_edu の記録を `ai-edu` プロジェクトへ移し、ai_edu のリポジ�
 - [ ] `curl.exe -s -o C:/issuehub-pull.tar.gz "http://localhost:6020/api/v1/projects/trial/export?client=verify-pc"` を流して展開し、`manifest.json` の各ファイルの SHA-256 を `Get-FileHash` で照らす → すべて合い、`curl.exe -s http://localhost:6020/api/v1/projects/trial` の写しの最後の時刻が今で、取った PC の数が 1
 - [ ] 復元の途中で止めた状態を作る: `docker compose down -v` → `docker compose up -d postgres storage` → `restore` を流して 5 秒後に `Ctrl+C` で止める → `docker compose up -d issuehub` の後の `docker compose ps` で issuehub が起動しておらず、`docker compose logs issuehub` に「復元に失敗」とある
 - [ ] **写しだけから戻す**: `Rename-Item C:/issuehub-backup C:/issuehub-backup-aside` で同じサーバのバックアップを隠し、`New-Item -ItemType Directory C:/issuehub-backup` で空にする。`docker compose down -v` → `docker compose up -d` で前提の上限まで待ち、`docker compose cp C:/issuehub-pull.tar.gz issuehub:/tmp/pull.tar.gz` → `docker compose exec issuehub issuehub restore-snapshot trial /tmp/pull.tar.gz` を流す → 出力の最後の行が「復元済み」で、`curl.exe -s http://localhost:6020/api/v1/projects/trial` の種類ごとの次の番号が、展開した `manifest.json` の値と同じ
-- [ ] `$W2 = docker compose exec -T issuehub issuehub token create --project trial --scope write --name verify/w2` を作って `$env:ISSUEHUB_TOKEN = $W2` にし、先に `pnpm issuehub turn trial --json` を流して、検証 1c の前提で作った棚の Plan の下書き（写しを取った時点で依頼中）がレビュー待ちに出ていることを見る（写しの印から戻った。取り込んだ判定の無い Review が待ちに出ないことは検証 1g の 11 行目）。続けて `pnpm issuehub new I trial after-snapshot` と `pnpm issuehub new R trial --target <棚の Plan>@1 --kind review` を流す → 起票の ID が manifest の次の番号で、Review の下書きも作れる（改訂 1 は履歴なしだが、対象版として通る）。`pnpm issuehub get trial N-0001` でメモの本文が読める
+- [ ] `$W2 = docker compose exec -T issuehub issuehub token create --project trial --scope write --name verify/w2` を作って `$env:ISSUEHUB_TOKEN = $W2` にし、先に `pnpm issuehub turn trial --json` を流して、検証 1c の前提で作った棚の Plan の下書き（写しを取った時点で依頼中）がレビュー待ちに出ていることを見る。続けて `pnpm issuehub review-kit trial <その下書き> --dir C:/issuehub-kit` を流す → `C:/issuehub-kit` に棚の Plan の改訂 1 の本文があり（今の改訂は 1c の保存で進んでいる）、`kit.json` に「履歴なし」が無い。`C:/issuehub-kit` は見たら消す（写しの印と対象の改訂から戻った。取り込んだ判定の無い Review が待ちに出ないことは検証 1g の 11 行目）。続けて `pnpm issuehub new I trial after-snapshot` と `pnpm issuehub new R trial --target <棚の Plan>@1 --kind review` を流す → 起票の ID が manifest の次の番号で、Review の下書きも作れる（改訂 1 は履歴なしだが、対象版として通る）。`pnpm issuehub get trial N-0001` でメモの本文が読める
 - [ ] `Remove-Item -Recurse C:/issuehub-backup` の後に `Rename-Item C:/issuehub-backup-aside C:/issuehub-backup` で戻し、5 行目の手順で `/backup/<日時>` から復元し直して起動し、`$env:ISSUEHUB_TOKEN = $W` に戻す（`verify/w2` は写しから戻した DB にだけあり、ここで消える） → `curl.exe -s http://localhost:6020/api/v1/projects/ai-edu-copy` が 4 行目で控えた出力と同じで、`pnpm issuehub list trial --json` が通る
 
 ### 検証 1e
@@ -844,7 +844,7 @@ stg の issuehub を Gitea の OAuth2 のアプリとして登録し（リダイ
 - [ ] 計画の承認を揃える: `<切替の Plan>` の今の改訂で `pnpm issuehub new R ai-edu --target <切替の Plan>@<今の改訂> --kind review` の下書きを作り、`/ask-codex plan --review <その ID>` を流す。APPROVE でなければ指摘を直して、今の改訂で同じことを流し直す。`pnpm issuehub get ai-edu <切替の Plan>` で計画行が `承認` になり、`line` のフローの待ちに計画レビューが無いことを見てから続ける。
   続けて、検証 3a の 4 行目の起票のフローを `pnpm issuehub checkout ai-edu <そのフロー>` で取り出し、`## 完了条件` に `| c1 | 切り替えの確認の起票を <切替の Plan> の検証で確かめる | 実装不要: 確かめるだけ |`、`## 起票の対応` の行の条件に `c1` と確認（今日の日付と自分）、`## 実施の対応` の `<切替の Plan>` の行の条件に `c1`・行に `検証 1`・役割に `検証` を書いて `pnpm issuehub push -m "切り替えの確認の条件"` で送る。
   棚で `<切替の Plan>` の `検証 1` の手順を OK にして保存し、`pnpm issuehub line ai-edu <その起票> --json` を流す → 同じ ID の起票の `状態` が `解決済み`、フローの `状態` が `解決済み` で、線に `<切替の Plan>`・5 行目と 6 行目の Review・`検証 1`（`済み`）が並ぶ（作ってから計画・レビュー・検証を経て解決するまでを記録だけで辿れる）
-- [ ] 3b の 1〜12 行目が済んだ後、ai_edu の P-0440 の `検証 3b` の行と issuehub の P-0001 の `検証 3b` の行を `済み` にし、`pnpm issuehub line ai-edu F-0732 --json` と、issuehub のリポジトリで F-0001 の線を引く → c2〜c4 のそれぞれに「当て方」の表の検証の行の `済み` が根拠として出て、c1 も検証の行の根拠が揃い、残りは実装の行の PR 8（切り替えから 14 日後）だけ。両フローの `状態` が `対応中` で、待ちが PR 8 だけ（両フローの `解決済み` は PR 8 の後に「片付け」で確かめる）
+- [ ] 3b の 1〜12 行目が済んだ後、ai_edu の P-0440 の `検証 3b` の行と issuehub の P-0001 の `検証 3b` の行を `済み` にし、`pnpm issuehub line ai-edu F-0732 --json` と、issuehub のリポジトリで F-0001 の線を引く → 両フローの `状態` が `対応中` で、c1〜c4 のそれぞれに「当て方」の表の検証の行の `済み` が根拠として出て、`flow.conditions[].implRows` で `done` が `false` の行が c1 の PR 8（切り替えから 14 日後）だけ（両フローの `解決済み` は PR 8 の後に「片付け」で確かめる）
 
 ## リスク
 
@@ -1126,6 +1126,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 2026-12-07 | 計画レビュー v19（Codex・NEEDS WORK）の B1〜B6 と N1 を反映した（見送りなし）。B1: `/ask-codex --review <Review の ID>` で作ってある下書きを使う入口・判定の無い下書きは計画行の状態によらずレビュー待ちに出す・古い改訂の Review は計画行を変えない、を設計に足し、1g・3b の下書きの行をこの入口で流す。B2: 2a の 5 行目は同じ版の圧縮前後の大きさを取り、7 行目は固定の語と P-0302 の題名で照らす。2b の 8 行目に stg のブラウザでの検索 → 記録のページを足した。P-0267 は 3a の 4 行目の起票を 3b の 5・6・12 行目で計画・レビュー・検証から `解決済み` まで辿る。表 4 に P-0332 の測る場所と目標の替え方を書いた。B3: P-0440 は P-0001 と同じ ID の行を持ち、F-0732 と F-0001 の実施の対応を条件ごとに行で結ぶ表を当て方に書いた。切替元の sha に載ることを 3a の 5 行目で見る。B4: 取り込みは切り替えの 3 の 1 回だけにし、3a の 2 行目はその結果と parity を見る。B5: 切り替えの 3 で `ai-edu` に `grant` し、3a の 8 行目でブラウザの保存を確かめ、3b の前提に書いた。B6: `ISSUEHUB_PR_POLL_MINUTES` で照会の時刻を決め、1e の前提で `trial` の確認待ちの行を作って 1c でも使う。9 行目は 201 と未取得を分けて見る |
 | 2026-12-07 | 計画レビュー v20（Codex・NEEDS WORK）の B1〜B5 と N1・N2 を反映した（見送りなし。往復が続くことは笹木さんに確かめ、直して v21 を取ると決めた）。B1: `new R` で作った Review だけが「依頼中」の印を持ち、その印のある Review だけをレビュー待ちに出す（取り込んだ判定の無い Review は出さない）。1g の 11 行目で両方を並べて確かめる。B2: 3b の 12 行目の前に、今の改訂で Codex の APPROVE を取り計画行が `承認` になるまで揃える操作を足した。B3: F-0732 と F-0001 の起票の対応に担当が `確認` を書く工程を当て方に足し、3a の 5 行目と 3b の 13 行目で `未整理` でないこと・最後に `解決済み` を見る。B4: 切り替えの 3 では担当だけに `grant` と token を付け、ほかの人は 6 で付ける。途中で止めるときの戻し先を書いた。B5: 1c の `board.json` の Plan が 1e の確認待ちの起票を回収し、同じフローに入る。N1: 表 4 の P-0302・P-0332 に引き継ぐ範囲とやめる測り方を書いた。N2: 1c のログインと token の前提、1e の照会の再開を直した |
 | 2026-12-08 | 計画レビュー v21（Codex・NEEDS WORK）の B1〜B3 と N1・N2 を反映した（見送りなし）。B1: 依頼中の印を写しの `manifest.json` に持ち、`restore-snapshot` は印を戻す（印を持たないのは git からの `import` だけ）。1d の 13 行目で、写しから戻した後に 1c の下書きが待ちに出ることを見る。B2: 1c の棚の Plan の依頼は `board.json` で作らず、送った後に `new R` で作る。前提で `turn` の待ちに出ることを見る。B3: 3b の 13 行目は c1 が PR 8 だけを待つ `対応中` を見る形にし、両フローの `解決済み` は PR 8 のマージの後に「片付け」で確かめる。N1: 1c の読むだけの範囲と 3a の token と 8 行目の時期を書いた。N2: 2b の 7 行目を 6 行目の起票にし、表 4 の P-0267 の参照を直した |
+| 2026-12-08 | 計画レビュー v22（Codex・NEEDS WORK）の B1・B2 を反映した（見送りなし）。B1: 写しは依頼中の Review が対象版に指す改訂の本文も `revisions/` に持ち、`restore-snapshot` はその改訂も入れる（依頼を写しから戻した後も同じ下書きに判定を入れられる）。1d の 13 行目で `review-kit` が改訂 1 の本文を取り出せることを見る。B2: 3b の 13 行目の合否を、`implRows` の未完了が c1 の PR 8 だけであることにした（PR 8 が `未着手` の間はフローの待ちに出ないため） |
 
 ## 進捗
 
