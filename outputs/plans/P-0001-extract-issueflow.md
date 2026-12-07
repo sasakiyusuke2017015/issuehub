@@ -60,6 +60,7 @@
 | レビュー | R-new4-extract-issueflow-code-review | 生成 |
 | レビュー | R-new5-extract-issueflow-code-review | 生成 |
 | レビュー | R-new6-extract-issueflow-code-review | 生成 |
+| レビュー | R-new7-extract-issueflow-code-review | 生成 |
 | 回収 | I-0001 | 生成 · F-0001 |
 
 ## 目的
@@ -1231,6 +1232,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 2026-12-08 | Codex の v4 の前に Claude Code のコードレビュー（NEEDS WORK）を挟み、C1・CN1〜CN3・DN1〜DN6 を反映し、DN7 は見送って I-new-note-kind-enum に起票した。撤回の Plan と統合先のある Plan の `統合` 行の参照は人の値として改訂に残す。`issueflow.config.json` は `config.mjs` と同じ形の検査で読む。API はクライアントが送った形の違う値を DB に渡さずに 400 か 404 にする。`pg_dump` にはパスワードを環境変数で渡す | sync はその 2 つの Plan の進捗表を検査しないので、子の無い参照が sync 済みとして通る。DN7 はメモを足す PR の範囲 |
 | 2026-12-08 | DB を使うテストは使い捨ての DB を作って流す（`ISSUEHUB_TEST_DATABASE_URL`。CI は Postgres 16 の service）。migrate の dump の検査は runner の `pg_dump`（16）を使うので、テストの DB は 16 にそろえる。image（PR 6）は DB の版（ai_edu の DB の image は 18）と同じ版の `pg_dump` を入れる | `pg_dump` は自分より新しいサーバを dump できない |
 | 2026-12-08 | コードレビュー v4（Codex・BLOCKED）の DN6・C1 の残件と CN2 の残件を反映した（見送りなし）。`統合` 行の参照は、撤回・統合先の有無で分けず、記録の集まりから切り出した子が 1 本に決まり参照がその子の ID のときだけ改訂から取り除く（2026-12-08 の Claude Code のレビューの行の「撤回の Plan と統合先のある Plan の参照は改訂に残す」を置き換える）。`pg_dump` に渡す接続の指定は、URL の query とキーワードの形の `password` も外し、読めない指定は dump の前に止める。`issueflow.config.json` の `forge` の中身も `config.mjs` と同じに検査する | sync は撤回・統合先のある Plan の `統合` 行の参照も、子が 1 本に決まれば書き戻す。子の無い・2 本以上の行の参照は sync が触らない |
+| 2026-12-08 | コードレビュー v5（Codex・BLOCKED）の DN6 と、Claude Code の 2 回目のコードレビュー（NEEDS WORK）の E1・EN1 を反映し、v5 の CN2 は I-new-forge-apibase-url-rules に、2 回目の EN3 は I-new-api-path-redirect-and-timeouts に起票した。`pg_dump` に渡す接続の指定は組み直さず、パスワードの部分だけを元の文字列から切り取る。`sslpassword` と、service と一緒に書いたパスワードは dump の前に止める。ヘッダ表に同じ key の行が 2 行ある記録は、その値を改訂から取り除かない。DB の制約で入らない記録は取り込みの検査で 422 にする | 組み直すと符号化が変わり、migration と dump が別の DB を指しうる。`sslpassword` は環境変数で渡せず、service のパスワードは `PGPASSWORD` より先に使われる。同じ key が 2 行あると、読む側（最後の行）と sync の書く側（最初の行）が違い、どちらを空にしても戻らない |
 
 ## 進捗
 

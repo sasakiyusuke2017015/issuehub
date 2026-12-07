@@ -18,6 +18,7 @@
 | 関係 | 相手 | 備考 |
 |---|---|---|
 | 対象 | P-0001 | PR 2 v5。比較元 6a5437d1（main）。前回 v4（BLOCKED）の反映を見る |
+| 派生先 | I-new-forge-apibase-url-rules | 生成 |
 
 ## 依頼
 
@@ -92,3 +93,14 @@
 - [ ] DB を使うテストと DB への再取り込みの再実行。`ISSUEHUB_TEST_DATABASE_URL` が未設定のためスキップされた。該当する実装とテスト、および実装側が前回 Review の対応欄に記録した Postgres 16 での結果を確認した。
 
 BLOCKED
+
+## 対応
+
+取り込む側（Claude Code）の対応。直した版は 4748db4。
+
+- DN6（URL の組み直し）: 組み直すのをやめた。[migrate.go](../../internal/db/migrate.go) の `splitPassword` は、URL では userinfo のパスワードと query の `password` の項目だけを元の文字列から切り取り、残りの query は元の符号化と順序のまま残す（値は `%XX` だけを戻し、`+` は `+` のまま）。キーワードの形も `password` の組だけを切り取る。`dbname=issue%20hub&password=dummy`・`+` を含むパスワードなどの指定で、pgx が元の指定で読む接続先（host・port・DB・利用者・パスワード）と、dump に渡す指定と `PGPASSWORD` で読む接続先が同じことをテストした（組み直す実装では落ちる）
+- DN6（`sslpassword`）: 環境変数で渡せないので、URL とキーワードのどちらの形でも、値を出さずに dump の前に止める（鍵のパスフレーズを外した鍵を使う案内）
+- DN6（service）: 接続の指定が `service` を使う・`PGSERVICE` がある、のどちらかでパスワードを書いた指定は、dump の前に止める（pg_service.conf か .pgpass に書く案内）。偽の pg_dump のテストで、この 4 つの形で pg_dump を起動しないことを確かめた
+- CN2（`apiBase` の URL の範囲）: 見送り、[I-new-forge-apibase-url-rules](../issues/I-new-forge-apibase-url-rules.md) に起票した。PR 2 の導出は `forge` の値を使わない
+
+`go test ./...`（Postgres 16 の DB を使うテストを含む）が緑。本物の pg_dump 16 で、キーワードの形・query の形・userinfo の形の指定から dump できる。`issuehub dev parity` は違い 0 件。ai_edu の 243759e4 を作り直した DB に取り込み直し（41 秒）、`projects parity` 違い 0 件。
