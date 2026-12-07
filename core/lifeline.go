@@ -216,12 +216,10 @@ func planWaiting(plan *Plan, status string, reviewsOf ReviewsOf) []Wait {
 	return []Wait{{Kind: kind, Plan: plan.ID, Target: target, Draft: draft}}
 }
 
-var workIdle = map[string]bool{"未着手": true, "マージ済み": true, "廃止": true, "統合": true}
-
 func workRowsOf(plan *Plan) []WorkRow {
 	out := []WorkRow{}
 	for _, r := range plan.Progress {
-		if (r.Kind == "計画" && r.State != "承認") || (isCodeKind(r.Kind) && !workIdle[r.State]) {
+		if (r.Kind == "計画" && r.State != "承認") || (isCodeKind(r.Kind) && !(r.State == "未着手" || isTerminal(r.State))) {
 			out = append(out, WorkRow{r.ID, r.State, r.Ref})
 		}
 	}

@@ -354,6 +354,37 @@ func keepErrors(list []string) (kept []string, dropped int) {
 	return kept, dropped
 }
 
+// ── 仕様から意図して変えた所 ─────────────────────────────
+// 巻き取った起票の要件で issueflow と変えた結果は、期待の側をここで書き換えてから比べる (起票の ID と並べる)。
+
+var intendedChanges = []struct {
+	issue string
+	from  *regexp.Regexp
+	to    string
+}{
+	// I-0509: 直し方に ASCII で切った URL を出さない (日本語を含む正しい URL が変わる)
+	{"I-0509", regexp.MustCompile(`裸の URL の後ろに文字が続いている \(<[^>]*> と山括弧で囲む\)`), "裸の URL の後ろに文字が続いている (URL の終わりまでを <…> で囲む)"},
+}
+
+func intended(v any) any {
+	switch x := v.(type) {
+	case string:
+		for _, c := range intendedChanges {
+			x = c.from.ReplaceAllString(x, c.to)
+		}
+		return x
+	case map[string]any:
+		for k, val := range x {
+			x[k] = intended(val)
+		}
+	case []any:
+		for i, val := range x {
+			x[i] = intended(val)
+		}
+	}
+	return v
+}
+
 // ── 呼び出しを流す ─────────────────────────────────────────
 
 type replay struct {
@@ -1028,7 +1059,7 @@ func TestFixtures(t *testing.T) {
 					continue
 				}
 				replayed++
-				if d := firstDiff("", normalize(asJSON(t, want)), normalize(asJSON(t, got))); d != "" {
+				if d := firstDiff("", intended(normalize(asJSON(t, want))), normalize(asJSON(t, got))); d != "" {
 					t.Errorf("%s: 結果が違う%s", where, d)
 				}
 			}

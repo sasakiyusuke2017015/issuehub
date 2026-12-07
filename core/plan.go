@@ -38,6 +38,18 @@ func isTerminal(state string) bool {
 	return state == "マージ済み" || state == "廃止" || state == "統合"
 }
 
+// isOpenCheck は検証行がまだ確かめを待つ状態か (未・保留)。語彙の残り (済み・スキップ) が片付いた状態。
+func isOpenCheck(state string) bool { return state == "未" || state == "保留" }
+
+// IsSettledRow は進捗表の行が片付いたか (コード行は マージ済み・廃止・統合、検証行は 済み・スキップ)。
+// 導出と線の一覧・棚の片付いた数が、この 1 つの判定を使う。
+func IsSettledRow(kind, state string) bool {
+	if kind == "検証" {
+		return contains(checkStates, state) && !isOpenCheck(state)
+	}
+	return isTerminal(state)
+}
+
 func isCodeKind(kind string) bool { return kind == "PR" || kind == "残課題" }
 
 var planPhaseStatus = map[string]string{
@@ -295,6 +307,20 @@ func validateDecisions(plan *Plan) []string {
 		}
 	}
 	return errs
+}
+
+// validateDecisionLog は、決まった形の論点の表を持つ Plan で、判断ログの表がフェンスの外に 1 つかを見る。
+// 論点の決定は判断ログの表へ 1 行足して書くので、表が 2 つあると足す先が決まらない。
+func validateDecisionLog(plan *Plan, text string) []string {
+	_, lines := splitLines(text)
+	if _, _, ok := decisionTableOf(lines); !ok {
+		return []string{}
+	}
+	tables, _ := sectionTables(lines, "## 判断ログ")
+	if len(tables) > 1 {
+		return []string{fmt.Sprintf("%s: 判断ログの表がフェンスの外に %d つある (論点の決定を足す表を 1 つにまとめる)", plan.ID, len(tables))}
+	}
+	return []string{}
 }
 
 // ── 検証台帳 ──
@@ -960,7 +986,7 @@ func deriveStatus(plan *Plan, plans *Plans, ledger *Ledger) StatusResult {
 		if r.Kind != "検証" {
 			continue
 		}
-		if s := effectiveCheckState(r, ledger); s == "未" || s == "保留" {
+		if isOpenCheck(effectiveCheckState(r, ledger)) {
 			return StatusResult{StatusVerifying, errs, ruleN(9)}
 		}
 	}

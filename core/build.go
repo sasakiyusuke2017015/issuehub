@@ -160,6 +160,7 @@ func Build(in Input) (res Result, err error) {
 		loaded := ParseLedger(ledgerRec.Text)
 		sections := parseStepSections(ledgerRec.Text, "## 手順")
 		errs = append(errs, validateLedgerSteps(loaded, sections)...)
+		errs = append(errs, validateStepFence(ledgerRec.Text, "## 手順", "検証台帳 ## 手順")...)
 		errs = append(errs, validateLedgerAssets(ledgerRec.Text, in.OutputsName, files)...)
 		promoted := promoteLedgerSteps(ledgerRec.Text, loaded, sections)
 		out.put(KindLedger, "ledger", ledgerRec.Text, "手順のある検証行の昇格", func(t string) string {
@@ -198,6 +199,9 @@ func Build(in Input) (res Result, err error) {
 			errs = append(errs, p.ID+": "+e)
 		}
 		if !closed {
+			for _, e := range validateStepFence(r.Text, "## 検証", "## 検証") {
+				errs = append(errs, p.ID+": "+e)
+			}
 			for _, e := range validatePlanAssets(p.ID, r.Text, in.OutputsName, files) {
 				errs = append(errs, p.ID+": "+e)
 			}
@@ -242,6 +246,7 @@ func Build(in Input) (res Result, err error) {
 		p := pr.plan
 		errs = append(errs, validatePlanHeader(p)...)
 		errs = append(errs, validateDecisions(p)...)
+		errs = append(errs, validateDecisionLog(p, pr.rec.Text)...)
 		r := deriveStatus(p, plans, ledger)
 		for _, e := range r.Errors {
 			errs = append(errs, p.ID+": "+e)

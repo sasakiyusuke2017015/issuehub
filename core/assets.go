@@ -44,6 +44,7 @@ var (
 	imageRe         = regexp.MustCompile(`!\[[^\]]*\]\(` + reS + `*(?:<([^>]*)>|([^` + wsClass + `)]+))(?:` + reS + `+(?:"[^"]*"|'[^']*'))?` + reS + `*\)`)
 	angleLinkRe     = regexp.MustCompile(`<https?:\/\/[^>` + wsClass + `]*>`)
 	linkRe          = regexp.MustCompile(`!?\[[^\]]*\]\([^)]*\)`)
+	imageLinkRe     = regexp.MustCompile(`!\[[^\]]*\]\([^)]*\)`)
 	bareURLRe       = regexp.MustCompile(`https?:\/\/[^` + wsClass + `<]*`)
 	urlASCIIRe      = regexp.MustCompile(`^https?:\/\/[\x21-\x3B\x3D\x3F-\x7E]*`)
 	schemeRe        = regexp.MustCompile(`(?i)^[a-z][a-z0-9+.-]*:`)
@@ -95,7 +96,8 @@ func withoutCode(line string) string {
 
 // brokenBareURLs は 1 行の、後ろの文字を取り込んで壊れた裸の URL。
 func brokenBareURLs(line string) []string {
-	masked := linkRe.ReplaceAllString(angleLinkRe.ReplaceAllString(withoutCode(line), " "), " ")
+	// 画像を先に消してから外側のリンクを消す (`[![i](a.png)](https://x)` の `](https://x)` を残さない)
+	masked := linkRe.ReplaceAllString(imageLinkRe.ReplaceAllString(angleLinkRe.ReplaceAllString(withoutCode(line), " "), " "), " ")
 	out := []string{}
 	for _, extent := range bareURLRe.FindAllString(masked, -1) {
 		if len(urlASCIIRe.FindString(extent)) < len(extent) {
@@ -189,11 +191,13 @@ func imageProblem(src, recordDir, outputsName, id string, files Files) string {
 	if !contains(imageExtensions, ext) {
 		return "拡張子は " + strings.Join(imageExtensions, " / ") + " だけ"
 	}
-	current := dir
-	for _, part := range append([]string{""}, strings.Split(rel, "/")...) {
-		if part != "" {
-			current = current + "/" + part
-		}
+	// 置き場の親 (shots) から 1 段ずつ見る (親が symlink でも置き場の外を指せる)
+	if files.Stat(shotsDir).Symlink {
+		return "シンボリックリンクは使わない"
+	}
+	current := shotsDir
+	for _, part := range append([]string{id}, strings.Split(rel, "/")...) {
+		current = current + "/" + part
 		st := files.Stat(current)
 		if !st.Exists {
 			return "ファイルが無い"
@@ -229,8 +233,7 @@ func validateAssetSection(s assetSection, files Files) []string {
 	for _, l := range assetSectionLines(s.text, s.heading) {
 		where := s.whereOf(l.sub)
 		for _, u := range brokenBareURLs(l.text) {
-			intended := urlASCIIRe.FindString(u)
-			errs = append(errs, fmt.Sprintf("%s の %d 行目: 裸の URL の後ろに文字が続いている (<%s> と山括弧で囲む): %s", where, l.n, intended, u))
+			errs = append(errs, fmt.Sprintf("%s の %d 行目: 裸の URL の後ろに文字が続いている (URL の終わりまでを <…> で囲む): %s", where, l.n, u))
 		}
 		for _, m := range imageRe.FindAllStringSubmatchIndex(withoutCode(l.text), -1) {
 			masked := withoutCode(l.text)
@@ -255,10 +258,14 @@ func validateAssetSection(s assetSection, files Files) []string {
 				counts[id] = c
 				order = append(order, id)
 			}
-			// 数えるのは参照の書いたままのパスを記録のディレクトリから解決したもの (同じ画像の 2 回の参照は 1 枚)
-			key := "rel:" + path.Clean("/"+s.recordDir+"/"+src)
-			if strings.HasPrefix(src, "/") {
-				key = "abs:" + path.Clean(src)
+			// 数えるのはデコードしたパスを記録のディレクトリから解決したもの (同じ画像の 2 回の参照・a%20b.png と a b.png は 1 枚)
+			p := src
+			if d, ok := jsDecodeURIComponent(queryHashRe.Split(src, 2)[0]); ok {
+				p = d
+			}
+			key := "rel:" + path.Clean("/"+s.recordDir+"/"+p)
+			if strings.HasPrefix(p, "/") {
+				key = "abs:" + path.Clean(p)
 			}
 			c.files[key] = true
 		}

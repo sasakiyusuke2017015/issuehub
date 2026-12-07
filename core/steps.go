@@ -173,23 +173,111 @@ func stepCounts(steps []*Step) stepCount {
 	return c
 }
 
-// partialDoneProblem は未の手順が残る `済み` の行を通せないときの理由 (通せるなら空)。
-func partialDoneProblem(steps []*Step, ref string) string {
+// CloseCode は未の手順を残して済みにできない理由の種類。呼ぶ側は文言でなく種類で分ける。
+type CloseCode string
+
+const (
+	CloseOK   CloseCode = ""      // 済みにできる
+	CloseNG   CloseCode = "ng"    // 不具合の手順が残る
+	CloseNoOK CloseCode = "no-ok" // OK の手順が無い
+)
+
+// CloseCheck は CloseWithOpenSteps の答え。Open は済みにできるときの未の手順の数、Count は不具合の数。
+type CloseCheck struct {
+	Code   CloseCode
+	Open   int
+	Count  int
+	Reason string
+}
+
+// CloseWithOpenSteps は未の手順が残る行を済みにできるか (不具合が 0・OK が 1 つ以上)。
+// 検査・棚の行ごとの済み・台帳の行が、この 1 つの判定を使う。
+func CloseWithOpenSteps(steps []*Step) CloseCheck {
 	c := stepCounts(steps)
 	if c.ng > 0 {
-		return fmt.Sprintf("不具合の手順が %d つ残っているのに 済み (直ったら [x] に付け直す。戻すなら 未 と担当・期限を書き直す)", c.ng)
+		return CloseCheck{Code: CloseNG, Count: c.ng, Reason: fmt.Sprintf("不具合の手順が %d つ残っている (直ったら [x] に付け直す)", c.ng)}
 	}
 	if c.ok == 0 {
-		return "手順が残っているのに 済み (OK の手順が無い (1 つ以上を [x] にしてから済みにする))"
+		return CloseCheck{Code: CloseNoOK, Reason: "OK の手順が無い (1 つ以上を [x] にしてから済みにする)"}
+	}
+	return CloseCheck{Code: CloseOK, Open: c.open}
+}
+
+// BoardCheckRecord は棚の行ごとの済みの参照 `<日付> <担当> 棚で確認[（未 m）][ · 備考]`。
+// 未の手順を残して済みにするときだけ open を渡す。棚の保存と検査 (partialDoneRe) の形はここが 1 か所で持つ。
+func BoardCheckRecord(date, owner string, open int, memo string) string {
+	out := date + " " + owner + " 棚で確認"
+	if open > 0 {
+		out += fmt.Sprintf("（未 %d）", open)
+	}
+	if memo != "" {
+		out += " · " + memo
+	}
+	return out
+}
+
+// partialDoneProblem は未の手順が残る `済み` の行を通せないときの理由 (通せるなら空)。
+// 参照が BoardCheckRecord の「未 m」の形で、m が `[ ]` の数と同じときだけ通す。
+func partialDoneProblem(steps []*Step, ref string) string {
+	close := CloseWithOpenSteps(steps)
+	switch close.Code {
+	case CloseNG:
+		return fmt.Sprintf("不具合の手順が %d つ残っているのに 済み (直ったら [x] に付け直す。戻すなら 未 と担当・期限を書き直す)", close.Count)
+	case CloseNoOK:
+		return "手順が残っているのに 済み (" + close.Reason + ")"
 	}
 	m := partialDoneRe.FindStringSubmatch(jsTrim(ref))
 	if m == nil {
 		return "手順が残っているのに 済み (未の手順を残して済みにするなら参照を '<日付> <担当> 棚で確認（未 m）' にする。戻すなら 未 と担当・期限を書き直す)"
 	}
-	if n, _ := strconv.Atoi(m[3]); n != c.open {
-		return fmt.Sprintf("参照の「未 %s」が [ ] の数 (%d) と合わない", m[3], c.open)
+	if n, _ := strconv.Atoi(m[3]); n != close.Open {
+		return fmt.Sprintf("参照の「未 %s」が [ ] の数 (%d) と合わない", m[3], close.Open)
 	}
 	return ""
+}
+
+// unclosedStepFence は heading の節の中で開いたまま閉じないフェンスの行番号 (1 から。無ければ 0)。
+// 閉じないフェンスは後ろの `### <ID>` の節と `##` の節まで、手順の続きの行として飲み込む。
+func unclosedStepFence(text, heading string) int {
+	_, lines := splitLines(text)
+	marks := fenceMarks(lines)
+	if len(lines) == 0 {
+		return 0
+	}
+	if last := marks[len(lines)-1]; last != FenceOpen && last != FenceInside {
+		return 0
+	}
+	open := -1
+	for i := len(lines) - 1; i >= 0; i-- {
+		if marks[i] == FenceOpen {
+			open = i
+			break
+		}
+	}
+	inSection := false
+	for i := 0; i < open; i++ {
+		if marks[i] != FenceNone {
+			continue
+		}
+		if jsTrim(lines[i]) == heading {
+			inSection = true
+		} else if inSection && isHeadingLine(lines[i], 1, 2) {
+			inSection = false
+		}
+	}
+	if !inSection {
+		return 0
+	}
+	return open + 1
+}
+
+// validateStepFence は節の中で閉じないフェンスの検査。where は `## 検証` / `検証台帳 ## 手順`。
+func validateStepFence(text, heading, where string) []string {
+	n := unclosedStepFence(text, heading)
+	if n == 0 {
+		return []string{}
+	}
+	return []string{fmt.Sprintf("%s の %d 行目で開いたフェンスが閉じていない (後ろの節まで手順の続きに入る。同じ記号で閉じる)", where, n)}
 }
 
 // parseStepSections は heading (`## 検証` / `## 手順`) の節にある `### <ID>` の見出しを、前提・手順・続きの行に分ける。
