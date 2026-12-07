@@ -241,7 +241,7 @@ issueflow の `check` の規則を、記録の中核のライブラリ（下）�
 - **検査の範囲**: 変えた記録と、その記録と系譜・フロー・進捗表の統合でつながる記録だけを読み直し、プロジェクト全体の規則（起票の所属・コード行の持ち主）は導出した表で見る。
   ai_edu の記録の数（約 4,000 本）で、1 件の起票の書き込みが 3 秒以内に返ることを検証 1b で確かめる
 - 検査に落ちたら、トランザクションを戻して何も入れずに 422 と、落ちた規則・記録・行を返す
-- **ゆるい検査のもの**: メモは題名だけを見る（本文に `ai_edu の起票 `I-new-x`` のような文字列があっても、ほかの記録の書き込みを止めない。メモは記録の検査の入力に入れない）
+- **ゆるい検査のもの**: メモは題名だけを見る（本文に `` ai_edu の起票 `I-new-x` `` のような文字列があっても、ほかの記録の書き込みを止めない。メモは記録の検査の入力に入れない）
 
 ### 記録の中核を issuehub に移す
 
@@ -549,7 +549,7 @@ ai_edu の記録を `ai-edu` プロジェクトへ移し、ai_edu のリポジ�
 3. **PR 3**: 書き込み（変更のまとまり・番号・`{{id}}` と `{{new:<key>}}`・生成物の取り除き・人が書く状態・検査・409・`dryRun`・上限・凍結・止まるとき）・「操作の口」・token（期限・最後に使った時刻・回数の上限）・メモ・Review の対象版・`review-kit` を作る。
    自動テスト: token なしは 401・期限切れは 401・`read` は 403・凍結中は 423・同時に作った 2 つの起票が別の番号になる（並べて 20 回）・クライアントが書いた ID は 422・消した番号を使い回さない・
    系譜を消す更新・存在しない相手・生成物を手で変えた文書は 422 で何も入らない・`❌ 撤回` と `やらない` は送れて、外すと導出の値に戻る・`base` の後に同じ記録が変わっていれば 409・別の記録だけなら通る・
-   起票を作ると同じ版でフローができる・`回収` を書いた Plan がフローに写る・`{{new:<key>}}` がコードの中で置き換わらない・メモの本文の `ai_edu の起票 `I-new-x`` が記録の書き込みを止めない・
+   起票を作ると同じ版でフローができる・`回収` を書いた Plan がフローに写る・`{{new:<key>}}` がコードの中で置き換わらない・メモの本文の `` ai_edu の起票 `I-new-x` `` が記録の書き込みを止めない・
    操作の口が指定の行だけを変え、語彙の外は 422・行が無ければ 404・棚の保存（操作の口）でも書き込みと同じ検査が流れ、検証の手順の記録の形を壊す保存は 422・「済んでいる疑い」に、終端でない行の PR がマージ済みの Plan が出て、行がすべて終端の Plan と、起票がすべて `やらない` のフローは出ない・どのフローにも属さない開いた Plan を作る変更と、実装の持ち主の無いコード行を残す変更（開いた Plan に、どのフローの実施の対応にも載らない `未着手` の行を足す）は 422 で、`details` にその Plan の ID と行 ID が出て何も入らない・存在しない改訂を対象版にした Review は 422・`review-kit` が対象の改訂と関係する記録と `kit.json` を出す・
    書き込みの途中で SIGTERM を送っても半端な版が残らない・凍結の判定の直後で待たせた書き込み（REST・操作の口・MCP）と `freeze` を競わせても、`freeze` が返した版の後に版が増えない・状態の行を省いた全文の更新は人の値を変えず、生成物の行だけを変えた全文の更新は 422・写しからの復元で番号と版と人の値が続き、履歴なしの改訂を指す Review の対象版が通る・履歴なしの改訂の読み出しは 410 で、上限を超える改訂は 404・更新しても履歴なしの上限が広がらない・token の値がログと DB に出ない・取り込んだ ai_edu の記録で 1 件の起票が 3 秒以内・`backlog` が今の issueflow の `backlog` と同じ区分を返す（別のブランチの印を除く）
 4. **PR 3b**: MCP と forge とのつながり（`pr_states`・Gitea の webhook・定期の照会。照会は Gitea と GitHub）を作る。
@@ -759,7 +759,7 @@ GitHub は、プロジェクト `trial-gh` を `docker compose exec issuehub iss
 
 - [ ] (A) `docker compose exec issuehub issuehub projects freeze ai-edu-rb` の後に `issuehub issues new ai-edu-rb frozen-check` を流す → 終了コードが 0 以外で、423
 - [ ] (A) `docker compose exec issuehub issuehub projects export ai-edu-rb /tmp/rb-<回> --legacy` → `docker compose cp issuehub:/tmp/rb-<回> C:/issuehub-rb-<回>` を流し（`<回>` は `a`）、`C:/issuehub-rb-<回>/outputs` だけを clone の `outputs` に置いて、`pnpm --dir C:/issuehub-rollback/ai_edu issueflow sync` → `pnpm --dir C:/issuehub-rollback/ai_edu issueflow check` を流す → `check` が通る
-- [ ] (A) clone に `outputs/issues/_template.md` から仮の名前の起票 `ai_edu の起票 `I-new-rb-check`.md` を作り、`pnpm --dir C:/issuehub-rollback/ai_edu issueflow assign --no-fetch` → `check` を流す → 番号が振られ、`check` が通る
+- [ ] (A) clone に `outputs/issues/_template.md` から仮の名前の起票 `` ai_edu の起票 `I-new-rb-check`.md `` を作り、`pnpm --dir C:/issuehub-rollback/ai_edu issueflow assign --no-fetch` → `check` を流す → 番号が振られ、`check` が通る
 - [ ] (A) clone の手元の棚（`pnpm --dir C:/issuehub-rollback/ai_edu issueflow board`）を開き、検証の手順を 1 つ保存する → 保存でき、作業ツリーに差分が出る
 - [ ] (A) clone を「各回の戻し方」で開始の状態に戻し、`docker compose exec issuehub issuehub projects unfreeze ai-edu-rb` の後に `issuehub issues new ai-edu-rb unfrozen-check` を流す → 起票が作れる
 - [ ] (B) clone に「戻す変更を当てる」を流してから、起票 1 件・本文に `I-new-unresolved` を含むメモ 1 件（`issuehub notes add ai-edu-rb "戻しの確認 I-new-unresolved"`）・`P-0001@<今の改訂>` を対象版にした計画レビューの Review 1 件を作って ID を控え、(A) の 1・2 行目と同じ手順を `<回>` を `b` にして流す → `check` が通り、控えた起票と Review の ID が `C:/issuehub-rb-b/outputs/` と clone の `outputs/` の両方にあり、Review の `対象版` が `P-0001@<改訂>` のまま。メモは `C:/issuehub-rb-b/notes/` にあり、clone には無い
