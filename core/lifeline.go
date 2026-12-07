@@ -96,8 +96,8 @@ func ReviewKind(r *Review) string {
 	return "unknown"
 }
 
-// reviewSlugOf は記録の名前から slug を取る (`R-0001-foo-review` → `foo-review`、仮の名前 `R-new-foo-review` → `foo-review`)。
-func reviewSlugOf(id, name string) string {
+// recordSlugOf は記録の名前から slug を取る (`R-0001-foo-review` → `foo-review`、仮の名前 `R-new-foo-review` → `foo-review`)。
+func recordSlugOf(id, name string) string {
 	if rest, ok := strings.CutPrefix(name, id+"-"); ok {
 		return rest
 	}

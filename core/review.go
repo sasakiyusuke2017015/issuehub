@@ -235,7 +235,7 @@ type Review struct {
 func ParseReview(id, name, text string) *Review {
 	lineage := ParseLineage(text)
 	p := ParsePlan(text, name)
-	r := &Review{ID: id, Name: name, Slug: reviewSlugOf(id, name), Text: text, Lineage: lineage, Verdict: ParseVerdict(text), Created: p.Created,
+	r := &Review{ID: id, Name: name, Slug: recordSlugOf(id, name), Text: text, Lineage: lineage, Verdict: ParseVerdict(text), Created: p.Created,
 		Request: ParseRequest(text), KindHeader: p.Header["レビュー種別"]}
 	for _, row := range lineage.Rows {
 		if !row.Generated && row.Rel == "対象" {

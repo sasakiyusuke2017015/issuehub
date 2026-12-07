@@ -36,7 +36,7 @@ func NewLineContext(in Input) (*LineContext, error) {
 	reviews, audits, issues, flows := parseDocs(byKind)
 	plans := NewPlans()
 	for _, r := range byKind[KindPlan] {
-		plans.Add(ParsePlan(r.Text, r.Name))
+		plans.Add(planOf(r, r.Text))
 	}
 	ledger := newLedger()
 	if ledgerRec != nil {

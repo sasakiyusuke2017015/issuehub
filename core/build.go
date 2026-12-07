@@ -25,7 +25,8 @@ const (
 	KindLedger Kind = "ledger"
 )
 
-// Record は記録 1 本 (ID・種類・本文)。Name は `<ID>-<slug>` (ID の読みに使う。仮の名前は ID と同じ)。
+// Record は記録 1 本 (ID・種類・本文)。導出と参照は ID だけを使う。
+// Name は `<ID>-<slug>` で、slug (Review の種類の手がかり・表示) を取るのにだけ使う。空でもよい。
 type Record struct {
 	ID   string
 	Name string
@@ -117,6 +118,20 @@ func groupRecords(records []Record) (map[Kind][]Record, *Record) {
 	return byKind, ledgerRec
 }
 
+// planOf は記録 1 本の Plan。ID は記録の ID で、名前からは slug だけを取る。
+func planOf(r Record, text string) *Plan {
+	p := ParsePlan(text, r.Name)
+	p.ID, p.Name, p.Slug = r.ID, r.Name, recordSlugOf(r.ID, r.Name)
+	return p
+}
+
+// flowOf は記録 1 本のフロー。ID は記録の ID。
+func flowOf(r Record) *Flow {
+	c := ParseFlow(r.Text, r.Name)
+	c.ID, c.Name = r.ID, r.Name
+	return c
+}
+
 // parseDocs は Plan と台帳のほかの記録を読む。
 func parseDocs(byKind map[Kind][]Record) (reviews, audits []*Review, issues *Issues, flows *Flows) {
 	reviews, audits = []*Review{}, []*Review{}
@@ -132,7 +147,7 @@ func parseDocs(byKind map[Kind][]Record) (reviews, audits []*Review, issues *Iss
 	}
 	flows = NewFlows()
 	for _, r := range byKind[KindFlow] {
-		flows.Add(ParseFlow(r.Text, r.Name))
+		flows.Add(flowOf(r))
 	}
 	return reviews, audits, issues, flows
 }
@@ -189,7 +204,7 @@ func Build(in Input) (res Result, err error) {
 	planRecs := []planRec{}
 	plans := NewPlans()
 	for _, r := range byKind[KindPlan] {
-		p := ParsePlan(r.Text, r.Name)
+		p := planOf(r, r.Text)
 		closed := isClosedPlan(p)
 		sections := []*StepSection{}
 		if !closed {
@@ -216,7 +231,7 @@ func Build(in Input) (res Result, err error) {
 			return promotePlanSteps(t, pp, sections)
 		})
 		if promoted != r.Text {
-			p = ParsePlan(promoted, p.Name)
+			p = planOf(r, promoted)
 		}
 		_, ids := verifyRows(p)
 		p.Verify = sectionMap(sections, ids)

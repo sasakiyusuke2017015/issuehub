@@ -19,9 +19,19 @@ func TestDecisionLogTables(t *testing.T) {
 	if got := validateDecisionLog(ParsePlan(two, "P-0001-x.md"), two); len(got) != 1 || !strings.Contains(got[0], "判断ログの表がフェンスの外に 2 つある") {
 		t.Fatalf("表が 2 つの判断ログを知らせない: %v", got)
 	}
-	fenced := decisionPlanHead + "## 判断ログ\n\n| 日付 | 判断 | 理由 |\n|---|---|---|\n\n```\n| 例 | の | 表 |\n```\n"
-	if got := validateDecisionLog(ParsePlan(fenced, "P-0001-x.md"), fenced); len(got) != 0 {
-		t.Fatalf("フェンスの中の表を数えた: %v", got)
+	one := decisionPlanHead + "## 判断ログ\n\n| 日付 | 判断 | 理由 |\n|---|---|---|\n\n```\n| 例 | の | 表 |\n```\n"
+	if got := validateDecisionLog(ParsePlan(one, "P-0001-x.md"), one); len(got) != 0 {
+		t.Fatalf("フェンスの外に 1 つの表を知らせた: %v", got)
+	}
+	for name, text := range map[string]string{
+		"節が無い":     decisionPlanHead,
+		"表が無い":     decisionPlanHead + "## 判断ログ\n\nまだ無い\n",
+		"フェンスの中だけ": decisionPlanHead + "## 判断ログ\n\n```\n| 日付 | 判断 | 理由 |\n|---|---|---|\n```\n",
+	} {
+		// 表が 0 個の Plan は通す (論点の決定の操作が表を足す。Plan の検証 1b の plan-with-issue.json も判断ログを持たない)
+		if got := validateDecisionLog(ParsePlan(text, "P-0001-x.md"), text); len(got) != 0 {
+			t.Errorf("%s: 表の無い判断ログを止めた: %v", name, got)
+		}
 	}
 	noDecisions := "# P-0001: 論点なし\n\n## 判断ログ\n\n| a |\n|---|\n\n本文\n\n| b |\n|---|\n"
 	if got := validateDecisionLog(ParsePlan(noDecisions, "P-0001-x.md"), noDecisions); len(got) != 0 {
@@ -58,13 +68,18 @@ func TestUnclosedStepFence(t *testing.T) {
 
 // I-0509: 画像と裸の URL の検査の細部
 func TestAssetCheckDetails(t *testing.T) {
-	if got := brokenBareURLs("[![i](a.png)](https://x.test/)です"); len(got) != 0 {
-		t.Fatalf("リンクの中に画像を入れた形を裸の URL にした: %v", got)
+	for _, line := range []string{"[![i](a.png)](https://x.test/)です", `<a href="https://x.test/">確認</a>です`, `<img src="https://x.test/a.png">です`} {
+		if got := brokenBareURLs(line); len(got) != 0 {
+			t.Errorf("リンクや HTML の属性を裸の URL にした: %s → %v", line, got)
+		}
+	}
+	if got := brokenBareURLs(`<a href="https://x.test/">確認</a> と https://y.test/）です`); len(got) != 1 || got[0] != "https://y.test/）です" {
+		t.Errorf("HTML のリンクの後ろの裸の URL を見逃した: %v", got)
 	}
 	text := "# P-0001: x\n\n## 検証\n\n- [ ] https://ja.wikipedia.org/wiki/日本 を開く\n"
 	got := validatePlanAssets("P-0001", text, "outputs", statFiles{})
-	if len(got) != 1 || !strings.Contains(got[0], "URL の終わりまでを <…> で囲む") || strings.Contains(got[0], "<https://ja.wikipedia.org/wiki/>") {
-		t.Fatalf("直し方に ASCII で切った URL を出した: %v", got)
+	if len(got) != 1 || !strings.Contains(got[0], "URL の終わりまでを <…> で囲む。例: <https://ja.wikipedia.org/wiki/>") {
+		t.Fatalf("直し方の文言が違う: %v", got)
 	}
 
 	file := FileInfo{Exists: true, Regular: true, Size: 10}

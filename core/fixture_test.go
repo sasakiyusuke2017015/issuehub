@@ -362,8 +362,8 @@ var intendedChanges = []struct {
 	from  *regexp.Regexp
 	to    string
 }{
-	// I-0509: 直し方に ASCII で切った URL を出さない (日本語を含む正しい URL が変わる)
-	{"I-0509", regexp.MustCompile(`裸の URL の後ろに文字が続いている \(<[^>]*> と山括弧で囲む\)`), "裸の URL の後ろに文字が続いている (URL の終わりまでを <…> で囲む)"},
+	// I-0509: 直し方は「URL の終わりまでを囲む」にし、ASCII で切った値は例として出す (日本語を含む正しい URL を切らせない)
+	{"I-0509", regexp.MustCompile(`^(.* の \d+ 行目: )裸の URL の後ろに文字が続いている \((<[^>]*>) と山括弧で囲む\)(: .*)$`), "${1}裸の URL の後ろに文字が続いている (URL の終わりまでを <…> で囲む。例: ${2})${3}"},
 }
 
 func intended(v any) any {
@@ -782,8 +782,41 @@ func (r *replay) build(c fixtureCall) (any, any, error) {
 			statuses[jsStr(m["plan"].(map[string]any)["id"])] = jsStr(m["status"])
 		}
 		got["statuses"], want["statuses"] = res.Statuses, statuses
+		r.sameWithoutNames(in, res)
 	}
 	return got, want, nil
+}
+
+// sameWithoutNames は、Plan・フロー・起票の名前を空にしても、互いに入れ替えても、Build の結果が変わらないことを確かめる
+// (中核は記録の ID で引き、名前からは slug しか取らない)。
+func (r *replay) sameWithoutNames(in Input, want Result) {
+	r.t.Helper()
+	named := []int{}
+	for i, rec := range in.Records {
+		if rec.Kind == KindPlan || rec.Kind == KindFlow || rec.Kind == KindIssue {
+			named = append(named, i)
+		}
+	}
+	variants := map[string]func(i, k int) string{
+		"名前なし":    func(int, int) string { return "" },
+		"名前の入れ替え": func(i, k int) string { return in.Records[named[(k+1)%len(named)]].Name },
+	}
+	for label, nameOf := range variants {
+		recs := append([]Record{}, in.Records...)
+		for k, i := range named {
+			recs[i].Name = nameOf(i, k)
+		}
+		v := in
+		v.Records = recs
+		got, err := Build(v)
+		if err != nil {
+			r.t.Errorf("%s: %v", label, err)
+			continue
+		}
+		if d := firstDiff("", normalize(asJSON(r.t, want)), normalize(asJSON(r.t, got))); d != "" {
+			r.t.Errorf("%s で Build の結果が変わる%s", label, d)
+		}
+	}
 }
 
 func jsPulls(v any) map[int]Pull {
@@ -1050,6 +1083,8 @@ func TestFixtures(t *testing.T) {
 				if c.Throws != nil {
 					if err == nil {
 						t.Errorf("%s: issueflow は例外 (%s) を投げたが、中核は投げない", where, *c.Throws)
+					} else if err.Error() != *c.Throws {
+						t.Errorf("%s: 例外の理由が違う\n  期待: %s\n  中核: %s", where, *c.Throws, err.Error())
 					}
 					replayed++
 					continue

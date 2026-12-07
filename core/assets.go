@@ -45,6 +45,7 @@ var (
 	angleLinkRe     = regexp.MustCompile(`<https?:\/\/[^>` + wsClass + `]*>`)
 	linkRe          = regexp.MustCompile(`!?\[[^\]]*\]\([^)]*\)`)
 	imageLinkRe     = regexp.MustCompile(`!\[[^\]]*\]\([^)]*\)`)
+	htmlTagRe       = regexp.MustCompile(`<[A-Za-z][A-Za-z0-9-]*(?:[` + wsClass + `][^>]*)?>`)
 	bareURLRe       = regexp.MustCompile(`https?:\/\/[^` + wsClass + `<]*`)
 	urlASCIIRe      = regexp.MustCompile(`^https?:\/\/[\x21-\x3B\x3D\x3F-\x7E]*`)
 	schemeRe        = regexp.MustCompile(`(?i)^[a-z][a-z0-9+.-]*:`)
@@ -96,8 +97,10 @@ func withoutCode(line string) string {
 
 // brokenBareURLs は 1 行の、後ろの文字を取り込んで壊れた裸の URL。
 func brokenBareURLs(line string) []string {
-	// 画像を先に消してから外側のリンクを消す (`[![i](a.png)](https://x)` の `](https://x)` を残さない)
-	masked := linkRe.ReplaceAllString(imageLinkRe.ReplaceAllString(angleLinkRe.ReplaceAllString(withoutCode(line), " "), " "), " ")
+	// 画像を先に消してから外側のリンクを消す (`[![i](a.png)](https://x)` の `](https://x)` を残さない)。
+	// HTML のタグの属性 (`<a href="https://x">`) も裸の URL ではない
+	masked := htmlTagRe.ReplaceAllString(angleLinkRe.ReplaceAllString(withoutCode(line), " "), " ")
+	masked = linkRe.ReplaceAllString(imageLinkRe.ReplaceAllString(masked, " "), " ")
 	out := []string{}
 	for _, extent := range bareURLRe.FindAllString(masked, -1) {
 		if len(urlASCIIRe.FindString(extent)) < len(extent) {
@@ -233,7 +236,7 @@ func validateAssetSection(s assetSection, files Files) []string {
 	for _, l := range assetSectionLines(s.text, s.heading) {
 		where := s.whereOf(l.sub)
 		for _, u := range brokenBareURLs(l.text) {
-			errs = append(errs, fmt.Sprintf("%s の %d 行目: 裸の URL の後ろに文字が続いている (URL の終わりまでを <…> で囲む): %s", where, l.n, u))
+			errs = append(errs, fmt.Sprintf("%s の %d 行目: 裸の URL の後ろに文字が続いている (URL の終わりまでを <…> で囲む。例: <%s>): %s", where, l.n, urlASCIIRe.FindString(u), u))
 		}
 		for _, m := range imageRe.FindAllStringSubmatchIndex(withoutCode(l.text), -1) {
 			masked := withoutCode(l.text)

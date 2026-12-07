@@ -310,12 +310,12 @@ func validateDecisions(plan *Plan) []string {
 }
 
 // validateDecisionLog は、決まった形の論点の表を持つ Plan で、判断ログの表がフェンスの外に 1 つかを見る。
-// 論点の決定は判断ログの表へ 1 行足して書くので、表が 2 つあると足す先が決まらない。
 func validateDecisionLog(plan *Plan, text string) []string {
 	_, lines := splitLines(text)
 	if _, _, ok := decisionTableOf(lines); !ok {
 		return []string{}
 	}
+	// 節や表が無いのは通す (論点の決定の操作が表を足せる)。2 つ以上は足す先が決まらない
 	tables, _ := sectionTables(lines, "## 判断ログ")
 	if len(tables) > 1 {
 		return []string{fmt.Sprintf("%s: 判断ログの表がフェンスの外に %d つある (論点の決定を足す表を 1 つにまとめる)", plan.ID, len(tables))}
