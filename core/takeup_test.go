@@ -68,7 +68,7 @@ func TestUnclosedStepFence(t *testing.T) {
 
 // I-0509: 画像と裸の URL の検査の細部
 func TestAssetCheckDetails(t *testing.T) {
-	for _, line := range []string{"[![i](a.png)](https://x.test/)です", `<a href="https://x.test/">確認</a>です`, `<img src="https://x.test/a.png">です`, `<a title="確認 > 詳細" href="https://x.test/">確認</a>です`, `<a title='a > b' href="https://x.test/">確認</a>です`, `<a href="https://x.test/日本" title="<https://y.test/">確認</a>です`} {
+	for _, line := range []string{"[![i](a.png)](https://x.test/)です", `<a href="https://x.test/">確認</a>です`, `<img src="https://x.test/a.png">です`, `<a title="確認 > 詳細" href="https://x.test/">確認</a>です`, `<a title='a > b' href="https://x.test/">確認</a>です`, `<a href="https://x.test/日本" title="<https://y.test/">確認</a>です`, `<a href="https://x.test/日本" title="[例](">確認 (詳細)</a>`} {
 		if got := brokenBareURLs(line); len(got) != 0 {
 			t.Errorf("リンクや HTML の属性を裸の URL にした: %s → %v", line, got)
 		}
@@ -88,6 +88,18 @@ func TestAssetCheckDetails(t *testing.T) {
 		text := "# P-0001: x\n\n## 検証\n\n- [ ] " + first + "\n- [ ] https://y.test/）を開く\n"
 		if got := validatePlanAssets("P-0001", text, "outputs", statFiles{}); len(got) != 1 || !strings.Contains(got[0], "6 行目") {
 			t.Errorf("%s の次の手順の裸の URL を見逃した: %v", first, got)
+		}
+	}
+	// 閉じない <a は、次の行の山括弧のリンクの > でも閉じない。見出しを挟んだ行へは続かない
+	for name, c := range map[string]struct {
+		text string
+		line string
+	}{
+		"次の < で打ち切る": {"# P-0001: x\n\n## 検証\n\n- [ ] <a\n  https://y.test/）を開く。参考 <https://x.test/>\n", "6 行目"},
+		"見出しを挟む":     {"# P-0001: x\n\n## 検証\n\n- [ ] <a\n### 検証 2\n  https://y.test/）です >\n", "7 行目"},
+	} {
+		if got := validatePlanAssets("P-0001", c.text, "outputs", statFiles{}); len(got) != 1 || !strings.Contains(got[0], c.line) || !strings.HasSuffix(got[0], "https://y.test/）を開く。参考") && !strings.HasSuffix(got[0], "https://y.test/）です") {
+			t.Errorf("%s: 裸の URL を見逃した: %v", name, got)
 		}
 	}
 	text := "# P-0001: x\n\n## 検証\n\n- [ ] https://ja.wikipedia.org/wiki/日本 を開く\n"

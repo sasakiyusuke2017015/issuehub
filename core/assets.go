@@ -96,19 +96,14 @@ func withoutCode(line string) string {
 
 // brokenBareURLs は 1 行の、後ろの文字を取り込んで壊れた裸の URL。
 func brokenBareURLs(line string) []string {
-	return brokenBareURLsOf(maskHTMLSection([]string{maskMarkdownLinks(line)})[0])
+	return brokenBareURLsOf(maskHTMLSection([]string{withoutCode(line)}, nil)[0])
 }
 
-// maskMarkdownLinks はコードと Markdown のリンク・画像を空白にする。画像を先に消してから外側のリンクを消す
-// (`[![i](a.png)](https://x)` の `](https://x)` を残さない)。リンクのタイトルの `<a` を HTML のタグと読まないよう、タグより先に消す。
-func maskMarkdownLinks(line string) string {
-	return linkRe.ReplaceAllString(imageLinkRe.ReplaceAllString(withoutCode(line), " "), " ")
-}
-
-// brokenBareURLsOf はリンクとタグを消した後の 1 行から壊れた裸の URL を拾う。山括弧のリンクはタグの後に消す
-// (属性値の中の `<https://…` を山括弧のリンクと読まない)。
+// brokenBareURLsOf はコードと HTML のタグを消した後の 1 行から壊れた裸の URL を拾う。
+// タグを先に消す (属性値の中の `<https://…`・`[例](` を山括弧のリンクや Markdown のリンクと読まない)。
+// 画像を先に消してから外側のリンクを消す (`[![i](a.png)](https://x)` の `](https://x)` を残さない)。
 func brokenBareURLsOf(masked string) []string {
-	masked = angleLinkRe.ReplaceAllString(masked, " ")
+	masked = linkRe.ReplaceAllString(imageLinkRe.ReplaceAllString(angleLinkRe.ReplaceAllString(masked, " "), " "), " ")
 	out := []string{}
 	for _, extent := range bareURLRe.FindAllString(masked, -1) {
 		if len(urlASCIIRe.FindString(extent)) < len(extent) {
@@ -120,7 +115,8 @@ func brokenBareURLsOf(masked string) []string {
 
 // maskHTMLSection は節の行の HTML の開くタグ (`<a href="…">`) を空白にする。属性値の引用符の中の `>` ではタグを閉じない。
 // 閉じる `>` が同じ行か、直後に続く字下げした行 (手順の続きの行) にあるときだけタグとして消す。閉じない `<`・`\<` はタグにしない。
-func maskHTMLSection(lines []string) []string {
+// nums は行の元の行番号 (行を越えるのは番号が続くときだけ。nil なら 1 行)。
+func maskHTMLSection(lines []string, nums []int) []string {
 	out := make([]string, len(lines))
 	var b strings.Builder
 	li, i := 0, 0
@@ -139,7 +135,7 @@ func maskHTMLSection(lines []string) []string {
 				continue
 			}
 			if start == len(line) || isJSSpace(rune(line[start])) {
-				if lj, end, ok := htmlTagClose(lines, li, start); ok {
+				if lj, end, ok := htmlTagClose(lines, nums, li, start); ok {
 					b.WriteByte(' ')
 					for li < lj {
 						out[li] = b.String()
@@ -161,11 +157,11 @@ func maskHTMLSection(lines []string) []string {
 func isIndentedLine(l string) bool { return l != "" && (l[0] == ' ' || l[0] == '\t') }
 
 // htmlTagClose は lines[li][from:] から属性を読み、引用符の外の `>` の行と直後の位置を返す。
-// 行を越えるのは、直後に続く字下げした行だけ。
-func htmlTagClose(lines []string, li, from int) (lj, end int, ok bool) {
+// 引用符の外の `<` に出会ったらタグにしない。行を越えるのは、元の行番号が続く字下げした行だけ。
+func htmlTagClose(lines []string, nums []int, li, from int) (lj, end int, ok bool) {
 	var quote byte
 	for lj = li; lj < len(lines); lj++ {
-		if lj > li && !isIndentedLine(lines[lj]) {
+		if lj > li && (!isIndentedLine(lines[lj]) || nums == nil || nums[lj] != nums[lj-1]+1) {
 			return 0, 0, false
 		}
 		line := lines[lj]
@@ -183,6 +179,8 @@ func htmlTagClose(lines []string, li, from int) (lj, end int, ok bool) {
 				quote = c
 			case c == '>':
 				return lj, i + 1, true
+			case c == '<':
+				return 0, 0, false
 			}
 		}
 	}
@@ -327,10 +325,11 @@ func validateAssetSection(s assetSection, files Files) []string {
 	order := []string{}
 	lines := assetSectionLines(s.text, s.heading)
 	prepped := make([]string, len(lines))
+	nums := make([]int, len(lines))
 	for k, l := range lines {
-		prepped[k] = maskMarkdownLinks(l.text)
+		prepped[k], nums[k] = withoutCode(l.text), l.n
 	}
-	masked := maskHTMLSection(prepped)
+	masked := maskHTMLSection(prepped, nums)
 	for k, l := range lines {
 		where := s.whereOf(l.sub)
 		for _, u := range brokenBareURLsOf(masked[k]) {
