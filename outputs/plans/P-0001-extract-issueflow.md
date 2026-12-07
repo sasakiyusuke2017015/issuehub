@@ -1213,6 +1213,13 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 2026-12-08 | PR 1 のコードレビュー v4（Codex・NEEDS WORK）の B4 を反映した（見送りなし）。行をまたぐ開くタグは、閉じる `>` が直後の字下げした続きの行にあるときだけ読み、Markdown のリンクをタグより先に消す | 対応は Review の「対応」の節 |
 | 2026-12-08 | PR 1 のコードレビュー v5（Codex・NEEDS WORK）の B6 と NICE-TO-HAVE を反映した（見送りなし）。v2〜v5 の BLOCKER がすべて I-0509 の HTML のリンクの細部だったので打ち切りを諮り、指摘どおり直して v6 を取ると決めた（笹木さん）。開くタグは引用符の外の `<` で打ち切り、行をまたぐのは元の行番号が続く字下げした行だけ。タグを Markdown のリンクより先に消す | 対応は Review の「対応」の節 |
 | 2026-12-08 | PR 1 のコードレビュー v6（Codex・NEEDS WORK）の B7 を反映した（見送りなし）。空白だけの行は空行として扱い、開くタグを越えて続けない | 対応は Review の「対応」の節 |
+| 2026-12-08 | PR 2 の生成物の持ち方: 改訂には人が書いた所だけを持つ。取り除くのは、進捗表か `統合先` から導ける Plan の `ステータス` の値（`❌ 撤回` は残す）・`統合` 行の参照・フローと起票の `状態` の値（`やらない` は残す）・`## 系譜` の生成行で、行は消さずに値だけを空にする（差し込むときに同じ位置へ戻すため）。取り除かないのは、進捗表も `統合先` も無い閉じた Plan の `✅` / `❌`（導出の入力で、導けない）と、手順のある検証行の昇格（昇格の前の `未` と参照は sync が上書きして残っていない）。差し込みは中核の Build を書き換えが無くなるまで繰り返す（前の回のステータスが次の回の「閉じた Plan」の判定に効くため。上限 8 回）。ai_edu の 243759e4 の 4,149 本と fixture の 299 の集まりで、取り除いて差し込み直すと元の文書に戻ることを確かめた | 「記録の持ち方」の「人が書いた所だけを正本にする」を、今の書式で導出が成り立つ形にした |
+| 2026-12-08 | PR 2 の migration（`0001_records.sql`）は、PR 2 が使う表（`projects`・`number_counters`・`records`・`record_revisions`・`changesets`・導出した表・`derived`）だけにする。`api_tokens`・`users` は PR 3・PR 5、`pr_states`・`webhook_deliveries` は PR 3b、`chunks`・`embeddings`・`attachments` は PR 4、`snapshot_pulls` は PR 6 の migration で、使う PR が足す。`records.review_open` も PR 3 で足す | 使わない表を先に置くと、使う PR で形を直す migration が増える |
+| 2026-12-08 | PR 2 の取り込みは画像（`outputs/shots/`）を入れない。置き場にファイルがあれば止まり、PR 4（storage）で画像と一緒に入れる。ai_edu の 243759e4 には画像が 0 枚。記録でないファイル（`_template.md`・`audits/issueflow-uiux-evidence/` の 6 本）は入れず、取り込みの出力に一覧を出す | 画像の中身の置き場（storage）が PR 4 まで無い |
+| 2026-12-08 | PR 2 の前の改訂の読み出し（`records get --at`・API の `?at=`）は、その改訂の人が書いた所を返し、生成物を差し込まない（応答の `rendered` が false）。生成物の写しは今の版の分だけを持つ | 前の版の生成物を返すには、その版の記録の集まり全体で導き直す必要がある |
+| 2026-12-08 | PR 2 の API の定義は、OpenAPI の文書（`internal/api/openapi.json`）を手で書いて埋め込み、口の一覧と定義の一致・各口の応答（誤りを含む）が定義のスキーマに合うことをテストで確かめる。Go の入力の検査と型を定義から作る道具は、入力の本文を受ける PR 3 で決める（PR 2 の入力は URL の値だけ） | 読む口だけの PR 2 では、生成の道具を入れる利点が小さい |
+| 2026-12-08 | PR 2 の取り込みの結果（開発 PC・Postgres 16）: ai_edu の 243759e4 の取り込みは 37 秒（plan 435・review 2243・issue 732・audit 36・flow 702・台帳 1）、`projects parity` は違い 0 件、`projects export --legacy` と commit の `outputs/` の違いは、記録のファイルでは 0 件（違うのは `README.md`・`_template.md` 5 本・`audits/issueflow-uiux-evidence/` の 6 本）。書き出しの tar.gz（10.7MB）は 3 秒 | 検証 1a の前の確かめ |
+| 2026-12-08 | DB を使うテストは使い捨ての DB を作って流す（`ISSUEHUB_TEST_DATABASE_URL`。CI は Postgres 16 の service）。migrate の dump の検査は runner の `pg_dump`（16）を使うので、テストの DB は 16 にそろえる。image（PR 6）は DB の版（ai_edu の DB の image は 18）と同じ版の `pg_dump` を入れる | `pg_dump` は自分より新しいサーバを dump できない |
 
 ## 進捗
 
@@ -1222,7 +1229,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 計画 | 計画 v13 | 計画レビュー（DB だけを正本にし、ai_edu の記録を移す版） | 承認 | v13 APPROVE |
 | 計画 | 計画 v30 | 計画レビュー（v25 に、別の端末で決めた Go の採用・forge なしのプロジェクト・AI を内包しない・名詞 → 動詞のコマンドを足した版。v26〜v29 の指摘を反映） | 承認 | v30 APPROVE · #1 |
 | PR | PR 1 | 記録の中核（issueflow を仕様にして Go で書き直す）・照合のテスト・一致の検査（issuehub のリポジトリ） | マージ済み | v7 APPROVE · #2 · #3 |
-| PR | PR 2 | DB の migration・取り込み・書き出し・読む API・コマンドの読む口（issuehub のリポジトリ） | 未着手 | — · 人の確認: DB の migration（issuehub 専用の DB） |
+| PR | PR 2 | DB の migration・取り込み・書き出し・読む API・コマンドの読む口（issuehub のリポジトリ） | 実装中 | — · 人の確認: DB の migration（issuehub 専用の DB） |
 | PR | PR 3 | 書き込み・番号・検査・人が書く状態・版・操作の口・token・メモ・Review の対象版・review-kit・backlog（issuehub のリポジトリ） | 未着手 | — · 人の確認: 認証と書き込みの口 |
 | PR | PR 3b | MCP・Gitea の webhook・PR の状態の表・Gitea と GitHub の定期の照会（issuehub のリポジトリ） | 未着手 | — · 人の確認: Gitea に webhook を足す |
 | PR | PR 4 | storage と添付・全文検索・埋め込み・ベクトル検索（issuehub のリポジトリ） | 未着手 | — |

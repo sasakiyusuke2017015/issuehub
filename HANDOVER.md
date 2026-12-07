@@ -26,14 +26,21 @@ ai_edu のセッションで進めていた issuehub の計画を、このリポ
 
 ## 次にやること
 
-### 1. PR 1（マージ済み）
+### 1. PR 2（実装中）
 
-ブランチ `feature/extract-issueflow-pr1`（`docs/extract-issueflow` の上。計画と記録は #1 で main へ、PR 1 はこのブランチの PR で `docs/extract-issueflow` へ出した）。中核（`core/`）・fixture と照合のテスト・`issuehub dev parity`・CI はそろった。
-仕様の sha・対応の表・照合の結果は P-0001 の判断ログ（2026-12-08）。
+ブランチ `feature/extract-issueflow-pr2`（main の上）。DB の migration（`migrations/0001_records.sql`）・`issuehub migrate`・取り込みと書き出し（`projects import`・`export [--legacy]`・`parity`）・読む API（`/api/v1/`。定義は `internal/api/openapi.json`）・コマンドの読む口（`records list|get`・`<種類> list`・`changesets list`）・`serve`・`version` を作った。決めたことと取り込みの結果は P-0001 の判断ログ（2026-12-08 の PR 2 の行）。
 
-- 検査: `go test ./...`（Go は `$HOME/sdk/go/bin`）。parity: `go run ./cmd/issuehub dev parity ../ai_edu 243759e436bc24d33ae9e8c77b81473a525732f9` → 違い 0 件
+- 検査: `go test ./...`。DB を使うテストは `ISSUEHUB_TEST_DATABASE_URL` が要る（無ければ飛ばす。CI は Postgres 16 の service）。手元では `docker run -d --name issuehub-test-pg -e POSTGRES_PASSWORD=test -p 127.0.0.1:55432:5432 postgres:16` を立て、`ISSUEHUB_TEST_DATABASE_URL=postgres://postgres:test@127.0.0.1:55432/postgres`
+- 取り込みの確かめ: `ISSUEHUB_DATABASE_URL`・`ISSUEHUB_BACKUP_DIR` を入れて `issuehub migrate` → `issuehub projects import ai-edu-copy ../ai_edu 243759e436bc24d33ae9e8c77b81473a525732f9 --forge gitea --repo sasaki_yusuke/ai_edu` → `issuehub projects parity ai-edu-copy ../ai_edu 243759e4…`（違い 0 件）
+- 次: コードレビュー（最後の APPROVE は Codex。人の `/ask-codex pr`）→ PR（`人の確認: DB の migration`）
+- Plan と食い違う所（計画レビューを取り直すときに直す）: 検証 1a の 4・5 行目の URL `/api/v1/records/ai-edu-copy/<ID>` は、設計の「API の決まり」の `/api/v1/projects/ai-edu-copy/records/<ID>`。検証 1a の 7 行目の「違いは `outputs/README.md` だけ」は、ai_edu の `outputs/` にある記録でないファイル（`_template.md` 5 本・`audits/issueflow-uiux-evidence/` の 6 本）も違いに出る
+
+### 2. PR 1（マージ済み）
+
+中核（`core/`）・fixture と照合のテスト・`issuehub dev parity`・CI。仕様の sha・対応の表・照合の結果は P-0001 の判断ログ（2026-12-08）。コードレビューは v7（Codex）で APPROVE（R-0038）。#1・#3 で main にマージ済み。
+
+- parity: `go run ./cmd/issuehub dev parity ../ai_edu 243759e436bc24d33ae9e8c77b81473a525732f9` → 違い 0 件
 - fixture の作り直し: ai_edu の仕様の sha の `packages/issueflow` を手元に取り出して（`git archive`）、`node tools/fixtures/export.mjs <その絶対パス> <sha>`
-- コードレビューは v7（Codex）で APPROVE（R-0038）。#1・#3 で main にマージ済み（#2 は `docs/extract-issueflow` に入り、#3 で main へ）
 - ai_edu の P-0440 の PR 1 の説明（「issueflow から写す」）は Go で書き直す内容に合わせて直す（ai_edu の worktree で。push は人に確かめてから）
 
 見送った NICE-TO-HAVE の起票: v25 の N1 は I-0003、v30 の N1 は I-0004。
