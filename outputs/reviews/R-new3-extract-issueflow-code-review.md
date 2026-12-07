@@ -87,3 +87,11 @@
 - [x] ai_edu の指定版の D4 を PR 2 の差分に適用し、該当 0 件。自動照合の対象外である Go の否定アサーションも差分で確認し、削除された実装の不在を固定する追加は見当たらなかった。
 
 BLOCKED
+
+## 対応
+
+取り込む側（Claude Code）の対応。直した版は 7fce536。
+
+- B7（残件）: `issueflow.config.json` を 1 つの関数（[parity.go](../../internal/parity/parity.go) の `readConfig`）で、issueflow の `config.mjs` と同じに読むようにした。`outputsDir`・`baseBranch`・`reviewTargetSince` の前後の空白を JavaScript の `trim()` と同じ文字で落とし、置き場は空なら `outputs` にしてから正規化する。`baseBranch` は `config.mjs` の `BRANCH` と同じ形、`reviewTargetSince` は日付の形を検査し、外れたら止める（取り込みと `projects parity` の両方が同じ関数を通る）。`" ./outputs/ "`・`"   "`・全角空白とタブを前後に付けた指定で 8 本を読むこと、`baseBranch` と `reviewTargetSince` の空白付きの値を読むこと、形の外れた値で止まることをテストした（直す前は落ちる）
+
+ai_edu の 243759e4 を作り直した DB に取り込み直し、`projects parity` 違い 0 件・プロジェクトの設定が `develop`・`2026-11-13` であることを確かめた。

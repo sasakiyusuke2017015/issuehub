@@ -32,8 +32,8 @@ ai_edu のセッションで進めていた issuehub の計画を、このリポ
 
 - 検査: `go test ./...`。DB を使うテストは `ISSUEHUB_TEST_DATABASE_URL` が要る（無ければ飛ばす。CI は Postgres 16 の service）。手元では `docker run -d --name issuehub-test-pg -e POSTGRES_PASSWORD=test -p 127.0.0.1:55432:5432 postgres:16` を立て、`ISSUEHUB_TEST_DATABASE_URL=postgres://postgres:test@127.0.0.1:55432/postgres`
 - 取り込みの確かめ: `ISSUEHUB_DATABASE_URL`・`ISSUEHUB_BACKUP_DIR` を入れて `issuehub migrate` → `issuehub projects import ai-edu-copy ../ai_edu 243759e436bc24d33ae9e8c77b81473a525732f9 --forge gitea --repo sasaki_yusuke/ai_edu` → `issuehub projects parity ai-edu-copy ../ai_edu 243759e4…`（違い 0 件）
-- コードレビュー v1・v2（Codex・BLOCKED）の指摘は直した（`R-new-`・`R-new2-extract-issueflow-code-review.md` の「対応」と判断ログ）。v2 の N2 は起票（`I-new-spaced-row-after-state-change`）。進捗表の PR 2 は `差し戻し` のまま
-- 次: コードレビューの取り直し（人の `/ask-codex pr`。前回は v2）→ APPROVE なら PR（`人の確認: DB の migration`）
+- コードレビュー v1〜v3（Codex・BLOCKED）の指摘は直した（`R-new-`・`R-new2-`・`R-new3-extract-issueflow-code-review.md` の「対応」と判断ログ）。v2 の N2 は起票（`I-new-spaced-row-after-state-change`）。進捗表の PR 2 は `差し戻し` のまま
+- 次: コードレビューの取り直し（人の `/ask-codex pr`。前回は v3）→ APPROVE なら PR（`人の確認: DB の migration`）
 - Plan と食い違う所（計画レビューを取り直すときに直す）: 検証 1a の 4・5 行目の URL `/api/v1/records/ai-edu-copy/<ID>` は、設計の「API の決まり」の `/api/v1/projects/ai-edu-copy/records/<ID>`。検証 1a の 7 行目の「違いは `outputs/README.md` だけ」は、ai_edu の `outputs/` にある記録でないファイル（`_template.md` 5 本・`audits/issueflow-uiux-evidence/` の 6 本）も違いに出る
 
 ### 2. PR 1（マージ済み）
