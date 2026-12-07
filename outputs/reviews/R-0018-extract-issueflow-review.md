@@ -24,7 +24,7 @@
 - 手順と観点は .claude/commands/issue-plan-review.md に従ってください。規約の中の ai_edu・develop・Gitea を前提にした記述は、このリポジトリ（GitHub・main・検査は pnpm issueflow check）に読み替えてください
 - 対象: outputs/plans/P-0001-extract-issueflow.md（回収する起票は outputs/issues/I-0001-extract-issueflow.md、フローは outputs/flows/F-0001-extract-issueflow.md）
 - 前回のレビューは outputs/reviews/R-0017-extract-issueflow-review.md（NEEDS WORK）です。その指摘（B1・B2）への対応が十分か、対応で新しい穴ができていないかを確かめてください。取り込む側の対応は同じファイルの末尾の「対応」の節と Plan の判断ログにあります。前回の対象版は ai_edu のリポジトリの commit で、このリポジトリには無いので、前回からの差分は git diff 3b5f62a180eb7a13bec1a89021c5578346033076 964a8058620a901d74507459dc4aa6caf958051f で見てください（3b5f62a1 は前回の対象版と同じ中身の Plan を、番号を振り直してこのリポジトリに移した commit です）
-- 保存先: outputs/reviews/R-new-extract-issueflow-review.md（この依頼文を書いた下書きです。`## 依頼` は残し、判定と指摘を同じファイルに書いてください。仮の名前のまま、番号は振らないでください）
+- 保存先: outputs/reviews/R-0019-extract-issueflow-review.md（この依頼文を書いた下書きです。`## 依頼` は残し、判定と指摘を同じファイルに書いてください。仮の名前のまま、番号は振らないでください）
 - 対象版: 964a8058620a901d74507459dc4aa6caf958051f
 - 同じ対象・同じ対象版・同じ種類で、レビュアー欄が Codex の判定付き Review が既にあれば、レビューし直さずに「済み · <既存 Review のパス> · <verdict>」と返し、保存先にも同じ判定を書いてください（判定の表を同じ値で埋め、指摘の欄に「既存 Review <ID> を再利用」、末尾の verdict も同じ値）。レビュアー欄が別の製品（Claude Code など）の Review は、同じ対象版でも済みにせずレビューしてください
 - Review はこの保存先のファイルに判定を書いて完了です（「済み」も同じ）。チャットへの返答だけでは完了になりません。最後に保存先に判定があることを確かめてください

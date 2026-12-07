@@ -17,7 +17,7 @@
 | 関係 | 相手 | 備考 |
 |---|---|---|
 | 対象 | P-0001 | v25。前回 v24（NEEDS WORK）の B1 の反映を見る |
-| 派生先 | I-new-restore-kept-target-test | 生成 |
+| 派生先 | I-0003 | 生成 |
 
 ## 依頼
 
@@ -26,9 +26,9 @@
 - 作業ディレクトリは issuehub のリポジトリで、レビュー対象のブランチ docs/extract-issueflow をチェックアウトしています
 - 手順と観点は .claude/commands/issue-plan-review.md に従ってください（ai_edu から写したルールです。ai_edu の構成を指す箇所は、このリポジトリに読み替えてください）
 - 対象: outputs/plans/P-0001-extract-issueflow.md（回収する起票は outputs/issues/I-0001-extract-issueflow.md、フローは outputs/flows/F-0001-extract-issueflow.md）
-- 前回のレビューは outputs/reviews/R-new7-extract-issueflow-review.md（v24・NEEDS WORK・対象版 1f9704dff57dd9c2f5b9ec2727e411bdbce03d0e）です。その指摘（B1）への対応が十分か、対応で新しい穴ができていないかを確かめてください。取り込む側の対応は同じファイルの末尾の「対応」の節と Plan の判断ログの最後の行にあります。前回の対象版からの差分は git diff 1f9704dff57dd9c2f5b9ec2727e411bdbce03d0e dac18020946ea4219983e993cbdd599f90efec8c -- outputs で見られます
+- 前回のレビューは outputs/reviews/R-0025-extract-issueflow-review.md（v24・NEEDS WORK・対象版 1f9704dff57dd9c2f5b9ec2727e411bdbce03d0e）です。その指摘（B1）への対応が十分か、対応で新しい穴ができていないかを確かめてください。取り込む側の対応は同じファイルの末尾の「対応」の節と Plan の判断ログの最後の行にあります。前回の対象版からの差分は git diff 1f9704dff57dd9c2f5b9ec2727e411bdbce03d0e dac18020946ea4219983e993cbdd599f90efec8c -- outputs で見られます
 - 元の Plan（表 4 の行）と ai_edu の P-0440・F-0732 は ai_edu の記録で、このリポジトリの隣の ../ai_edu の outputs/ にあります
-- 保存先: outputs/reviews/R-new8-extract-issueflow-review.md（この依頼文を書いた下書きです。`## 依頼` は残し、判定と指摘を同じファイルに書いてください。仮の名前のまま、番号は振らないでください）
+- 保存先: outputs/reviews/R-0026-extract-issueflow-review.md（この依頼文を書いた下書きです。`## 依頼` は残し、判定と指摘を同じファイルに書いてください。仮の名前のまま、番号は振らないでください）
 - 対象版: dac18020946ea4219983e993cbdd599f90efec8c
 - 同じ対象・同じ対象版・同じ種類で、レビュアー欄が Codex の判定付き Review が既にあれば、レビューし直さずに「済み · <既存 Review のパス> · <verdict>」と返し、保存先にも同じ判定を書いてください（判定の表を同じ値で埋め、指摘の欄に「既存 Review <ID> を再利用」、末尾の verdict も同じ値）。レビュアー欄が別の製品（Claude Code など）の Review は、同じ対象版でも済みにせずレビューしてください
 - Review はこの保存先のファイルに判定を書いて完了です（「済み」も同じ）。チャットへの返答だけでは完了になりません。最後に保存先に判定があることを確かめてください
@@ -66,7 +66,7 @@
 
 ## Plan レビュー
 
-- v24 の B1 は解消した。共通の書き込み手順の検査で、既存 Review の `対象` と `対象版` の変更を 422 で拒否する。写しから戻した Review が履歴なしの改訂を指せる例外は、元の参照を維持する更新に限る。新規の計画レビュー依頼には対象の改訂の本文が必要になる。 [前回 Review の対応](R-new7-extract-issueflow-review.md#対応) · [書き込み](../plans/P-0001-extract-issueflow.md#L244) · [対象版](../plans/P-0001-extract-issueflow.md#L296) · [復元](../plans/P-0001-extract-issueflow.md#L338) · [判断ログ](../plans/P-0001-extract-issueflow.md#L1137)
+- v24 の B1 は解消した。共通の書き込み手順の検査で、既存 Review の `対象` と `対象版` の変更を 422 で拒否する。写しから戻した Review が履歴なしの改訂を指せる例外は、元の参照を維持する更新に限る。新規の計画レビュー依頼には対象の改訂の本文が必要になる。 [前回 Review の対応](R-0025-extract-issueflow-review.md#対応) · [書き込み](../plans/P-0001-extract-issueflow.md#L244) · [対象版](../plans/P-0001-extract-issueflow.md#L296) · [復元](../plans/P-0001-extract-issueflow.md#L338) · [判断ログ](../plans/P-0001-extract-issueflow.md#L1137)
 - 1c は `@1` の下書きを作った後に Plan を複数回保存する。1d では、復元した `@1` の本文を `review-kit` で読み、`@2` への変更が 422（対象の固定）になって `@1` と依頼中の状態が保たれることを確かめる。続けて同じ ID に判定を入れて待ちから消えること、実体のない `@2` の読み出しと新規依頼がそれぞれ 410 と 422 になることを確かめる。 [検証 1c](../plans/P-0001-extract-issueflow.md#L627) · [検証 1d](../plans/P-0001-extract-issueflow.md#L688)
 - DB を正本にする目的は I-0001 の最後の決定と一致する。F-0001 の c2 は復元の検証 1d につながる。DB migration・API・認可・CI の切り替え・配備と切り戻しは実装計画と検証に含まれる。 [起票](../issues/I-0001-extract-issueflow.md) · [フロー](../flows/F-0001-extract-issueflow.md#L22) · [実装計画](../plans/P-0001-extract-issueflow.md#L511) · [切り替え](../plans/P-0001-extract-issueflow.md#L441)
 
@@ -90,4 +90,4 @@ APPROVE
 
 | 指摘 | 対応 |
 |---|---|
-| N1 | 見送り。APPROVE の後に Plan を変えると計画レビューの取り直しになるので、I-new-restore-kept-target-test に起票した（PR 3 の実装のときに自動テストへ足す）。Plan の判断ログの最後の行と同じ |
+| N1 | 見送り。APPROVE の後に Plan を変えると計画レビューの取り直しになるので、I-0003 に起票した（PR 3 の実装のときに自動テストへ足す）。Plan の判断ログの最後の行と同じ |

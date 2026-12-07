@@ -9,13 +9,13 @@
 | 担当 | Claude Code + 笹木さん |
 | ブランチ | issuehub のリポジトリの作業ブランチ（PR 1〜PR 6）・ai_edu の作業ブランチ（PR 7・PR 8） |
 | 優先度 | P2 |
-| 関連 PR | PR なし（基準ブランチへ直 push） |
+| 関連 PR | #1 |
 
 ## 系譜
 
 | 関係 | 相手 | 備考 |
 |---|---|---|
-| 派生先 | I-new-ai-native-hub | 生成 |
+| 派生先 | I-0002 | 生成 |
 | レビュー | R-0001 | 生成 |
 | レビュー | R-0002 | 生成 |
 | レビュー | R-0003 | 生成 |
@@ -33,27 +33,27 @@
 | レビュー | R-0015 | 生成 |
 | レビュー | R-0016 | 生成 |
 | レビュー | R-0017 | 生成 |
+| レビュー | R-0018 | 生成 |
+| レビュー | R-0019 | 生成 |
+| レビュー | R-0020 | 生成 |
+| レビュー | R-0021 | 生成 |
+| レビュー | R-0022 | 生成 |
+| レビュー | R-0023 | 生成 |
+| レビュー | R-0024 | 生成 |
+| レビュー | R-0025 | 生成 |
+| レビュー | R-0026 | 生成 |
+| レビュー | R-0027 | 生成 |
+| レビュー | R-0028 | 生成 |
+| レビュー | R-0029 | 生成 |
+| レビュー | R-0030 | 生成 |
+| レビュー | R-0031 | 生成 |
 | レビュー | R-new-extract-issueflow-code-review | 生成 |
-| レビュー | R-new-extract-issueflow-review | 生成 |
-| レビュー | R-new10-extract-issueflow-review | 生成 |
-| レビュー | R-new11-extract-issueflow-review | 生成 |
-| レビュー | R-new12-extract-issueflow-review | 生成 |
-| レビュー | R-new13-extract-issueflow-review | 生成 |
-| レビュー | R-new14-extract-issueflow-review | 生成 |
 | レビュー | R-new2-extract-issueflow-code-review | 生成 |
-| レビュー | R-new2-extract-issueflow-review | 生成 |
 | レビュー | R-new3-extract-issueflow-code-review | 生成 |
-| レビュー | R-new3-extract-issueflow-review | 生成 |
 | レビュー | R-new4-extract-issueflow-code-review | 生成 |
-| レビュー | R-new4-extract-issueflow-review | 生成 |
 | レビュー | R-new5-extract-issueflow-code-review | 生成 |
-| レビュー | R-new5-extract-issueflow-review | 生成 |
 | レビュー | R-new6-extract-issueflow-code-review | 生成 |
-| レビュー | R-new6-extract-issueflow-review | 生成 |
 | レビュー | R-new7-extract-issueflow-code-review | 生成 |
-| レビュー | R-new7-extract-issueflow-review | 生成 |
-| レビュー | R-new8-extract-issueflow-review | 生成 |
-| レビュー | R-new9-extract-issueflow-review | 生成 |
 | 回収 | I-0001 | 生成 · F-0001 |
 
 ## 目的
@@ -248,7 +248,7 @@ issueflow の `check` の規則を、記録の中核のライブラリ（下）�
 - **検査の範囲**: 変えた記録と、その記録と系譜・フロー・進捗表の統合でつながる記録だけを読み直し、プロジェクト全体の規則（起票の所属・コード行の持ち主）は導出した表で見る。
   ai_edu の記録の数（約 4,000 本）で、1 件の起票の書き込みが 3 秒以内に返ることを検証 1b で確かめる
 - 検査に落ちたら、トランザクションを戻して何も入れずに 422 と、落ちた規則・記録・行を返す
-- **ゆるい検査のもの**: メモは題名だけを見る（本文に `ai_edu の起票 `I-new-x`` のような文字列があっても、ほかの記録の書き込みを止めない。メモは記録の検査の入力に入れない）
+- **ゆるい検査のもの**: メモは題名だけを見る（本文に `` ai_edu の起票 `I-new-x` `` のような文字列があっても、ほかの記録の書き込みを止めない。メモは記録の検査の入力に入れない）
 
 ### 記録の中核を issuehub に移す
 
@@ -556,7 +556,7 @@ ai_edu の記録を `ai-edu` プロジェクトへ移し、ai_edu のリポジ�
 3. **PR 3**: 書き込み（変更のまとまり・番号・`{{id}}` と `{{new:<key>}}`・生成物の取り除き・人が書く状態・検査・409・`dryRun`・上限・凍結・止まるとき）・「操作の口」・token（期限・最後に使った時刻・回数の上限）・メモ・Review の対象版・`review-kit` を作る。
    自動テスト: token なしは 401・期限切れは 401・`read` は 403・凍結中は 423・同時に作った 2 つの起票が別の番号になる（並べて 20 回）・クライアントが書いた ID は 422・消した番号を使い回さない・
    系譜を消す更新・存在しない相手・生成物を手で変えた文書は 422 で何も入らない・`❌ 撤回` と `やらない` は送れて、外すと導出の値に戻る・`base` の後に同じ記録が変わっていれば 409・別の記録だけなら通る・
-   起票を作ると同じ版でフローができる・`回収` を書いた Plan がフローに写る・`{{new:<key>}}` がコードの中で置き換わらない・メモの本文の `ai_edu の起票 `I-new-x`` が記録の書き込みを止めない・
+   起票を作ると同じ版でフローができる・`回収` を書いた Plan がフローに写る・`{{new:<key>}}` がコードの中で置き換わらない・メモの本文の `` ai_edu の起票 `I-new-x` `` が記録の書き込みを止めない・
    操作の口が指定の行だけを変え、語彙の外は 422・行が無ければ 404・棚の保存（操作の口）でも書き込みと同じ検査が流れ、検証の手順の記録の形を壊す保存は 422・「済んでいる疑い」に、終端でない行の PR がマージ済みの Plan が出て、行がすべて終端の Plan と、起票がすべて `やらない` のフローは出ない・どのフローにも属さない開いた Plan を作る変更と、実装の持ち主の無いコード行を残す変更（開いた Plan に、どのフローの実施の対応にも載らない `未着手` の行を足す）は 422 で、`details` にその Plan の ID と行 ID が出て何も入らない・存在しない改訂を対象版にした Review は 422・`review-kit` が対象の改訂と関係する記録と `kit.json` を出す・
    書き込みの途中で SIGTERM を送っても半端な版が残らない・凍結の判定の直後で待たせた書き込み（REST・操作の口・MCP）と `freeze` を競わせても、`freeze` が返した版の後に版が増えない・状態の行を省いた全文の更新は人の値を変えず、生成物の行だけを変えた全文の更新は 422・写しからの復元で番号と版と人の値が続き、履歴なしの改訂を指す Review の対象版が通る・履歴なしの改訂の読み出しは 410 で、上限を超える改訂は 404・更新しても履歴なしの上限が広がらない・token の値がログと DB に出ない・取り込んだ ai_edu の記録で 1 件の起票が 3 秒以内・`backlog` が今の issueflow の `backlog` と同じ区分を返す（別のブランチの印を除く）
 4. **PR 3b**: MCP と forge とのつながり（`pr_states`・Gitea の webhook・定期の照会。照会は Gitea と GitHub）を作る。
@@ -766,7 +766,7 @@ GitHub は、プロジェクト `trial-gh` を `docker compose exec issuehub iss
 
 - [ ] (A) `docker compose exec issuehub issuehub projects freeze ai-edu-rb` の後に `issuehub issues new ai-edu-rb frozen-check` を流す → 終了コードが 0 以外で、423
 - [ ] (A) `docker compose exec issuehub issuehub projects export ai-edu-rb /tmp/rb-<回> --legacy` → `docker compose cp issuehub:/tmp/rb-<回> C:/issuehub-rb-<回>` を流し（`<回>` は `a`）、`C:/issuehub-rb-<回>/outputs` だけを clone の `outputs` に置いて、`pnpm --dir C:/issuehub-rollback/ai_edu issueflow sync` → `pnpm --dir C:/issuehub-rollback/ai_edu issueflow check` を流す → `check` が通る
-- [ ] (A) clone に `outputs/issues/_template.md` から仮の名前の起票 `ai_edu の起票 `I-new-rb-check`.md` を作り、`pnpm --dir C:/issuehub-rollback/ai_edu issueflow assign --no-fetch` → `check` を流す → 番号が振られ、`check` が通る
+- [ ] (A) clone に `outputs/issues/_template.md` から仮の名前の起票 `` ai_edu の起票 `I-new-rb-check`.md `` を作り、`pnpm --dir C:/issuehub-rollback/ai_edu issueflow assign --no-fetch` → `check` を流す → 番号が振られ、`check` が通る
 - [ ] (A) clone の手元の棚（`pnpm --dir C:/issuehub-rollback/ai_edu issueflow board`）を開き、検証の手順を 1 つ保存する → 保存でき、作業ツリーに差分が出る
 - [ ] (A) clone を「各回の戻し方」で開始の状態に戻し、`docker compose exec issuehub issuehub projects unfreeze ai-edu-rb` の後に `issuehub issues new ai-edu-rb unfrozen-check` を流す → 起票が作れる
 - [ ] (B) clone に「戻す変更を当てる」を流してから、起票 1 件・本文に `I-new-unresolved` を含むメモ 1 件（`issuehub notes add ai-edu-rb "戻しの確認 I-new-unresolved"`）・`P-0001@<今の改訂>` を対象版にした計画レビューの Review 1 件を作って ID を控え、(A) の 1・2 行目と同じ手順を `<回>` を `b` にして流す → `check` が通り、控えた起票と Review の ID が `C:/issuehub-rb-b/outputs/` と clone の `outputs/` の両方にあり、Review の `対象版` が `P-0001@<改訂>` のまま。メモは `C:/issuehub-rb-b/notes/` にあり、clone には無い
@@ -1118,7 +1118,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 |---|---|
 | ほかのプロジェクトの登録 | wanonwan・1on1 の記録を issuehub に取り込み、同じ形に切り替える |
 | メモを育てる | ブラウザでメモを書く・直す画面、添付の中身の検索、タグやノートブックでの整理、ほかのサービス（Evernote・Notion など）からの取り込み |
-| AI 開発資産の管理 | Skills・Agents・Rules などを issuehub で持ち、版・レビュー・配布・構成の編集・成長の履歴と分析まで育てる（起票 I-new-ai-native-hub。Library から始める） |
+| AI 開発資産の管理 | Skills・Agents・Rules などを issuehub で持ち、版・レビュー・配布・構成の編集・成長の履歴と分析まで育てる（起票 I-0002。Library から始める） |
 
 ## 判断ログ
 
@@ -1177,15 +1177,15 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 2026-12-07 | 計画レビュー v22（Codex・NEEDS WORK）の B1・B2 を反映した（見送りなし）。B1: 写しは依頼中の Review が対象版に指す改訂の本文も `revisions/` に持ち、`restore-snapshot` はその改訂も入れる（依頼を写しから戻した後も同じ下書きに判定を入れられる）。1d の 13 行目で `review-kit` が改訂 1 の本文を取り出せることを見る。B2: 3b の 13 行目の合否を、`implRows` の未完了が c1 の PR 8 だけであることにした（PR 8 が `未着手` の間はフローの待ちに出ないため） |
 | 2026-12-07 | 計画レビュー v23（Codex・NEEDS WORK）の B1 を反映した（見送りなし）。写しからの復元で、改訂は実体を先に探し、実体の無い上限以下の改訂だけを履歴なし（410）にした。Review の対象版は、保存済みの Review は履歴なしでも通し、新しい依頼は本文のある改訂だけを受ける（履歴なしは 422）。1d の 13 行目で、戻した依頼に同じ ID で判定を入れて待ちから消えることと、写しに無い改訂 2 の読み出しと新しい依頼が履歴なしで止まることを見る。「バックアップと復元」の写しで戻るものも直した |
 | 2026-12-07 | 計画レビュー v24（Codex・NEEDS WORK）の B1 を反映した（見送りなし）。Review の `対象` と `対象版` は作ったときに固定し、後の更新で変えると 422（対象の固定）にした。写しから戻した履歴なしの改訂を通すのは、対象版を変えない更新だけ。1d の 13 行目で、戻した下書きの対象版を `@2` に変える push が 422 で止まり、`@1` と待ちが保たれることを見てから判定を入れる |
-| 2026-12-07 | 計画レビュー v25（Codex）が APPROVE。計画行を `承認` にした。NICE-TO-HAVE の N1（写しから戻した、本文の無い改訂を指す判定済みの Review の本文の更新が通ることを PR 3 の自動テストに書く）は、Plan を変えると取り直しになるので見送り、I-new-restore-kept-target-test に起票した（PR 3 の実装で足す） |
+| 2026-12-07 | 計画レビュー v25（Codex）が APPROVE。計画行を `承認` にした。NICE-TO-HAVE の N1（写しから戻した、本文の無い改訂を指す判定済みの Review の本文の更新が通ることを PR 3 の自動テストに書く）は、Plan を変えると取り直しになるので見送り、I-0003 に起票した（PR 3 の実装で足す） |
 | 2026-12-07 | **issuehub のサーバとコマンドを Go で書く**（論点 18 = b。笹木さん。技術構成の見直しの提案を受けて。別の端末で v18 に入れた決定を、v25 に移した）。画面は React と TypeScript の SPA のままで、ビルドの成果物を Go の embed でバイナリに入れる。HTTP は Go の標準のサーバで、リバースプロキシは標準の構成に含めない。DB（PostgreSQL と pgvector）と storage（Garage）は別のコンポーネントのまま。記録の中核は issueflow から写さず、issueflow を仕様にして Go で書き直し、照合のテスト（issueflow のテストの入力で同じ結果）と parity で確かめる。コマンドは同じバイナリで、入口の `/download/` から配る（「この後の段」の「コマンドを配る」はこの Plan に入った）。API の定義は OpenAPI の文書を正にし、Go の型と画面の型と MCP の道具を作る。取り込みは issuehub の中核の検査を通し、issueflow の `check` は取り込む人が clone で先に確かめる。MCP のサーバを Go でどう作るか（使う部品）は PR 3b の前に調べて判断ログに書く | Gitea のように、入れやすく長く動かせる独立したサービスを目指す。1 つのバイナリで配れ、実行時に Node が要らず、サーバとコマンドを同じ言語で持てる。まだコードが無いので、変える費用が最も小さい。費用は PR 1 に出る（写すはずだった約 11,400 行を書き直す）。性能とメモリの差は実測していない |
-| 2026-12-07 | 提案「issuehub 総合開発提案書（AI-native Development Hub）」（笹木さん）は、この Plan に入れず、起票 I-new-ai-native-hub にして次の Plan にする。この Plan には次の 3 つだけを先に入れた（笹木さん。別の端末で v19 の下書きに入れた決定を、v25 に移した）: (1) forge なしのプロジェクトを作れる（`projects create` で `--forge` を省く。Git のホスティングへの依存を必須にしない）。(2) issuehub は AI を動かす機能を内包しない（対象外に書き、「この後の段」の「AI との会話」を外して「AI 開発資産の管理」に替えた）。(3) コマンドを「名詞 → 動詞」の形にそろえた（`issuehub issues list` など。検証の手順のコマンドも書き換えた。API と MCP の道具の名前は変えない） | 提案の最初の段はこの Plan の範囲とほぼ同じで、残り（Library・Studio・Evolution・Insights・組織の階層）は新しい範囲。レビューを重ねたこの Plan に足すと、レビューが振り出しに戻る。コマンドの形は、扱うものが増えた後に変えると使う側を壊すので、作る前にそろえる。Embeddings の外部のプロバイダー・読み取りの認証・UI の部品は、この Plan の決定（論点 5・2・13）を変えず、次の Plan で決める |
+| 2026-12-07 | 提案「issuehub 総合開発提案書（AI-native Development Hub）」（笹木さん）は、この Plan に入れず、起票 I-0002 にして次の Plan にする。この Plan には次の 3 つだけを先に入れた（笹木さん。別の端末で v19 の下書きに入れた決定を、v25 に移した）: (1) forge なしのプロジェクトを作れる（`projects create` で `--forge` を省く。Git のホスティングへの依存を必須にしない）。(2) issuehub は AI を動かす機能を内包しない（対象外に書き、「この後の段」の「AI との会話」を外して「AI 開発資産の管理」に替えた）。(3) コマンドを「名詞 → 動詞」の形にそろえた（`issuehub issues list` など。検証の手順のコマンドも書き換えた。API と MCP の道具の名前は変えない） | 提案の最初の段はこの Plan の範囲とほぼ同じで、残り（Library・Studio・Evolution・Insights・組織の階層）は新しい範囲。レビューを重ねたこの Plan に足すと、レビューが振り出しに戻る。コマンドの形は、扱うものが増えた後に変えると使う側を壊すので、作る前にそろえる。Embeddings の外部のプロバイダー・読み取りの認証・UI の部品は、この Plan の決定（論点 5・2・13）を変えず、次の Plan で決める |
 | 2026-12-07 | 別の端末の改訂（origin の `docs/extract-issueflow` の 6 commit。v17 から分かれ、v18 の Review と v19 の下書きを持つ）と、この端末の v18〜v25 が分かれていたので、v25 を基にして別の端末の決定（上の 2 行）を書き足し、v26 として計画レビューを取り直す（笹木さん）。別の端末の GitHub の前提（ログインの `user link`・`/hooks/github`）は、v20〜v24 のレビューを経た v25 の決め方（論点 17。forge ごとの主体・GitHub は照会だけ）を採り、移さない。別の端末の v18 の Review（Codex・NEEDS WORK・対象版 964a8058）は R-new9 として残す。その B3（ai_edu の取り込み先で P-0001 を引いていた）は、v25 では検証 1a が ai_edu の P-0001 を ai_edu の Plan として引く形で解消している。N1（Codex の `$issue-review 一覧だけ`）は v25 の検証 1g にある。v19 の下書き（判定なし）は R-new10 として残し、v26 の依頼の下書きに使う | APPROVE の後に Plan を変えるので、計画レビューを取り直す。Go の採用は PR 1 の中身そのものを変える（写すのではなく書き直す） |
 | 2026-12-08 | 計画レビュー v26（Codex・NEEDS WORK）の B1〜B3 と N1〜N3 を反映した（見送りなし）。B1: `reviews new` に専用の構文を決めた（`--target` か `--target-sha` のどちらか 1 つ・`--kind` は `review`（計画レビュー）と `code-review`・slug は省くと対象から作る）。検証の例はこの構文のままで通る。B2: 手動の確認ができる条件を 1 か所で決め、API・MCP・棚（`confirmable`）で共有する。forge なしは PR の状態によらず確認でき、forge ありはマージ済みの行だけ（それ以外は 422）。確認は `pr_states` に書かない。PR 3b の自動テストと PR 5 の画面の試験に足した。B3: F-0732 が引き継いだ P-0439 の検証 1 を当て方の表の `c2` に載せ、切替元の sha を決める前に ai_edu の棚で元の手順のまま `済み` にする。検証 3a の 5 行目の期待を合わせた。N1: 一時ファイルで入力を組むテストは記録の集まりの fixture にして負の入力も残し、「作らない」はやめる規則のテストだけにした。PR 1 の parity は DB なしの `issuehub dev parity`、PR 2 からは `projects parity` で、仕様の sha と記録の sha を控える。N2: 切り替えの 3 の parity に引数を書き、Windows の配布名に `.exe` を書き、説明に残った旧名を直した。N3: forge なしの `audit list`・`backlog list` の出し分けと、照会の外への呼び出しが 0 件であることを PR 3b の自動テストに足した | Review の指摘のとおり |
 | 2026-12-08 | 計画レビュー v27（Codex・NEEDS WORK）の B1 と N1 を反映した（見送りなし）。B1: コードレビューの下書きは、PR が Plan を回収するなら作るときに `--plan <Plan の ID>`（MCP は `plan`）で Plan を渡し、`## 系譜` の `対象` に入れる（作った後は足せない固定のまま）。Plan の無い PR は `対象` を持たず sha で引く。`/ask-codex pr` はブランチの名前から Plan を決める。検証 1g の 4 行目で、PR 7 の Review の `対象` が P-0440 で、Plan の線と次の `reviews kit` の過去の Review に出ることを見る。N1: 検証 1d・1e・3a の説明に残った `new R`・`pr-sync`・`log` を直した | Review の指摘のとおり |
 | 2026-12-08 | 計画レビュー v28（Codex・NEEDS WORK）の B1 と N1 を反映した（見送りなし）。B1: `/ask-codex pr` は、ブランチの名前がどの Plan の slug にも当たらなければ Plan の無い PR として `--plan` を省いて下書きを作り、決めきれないときだけ止める（`--no-plan` で明示もできる）。`reviews kit` は `対象` の無い下書きに、`対象版` の sha と `関連 PR` が同じ `対象` の無い判定付きのコードレビューを入れ、「済み」の再利用ができる。検証 1g の最後の行で、Plan の無いブランチの初回の保存と同じ範囲の再依頼を確かめる。N1: 検証 1g の 4 行目の 2 回目も Codex まで流して「済み」で閉じ、試験の下書きをレビュー待ちに残さない | Review の指摘のとおり |
 | 2026-12-08 | 計画レビュー v29（Codex・NEEDS WORK）の B1 を反映した（見送りなし）。コードレビューは、レビューする差分の `比較元`（既定は基準のブランチとの merge-base）と `対象版`（HEAD）と `関連 PR`（無ければ空）を、作るときに下書きに入れて固定する（`reviews new` の `--base-sha`・`--pr`）。「済み」の再利用は、種類・`対象`・`対象版`・レビュアーの製品に加えて、コードレビューは `比較元` と `関連 PR` が同じものに限り、`比較元` を持たない取り込んだ Review は再利用しない。`reviews kit` の候補も同じ条件で選ぶ。検証 1g の最後の行で、PR 番号の無い同じ範囲は再利用し、同じ HEAD で比較元だけを変えた依頼は再利用しないことを確かめる | Review の指摘のとおり。HEAD と PR の番号が同じでも、比較先を変えると読む差分が変わる |
-| 2026-12-08 | 計画レビュー v30（Codex）が APPROVE。計画行を `承認` にした。NICE-TO-HAVE の N1（検証 1g の最後の行で、3 回目に指定する比較元が初回の比較元と違うことを先に確かめる）は、Plan を変えると取り直しになるので見送り、I-new-reuse-test-base-sha に起票した（検証 1g を行うときに手順へ足す） | 別の製品（Codex）の APPROVE で計画レビューを締めた。N1 は基準ブランチが進んだときだけ起きる試験の偽陰性で、設計は変わらない |
+| 2026-12-08 | 計画レビュー v30（Codex）が APPROVE。計画行を `承認` にした。NICE-TO-HAVE の N1（検証 1g の最後の行で、3 回目に指定する比較元が初回の比較元と違うことを先に確かめる）は、Plan を変えると取り直しになるので見送り、I-0004 に起票した（検証 1g を行うときに手順へ足す） | 別の製品（Codex）の APPROVE で計画レビューを締めた。N1 は基準ブランチが進んだときだけ起きる試験の偽陰性で、設計は変わらない |
 | 2026-12-08 | PR 1 の仕様は ai_edu の develop `243759e436bc24d33ae9e8c77b81473a525732f9`（P-0439 の PR 1 を含む）の `packages/issueflow/lib`。ファイルの対応: `fences.mjs`・`plan-progress.mjs` の表 → `core/table.go`／`plan-progress.mjs` の Plan・台帳・論点・導出 → `core/plan.go`、起票 → `core/issue.go`／`record-id.mjs` → `core/recordid.go`／`lineage.mjs` → `core/lineage.go`／`flows.mjs` の読み・検査 → `core/flow.go`、条件の進み・待ち・状態 → `core/flowstate.go`／`verify-steps.mjs` → `core/steps.go`／`verify-assets.mjs` → `core/assets.go`／`review-draft.mjs` → `core/review.go`／`lifeline.mjs` → `core/lifeline.go`／`line.mjs` → `core/line.go`／`search.mjs` の `sections` → `core/sections.go`／`outputs-sync.mjs` の `build` → `core/build.go`（記録の集まりを入力にする）。関数ごとの表は下の「PR 1 の対応の表（関数ごと）」の行と PR 1 の本文 | 設計の「中核」のとおり、仕様の sha と対応を残す |
 | 2026-12-08 | PR 1 の対応の表（関数ごと）: `fences.mjs` — `fenceMarks` → table.go: fenceMarks | 設計の「中核」の対応の表（「内に展開」は呼び出し元に書いた所、「手書き」は正規表現を手で書いた所、「持ち込まない」は issuehub に要らない規則、PR 3〜PR 5 はその PR で書く所） |
 | 2026-12-08 | PR 1 の対応の表（関数ごと）: `record-id.mjs` — `idSource` → recordid.go: idSource／`idRefSource` → recordid.go: findIDRefs・idRefAt（手書き）／`isId` → recordid.go: IsID／`isProvisional` → recordid.go: IsProvisional／`prefixOf` → recordid.go: prefixOf／`idNumber` → recordid.go: idNumber／`parseFileName` → recordid.go: ParseFileName／`compareIds` → recordid.go: CompareIDs／`createdKey` → recordid.go: createdKey／`compareRecords` → recordid.go: compareRecords／`nextId` → 持ち込まない（番号はサーバ）／`provisionalFileName` → 持ち込まない（仮の名前） | 設計の「中核」の対応の表（「内に展開」は呼び出し元に書いた所、「手書き」は正規表現を手で書いた所、「持ち込まない」は issuehub に要らない規則、PR 3〜PR 5 はその PR で書く所） |
@@ -1220,7 +1220,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 |---|---|---|---|---|
 | 計画 | 計画 | 計画レビュー（土台の版。2026-12-07 の組み直しで設計が変わった） | 承認 | v8 APPROVE · PR なし（基準ブランチへ直 push） |
 | 計画 | 計画 v13 | 計画レビュー（DB だけを正本にし、ai_edu の記録を移す版） | 承認 | v13 APPROVE |
-| 計画 | 計画 v30 | 計画レビュー（v25 に、別の端末で決めた Go の採用・forge なしのプロジェクト・AI を内包しない・名詞 → 動詞のコマンドを足した版。v26〜v29 の指摘を反映） | 承認 | v30 APPROVE |
+| 計画 | 計画 v30 | 計画レビュー（v25 に、別の端末で決めた Go の採用・forge なしのプロジェクト・AI を内包しない・名詞 → 動詞のコマンドを足した版。v26〜v29 の指摘を反映） | 承認 | v30 APPROVE · #1 |
 | PR | PR 1 | 記録の中核（issueflow を仕様にして Go で書き直す）・照合のテスト・一致の検査（issuehub のリポジトリ） | マージ待ち | v7 APPROVE |
 | PR | PR 2 | DB の migration・取り込み・書き出し・読む API・コマンドの読む口（issuehub のリポジトリ） | 未着手 | — · 人の確認: DB の migration（issuehub 専用の DB） |
 | PR | PR 3 | 書き込み・番号・検査・人が書く状態・版・操作の口・token・メモ・Review の対象版・review-kit・backlog（issuehub のリポジトリ） | 未着手 | — · 人の確認: 認証と書き込みの口 |

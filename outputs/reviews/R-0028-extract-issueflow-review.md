@@ -26,9 +26,9 @@
 - 作業ディレクトリは issuehub のリポジトリで、レビュー対象のブランチ docs/extract-issueflow をチェックアウトしています
 - 手順と観点は .claude/commands/issue-plan-review.md に従ってください（ai_edu から写したルールです。ai_edu の構成を指す箇所は、このリポジトリに読み替えてください）
 - 対象: outputs/plans/P-0001-extract-issueflow.md（回収する起票は outputs/issues/I-0001-extract-issueflow.md、フローは outputs/flows/F-0001-extract-issueflow.md）
-- 前回のレビューは outputs/reviews/R-new10-extract-issueflow-review.md（v26・NEEDS WORK・対象版 05158b267219246c7aaacc5a8d63e1c7c99d357f）です。その指摘（B1〜B3・N1〜N3）への対応が十分か、対応で新しい穴ができていないかを確かめてください。取り込む側の対応は同じファイルの末尾の「対応」の節と Plan の判断ログの最後の行にあります。前回の対象版からの差分は git diff 05158b267219246c7aaacc5a8d63e1c7c99d357f 0c5caa2ab56e6367a03141d0832522ec48682e1e -- outputs で見られます
+- 前回のレビューは outputs/reviews/R-0027-extract-issueflow-review.md（v26・NEEDS WORK・対象版 05158b267219246c7aaacc5a8d63e1c7c99d357f）です。その指摘（B1〜B3・N1〜N3）への対応が十分か、対応で新しい穴ができていないかを確かめてください。取り込む側の対応は同じファイルの末尾の「対応」の節と Plan の判断ログの最後の行にあります。前回の対象版からの差分は git diff 05158b267219246c7aaacc5a8d63e1c7c99d357f 0c5caa2ab56e6367a03141d0832522ec48682e1e -- outputs で見られます
 - 元の Plan（表 4 の行）と ai_edu の P-0440・F-0732・P-0439 は ai_edu の記録で、このリポジトリの隣の ../ai_edu の outputs/ と packages/issueflow にあります
-- 保存先: outputs/reviews/R-new11-extract-issueflow-review.md（この依頼文を書いた下書きです。`## 依頼` は残し、判定と指摘を同じファイルに書いてください。仮の名前のまま、番号は振らないでください）
+- 保存先: outputs/reviews/R-0028-extract-issueflow-review.md（この依頼文を書いた下書きです。`## 依頼` は残し、判定と指摘を同じファイルに書いてください。仮の名前のまま、番号は振らないでください）
 - 対象版: 0c5caa2ab56e6367a03141d0832522ec48682e1e
 - 同じ対象・同じ対象版・同じ種類で、レビュアー欄が Codex の判定付き Review が既にあれば、レビューし直さずに「済み · <既存 Review のパス> · <verdict>」と返し、保存先にも同じ判定を書いてください（判定の表を同じ値で埋め、指摘の欄に「既存 Review <ID> を再利用」、末尾の verdict も同じ値）。レビュアー欄が別の製品（Claude Code など）の Review は、同じ対象版でも済みにせずレビューしてください
 - Review はこの保存先のファイルに判定を書いて完了です（「済み」も同じ）。チャットへの返答だけでは完了になりません。最後に保存先に判定があることを確かめてください

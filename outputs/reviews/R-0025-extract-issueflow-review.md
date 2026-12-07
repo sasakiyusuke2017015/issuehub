@@ -25,9 +25,9 @@
 - 作業ディレクトリは issuehub のリポジトリで、レビュー対象のブランチ docs/extract-issueflow をチェックアウトしています
 - 手順と観点は .claude/commands/issue-plan-review.md に従ってください（ai_edu から写したルールです。ai_edu の構成を指す箇所は、このリポジトリに読み替えてください）
 - 対象: outputs/plans/P-0001-extract-issueflow.md（回収する起票は outputs/issues/I-0001-extract-issueflow.md、フローは outputs/flows/F-0001-extract-issueflow.md）
-- 前回のレビューは outputs/reviews/R-new6-extract-issueflow-review.md（v23・NEEDS WORK・対象版 9e2e8d860edc694e16530fc7ca7cb853741f8099）です。その指摘（B1）への対応が十分か、対応で新しい穴ができていないかを確かめてください。取り込む側の対応は同じファイルの末尾の「対応」の節と Plan の判断ログの最後の行にあります。前回の対象版からの差分は git diff 9e2e8d860edc694e16530fc7ca7cb853741f8099 1f9704dff57dd9c2f5b9ec2727e411bdbce03d0e -- outputs で見られます
+- 前回のレビューは outputs/reviews/R-0024-extract-issueflow-review.md（v23・NEEDS WORK・対象版 9e2e8d860edc694e16530fc7ca7cb853741f8099）です。その指摘（B1）への対応が十分か、対応で新しい穴ができていないかを確かめてください。取り込む側の対応は同じファイルの末尾の「対応」の節と Plan の判断ログの最後の行にあります。前回の対象版からの差分は git diff 9e2e8d860edc694e16530fc7ca7cb853741f8099 1f9704dff57dd9c2f5b9ec2727e411bdbce03d0e -- outputs で見られます
 - 元の Plan（表 4 の行）と ai_edu の P-0440・F-0732 は ai_edu の記録で、このリポジトリの隣の ../ai_edu の outputs/ にあります
-- 保存先: outputs/reviews/R-new7-extract-issueflow-review.md（この依頼文を書いた下書きです。`## 依頼` は残し、判定と指摘を同じファイルに書いてください。仮の名前のまま、番号は振らないでください）
+- 保存先: outputs/reviews/R-0025-extract-issueflow-review.md（この依頼文を書いた下書きです。`## 依頼` は残し、判定と指摘を同じファイルに書いてください。仮の名前のまま、番号は振らないでください）
 - 対象版: 1f9704dff57dd9c2f5b9ec2727e411bdbce03d0e
 - 同じ対象・同じ対象版・同じ種類で、レビュアー欄が Codex の判定付き Review が既にあれば、レビューし直さずに「済み · <既存 Review のパス> · <verdict>」と返し、保存先にも同じ判定を書いてください（判定の表を同じ値で埋め、指摘の欄に「既存 Review <ID> を再利用」、末尾の verdict も同じ値）。レビュアー欄が別の製品（Claude Code など）の Review は、同じ対象版でも済みにせずレビューしてください
 - Review はこの保存先のファイルに判定を書いて完了です（「済み」も同じ）。チャットへの返答だけでは完了になりません。最後に保存先に判定があることを確かめてください
@@ -65,7 +65,7 @@
 
 ## Plan レビュー
 
-- 前回 v23 の B1 のうち、復元済みの改訂 `@1` が上限判定で 410 になる問題は解消した。実体を先に読むので、`@1` の本文を `review-kit` に入れ、同じ Review ID に判定を保存できる。検証 1c は `@1` の依頼を作った後に同じ Plan を複数回保存するため、検証 1d には、実体のある `@1` と写しに含まれない `@2` が揃う。`@2` は読み出しで 410、新規依頼で 422 になる。 [前回 Review](R-new6-extract-issueflow-review.md) · [検証 1c の前提](../plans/P-0001-extract-issueflow.md#L633) · [検証 1d](../plans/P-0001-extract-issueflow.md#L685) · [判断ログ](../plans/P-0001-extract-issueflow.md#L1133)
+- 前回 v23 の B1 のうち、復元済みの改訂 `@1` が上限判定で 410 になる問題は解消した。実体を先に読むので、`@1` の本文を `review-kit` に入れ、同じ Review ID に判定を保存できる。検証 1c は `@1` の依頼を作った後に同じ Plan を複数回保存するため、検証 1d には、実体のある `@1` と写しに含まれない `@2` が揃う。`@2` は読み出しで 410、新規依頼で 422 になる。 [前回 Review](R-0024-extract-issueflow-review.md) · [検証 1c の前提](../plans/P-0001-extract-issueflow.md#L633) · [検証 1d](../plans/P-0001-extract-issueflow.md#L685) · [判断ログ](../plans/P-0001-extract-issueflow.md#L1133)
 - I-0001 の最終決定は DB を正本にする方針と一致する。F-0001 の c2 には写しからの復元を確かめる検証 1d が結ばれている。DB migration・API・認可・配備・切り戻しは実装計画と検証に含まれる。 [起票](../issues/I-0001-extract-issueflow.md) · [フロー](../flows/F-0001-extract-issueflow.md#L22) · [実装計画](../plans/P-0001-extract-issueflow.md#L505)
 
 ## 過去事例からの教訓
