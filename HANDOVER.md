@@ -32,6 +32,9 @@ v17（[R-0017](outputs/reviews/R-0017-extract-issueflow-review.md)）の B1・B2
 
 - v18（`outputs/reviews/R-new-extract-issueflow-review.md`・Codex・NEEDS WORK）は、前回の B1・B2 を解消と判定し、B3（ai_edu の取り込み先で移した後の番号を引く検証）と N1 を指摘した。どちらも反映済み
 - v19 には、提案「AI-native Development Hub」から 3 つだけを先に入れた（判断ログ）: PR の置き場なしのプロジェクト・AI を動かす機能を内包しない・コマンドを「名詞 → 動詞」の形（`issuehub issues list`）にそろえる。提案の残りは起票 `outputs/issues/I-new-ai-native-hub.md` にして次の Plan（Library から）
+- **v19 のレビューは途中で止まっている**（2026-12-07）: `/ask-codex plan` で起動した Codex が、ワークスペースのクレジット切れで判定を書く前に終わった。下書き `outputs/reviews/R-new2-extract-issueflow-review.md`（対象版 `fb265bf0aa3803f9e902023672e8b344ff9a9c51`・依頼文入り・判定なし）はブランチに入っている。クレジットが戻ったら、同じ下書きで `/ask-codex plan` を打ち直す（Plan を変えていなければ対象版はそのまま。変えたら下書きの `対象版` と `## 依頼` を今の値に書き換える）
+- **別の端末で続けるとき**: このリポジトリを clone して `docs/extract-issueflow` を checkout する。`pnpm issueflow` は [package.json](package.json) が指す `../ai_edu-extract/packages/issueflow` を使うので、ai_edu の checkout（`packages/issueflow` があればどのブランチでもよい）を隣に置くか、パスを直す。Codex の起動のコマンドの worktree の絶対パスは、その端末のパスに読み替える
+- **番号はまだ振っていない**: 仮の名前（`R-new-…`・`R-new2-…`・`I-new-ai-native-hub`）のまま push した。`pnpm issueflow assign` は、P-0001 の検証の手順にある例の仮の ID（`I-new-x`・`I-new-rb-check`）と R-0011 の `I-new-unresolved` を解決できずに止まる。PR を作る前に、例をバッククォートで囲むなどして `assign` が通るようにする（Plan を変えるので、APPROVE の後に行うとレビューの取り直しになる。APPROVE の前の修正に含める）
 - 人が `docs/extract-issueflow` で `/ask-codex plan` を打ち、Codex の計画レビュー（v19）を取る。NEEDS WORK なら反映して次の版
 - APPROVE になったら、記録に番号を振って（`pnpm issueflow assign`）push し、PR 1 に着手する（push と PR は人に確かめてから）
 

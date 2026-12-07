@@ -34,6 +34,7 @@
 | レビュー | R-0016 | 生成 |
 | レビュー | R-0017 | 生成 |
 | レビュー | R-new-extract-issueflow-review | 生成 |
+| レビュー | R-new2-extract-issueflow-review | 生成 |
 | 回収 | I-0001 | 生成 · F-0001 |
 
 ## 目的
