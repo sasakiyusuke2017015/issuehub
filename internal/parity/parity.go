@@ -10,7 +10,9 @@ import (
 	"io"
 	"os/exec"
 	"path"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"issuehub/core"
@@ -41,7 +43,31 @@ type config struct {
 	BaseBranch        string `json:"baseBranch"`
 }
 
-// outputsDirOf は設定の記録の置き場を、issueflow の config.mjs と同じに正規化する (バックスラッシュを `/` に・`./` や重なった `/` を畳む・末尾の `/` を外す)。
+// readConfig は commit の issueflow.config.json の、記録の導出に使う項目を issueflow の config.mjs と同じに読む
+// (前後の空白を落とし、置き場を正規化し、基準ブランチと reviewTargetSince の形を検査する)。ファイルが無ければ既定値。
+func readConfig(clone, sha string) (config, error) {
+	var cfg config
+	if raw, err := git(clone, "show", sha+":issueflow.config.json"); err == nil {
+		if err := json.Unmarshal(raw, &cfg); err != nil {
+			return config{}, fmt.Errorf("issueflow.config.json: %v", err)
+		}
+	}
+	cfg.BaseBranch = core.JSTrim(cfg.BaseBranch)
+	cfg.ReviewTargetSince = core.JSTrim(cfg.ReviewTargetSince)
+	var err error
+	if cfg.OutputsDir, err = outputsDirOf(core.JSTrim(cfg.OutputsDir)); err != nil {
+		return config{}, err
+	}
+	if cfg.BaseBranch != "" && !validBranch(cfg.BaseBranch) {
+		return config{}, fmt.Errorf("issueflow.config.json: baseBranch はブランチ名で書く (例 \"develop\"。origin/ や refs/ を付けない): %q", cfg.BaseBranch)
+	}
+	if cfg.ReviewTargetSince != "" && !validDate(cfg.ReviewTargetSince) {
+		return config{}, fmt.Errorf("issueflow.config.json: reviewTargetSince は日付 (YYYY-MM-DD) で書く: %q", cfg.ReviewTargetSince)
+	}
+	return cfg, nil
+}
+
+// outputsDirOf は記録の置き場を config.mjs と同じに正規化する (空なら outputs・バックスラッシュを `/` に・`./` や重なった `/` を畳む・末尾の `/` を外す)。
 // リポジトリの外 (絶対パス・`..`) と、リポジトリそのもの (`.`) は誤り。
 func outputsDirOf(dir string) (string, error) {
 	if dir == "" {
@@ -55,17 +81,31 @@ func outputsDirOf(dir string) (string, error) {
 	return clean, nil
 }
 
+var branchChars = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
+
+// validBranch は config.mjs の BRANCH (`-` で始めない・`origin/` と `refs/` で始めない・`..` と `//` を含まない・`/` と `.` で終わらない)。
+func validBranch(b string) bool {
+	return branchChars.MatchString(b) && !strings.HasPrefix(b, "-") && !strings.HasPrefix(b, "origin/") && !strings.HasPrefix(b, "refs/") &&
+		!strings.Contains(b, "..") && !strings.Contains(b, "//") && !strings.HasSuffix(b, "/") && !strings.HasSuffix(b, ".")
+}
+
+var dateRe = regexp.MustCompile(`^(\d{4})-(\d{2})-(\d{2})$`)
+
+// validDate は config.mjs の reviewTargetSinceOf の検査 (月は 1〜12・日は 1〜31)。
+func validDate(d string) bool {
+	m := dateRe.FindStringSubmatch(d)
+	if m == nil {
+		return false
+	}
+	month, _ := strconv.Atoi(m[2])
+	day, _ := strconv.Atoi(m[3])
+	return month >= 1 && month <= 12 && day >= 1 && day <= 31
+}
+
 // BaseBranch は commit の issueflow.config.json の基準ブランチ (書いていなければ空)。
 func BaseBranch(clone, commit string) (string, error) {
-	raw, err := git(clone, "show", commit+":issueflow.config.json")
-	if err != nil {
-		return "", nil
-	}
-	var cfg config
-	if err := json.Unmarshal(raw, &cfg); err != nil {
-		return "", fmt.Errorf("issueflow.config.json: %v", err)
-	}
-	return cfg.BaseBranch, nil
+	cfg, err := readConfig(clone, commit)
+	return cfg.BaseBranch, err
 }
 
 func git(clone string, args ...string) ([]byte, error) {
@@ -95,13 +135,8 @@ func Load(clone, commit string) (core.Input, string, []string, error) {
 		return core.Input{}, "", nil, err
 	}
 	sha := strings.TrimSpace(string(full))
-	cfg := config{OutputsDir: "outputs"}
-	if raw, err := git(clone, "show", sha+":issueflow.config.json"); err == nil {
-		if err := json.Unmarshal(raw, &cfg); err != nil {
-			return core.Input{}, "", nil, fmt.Errorf("issueflow.config.json: %v", err)
-		}
-	}
-	if cfg.OutputsDir, err = outputsDirOf(cfg.OutputsDir); err != nil {
+	cfg, err := readConfig(clone, sha)
+	if err != nil {
 		return core.Input{}, "", nil, err
 	}
 	archive, err := git(clone, "archive", "--format=tar", sha, cfg.OutputsDir)
