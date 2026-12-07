@@ -95,10 +95,13 @@ func withoutCode(line string) string {
 }
 
 // brokenBareURLs は 1 行の、後ろの文字を取り込んで壊れた裸の URL。
-func brokenBareURLs(line string) []string {
-	// 画像を先に消してから外側のリンクを消す (`[![i](a.png)](https://x)` の `](https://x)` を残さない)。
-	// HTML のタグの属性 (`<a href="https://x">`) も裸の URL ではない
-	masked := maskHTMLTags(angleLinkRe.ReplaceAllString(withoutCode(line), " "))
+func brokenBareURLs(line string) []string { return brokenBareURLsIn(line, &htmlState{}) }
+
+// brokenBareURLsIn は節の中の 1 行を見る。st は前の行から続く HTML の開くタグの様子 (行をまたぐ属性)。
+func brokenBareURLsIn(line string, st *htmlState) []string {
+	// HTML のタグを先に消す (属性値の中の `<https://…` を山括弧のリンクと読まない)。
+	// 画像を先に消してから外側のリンクを消す (`[![i](a.png)](https://x)` の `](https://x)` を残さない)
+	masked := angleLinkRe.ReplaceAllString(maskHTMLTags(withoutCode(line), st), " ")
 	masked = linkRe.ReplaceAllString(imageLinkRe.ReplaceAllString(masked, " "), " ")
 	out := []string{}
 	for _, extent := range bareURLRe.FindAllString(masked, -1) {
@@ -109,16 +112,47 @@ func brokenBareURLs(line string) []string {
 	return out
 }
 
+// htmlState は開いたまま行を越えた HTML の開くタグの様子 (quote は属性値の開いた引用符)。
+type htmlState struct {
+	inTag bool
+	quote byte
+}
+
 // maskHTMLTags は HTML の開くタグ (`<a href="…">`) を空白 1 つにする。属性値の引用符の中の `>` ではタグを閉じない。
-// 閉じない `<` はタグにしない。
-func maskHTMLTags(line string) string {
+// 行の終わりまで閉じない開くタグは、次の行の `>` まで続く (st に持ち越す)。
+func maskHTMLTags(line string, st *htmlState) string {
 	var b strings.Builder
 	i := 0
+	if st.inTag {
+		end, closed := scanAttributes(line, 0, st)
+		b.WriteByte(' ')
+		if !closed {
+			return b.String()
+		}
+		i = end
+	}
 	for i < len(line) {
-		if end := htmlTagEnd(line, i); end > 0 {
-			b.WriteByte(' ')
-			i = end
-			continue
+		if start := htmlTagName(line, i); start > 0 {
+			if start == len(line) {
+				st.inTag, st.quote = true, 0
+				b.WriteByte(' ')
+				return b.String()
+			}
+			if line[start] == '>' {
+				b.WriteByte(' ')
+				i = start + 1
+				continue
+			}
+			if isJSSpace(rune(line[start])) {
+				st.inTag, st.quote = true, 0
+				end, closed := scanAttributes(line, start, st)
+				b.WriteByte(' ')
+				if !closed {
+					return b.String()
+				}
+				i = end
+				continue
+			}
 		}
 		b.WriteByte(line[i])
 		i++
@@ -126,8 +160,8 @@ func maskHTMLTags(line string) string {
 	return b.String()
 }
 
-// htmlTagEnd は line[at] から始まる開くタグの直後の位置 (タグでなければ 0)。
-func htmlTagEnd(line string, at int) int {
+// htmlTagName は line[at] が `<` とタグ名で始まるなら、タグ名の直後の位置 (でなければ 0)。
+func htmlTagName(line string, at int) int {
 	isLetter := func(c byte) bool { return c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' }
 	if line[at] != '<' || at+1 >= len(line) || !isLetter(line[at+1]) {
 		return 0
@@ -136,26 +170,25 @@ func htmlTagEnd(line string, at int) int {
 	for i < len(line) && (isLetter(line[i]) || line[i] >= '0' && line[i] <= '9' || line[i] == '-') {
 		i++
 	}
-	if i < len(line) && line[i] == '>' {
-		return i + 1
-	}
-	if i >= len(line) || !isJSSpace(rune(line[i])) {
-		return 0
-	}
-	var quote byte
-	for ; i < len(line); i++ {
+	return i
+}
+
+// scanAttributes は属性を読み、引用符の外の `>` の直後の位置を返す (閉じたら st.inTag を下ろす)。
+func scanAttributes(line string, from int, st *htmlState) (end int, closed bool) {
+	for i := from; i < len(line); i++ {
 		switch c := line[i]; {
-		case quote != 0:
-			if c == quote {
-				quote = 0
+		case st.quote != 0:
+			if c == st.quote {
+				st.quote = 0
 			}
 		case c == '"' || c == '\'':
-			quote = c
+			st.quote = c
 		case c == '>':
-			return i + 1
+			st.inTag = false
+			return i + 1, true
 		}
 	}
-	return 0
+	return len(line), false
 }
 
 type assetLine struct {
@@ -281,9 +314,10 @@ func validateAssetSection(s assetSection, files Files) []string {
 	}
 	counts := map[string]*count{}
 	order := []string{}
+	html := &htmlState{}
 	for _, l := range assetSectionLines(s.text, s.heading) {
 		where := s.whereOf(l.sub)
-		for _, u := range brokenBareURLs(l.text) {
+		for _, u := range brokenBareURLsIn(l.text, html) {
 			errs = append(errs, fmt.Sprintf("%s の %d 行目: 裸の URL の後ろに文字が続いている (URL の終わりまでを <…> で囲む。例: <%s>): %s", where, l.n, urlASCIIRe.FindString(u), u))
 		}
 		for _, m := range imageRe.FindAllStringSubmatchIndex(withoutCode(l.text), -1) {

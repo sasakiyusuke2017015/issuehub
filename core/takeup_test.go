@@ -68,15 +68,20 @@ func TestUnclosedStepFence(t *testing.T) {
 
 // I-0509: 画像と裸の URL の検査の細部
 func TestAssetCheckDetails(t *testing.T) {
-	for _, line := range []string{"[![i](a.png)](https://x.test/)です", `<a href="https://x.test/">確認</a>です`, `<img src="https://x.test/a.png">です`, `<a title="確認 > 詳細" href="https://x.test/">確認</a>です`, `<a title='a > b' href="https://x.test/">確認</a>です`} {
+	for _, line := range []string{"[![i](a.png)](https://x.test/)です", `<a href="https://x.test/">確認</a>です`, `<img src="https://x.test/a.png">です`, `<a title="確認 > 詳細" href="https://x.test/">確認</a>です`, `<a title='a > b' href="https://x.test/">確認</a>です`, `<a href="https://x.test/日本" title="<https://y.test/">確認</a>です`} {
 		if got := brokenBareURLs(line); len(got) != 0 {
 			t.Errorf("リンクや HTML の属性を裸の URL にした: %s → %v", line, got)
 		}
 	}
-	for _, line := range []string{`<a href="https://x.test/">確認</a> と https://y.test/）です`, `<a title="確認 > 詳細" href="https://x.test/">確認</a> と https://y.test/）です`, `< https://y.test/）です`, `<a title="閉じない https://y.test/）です`} {
+	for _, line := range []string{`<a href="https://x.test/">確認</a> と https://y.test/）です`, `<a title="確認 > 詳細" href="https://x.test/">確認</a> と https://y.test/）です`, `< https://y.test/）です`, `<https://x.test/> と <b>太字</b> と https://y.test/）です`} {
 		if got := brokenBareURLs(line); len(got) != 1 || got[0] != "https://y.test/）です" {
 			t.Errorf("タグの外の裸の URL を見逃した: %s → %v", line, got)
 		}
+	}
+	// 行をまたぐ開くタグは次の行の > まで属性 (閉じた後ろの裸の URL は拾う)
+	multi := "# P-0001: x\n\n## 検証\n\n- [ ] <a title=\"確認\"\n  href=\"https://x.test/日本\">確認</a> と https://y.test/）です\n- [ ] https://z.test/）です\n"
+	if got := validatePlanAssets("P-0001", multi, "outputs", statFiles{}); len(got) != 2 || !strings.Contains(got[0], "6 行目") || !strings.HasSuffix(got[0], "https://y.test/）です") || !strings.Contains(got[1], "7 行目") {
+		t.Errorf("行をまたぐタグの読みが違う: %v", got)
 	}
 	text := "# P-0001: x\n\n## 検証\n\n- [ ] https://ja.wikipedia.org/wiki/日本 を開く\n"
 	got := validatePlanAssets("P-0001", text, "outputs", statFiles{})
