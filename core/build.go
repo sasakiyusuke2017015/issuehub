@@ -56,6 +56,8 @@ type Write struct {
 type Result struct {
 	Errors []string
 	Writes []Write
+	// Statuses は Plan の ID → 導いたステータス (導けた Plan だけ)
+	Statuses map[string]string
 }
 
 type outEntry struct {
@@ -94,6 +96,44 @@ func sortRecords(list []Record) {
 	})
 }
 
+// groupRecords は記録を種類ごとに読む順 (ID の順) に並べる。台帳は 1 本だけ別に返す。
+func groupRecords(records []Record) (map[Kind][]Record, *Record) {
+	byKind := map[Kind][]Record{}
+	var ledgerRec *Record
+	for _, r := range records {
+		if r.Kind == KindLedger {
+			rec := r
+			ledgerRec = &rec
+			continue
+		}
+		byKind[r.Kind] = append(byKind[r.Kind], r)
+	}
+	for _, list := range byKind {
+		sortRecords(list)
+	}
+	return byKind, ledgerRec
+}
+
+// parseDocs は Plan と台帳のほかの記録を読む。
+func parseDocs(byKind map[Kind][]Record) (reviews, audits []*Review, issues *Issues, flows *Flows) {
+	reviews, audits = []*Review{}, []*Review{}
+	for _, r := range byKind[KindReview] {
+		reviews = append(reviews, ParseReview(r.ID, r.Name, r.Text))
+	}
+	for _, r := range byKind[KindAudit] {
+		audits = append(audits, ParseReview(r.ID, r.Name, r.Text))
+	}
+	issues = NewIssues()
+	for _, r := range byKind[KindIssue] {
+		issues.Add(ParseIssue(r.ID, r.Text))
+	}
+	flows = NewFlows()
+	for _, r := range byKind[KindFlow] {
+		flows.Add(ParseFlow(r.Text, r.Name))
+	}
+	return reviews, audits, issues, flows
+}
+
 // Build は記録の集まりから生成物と入力エラーを導く。内部の不整合で書き出しを決められなければ err を返す。
 func Build(in Input) (res Result, err error) {
 	defer func() {
@@ -105,36 +145,8 @@ func Build(in Input) (res Result, err error) {
 	if files == nil {
 		files = noFiles{}
 	}
-	byKind := map[Kind][]Record{}
-	var ledgerRec *Record
-	for _, r := range in.Records {
-		if r.Kind == KindLedger {
-			rec := r
-			ledgerRec = &rec
-			continue
-		}
-		byKind[r.Kind] = append(byKind[r.Kind], r)
-	}
-	for _, list := range byKind {
-		sortRecords(list)
-	}
-
-	reviews := []*Review{}
-	for _, r := range byKind[KindReview] {
-		reviews = append(reviews, ParseReview(r.ID, r.Name, r.Text))
-	}
-	audits := []*Review{}
-	for _, r := range byKind[KindAudit] {
-		audits = append(audits, ParseReview(r.ID, r.Name, r.Text))
-	}
-	issues := NewIssues()
-	for _, r := range byKind[KindIssue] {
-		issues.Add(ParseIssue(r.ID, r.Text))
-	}
-	flows := NewFlows()
-	for _, r := range byKind[KindFlow] {
-		flows.Add(ParseFlow(r.Text, r.Name))
-	}
+	byKind, ledgerRec := groupRecords(in.Records)
+	reviews, audits, issues, flows := parseDocs(byKind)
 
 	errs := validateTargetVersions(reviews, in.ReviewTargetSince)
 	out := &outputs{byKey: map[string]*outEntry{}}
@@ -313,6 +325,7 @@ func Build(in Input) (res Result, err error) {
 		}
 	}
 	res.Errors = errs
+	res.Statuses = derived
 	res.Writes = []Write{}
 	for _, key := range out.order {
 		e := out.byKey[key]

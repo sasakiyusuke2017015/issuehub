@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 )
 
@@ -96,26 +95,31 @@ type PlanMapEntry struct {
 
 // ReplacementRow は `## 置換` の 1 行。
 type ReplacementRow struct {
-	From, To, ToCondition, Reason string
+	From        string `json:"from"`
+	To          string `json:"to"`
+	ToCondition string `json:"toCondition"`
+	Reason      string `json:"reason"`
 }
 
-// Replacement は `## 置換`。HasRecord は表の前の記録の行が読めたか。
+// Replacement は `## 置換`。HasRecord は表の前の記録の行 (`YYYY-MM-DD 担当: 理由`) が読めたか。
 type Replacement struct {
-	HasRecord bool
-	Rows      []ReplacementRow
+	HasRecord                 bool
+	Date, RecordOwner, Reason string
+	Rows                      []ReplacementRow
 }
 
 // MigrationRow は `## 移行` の 1 行。
 type MigrationRow struct {
-	State  string
-	Plans  []string
-	Record string
+	State  string   `json:"state"`
+	Plans  []string `json:"plans"`
+	Record string   `json:"record"`
 }
 
-// Migration は `## 移行`。
+// Migration は `## 移行`。HasRecord は表の前の記録の行 (`YYYY-MM-DD 移行: 基準 <sha>`) が読めたか。
 type Migration struct {
-	HasRecord bool
-	Rows      []MigrationRow
+	HasRecord  bool
+	Date, Base string
+	Rows       []MigrationRow
 }
 
 type flowTable struct {
@@ -300,14 +304,20 @@ func ParseFlow(text, name string) *Flow {
 		}
 	}
 	if t := c.tables[replacementHeading]; t != nil {
-		rep := &Replacement{HasRecord: replacementRecordRe.MatchString(paragraphBeforeTable(lines, replacementHeading))}
+		rep := &Replacement{}
+		if m := replacementRecordRe.FindStringSubmatch(paragraphBeforeTable(lines, replacementHeading)); m != nil {
+			rep.HasRecord, rep.Date, rep.RecordOwner, rep.Reason = true, m[1], m[2], m[3]
+		}
 		for _, r := range t.body {
 			rep.Rows = append(rep.Rows, ReplacementRow{cellAt(r, 0), cellAt(r, 1), cellAt(r, 2), cellAt(r, 3)})
 		}
 		c.Replacement = rep
 	}
 	if t := c.tables[migrationHeading]; t != nil {
-		mig := &Migration{HasRecord: migrationRecordRe.MatchString(paragraphBeforeTable(lines, migrationHeading))}
+		mig := &Migration{}
+		if m := migrationRecordRe.FindStringSubmatch(paragraphBeforeTable(lines, migrationHeading)); m != nil {
+			mig.HasRecord, mig.Date, mig.Base = true, m[1], m[2]
+		}
 		for _, r := range t.body {
 			row := MigrationRow{State: jsTrim(cellAt(r, 0)), Plans: []string{}}
 			if p := cellAt(r, 1); !isAllRows(jsTrim(p)) {
@@ -486,13 +496,15 @@ type coverageOpts struct {
 	issues   *Issues
 }
 
-func flowPlans(planMap []PlanMapEntry, conditions func() map[string]bool, plans *Plans, liveOnly bool) (*coverage, map[string]bool) {
+// flowPlans の 2 つ目の戻り値は、親の担当行の切り出しとして継承した Plan (継承した順)。
+func flowPlans(planMap []PlanMapEntry, conditions func() map[string]bool, plans *Plans, liveOnly bool) (*coverage, []string) {
 	withdrawn := map[string]bool{}
 	if liveOnly {
 		withdrawn = conditions()
 	}
 	out := &coverage{byID: map[string]*planRange{}}
 	inherited := map[string]bool{}
+	inheritedOrder := []string{}
 	cover := func(planID string, rows []string, impl, verify bool) {
 		cur, ok := out.byID[planID]
 		if !ok {
@@ -544,12 +556,13 @@ func flowPlans(planMap []PlanMapEntry, conditions func() map[string]bool, plans 
 			}
 			if belongs {
 				inherited[p.ID] = true
+				inheritedOrder = append(inheritedOrder, p.ID)
 				cover(p.ID, nil, true, true)
 				grew = true
 			}
 		})
 	}
-	return out, inherited
+	return out, inheritedOrder
 }
 
 // plansOf はフローが担当する Plan と行の範囲。liveOnly なら取り下げた条件だけの対応を数えない。
@@ -1219,324 +1232,12 @@ func validateRecoveryMix(plans *Plans, flowsByIssue map[string][]string) []strin
 	return errs
 }
 
-// ── 状態の導出 ──
-
-type implRow struct {
-	done, started bool
-}
-
-// ConditionProgress は完了条件 1 つの実施の様子。
-type ConditionProgress struct {
-	ID          string
-	Provisional bool
-	ImplNeeded  bool
-	ImplMapped  bool
-	ImplDone    bool
-	ImplStarted bool
-	Verified    bool
-}
-
-func conditionProgress(c *Flow, condID string, ctx flowCtx) ConditionProgress {
-	var cond *Condition
-	for i := range c.Conditions {
-		if c.Conditions[i].ID == condID {
-			cond = &c.Conditions[i]
-			break
-		}
-	}
-	direct := []PlanMapEntry{}
-	for _, e := range c.PlanMap {
-		if contains(e.Conditions, condID) {
-			direct = append(direct, e)
-		}
-	}
-	_, inherited := flowPlans(direct, nil, ctx.plans, false)
-	entries := append([]PlanMapEntry{}, direct...)
-	// 継承した子は ID の集合の順 (JavaScript の Set は足した順)。ここでは Plan の順で足す (状態の導出は順に依らない)
-	ctx.plans.each(func(p *Plan) {
-		if inherited[p.ID] {
-			entries = append(entries, PlanMapEntry{Kind: "plan", Target: p.ID, Roles: Roles{Impl: true, Verify: true}, Conditions: []string{condID}})
-		}
-	})
-	impl := []implRow{}
-	pr := []implRow{}
-	evidence := 0
-	mapped := false
-	for _, e := range entries {
-		switch e.Kind {
-		case "ledger":
-			if row, ok := ctx.ledger.Rows[e.Target]; ok && row.State == "済み" {
-				evidence++
-			}
-			continue
-		case "pr":
-			done := confirmedRe.MatchString(jsTrim(e.RowsRaw))
-			if done {
-				evidence++
-			}
-			pr = append(pr, implRow{done, true})
-			continue
-		case "plan":
-		default:
-			continue
-		}
-		plan, ok := ctx.plans.ByID[e.Target]
-		if !ok {
-			continue
-		}
-		var implRows, verifyRows []ProgressRow
-		for _, r := range plan.Progress {
-			if e.Rows != nil && !contains(e.Rows, r.ID) {
-				continue
-			}
-			if e.Roles.Impl && isCodeKind(r.Kind) {
-				implRows = append(implRows, r)
-			}
-			if e.Roles.Verify && r.Kind == "検証" {
-				verifyRows = append(verifyRows, r)
-			}
-		}
-		withdrawn := strings.HasPrefix(plan.status(), StatusWithdrawn)
-		closedWhole := e.Rows == nil && plan.Progress == nil && isClosedHeader(plan.status())
-		if e.Roles.Impl {
-			if len(implRows) > 0 || closedWhole {
-				mapped = true
-			}
-			for _, r := range implRows {
-				eff := r.State
-				if r.State == "統合" {
-					eff = resolveMerge(r, plan, ctx.plans).state
-				} else if isTerminal(r.State) {
-					eff = "終端"
-				}
-				impl = append(impl, implRow{!withdrawn && eff == "終端", r.State != "未着手"})
-			}
-			if closedWhole && !withdrawn {
-				impl = append(impl, implRow{true, true})
-			}
-		}
-		if !withdrawn {
-			for _, r := range verifyRows {
-				if effectiveCheckState(r, ctx.ledger) == "済み" {
-					evidence++
-				}
-			}
-		}
-	}
-	if !mapped && len(pr) > 0 {
-		impl = append(impl, pr...)
-		mapped = true
-	}
-	needed := cond == nil || cond.NoImpl == nil
-	done := !needed
-	if needed && len(impl) > 0 {
-		done = true
-		for _, r := range impl {
-			if !r.done {
-				done = false
-			}
-		}
-	}
-	started := false
-	for _, r := range impl {
-		if r.started {
-			started = true
-		}
-	}
-	return ConditionProgress{ID: condID, Provisional: cond != nil && cond.Provisional, ImplNeeded: needed, ImplMapped: mapped,
-		ImplDone: done, ImplStarted: started, Verified: evidence > 0}
-}
-
-// Wait はフローが待っているもの 1 つ。
-type Wait struct {
-	Kind  string
-	Plan  string
-	Rows  []string
-	Row   string
-	State string
-	Ref   string
-	Due   string
-	PR    *int
-}
-
-func flowWaits(c *Flow, ctx flowCtx) []Wait {
-	waits := []Wait{}
-	cv := plansOf(c, ctx.plans, true, ctx.issues)
-	for _, planID := range cv.order {
-		rng := cv.byID[planID]
-		plan, ok := ctx.plans.ByID[planID]
-		if !ok || strings.HasPrefix(plan.status(), StatusWithdrawn) || len(mergedInto(plan)) > 0 {
-			continue
-		}
-		closed := isClosedPlan(plan)
-		open := []string{}
-		for _, d := range plan.Decisions {
-			if d.Decision == "" {
-				open = append(open, d.ID)
-			}
-		}
-		if len(open) > 0 {
-			waits = append(waits, Wait{Kind: "decide", Plan: planID, Rows: open})
-		}
-		if closed {
-			continue
-		}
-		var planRows, codeRows []ProgressRow
-		for _, r := range plan.Progress {
-			if r.Kind == "計画" && r.State != "承認" {
-				planRows = append(planRows, r)
-			}
-			if isCodeKind(r.Kind) && rng.impl.has(r.ID) {
-				codeRows = append(codeRows, r)
-			}
-		}
-		for _, r := range planRows {
-			if r.State == "レビュー待ち" {
-				waits = append(waits, Wait{Kind: "plan-review", Plan: planID})
-				break
-			}
-		}
-		working := 0
-		for _, r := range planRows {
-			if r.State != "レビュー待ち" {
-				working++
-			}
-		}
-		for _, r := range codeRows {
-			if r.State == "実装中" || r.State == "差し戻し" {
-				working++
-			}
-		}
-		if working > 0 {
-			waits = append(waits, Wait{Kind: "work", Plan: planID})
-		}
-		for _, r := range codeRows {
-			if r.State == "レビュー待ち" {
-				waits = append(waits, Wait{Kind: "code-review", Plan: planID})
-				break
-			}
-		}
-		for _, r := range codeRows {
-			if r.State != "マージ待ち" {
-				continue
-			}
-			prs := pullNumberRe.FindAllStringSubmatch(r.Ref, -1)
-			if len(prs) == 0 {
-				waits = append(waits, Wait{Kind: "merge", Plan: planID, Row: r.ID})
-			}
-			for _, m := range prs {
-				n, _ := strconv.Atoi(m[1])
-				waits = append(waits, Wait{Kind: "merge", Plan: planID, Row: r.ID, PR: &n})
-			}
-		}
-		for _, r := range plan.Progress {
-			if r.Kind != "検証" || !rng.verify.has(r.ID) {
-				continue
-			}
-			state := effectiveCheckState(r, ctx.ledger)
-			if state != "未" && state != "保留" {
-				continue
-			}
-			waits = append(waits, Wait{Kind: "verify", Plan: planID, Row: r.ID, State: state, Ref: r.Ref})
-		}
-	}
-	withdrawn := withdrawnConditions(c, ctx.issues)
-	for _, e := range c.PlanMap {
-		if allIn(e.Conditions, withdrawn) {
-			continue
-		}
-		switch e.Kind {
-		case "ledger":
-			if row, ok := ctx.ledger.Rows[e.Target]; ok && (row.State == "未" || row.State == "保留") {
-				waits = append(waits, Wait{Kind: "verify", Plan: "台帳", Row: e.Target, State: row.State})
-			}
-		case "pr":
-			if !confirmedRe.MatchString(jsTrim(e.RowsRaw)) {
-				n, _ := strconv.Atoi(e.Target[1:])
-				waits = append(waits, Wait{Kind: "confirm", PR: &n})
-			}
-		}
-	}
-	return waits
-}
-
-func isCheckWait(w Wait) bool { return w.Kind == "verify" || w.Kind == "confirm" }
-
-// deriveFlowState はフローの状態 (上から順に最初に当たったもの)。
-func deriveFlowState(c *Flow, ctx flowCtx) string {
-	if len(flowMergedInto(c)) > 0 {
-		return "統合済み"
-	}
-	if len(flowSplitInto(c)) > 0 {
-		return "分割済み"
-	}
-	if c.Migration != nil {
-		return "移行で閉じた"
-	}
-	withdrawn := withdrawnConditions(c, ctx.issues)
-	if allConditionsReplaced(c) {
-		return "取り下げ"
-	}
-	if allIssuesRefused(c, ctx.issues) && !hasOpenPlan(c, ctx.plans) {
-		return "取り下げ"
-	}
-	progress := []ConditionProgress{}
-	for _, x := range c.Conditions {
-		if !withdrawn[x.ID] {
-			progress = append(progress, conditionProgress(c, x.ID, ctx))
-		}
-	}
-	unsettled := len(c.Conditions) == 0 || len(progress) == 0 || len(c.IssueMap) == 0
-	for _, e := range c.IssueMap {
-		if e.Confirmed == "" {
-			unsettled = true
-		}
-	}
-	for _, p := range progress {
-		if p.Provisional || (p.ImplNeeded && !p.ImplMapped) {
-			unsettled = true
-		}
-	}
-	if unsettled {
-		return "未整理"
-	}
-	waits := flowWaits(c, ctx)
-	pendingChecks := 0
-	for _, w := range waits {
-		if !isCheckWait(w) {
-			return "対応中"
-		}
-		pendingChecks++
-	}
-	allDone, allVerified, anyMoving := true, true, false
-	for _, p := range progress {
-		if !p.ImplDone {
-			allDone = false
-		}
-		if !p.Verified {
-			allVerified = false
-		}
-		if p.ImplStarted || p.Verified {
-			anyMoving = true
-		}
-	}
-	switch {
-	case allDone && allVerified && pendingChecks == 0:
-		return "解決済み"
-	case allDone:
-		return "検証待ち"
-	case !anyMoving:
-		return "未着手"
-	}
-	return "対応中"
-}
-
 type flowWrite struct{ id, text string }
 
 func writeFlowStates(flows *Flows, ctx flowCtx) []flowWrite {
 	out := []flowWrite{}
 	for _, c := range flows.list() {
-		state := deriveFlowState(c, ctx)
+		state := deriveFlowState(c, ctx).State
 		if state == c.State {
 			continue
 		}
@@ -1558,7 +1259,7 @@ func issueStateFromFlow(c *Flow, ctx flowCtx) (string, bool) {
 		s := c.Migration.Rows[0].State
 		return s, s != ""
 	}
-	state := deriveFlowState(c, ctx)
+	state := deriveFlowState(c, ctx).State
 	for _, id := range plansOf(c, ctx.plans, true, ctx.issues).order {
 		if !isClosedPlan(ctx.plans.ByID[id]) {
 			return "Plan 化", true

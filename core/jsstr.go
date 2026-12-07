@@ -52,7 +52,16 @@ func splitLines(text string) (eol string, lines []string) {
 	if strings.Contains(text, "\r\n") {
 		eol = "\r\n"
 	}
-	return eol, lineBreak.Split(text, -1)
+	return eol, splitLineBreaks(text)
+}
+
+// splitLineBreaks は JavaScript の text.split(/\r?\n/)。
+func splitLineBreaks(text string) []string {
+	lines := strings.Split(text, "\n")
+	for i, l := range lines[:len(lines)-1] {
+		lines[i] = strings.TrimSuffix(l, "\r")
+	}
+	return lines
 }
 
 // utf16Len は JavaScript の length。

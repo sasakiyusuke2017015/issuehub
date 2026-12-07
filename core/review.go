@@ -110,7 +110,7 @@ func scanMarkdown(text string) []scannedLine {
 	lines := []scannedLine{}
 	fence := ""
 	inComment := false
-	for _, line := range lineBreak.Split(text, -1) {
+	for _, line := range splitLineBreaks(text) {
 		m := mdFenceRe.FindStringSubmatch(line)
 		switch {
 		case fence != "":
@@ -219,6 +219,7 @@ func targetVersionOf(cell string) string {
 type Review struct {
 	ID      string  `json:"id"`
 	Name    string  `json:"name"`
+	Slug    string  `json:"slug"`
 	Text    string  `json:"text"`
 	Lineage Lineage `json:"lineage"`
 	Target  string  `json:"target"`
@@ -234,7 +235,7 @@ type Review struct {
 func ParseReview(id, name, text string) *Review {
 	lineage := ParseLineage(text)
 	p := ParsePlan(text, name)
-	r := &Review{ID: id, Name: name, Text: text, Lineage: lineage, Verdict: ParseVerdict(text), Created: p.Created,
+	r := &Review{ID: id, Name: name, Slug: reviewSlugOf(id, name), Text: text, Lineage: lineage, Verdict: ParseVerdict(text), Created: p.Created,
 		Request: ParseRequest(text), KindHeader: p.Header["レビュー種別"]}
 	for _, row := range lineage.Rows {
 		if !row.Generated && row.Rel == "対象" {
