@@ -4,7 +4,7 @@ ai_edu のセッションで進めていた issuehub の計画を、このリポ
 
 ## 流れ
 
-1. このリポジトリで P-0001 の計画レビューを APPROVE まで進める（いまは v17 NEEDS WORK）
+1. このリポジトリで P-0001 の計画レビューを APPROVE まで進める（v25 で APPROVE 済み）
 2. P-0001 の実装計画（PR 1〜PR 6）を、このリポジトリの PR として作る
 3. build した issuehub を立て、ai_edu の記録を取り込んで切り替える（P-0001 の PR 7・PR 8。ai_edu 側の PR）
 4. 続けて wanonwan の記録も issuehub に持たせる（P-0001 の「この後の段」。別の Plan）
@@ -26,12 +26,16 @@ ai_edu のセッションで進めていた issuehub の計画を、このリポ
 
 ## 次にやること
 
-### 1. 巻き取りの当て方（ai_edu の記録）→ PR 1
+### 1. PR 1 に着手する（巻き取りの当て方は P-0435 の分を残して済み）
 
 P-0001 の計画レビュー v25（Codex・`outputs/reviews/R-new8-extract-issueflow-review.md`）が APPROVE。計画行は `承認`。
 v25 の N1（NICE-TO-HAVE）は `outputs/issues/I-new-restore-kept-target-test.md` に起票して見送った（PR 3 の自動テストで足す）。
-次は P-0001 の「巻き取る記録」の「当て方」を、ai_edu の worktree で ai_edu の手順で当てる（P-0435 の PR 0 が develop に入った後。当てる前に洗い出し直す）。その後 PR 1 に着手する。
-Plan を変えたら計画レビューを取り直す。このブランチ（docs/extract-issueflow）は未 push。push と GitHub の PR は人に確かめてから（仮の名前の記録は push の直前に `issueflow assign` で番号を振る）。
+
+「巻き取る記録」の「当て方」は ai_edu の develop に直 push した（`243759e43`）。P-0440 は受け皿の形、F-0732 の起票の対応 52 行に確認の印、
+巻き取った 18 本の Plan の 42 行はスキップの理由つきで廃止。未マージのブランチ P-0383 PR 6・P-0362 PR 5 も廃止のまま（持ち主のセッションに知らせる）。
+残りは P-0435 と I-0729〜I-0734 の分で、ai_edu の #1257 が develop に入った後に洗い出し直して当てる。
+
+次は PR 1。Plan を変えたら計画レビューを取り直す。このブランチ（docs/extract-issueflow）は未 push。push と GitHub の PR は人に確かめてから（仮の名前の記録は push の直前に `issueflow assign` で番号を振る）。
 
 ### 3. このリポジトリの整備（計画と並行してよい）
 
@@ -46,7 +50,6 @@ Plan を変えたら計画レビューを取り直す。このブランチ（doc
 
 ## ai_edu 側に残っていること（このリポジトリの外）
 
-- ai_edu の worktree `temp2/ai_edu-extract`（ブランチ `docs/issuehub-ideal`・未 push）: 巻き取りの記録の変更・P-0440 の v14〜v17 の反映・R-new9・P-0440 に移した先を書いた commit。
-  ai_edu の develop へ直 push するのは、人に確かめてから（`pnpm issueflow assign` で仮の名前に番号を振ってから）
+- 当て方は ai_edu の develop に入った（worktree `/home/sdt_op/ai_edu-takeup`・ブランチ `docs/issuehub-takeup` は develop の祖先。消してよい）。origin の `docs/issuehub-ideal` は中身が develop に入ったので消してよい（消すのは人に確かめてから）
 - P-0435 と起票（I-0729〜I-0734）は ai_edu の #1257 のマージ待ち
 - `temp2/wanonwan-records-repo` の worktree を消すかは人の判断待ち
