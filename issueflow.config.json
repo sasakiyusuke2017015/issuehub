@@ -1,0 +1,7 @@
+{
+  "name": "issuehub",
+  "outputsDir": "outputs",
+  "defaultOwner": "笹木さん",
+  "baseBranch": "main",
+  "reviewTargetSince": "2026-12-07"
+}

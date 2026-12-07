@@ -1,0 +1,4 @@
+interface:
+  display_name: "issueflow 一括レビュー・現状判断"
+  short_description: "課題と実装を横断してレビュー漏れ・統合・検証へ進めるかを判断する"
+  default_prompt: "$issue-review でレビュー待ちや省略された対象を点検し、複数の課題・Plan と現在の実装を比較して、統合してよいか、検証へ進めるかも根拠付きで判断してください。"

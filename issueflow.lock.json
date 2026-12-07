@@ -1,0 +1,16 @@
+{
+  "files": {
+    ".claude/agents/issueflow.md": "e2123a904c5bfb42bedaf928c19bae37d943b5b6ddc0d9c181134a0363aef7f8",
+    ".claude/commands/issue-backlog.md": "20da32a2c97372d353964a6dd83cab014f84bd957d7545650c90c3bf3d3120d0",
+    ".claude/commands/issue-plan-review.md": "6b2f7829aa4d2478d71de58adf165b73803f7dafd9347e7d1ced4a480dbcb096",
+    ".claude/commands/issue-plan.md": "4419a1da97dfd32d918b3ff2f4c659d04668bbf85aca4770454cc8210fa63105",
+    ".claude/commands/issue-sync.md": "d5162fa4ad92b7b5358b2aee44f189e67db659db56775d19e132f66336dae9ae",
+    ".claude/rules/plan-review-workflow.md": "1f135e74de3865486c26dbbf9a99979c0d0e6cd4e8e676c79cc6934046472a98",
+    "outputs/README.md": "eec3892d8819fb1ed8b2e9adf5db762259098488cdfd4cf0c66e459e6c0faccb",
+    "outputs/audits/_template.md": "27d4c7e4d4cb86ba95327647fee69632315d18e4640692b9ecca79be65853d56",
+    "outputs/flows/_template.md": "36e8cc08d9a3c96ebd098482b9a719e884a5df06bdd7ebfde06b72b82f60552a",
+    "outputs/issues/_template.md": "74ac3ecee6c5cd45b1d6dcc35266fd662a62e340554b3e9b4052ecd20fd5aff7",
+    "outputs/plans/_template.md": "82e2628bb115a3a2c8a3b7ea29ba9de15761f01a64b8ab10b78a4b92f28486af",
+    "outputs/reviews/_template.md": "2d5c6fe40cdf94975ff6de563c542e5dc283c1764b8ae7a947e558baa2efc12d"
+  }
+}

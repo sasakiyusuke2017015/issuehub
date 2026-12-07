@@ -1,0 +1,7 @@
+{
+  "name": "issuehub",
+  "private": true,
+  "scripts": {
+    "issueflow": "node ../ai_edu-extract/packages/issueflow/bin/issueflow.mjs"
+  }
+}
