@@ -31,6 +31,7 @@ ai_edu のセッションで進めていた issuehub の計画を、このリポ
 v17（[R-0017](outputs/reviews/R-0017-extract-issueflow-review.md)）の B1・B2 と、GitHub に置いたことで変わる前提は、ブランチ `docs/extract-issueflow` で P-0001 に反映した（R-0017 の `## 対応` と判断ログ）。
 
 - v18（`outputs/reviews/R-new-extract-issueflow-review.md`・Codex・NEEDS WORK）は、前回の B1・B2 を解消と判定し、B3（ai_edu の取り込み先で移した後の番号を引く検証）と N1 を指摘した。どちらも反映済み
+- v19 には、提案「AI-native Development Hub」から 3 つだけを先に入れた（判断ログ）: PR の置き場なしのプロジェクト・AI を動かす機能を内包しない・コマンドを「名詞 → 動詞」の形（`issuehub issues list`）にそろえる。提案の残りは起票 `outputs/issues/I-new-ai-native-hub.md` にして次の Plan（Library から）
 - 人が `docs/extract-issueflow` で `/ask-codex plan` を打ち、Codex の計画レビュー（v19）を取る。NEEDS WORK なら反映して次の版
 - APPROVE になったら、記録に番号を振って（`pnpm issueflow assign`）push し、PR 1 に着手する（push と PR は人に確かめてから）
 
