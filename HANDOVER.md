@@ -26,14 +26,17 @@ ai_edu のセッションで進めていた issuehub の計画を、このリポ
 
 ## 次にやること
 
-### 1. PR 1 に着手する
+### 1. PR 1（実装中）
 
-P-0001 は計画レビュー v30（Codex）で APPROVE（`outputs/reviews/R-new14-extract-issueflow-review.md`）。計画行は `承認`、ステータスは ⚪ 実装待ち。
-v25 の APPROVE の後に、別の端末で決めた Go の採用（論点 18）・forge なしのプロジェクト・AI を内包しない・名詞 → 動詞のコマンドを書き足し（v26）、v26〜v29 の NEEDS WORK を反映した（判断ログ）。
-別の端末の v18 の Review は `R-new9-…`、v19 の下書きを使った v26 の Review は `R-new10-…`。
-次は PR 1（Go の module・`core/` の書き直し・照合の fixture・`issuehub dev parity`）。ブランチは `feature/extract-issueflow-pr1`。
-見送った NICE-TO-HAVE は起票した: v25 の N1 は `outputs/issues/I-new-restore-kept-target-test.md`（PR 3 の自動テストで足す）、v30 の N1 は `outputs/issues/I-new-reuse-test-base-sha.md`（検証 1g を行うときに手順へ足す）。
-ai_edu の P-0440 の PR 1 の説明（「issueflow から写す」）は v26 以降の内容（Go で書き直す）に合わせて直す（ai_edu の worktree で。push は人に確かめてから）。
+ブランチ `feature/extract-issueflow-pr1`（`docs/extract-issueflow` の上。どちらも未 push）。中核（`core/`）・fixture と照合のテスト・`issuehub dev parity`・CI はそろった。
+仕様の sha・対応の表・照合の結果は P-0001 の判断ログ（2026-12-08）。
+
+- 検査: `go test ./...`（Go は `$HOME/sdk/go/bin`）。parity: `go run ./cmd/issuehub dev parity ../ai_edu 243759e436bc24d33ae9e8c77b81473a525732f9` → 違い 0 件
+- fixture の作り直し: ai_edu の仕様の sha の `packages/issueflow` を手元に取り出して（`git archive`）、`node tools/fixtures/export.mjs <その絶対パス> <sha>`
+- 次: コードレビュー（最後の APPROVE は Codex。人の `/ask-codex pr`）→ GitHub のリポジトリを作って push・PR（人に確かめてから）。PR 本文の下書きは判断ログの対応の表から作る
+- ai_edu の P-0440 の PR 1 の説明（「issueflow から写す」）は Go で書き直す内容に合わせて直す（ai_edu の worktree で。push は人に確かめてから）
+
+見送った NICE-TO-HAVE の起票: v25 の N1 は `outputs/issues/I-new-restore-kept-target-test.md`、v30 の N1 は `outputs/issues/I-new-reuse-test-base-sha.md`。
 
 「巻き取る記録」の「当て方」は ai_edu の develop に直 push した（`243759e43`）。P-0440 は受け皿の形、F-0732 の起票の対応 52 行に確認の印、
 巻き取った 18 本の Plan の 42 行はスキップの理由つきで廃止。未マージのブランチ P-0383 PR 6・P-0362 PR 5 も廃止のまま（持ち主のセッションに知らせる）。
