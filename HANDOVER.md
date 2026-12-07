@@ -26,14 +26,14 @@ ai_edu のセッションで進めていた issuehub の計画を、このリポ
 
 ## 次にやること
 
-### 1. PR 1（実装中）
+### 1. PR 1（マージ済み）
 
 ブランチ `feature/extract-issueflow-pr1`（`docs/extract-issueflow` の上。計画と記録は #1 で main へ、PR 1 はこのブランチの PR で `docs/extract-issueflow` へ出した）。中核（`core/`）・fixture と照合のテスト・`issuehub dev parity`・CI はそろった。
 仕様の sha・対応の表・照合の結果は P-0001 の判断ログ（2026-12-08）。
 
 - 検査: `go test ./...`（Go は `$HOME/sdk/go/bin`）。parity: `go run ./cmd/issuehub dev parity ../ai_edu 243759e436bc24d33ae9e8c77b81473a525732f9` → 違い 0 件
 - fixture の作り直し: ai_edu の仕様の sha の `packages/issueflow` を手元に取り出して（`git archive`）、`node tools/fixtures/export.mjs <その絶対パス> <sha>`
-- コードレビューは v7（Codex）で APPROVE（R-0038）。#1 は main にマージ済み。#2 は `docs/extract-issueflow` にマージされたので、#3 で main へ入れる
+- コードレビューは v7（Codex）で APPROVE（R-0038）。#1・#3 で main にマージ済み（#2 は `docs/extract-issueflow` に入り、#3 で main へ）
 - ai_edu の P-0440 の PR 1 の説明（「issueflow から写す」）は Go で書き直す内容に合わせて直す（ai_edu の worktree で。push は人に確かめてから）
 
 見送った NICE-TO-HAVE の起票: v25 の N1 は I-0003、v30 の N1 は I-0004。
