@@ -366,6 +366,19 @@ var intendedChanges = []struct {
 	{"I-0509", regexp.MustCompile(`^(.* の \d+ 行目: )裸の URL の後ろに文字が続いている \((<[^>]*>) と山括弧で囲む\)(: .*)$`), "${1}裸の URL の後ろに文字が続いている (URL の終わりまでを <…> で囲む。例: ${2})${3}"},
 }
 
+// intendedFor は書き換えを診断にだけ当てる: 検査の関数 (validate…) は結果の全体、build は errors だけ。
+func intendedFor(fn string, v any) any {
+	if strings.HasPrefix(fn, "validate") {
+		return intended(v)
+	}
+	if m, ok := v.(map[string]any); ok && fn == "build" {
+		if errs, ok := m["errors"]; ok {
+			m["errors"] = intended(errs)
+		}
+	}
+	return v
+}
+
 func intended(v any) any {
 	switch x := v.(type) {
 	case string:
@@ -782,8 +795,8 @@ func (r *replay) build(c fixtureCall) (any, any, error) {
 			statuses[jsStr(m["plan"].(map[string]any)["id"])] = jsStr(m["status"])
 		}
 		got["statuses"], want["statuses"] = res.Statuses, statuses
-		r.sameWithoutNames(in, res)
 	}
+	r.sameWithoutNames(in, res)
 	return got, want, nil
 }
 
@@ -1094,7 +1107,7 @@ func TestFixtures(t *testing.T) {
 					continue
 				}
 				replayed++
-				if d := firstDiff("", intended(normalize(asJSON(t, want))), normalize(asJSON(t, got))); d != "" {
+				if d := firstDiff("", intendedFor(c.Fn, normalize(asJSON(t, want))), normalize(asJSON(t, got))); d != "" {
 					t.Errorf("%s: 結果が違う%s", where, d)
 				}
 			}

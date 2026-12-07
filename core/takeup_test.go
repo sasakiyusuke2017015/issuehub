@@ -68,13 +68,15 @@ func TestUnclosedStepFence(t *testing.T) {
 
 // I-0509: 画像と裸の URL の検査の細部
 func TestAssetCheckDetails(t *testing.T) {
-	for _, line := range []string{"[![i](a.png)](https://x.test/)です", `<a href="https://x.test/">確認</a>です`, `<img src="https://x.test/a.png">です`} {
+	for _, line := range []string{"[![i](a.png)](https://x.test/)です", `<a href="https://x.test/">確認</a>です`, `<img src="https://x.test/a.png">です`, `<a title="確認 > 詳細" href="https://x.test/">確認</a>です`, `<a title='a > b' href="https://x.test/">確認</a>です`} {
 		if got := brokenBareURLs(line); len(got) != 0 {
 			t.Errorf("リンクや HTML の属性を裸の URL にした: %s → %v", line, got)
 		}
 	}
-	if got := brokenBareURLs(`<a href="https://x.test/">確認</a> と https://y.test/）です`); len(got) != 1 || got[0] != "https://y.test/）です" {
-		t.Errorf("HTML のリンクの後ろの裸の URL を見逃した: %v", got)
+	for _, line := range []string{`<a href="https://x.test/">確認</a> と https://y.test/）です`, `<a title="確認 > 詳細" href="https://x.test/">確認</a> と https://y.test/）です`, `< https://y.test/）です`, `<a title="閉じない https://y.test/）です`} {
+		if got := brokenBareURLs(line); len(got) != 1 || got[0] != "https://y.test/）です" {
+			t.Errorf("タグの外の裸の URL を見逃した: %s → %v", line, got)
+		}
 	}
 	text := "# P-0001: x\n\n## 検証\n\n- [ ] https://ja.wikipedia.org/wiki/日本 を開く\n"
 	got := validatePlanAssets("P-0001", text, "outputs", statFiles{})

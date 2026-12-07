@@ -45,7 +45,6 @@ var (
 	angleLinkRe     = regexp.MustCompile(`<https?:\/\/[^>` + wsClass + `]*>`)
 	linkRe          = regexp.MustCompile(`!?\[[^\]]*\]\([^)]*\)`)
 	imageLinkRe     = regexp.MustCompile(`!\[[^\]]*\]\([^)]*\)`)
-	htmlTagRe       = regexp.MustCompile(`<[A-Za-z][A-Za-z0-9-]*(?:[` + wsClass + `][^>]*)?>`)
 	bareURLRe       = regexp.MustCompile(`https?:\/\/[^` + wsClass + `<]*`)
 	urlASCIIRe      = regexp.MustCompile(`^https?:\/\/[\x21-\x3B\x3D\x3F-\x7E]*`)
 	schemeRe        = regexp.MustCompile(`(?i)^[a-z][a-z0-9+.-]*:`)
@@ -99,7 +98,7 @@ func withoutCode(line string) string {
 func brokenBareURLs(line string) []string {
 	// 画像を先に消してから外側のリンクを消す (`[![i](a.png)](https://x)` の `](https://x)` を残さない)。
 	// HTML のタグの属性 (`<a href="https://x">`) も裸の URL ではない
-	masked := htmlTagRe.ReplaceAllString(angleLinkRe.ReplaceAllString(withoutCode(line), " "), " ")
+	masked := maskHTMLTags(angleLinkRe.ReplaceAllString(withoutCode(line), " "))
 	masked = linkRe.ReplaceAllString(imageLinkRe.ReplaceAllString(masked, " "), " ")
 	out := []string{}
 	for _, extent := range bareURLRe.FindAllString(masked, -1) {
@@ -108,6 +107,55 @@ func brokenBareURLs(line string) []string {
 		}
 	}
 	return out
+}
+
+// maskHTMLTags は HTML の開くタグ (`<a href="…">`) を空白 1 つにする。属性値の引用符の中の `>` ではタグを閉じない。
+// 閉じない `<` はタグにしない。
+func maskHTMLTags(line string) string {
+	var b strings.Builder
+	i := 0
+	for i < len(line) {
+		if end := htmlTagEnd(line, i); end > 0 {
+			b.WriteByte(' ')
+			i = end
+			continue
+		}
+		b.WriteByte(line[i])
+		i++
+	}
+	return b.String()
+}
+
+// htmlTagEnd は line[at] から始まる開くタグの直後の位置 (タグでなければ 0)。
+func htmlTagEnd(line string, at int) int {
+	isLetter := func(c byte) bool { return c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' }
+	if line[at] != '<' || at+1 >= len(line) || !isLetter(line[at+1]) {
+		return 0
+	}
+	i := at + 2
+	for i < len(line) && (isLetter(line[i]) || line[i] >= '0' && line[i] <= '9' || line[i] == '-') {
+		i++
+	}
+	if i < len(line) && line[i] == '>' {
+		return i + 1
+	}
+	if i >= len(line) || !isJSSpace(rune(line[i])) {
+		return 0
+	}
+	var quote byte
+	for ; i < len(line); i++ {
+		switch c := line[i]; {
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case c == '"' || c == '\'':
+			quote = c
+		case c == '>':
+			return i + 1
+		}
+	}
+	return 0
 }
 
 type assetLine struct {
