@@ -1221,7 +1221,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 計画 | 計画 | 計画レビュー（土台の版。2026-12-07 の組み直しで設計が変わった） | 承認 | v8 APPROVE · PR なし（基準ブランチへ直 push） |
 | 計画 | 計画 v13 | 計画レビュー（DB だけを正本にし、ai_edu の記録を移す版） | 承認 | v13 APPROVE |
 | 計画 | 計画 v30 | 計画レビュー（v25 に、別の端末で決めた Go の採用・forge なしのプロジェクト・AI を内包しない・名詞 → 動詞のコマンドを足した版。v26〜v29 の指摘を反映） | 承認 | v30 APPROVE · #1 |
-| PR | PR 1 | 記録の中核（issueflow を仕様にして Go で書き直す）・照合のテスト・一致の検査（issuehub のリポジトリ） | マージ待ち | v7 APPROVE |
+| PR | PR 1 | 記録の中核（issueflow を仕様にして Go で書き直す）・照合のテスト・一致の検査（issuehub のリポジトリ） | マージ待ち | v7 APPROVE · #2 |
 | PR | PR 2 | DB の migration・取り込み・書き出し・読む API・コマンドの読む口（issuehub のリポジトリ） | 未着手 | — · 人の確認: DB の migration（issuehub 専用の DB） |
 | PR | PR 3 | 書き込み・番号・検査・人が書く状態・版・操作の口・token・メモ・Review の対象版・review-kit・backlog（issuehub のリポジトリ） | 未着手 | — · 人の確認: 認証と書き込みの口 |
 | PR | PR 3b | MCP・Gitea の webhook・PR の状態の表・Gitea と GitHub の定期の照会（issuehub のリポジトリ） | 未着手 | — · 人の確認: Gitea に webhook を足す |
