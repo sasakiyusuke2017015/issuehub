@@ -1,0 +1,126 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"issuehub/internal/api"
+	"issuehub/internal/db"
+	"issuehub/internal/store"
+	"issuehub/internal/version"
+)
+
+// shutdownWait は止まるときに、走っている要求の終わりを待つ上限。
+const shutdownWait = 30 * time.Second
+
+func cmdServe(e env, args []string) error {
+	if _, err := parseArgs(flag.NewFlagSet("serve", flag.ContinueOnError), args, 0); err != nil {
+		return err
+	}
+	url, err := required(e, "ISSUEHUB_DATABASE_URL")
+	if err != nil {
+		return err
+	}
+	addr := e.getenv("ISSUEHUB_ADDR")
+	if addr == "" {
+		addr = ":6020"
+	}
+	log := slog.New(slog.NewTextHandler(e.stderr, nil))
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+	defer stop()
+	st, err := store.Open(ctx, url)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	pending, err := db.Pending(ctx, st.Pool)
+	if err != nil {
+		return err
+	}
+	if len(pending) > 0 {
+		return fmt.Errorf("未適用の migration があるので起動しない (issuehub migrate を先に流す): %s", strings.Join(pending, ", "))
+	}
+	mux := http.NewServeMux()
+	mux.Handle("/api/", api.New(st, log))
+	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	errs := make(chan error, 1)
+	go func() { errs <- srv.ListenAndServe() }()
+	log.Info("issuehub を起動した", "addr", addr, "version", version.Version)
+	select {
+	case err := <-errs:
+		return err
+	case <-ctx.Done():
+	}
+	log.Info("止める: 走っている要求の終わりを待つ", "wait", shutdownWait)
+	sctx, cancel := context.WithTimeout(context.Background(), shutdownWait)
+	defer cancel()
+	if err := srv.Shutdown(sctx); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}
+
+func cmdMigrate(e env, args []string) error {
+	if _, err := parseArgs(flag.NewFlagSet("migrate", flag.ContinueOnError), args, 0); err != nil {
+		return err
+	}
+	url, err := required(e, "ISSUEHUB_DATABASE_URL")
+	if err != nil {
+		return err
+	}
+	backup, err := required(e, "ISSUEHUB_BACKUP_DIR")
+	if err != nil {
+		return err
+	}
+	_, err = db.Migrate(context.Background(), db.MigrateOptions{DatabaseURL: url, BackupDir: backup, Log: e.stdout})
+	return err
+}
+
+func cmdVersion(e env, args []string) error {
+	if _, err := parseArgs(flag.NewFlagSet("version", flag.ContinueOnError), args, 0); err != nil {
+		return err
+	}
+	fmt.Fprintf(e.stdout, "issuehub %s\n", version.Version)
+	base := strings.TrimRight(e.getenv("ISSUEHUB_URL"), "/")
+	if base == "" {
+		return nil
+	}
+	var v struct{ Version string }
+	if err := getJSON(base+"/api/v1/version", &v); err != nil {
+		return err
+	}
+	fmt.Fprintf(e.stdout, "サーバ %s (%s)\n", v.Version, base)
+	if v.Version != version.Version {
+		fmt.Fprintln(e.stdout, "版がサーバと違う: サーバの /download/ から同じ版を取り直す")
+	}
+	return nil
+}
+
+// getJSON は url を GET して v に読む。誤りの形の応答は、その 1 行を誤りにする。
+func getJSON(url string, v any) error {
+	res, err := httpClient.Get(url)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		var body struct{ Error, Code string }
+		if json.NewDecoder(res.Body).Decode(&body) == nil && body.Error != "" {
+			return fmt.Errorf("%s (%d %s)", body.Error, res.StatusCode, body.Code)
+		}
+		return fmt.Errorf("%s: %s", url, res.Status)
+	}
+	return json.NewDecoder(res.Body).Decode(v)
+}
+
+var httpClient = &http.Client{Timeout: 60 * time.Second}

@@ -1,0 +1,114 @@
+package core
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// syncOf は記録の集まりを、書き換えが無くなるまで導いた (sync した) ものと、最後の回の入力エラー。
+func syncOf(t *testing.T, in Input) ([]Record, []string) {
+	t.Helper()
+	out, errs, err := Render(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out, errs
+}
+
+// fixture の入力のうち sync した後に入力エラーの無いもの (取り込める記録の集まり) で、
+// 生成物を取り除いて差し込み直すと sync した文書に戻ることを確かめる。
+func TestStripThenRenderRestoresFixtureInputs(t *testing.T) {
+	files, err := filepath.Glob(filepath.Join("testdata", "fixtures", "*.json"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("fixture が無い: %v", err)
+	}
+	tested, changed := 0, 0
+	for _, path := range files {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var f fixtureFile
+		if err := json.Unmarshal(raw, &f); err != nil {
+			t.Fatal(err)
+		}
+		for i, fi := range f.Inputs {
+			in := Input{Records: fi.Records, OutputsName: fi.OutputsName, Files: mapFiles(fi.Files)}
+			synced, errs := syncOf(t, in)
+			if len(errs) > 0 {
+				continue
+			}
+			strippedIn := in
+			strippedIn.Records = Strip(synced)
+			for j := range synced {
+				if strippedIn.Records[j].Text != synced[j].Text {
+					changed++
+				}
+			}
+			rendered, errs, err := Render(strippedIn)
+			if err != nil {
+				t.Fatalf("%s #%d: %v", filepath.Base(path), i, err)
+			}
+			if len(errs) > 0 {
+				t.Errorf("%s #%d: 取り除いた後に入力エラー: %v", filepath.Base(path), i, errs)
+				continue
+			}
+			for j, r := range rendered {
+				if r.Text != synced[j].Text {
+					t.Errorf("%s #%d %s: 元に戻らない\n--- sync\n%s\n--- 差し込み直した\n%s", filepath.Base(path), i, r.ID, synced[j].Text, r.Text)
+				}
+			}
+			tested++
+		}
+	}
+	if tested < 100 || changed < 100 {
+		t.Fatalf("確かめた入力が少ない: 集まり %d・取り除いた記録 %d", tested, changed)
+	}
+	t.Logf("集まり %d・取り除いた記録 %d", tested, changed)
+}
+
+func strip(t *testing.T, kind Kind, id, text string) string {
+	t.Helper()
+	return StripRecord(Record{ID: id, Name: id + "-x", Kind: kind, Text: text}).Text
+}
+
+func TestStripKeepsHumanValues(t *testing.T) {
+	plan := func(status string, progress bool) string {
+		s := "# Plan: p\n\n| 項目 | 値 |\n|---|---|\n| ステータス | " + status + " |\n| 作成日時 | 2026-11-02 10:00 JST |\n\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n| レビュー | R-0001 | 生成 |\n"
+		if progress {
+			s += "\n## 進捗\n\n| 種類 | ID | 内容 | 状態 | 参照 |\n|---|---|---|---|---|\n| 計画 | 計画 | x | 承認 | v1 |\n| PR | PR 1 | x | 統合 | P-0002 |\n| 検証 | 検証 1 | x | 済み | 2026-11-03 笹木 手順で確認 |\n"
+		}
+		return s
+	}
+	got := strip(t, KindPlan, "P-0001", plan("🟡 実装中", true))
+	if !strings.Contains(got, "| ステータス |  |") || strings.Contains(got, "| レビュー | R-0001 | 生成 |") || !strings.Contains(got, "| PR | PR 1 | x | 統合 |  |") {
+		t.Fatalf("導ける生成物が残る:\n%s", got)
+	}
+	if !strings.Contains(got, "| 検証 | 検証 1 | x | 済み | 2026-11-03 笹木 手順で確認 |") {
+		t.Fatalf("昇格した検証行を変えた:\n%s", got)
+	}
+	if got := strip(t, KindPlan, "P-0001", plan("❌ 撤回", true)); !strings.Contains(got, "| ステータス | ❌ 撤回 |") {
+		t.Fatalf("撤回を消した:\n%s", got)
+	}
+	// 進捗表も 統合先 も無い閉じた Plan のステータスは導けない入力なので残す
+	if got := strip(t, KindPlan, "P-0001", plan("✅ 検証完了", false)); !strings.Contains(got, "| ステータス | ✅ 検証完了 |") {
+		t.Fatalf("導けないステータスを消した:\n%s", got)
+	}
+	issue := func(state string) string {
+		return "# I-0001: x\n\n| 項目 | 値 |\n|---|---|\n| 優先度 | P2 |\n| 状態 | " + state + " |\n| 作成日時 | 2026-11-01 09:00 JST |\n\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n| 回収元 | P-0001 | 生成 · F-0001 |\n"
+	}
+	if got := strip(t, KindIssue, "I-0001", issue("やらない")); !strings.Contains(got, "| 状態 | やらない |") || strings.Contains(got, "回収元") {
+		t.Fatalf("やらない:\n%s", got)
+	}
+	if got := strip(t, KindIssue, "I-0001", issue("Plan 化")); !strings.Contains(got, "| 状態 |  |") {
+		t.Fatalf("導ける状態が残る:\n%s", got)
+	}
+	if HumanStateOf(Record{ID: "I-0001", Kind: KindIssue, Text: issue("やらない")}) != HumanWontDo ||
+		HumanStateOf(Record{ID: "P-0001", Kind: KindPlan, Text: plan("❌ 撤回", true)}) != HumanWithdrawn ||
+		HumanStateOf(Record{ID: "P-0001", Kind: KindPlan, Text: plan("🟡 実装中", true)}) != HumanNone {
+		t.Fatal("人が書く状態の読みが違う")
+	}
+}

@@ -1,0 +1,133 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"log/slog"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"issuehub/internal/api"
+	"issuehub/internal/dbtest"
+	"issuehub/internal/store"
+)
+
+type result struct {
+	code           int
+	stdout, stderr string
+}
+
+func runWith(vars map[string]string, args ...string) result {
+	var out, errOut bytes.Buffer
+	code := run(args, env{&out, &errOut, func(k string) string { return vars[k] }})
+	return result{code, out.String(), errOut.String()}
+}
+
+func gitRepo(t *testing.T, src string) (string, string) {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS(src)); err != nil {
+		t.Fatal(err)
+	}
+	run := func(args ...string) string {
+		out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false"}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	run("init", "-q", "-b", "main")
+	run("add", "-A")
+	run("commit", "-q", "-m", "記録")
+	return dir, run("rev-parse", "HEAD")
+}
+
+func TestUsage(t *testing.T) {
+	for _, args := range [][]string{{}, {"nothing"}, {"records", "get", "only-project"}, {"projects", "import", "p", "dir"}, {"records", "list", "p", "--nope"}} {
+		if r := runWith(nil, args...); r.code != 2 || !strings.Contains(r.stderr, "使い方:") {
+			t.Errorf("%v = %+v", args, r)
+		}
+	}
+}
+
+func TestCommandsNeedTheirEnvironment(t *testing.T) {
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"migrate"}, "ISSUEHUB_DATABASE_URL"},
+		{[]string{"serve"}, "ISSUEHUB_DATABASE_URL"},
+		{[]string{"records", "list", "p"}, "ISSUEHUB_URL"},
+		{[]string{"projects", "export", "p", "dir"}, "ISSUEHUB_DATABASE_URL"},
+	} {
+		r := runWith(nil, c.args...)
+		if r.code != 2 || !strings.Contains(r.stderr, c.want) {
+			t.Errorf("%v = %+v", c.args, r)
+		}
+	}
+	if r := runWith(map[string]string{"ISSUEHUB_DATABASE_URL": "postgres://x"}, "migrate"); r.code != 2 || !strings.Contains(r.stderr, "ISSUEHUB_BACKUP_DIR") {
+		t.Errorf("バックアップの置き場なしの migrate = %+v", r)
+	}
+}
+
+func TestImportExportParityAndReadCommands(t *testing.T) {
+	vars := map[string]string{"ISSUEHUB_DATABASE_URL": dbtest.URL(t), "ISSUEHUB_BACKUP_DIR": t.TempDir()}
+	if r := runWith(vars, "migrate"); r.code != 0 || !strings.Contains(r.stdout, "適用した: 0001_records.sql") {
+		t.Fatalf("migrate = %+v", r)
+	}
+	repo, sha := gitRepo(t, filepath.Join("..", "..", "internal", "store", "testdata"))
+	r := runWith(vars, "projects", "import", "sample", repo, sha, "--forge", "github", "--repo", "owner/sample")
+	if r.code != 0 || !strings.Contains(r.stdout, "記録: plan 2・review 1・issue 2・audit 0・flow 2・ledger 1") || !strings.Contains(r.stdout, "次の番号: P-0003・R-0002・I-0003・A-0001・F-0003・N-0001") {
+		t.Fatalf("import = %+v", r)
+	}
+	if r := runWith(vars, "projects", "import", "sample", repo, sha); r.code != 2 || !strings.Contains(r.stderr, "空でない") {
+		t.Fatalf("2 回目の import = %+v", r)
+	}
+	if r := runWith(vars, "projects", "parity", "sample", repo, sha); r.code != 0 || !strings.HasSuffix(r.stdout, "違い 0 件\n") {
+		t.Fatalf("parity = %+v", r)
+	}
+	out := filepath.Join(t.TempDir(), "export")
+	if r := runWith(vars, "projects", "export", "sample", out, "--legacy"); r.code != 0 {
+		t.Fatalf("export = %+v", r)
+	}
+	got, _ := os.ReadFile(filepath.Join(out, "outputs", "issues", "I-0002-refused.md"))
+	want, _ := os.ReadFile(filepath.Join("..", "..", "internal", "store", "testdata", "outputs", "issues", "I-0002-refused.md"))
+	if string(got) != string(want) {
+		t.Fatalf("書き出した起票が違う:\n%s", got)
+	}
+
+	st, err := store.Open(context.Background(), vars["ISSUEHUB_DATABASE_URL"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	srv := httptest.NewServer(api.New(st, slog.New(slog.NewTextHandler(io.Discard, nil))))
+	defer srv.Close()
+	client := map[string]string{"ISSUEHUB_URL": srv.URL + "/"}
+	if r := runWith(client, "plans", "list", "sample"); r.code != 0 || !strings.Contains(r.stdout, "P-0001  ⚪ 実装待ち  試しの Plan") || !strings.Contains(r.stdout, "P-0002  ❌ 撤回") || strings.Contains(r.stdout, "I-0001") {
+		t.Fatalf("plans list = %+v", r)
+	}
+	if r := runWith(client, "records", "list", "sample", "--kind", "issue"); r.code != 0 || strings.Count(r.stdout, "\n") != 2 || !strings.Contains(r.stdout, "I-0002  やらない") {
+		t.Fatalf("records list --kind issue = %+v", r)
+	}
+	if r := runWith(client, "records", "list", "sample", "--kind", "note"); r.code != 2 {
+		t.Fatalf("知らない種類 = %+v", r)
+	}
+	if r := runWith(client, "records", "get", "sample", "I-0002"); r.code != 0 || r.stdout != string(want) {
+		t.Fatalf("records get = %+v", r)
+	}
+	if r := runWith(client, "records", "get", "sample", "I-0009"); r.code != 2 || !strings.Contains(r.stderr, "記録が無い") {
+		t.Fatalf("無い記録 = %+v", r)
+	}
+	if r := runWith(client, "changesets", "list", "sample"); r.code != 0 || !strings.Contains(r.stdout, "import") || !strings.Contains(r.stdout, "8 件") {
+		t.Fatalf("changesets list = %+v", r)
+	}
+	if r := runWith(client, "version"); r.code != 0 || !strings.Contains(r.stdout, "サーバ dev") {
+		t.Fatalf("version = %+v", r)
+	}
+}

@@ -1,0 +1,257 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "issuehub API",
+    "version": "1",
+    "description": "課題の記録とメモの API。読む口 (GET) は認証なし。誤りはどの状態の番号でも Error の形で返す。一覧は limit (既定 50・上限 100) と cursor でページ分けする。"
+  },
+  "paths": {
+    "/api/v1/version": {
+      "get": {
+        "operationId": "getVersion",
+        "summary": "サーバの版",
+        "responses": {
+          "200": { "description": "版", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Version" } } } }
+        }
+      }
+    },
+    "/api/v1/openapi.json": {
+      "get": {
+        "operationId": "getOpenAPI",
+        "summary": "この定義の文書",
+        "responses": {
+          "200": { "description": "OpenAPI の文書", "content": { "application/json": { "schema": { "type": "object" } } } }
+        }
+      }
+    },
+    "/api/v1/projects": {
+      "get": {
+        "operationId": "listProjects",
+        "summary": "プロジェクトの一覧 (ID の順)",
+        "responses": {
+          "200": { "description": "一覧", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ProjectList" } } } }
+        }
+      }
+    },
+    "/api/v1/projects/{project}": {
+      "get": {
+        "operationId": "getProject",
+        "summary": "プロジェクト 1 つ。版の番号・種類ごとの次の番号・記録の数",
+        "parameters": [{ "$ref": "#/components/parameters/project" }],
+        "responses": {
+          "200": { "description": "プロジェクト", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ProjectDetail" } } } },
+          "404": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/api/v1/projects/{project}/records": {
+      "get": {
+        "operationId": "listRecords",
+        "summary": "記録の一覧 (ID の順)",
+        "parameters": [
+          { "$ref": "#/components/parameters/project" },
+          { "name": "kind", "in": "query", "required": false, "schema": { "$ref": "#/components/schemas/Kind" } },
+          { "$ref": "#/components/parameters/limit" },
+          { "$ref": "#/components/parameters/cursor" }
+        ],
+        "responses": {
+          "200": { "description": "1 ページ", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RecordPage" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/api/v1/projects/{project}/records/{id}": {
+      "get": {
+        "operationId": "getRecord",
+        "summary": "記録 1 件の文書。今の改訂は生成物を差し込んだもの、前の改訂 (at) はその改訂の人が書いた所 (rendered が false)",
+        "parameters": [
+          { "$ref": "#/components/parameters/project" },
+          { "$ref": "#/components/parameters/id" },
+          { "name": "at", "in": "query", "required": false, "schema": { "type": "integer", "minimum": 1 } }
+        ],
+        "responses": {
+          "200": { "description": "文書", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RecordDoc" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/api/v1/projects/{project}/records/{id}/revisions": {
+      "get": {
+        "operationId": "listRevisions",
+        "summary": "記録の改訂の一覧 (新しい順)",
+        "parameters": [
+          { "$ref": "#/components/parameters/project" },
+          { "$ref": "#/components/parameters/id" }
+        ],
+        "responses": {
+          "200": { "description": "一覧", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RevisionList" } } } },
+          "404": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/api/v1/projects/{project}/changesets": {
+      "get": {
+        "operationId": "listChangesets",
+        "summary": "版の一覧 (新しい順)",
+        "parameters": [
+          { "$ref": "#/components/parameters/project" },
+          { "$ref": "#/components/parameters/limit" },
+          { "$ref": "#/components/parameters/cursor" }
+        ],
+        "responses": {
+          "200": { "description": "1 ページ", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ChangesetPage" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/api/v1/projects/{project}/export": {
+      "get": {
+        "operationId": "exportProject",
+        "summary": "今の版の書き出し (記録の置き場の Markdown と manifest.json) を tar.gz で返す",
+        "parameters": [{ "$ref": "#/components/parameters/project" }],
+        "responses": {
+          "200": { "description": "tar.gz", "content": { "application/gzip": { "schema": { "type": "string", "format": "binary" } } } },
+          "404": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "project": { "name": "project", "in": "path", "required": true, "schema": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$" } },
+      "id": { "name": "id", "in": "path", "required": true, "schema": { "type": "string" }, "description": "記録の ID (`P-0001`。検証台帳は `V`)" },
+      "limit": { "name": "limit", "in": "query", "required": false, "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 50 } },
+      "cursor": { "name": "cursor", "in": "query", "required": false, "schema": { "type": "string" }, "description": "前のページの nextCursor" }
+    },
+    "responses": {
+      "Error": { "description": "誤り", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "required": ["error", "code", "details"],
+        "properties": {
+          "error": { "type": "string", "description": "人が読む 1 行" },
+          "code": { "type": "string", "description": "機械が読む語" },
+          "details": { "description": "422 は落ちた規則・記録・行の一覧、409 は対象の記録の今の改訂など" }
+        }
+      },
+      "Version": {
+        "type": "object",
+        "required": ["version"],
+        "properties": { "version": { "type": "string" } }
+      },
+      "Kind": { "type": "string", "enum": ["plan", "review", "issue", "audit", "flow", "ledger"] },
+      "Project": {
+        "type": "object",
+        "required": ["id", "name", "forge", "repo", "baseBranch", "version", "frozen"],
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "forge": { "type": ["string", "null"], "enum": ["gitea", "github", null] },
+          "repo": { "type": ["string", "null"] },
+          "baseBranch": { "type": "string" },
+          "version": { "type": "integer", "description": "記録の版の番号" },
+          "frozen": { "type": "boolean" }
+        }
+      },
+      "ProjectDetail": {
+        "allOf": [
+          { "$ref": "#/components/schemas/Project" },
+          {
+            "type": "object",
+            "required": ["nextNumbers", "counts"],
+            "properties": {
+              "nextNumbers": { "type": "object", "additionalProperties": { "type": "integer" }, "description": "接頭辞 (P・R・I・A・F・N) → 次の番号" },
+              "counts": { "type": "object", "additionalProperties": { "type": "integer" }, "description": "種類 → 記録の数" }
+            }
+          }
+        ]
+      },
+      "ProjectList": {
+        "type": "object",
+        "required": ["items"],
+        "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/Project" } } }
+      },
+      "RecordMeta": {
+        "type": "object",
+        "required": ["id", "kind", "slug", "title", "revision", "humanState", "status", "state"],
+        "properties": {
+          "id": { "type": "string" },
+          "kind": { "$ref": "#/components/schemas/Kind" },
+          "slug": { "type": "string" },
+          "title": { "type": "string" },
+          "revision": { "type": "integer", "description": "今の改訂の番号" },
+          "humanState": { "type": "string", "enum": ["", "withdrawn", "wontdo"] },
+          "status": { "type": "string", "description": "Plan のステータス (ほかの種類は空)" },
+          "state": { "type": "string", "description": "起票とフローの状態 (ほかの種類は空)" }
+        }
+      },
+      "RecordPage": {
+        "type": "object",
+        "required": ["items", "total", "nextCursor"],
+        "properties": {
+          "items": { "type": "array", "items": { "$ref": "#/components/schemas/RecordMeta" } },
+          "total": { "type": "integer" },
+          "nextCursor": { "type": ["string", "null"] }
+        }
+      },
+      "RecordDoc": {
+        "allOf": [
+          { "$ref": "#/components/schemas/RecordMeta" },
+          {
+            "type": "object",
+            "required": ["version", "at", "rendered", "body"],
+            "properties": {
+              "version": { "type": "integer", "description": "読んだときのプロジェクトの版の番号" },
+              "at": { "type": "integer", "description": "返した改訂の番号" },
+              "rendered": { "type": "boolean", "description": "body に生成物を差し込んであるか" },
+              "body": { "type": "string" }
+            }
+          }
+        ]
+      },
+      "Revision": {
+        "type": "object",
+        "required": ["revision", "version", "sha256", "author", "channel", "createdAt"],
+        "properties": {
+          "revision": { "type": "integer" },
+          "version": { "type": "integer" },
+          "sha256": { "type": "string" },
+          "author": { "type": "string" },
+          "channel": { "type": "string", "enum": ["api", "mcp", "web", "import"] },
+          "createdAt": { "type": "string", "format": "date-time" }
+        }
+      },
+      "RevisionList": {
+        "type": "object",
+        "required": ["items"],
+        "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/Revision" } } }
+      },
+      "Changeset": {
+        "type": "object",
+        "required": ["version", "author", "channel", "message", "records", "createdAt"],
+        "properties": {
+          "version": { "type": "integer" },
+          "author": { "type": "string" },
+          "channel": { "type": "string", "enum": ["api", "mcp", "web", "import"] },
+          "message": { "type": "string" },
+          "records": { "type": "array", "items": { "type": "string" } },
+          "createdAt": { "type": "string", "format": "date-time" }
+        }
+      },
+      "ChangesetPage": {
+        "type": "object",
+        "required": ["items", "total", "nextCursor"],
+        "properties": {
+          "items": { "type": "array", "items": { "$ref": "#/components/schemas/Changeset" } },
+          "total": { "type": "integer" },
+          "nextCursor": { "type": ["string", "null"] }
+        }
+      }
+    }
+  }
+}

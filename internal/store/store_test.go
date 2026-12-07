@@ -1,0 +1,379 @@
+package store
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"issuehub/core"
+)
+
+var ctx = context.Background()
+
+func importSample(t *testing.T, s *Store) (core.Input, ImportResult) {
+	t.Helper()
+	in, _, sha := sample(t)
+	res, err := s.Import(ctx, ProjectSpec{ID: "sample"}, in, sha)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return in, res
+}
+
+// readTree は dir の下のファイルをパス → 中身で読む。
+func readTree(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		body, err := os.ReadFile(p)
+		rel, _ := filepath.Rel(dir, p)
+		out[filepath.ToSlash(rel)] = string(body)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func storeError(t *testing.T, err error) *Error {
+	t.Helper()
+	var e *Error
+	if !errors.As(err, &e) {
+		t.Fatalf("Error でない: %v", err)
+	}
+	return e
+}
+
+func TestImportThenExportGivesSameOutputs(t *testing.T) {
+	s := newStore(t)
+	importSample(t, s)
+	dir := filepath.Join(t.TempDir(), "export")
+	if _, err := s.ExportDir(ctx, "sample", dir, true); err != nil {
+		t.Fatal(err)
+	}
+	want := readTree(t, filepath.Join("testdata", "outputs"))
+	delete(want, "README.md") // 索引は持たない
+	got := readTree(t, filepath.Join(dir, "outputs"))
+	if !reflect.DeepEqual(got, want) {
+		for k := range want {
+			if got[k] != want[k] {
+				t.Errorf("%s が違う:\n%s", k, strings.Join(diffLines(want[k], got[k]), "\n"))
+			}
+		}
+		for k := range got {
+			if _, ok := want[k]; !ok {
+				t.Errorf("余分なファイル: %s", k)
+			}
+		}
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
+		t.Fatalf("legacy の書き出しは記録の置き場だけ: %v", entries)
+	}
+}
+
+func diffLines(a, b string) []string {
+	la, lb := strings.Split(a, "\n"), strings.Split(b, "\n")
+	out := []string{}
+	for i := 0; i < len(la) || i < len(lb); i++ {
+		var x, y string
+		if i < len(la) {
+			x = la[i]
+		}
+		if i < len(lb) {
+			y = lb[i]
+		}
+		if x != y {
+			out = append(out, "- "+x, "+ "+y)
+		}
+	}
+	return out
+}
+
+func TestImportRefusesNonEmptyProject(t *testing.T) {
+	s := newStore(t)
+	in, _ := importSample(t, s)
+	_, err := s.Import(ctx, ProjectSpec{ID: "sample"}, in, "again")
+	if e := storeError(t, err); e.Status != 409 || e.Code != "not_empty" {
+		t.Fatalf("空でないプロジェクトへの取り込み = %+v", e)
+	}
+	p, err := s.GetProject(ctx, "sample")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Version != 1 {
+		t.Fatalf("版が進んだ: %d", p.Version)
+	}
+}
+
+func TestImportSetsNextNumbersToMaxPlusOne(t *testing.T) {
+	s := newStore(t)
+	importSample(t, s)
+	p, err := s.GetProject(ctx, "sample")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]int{"P": 3, "R": 2, "I": 3, "A": 1, "F": 3, "N": 1}
+	if !reflect.DeepEqual(p.Next, want) {
+		t.Fatalf("次の番号 = %v, want %v", p.Next, want)
+	}
+	wantCounts := map[string]int{"plan": 2, "review": 1, "issue": 2, "flow": 2, "ledger": 1}
+	if !reflect.DeepEqual(p.Counts, wantCounts) {
+		t.Fatalf("記録の数 = %v, want %v", p.Counts, wantCounts)
+	}
+}
+
+func TestHumanStatesSurviveImportAndExport(t *testing.T) {
+	s := newStore(t)
+	importSample(t, s)
+	var plan, issue, open string
+	for id, dst := range map[string]*string{"P-0002": &plan, "I-0002": &issue, "P-0001": &open} {
+		if err := s.Pool.QueryRow(ctx, "SELECT human_state FROM records WHERE project = 'sample' AND id = $1", id).Scan(dst); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if plan != "withdrawn" || issue != "wontdo" || open != "" {
+		t.Fatalf("人が書く状態 = %q %q %q", plan, issue, open)
+	}
+	// 改訂には人の値が残り、生成物は残らない
+	var body string
+	if err := s.Pool.QueryRow(ctx, "SELECT body FROM record_revisions WHERE project = 'sample' AND record_id = 'P-0002'").Scan(&body); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(body, "| ステータス | ❌ 撤回 |") {
+		t.Fatalf("撤回が改訂に無い:\n%s", body)
+	}
+	if err := s.Pool.QueryRow(ctx, "SELECT body FROM record_revisions WHERE project = 'sample' AND record_id = 'P-0001'").Scan(&body); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(body, "| ステータス |  |") || strings.Contains(body, "| レビュー | R-0001 | 生成 |") {
+		t.Fatalf("生成物が改訂に残る:\n%s", body)
+	}
+	for id, want := range map[string]string{"P-0002": "| ステータス | ❌ 撤回 |", "I-0002": "| 状態 | やらない |", "P-0001": "| ステータス | ⚪ 実装待ち |"} {
+		doc, err := s.GetRecord(ctx, "sample", id, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(doc.Body, want) {
+			t.Fatalf("%s の文書に %q が無い:\n%s", id, want, doc.Body)
+		}
+	}
+}
+
+func TestImportStopsWhenCheckFails(t *testing.T) {
+	s := newStore(t)
+	in, _, sha := sample(t)
+	for i, r := range in.Records {
+		if r.ID == "R-0001" {
+			in.Records[i].Text = strings.Replace(r.Text, "| 対象 | P-0001 | |", "| 対象 | P-0009 | |", 1)
+		}
+	}
+	_, err := s.Import(ctx, ProjectSpec{ID: "sample"}, in, sha)
+	if e := storeError(t, err); e.Status != 422 || e.Code != "check_failed" {
+		t.Fatalf("検査に落ちた取り込み = %+v", e)
+	}
+	if _, err := s.GetProject(ctx, "sample"); !IsNotFound(err) {
+		t.Fatalf("検査に落ちたのにプロジェクトができた: %v", err)
+	}
+}
+
+func TestParityAfterImport(t *testing.T) {
+	s := newStore(t)
+	in, _ := importSample(t, s)
+	diffs, counts, err := s.Parity(ctx, "sample", in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(diffs) != 0 {
+		t.Fatalf("違い = %+v", diffs)
+	}
+	if counts[core.KindPlan] != 2 || counts[core.KindLedger] != 1 {
+		t.Fatalf("数 = %v", counts)
+	}
+	// 生成物の写しが導き直した文書と違えば、違いに出る
+	if _, err := s.Pool.Exec(ctx, "UPDATE derived SET body = body || 'x' WHERE project = 'sample' AND record_id = 'I-0001'"); err != nil {
+		t.Fatal(err)
+	}
+	diffs, _, err = s.Parity(ctx, "sample", in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(diffs) != 1 || diffs[0].Record != "I-0001" {
+		t.Fatalf("写しの違い = %+v", diffs)
+	}
+}
+
+func TestListRecordsPages(t *testing.T) {
+	s := newStore(t)
+	importSample(t, s)
+	ids := []string{}
+	cursor := ""
+	for range 10 {
+		page, err := s.ListRecords(ctx, "sample", "", Page{Limit: 3, Cursor: cursor})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if page.Total != 8 {
+			t.Fatalf("total = %d", page.Total)
+		}
+		for _, m := range page.Items {
+			ids = append(ids, m.ID)
+		}
+		if page.NextCursor == nil {
+			break
+		}
+		cursor = *page.NextCursor
+	}
+	want := []string{"F-0001", "F-0002", "I-0001", "I-0002", "P-0001", "P-0002", "R-0001", "V"}
+	if !reflect.DeepEqual(ids, want) {
+		t.Fatalf("一覧 = %v", ids)
+	}
+	plans, err := s.ListRecords(ctx, "sample", "plan", Page{Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plans.Total != 2 || plans.Items[0].Status != "⚪ 実装待ち" || plans.Items[1].HumanState != "withdrawn" || plans.Items[0].Title != "試しの Plan" {
+		t.Fatalf("Plan の一覧 = %+v", plans)
+	}
+	if _, err := s.ListRecords(ctx, "sample", "", Page{Limit: 3, Cursor: "!!"}); storeError(t, err).Status != 400 {
+		t.Fatal("読めない cursor が 400 でない")
+	}
+	if _, err := s.ListRecords(ctx, "nothing", "", Page{Limit: 3}); !IsNotFound(err) {
+		t.Fatal("無いプロジェクトが 404 でない")
+	}
+}
+
+func TestGetRecordAtRevision(t *testing.T) {
+	s := newStore(t)
+	importSample(t, s)
+	doc, err := s.GetRecord(ctx, "sample", "P-0001", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !doc.Rendered || doc.At != 1 || doc.Version != 1 || !strings.HasPrefix(doc.Body, "# Plan: 試しの Plan") {
+		t.Fatalf("改訂 1 = %+v", doc)
+	}
+	if _, err := s.GetRecord(ctx, "sample", "P-0001", 2); !IsNotFound(err) {
+		t.Fatal("無い改訂が 404 でない")
+	}
+	if _, err := s.GetRecord(ctx, "sample", "P-0009", 0); !IsNotFound(err) {
+		t.Fatal("無い記録が 404 でない")
+	}
+	revs, err := s.ListRevisions(ctx, "sample", "P-0001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(revs) != 1 || revs[0].Version != 1 || revs[0].Channel != "import" {
+		t.Fatalf("改訂の一覧 = %+v", revs)
+	}
+	sets, err := s.ListChangesets(ctx, "sample", Page{Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sets.Total != 1 || len(sets.Items[0].Records) != 8 || !strings.HasPrefix(sets.Items[0].Message, "取り込み ") {
+		t.Fatalf("版の一覧 = %+v", sets)
+	}
+}
+
+func TestExportTarHasOutputsAndManifest(t *testing.T) {
+	s := newStore(t)
+	importSample(t, s)
+	var buf bytes.Buffer
+	m, err := s.ExportTar(ctx, "sample", &buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gz, err := gzip.NewReader(&buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := tar.NewReader(gz)
+	files := map[string]string{}
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if h.Typeflag == tar.TypeReg {
+			body, _ := io.ReadAll(tr)
+			files[h.Name] = string(body)
+		}
+	}
+	var got Manifest
+	if err := json.Unmarshal([]byte(files["manifest.json"]), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Version != 1 || len(got.Records) != 8 || got.Next["P"] != 3 {
+		t.Fatalf("目録 = %+v", got)
+	}
+	for p, sum := range m.Files {
+		if sha256Hex(files[p]) != sum {
+			t.Fatalf("%s の SHA-256 が目録と違う", p)
+		}
+	}
+	if len(files) != len(m.Files)+1 {
+		t.Fatalf("tar のファイル = %d, 目録 = %d", len(files), len(m.Files))
+	}
+	// ディレクトリへの書き出し (legacy でない) と同じ中身
+	dir := t.TempDir()
+	if _, err := s.ExportDir(ctx, "sample", dir, false); err != nil {
+		t.Fatal(err)
+	}
+	tree := readTree(t, dir)
+	for p, body := range files {
+		if p != "manifest.json" && tree[p] != body {
+			t.Fatalf("%s が書き出しと違う", p)
+		}
+	}
+	if _, ok := tree["manifest.json"]; !ok {
+		t.Fatal("書き出しに manifest.json が無い")
+	}
+}
+
+func TestExportRefusesNonEmptyDir(t *testing.T) {
+	s := newStore(t)
+	importSample(t, s)
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "x"), nil, 0o644)
+	if _, err := s.ExportDir(ctx, "sample", dir, true); err == nil {
+		t.Fatal("空でない書き出し先に書いた")
+	}
+}
+
+func TestCreateProjectValidates(t *testing.T) {
+	s := newStore(t)
+	for _, spec := range []ProjectSpec{{ID: "Bad"}, {ID: "x", Forge: "gitlab", Repo: "a/b"}, {ID: "x", Forge: "github"}, {ID: "x", Repo: "a/b"}} {
+		if err := s.CreateProject(ctx, spec); storeError(t, err).Status != 422 {
+			t.Fatalf("%+v が通った", spec)
+		}
+	}
+	if err := s.CreateProject(ctx, ProjectSpec{ID: "hub", Forge: "github", Repo: "owner/issuehub"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateProject(ctx, ProjectSpec{ID: "hub"}); storeError(t, err).Status != 409 {
+		t.Fatal("同じ ID で 2 回作れた")
+	}
+	p, err := s.GetProject(ctx, "hub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if *p.Forge != "github" || *p.Repo != "owner/issuehub" || p.Next["N"] != 1 || p.Version != 0 {
+		t.Fatalf("プロジェクト = %+v", p)
+	}
+}

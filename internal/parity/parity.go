@@ -38,6 +38,20 @@ type Report struct {
 type config struct {
 	OutputsDir        string `json:"outputsDir"`
 	ReviewTargetSince string `json:"reviewTargetSince"`
+	BaseBranch        string `json:"baseBranch"`
+}
+
+// BaseBranch は commit の issueflow.config.json の基準ブランチ (書いていなければ空)。
+func BaseBranch(clone, commit string) (string, error) {
+	raw, err := git(clone, "show", commit+":issueflow.config.json")
+	if err != nil {
+		return "", nil
+	}
+	var cfg config
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return "", fmt.Errorf("issueflow.config.json: %v", err)
+	}
+	return cfg.BaseBranch, nil
 }
 
 func git(clone string, args ...string) ([]byte, error) {
@@ -51,10 +65,10 @@ func git(clone string, args ...string) ([]byte, error) {
 	return out, nil
 }
 
-// treeFiles は tar から読んだ置き場のファイル (画像の検査に使う)。
-type treeFiles map[string]core.FileInfo
+// TreeFiles は tar から読んだ置き場のファイル (画像の検査に使う)。
+type TreeFiles map[string]core.FileInfo
 
-func (t treeFiles) Stat(rel string) core.FileInfo { return t[rel] }
+func (t TreeFiles) Stat(rel string) core.FileInfo { return t[rel] }
 
 var kindByDir = map[string]core.Kind{
 	"plans": core.KindPlan, "reviews": core.KindReview, "issues": core.KindIssue, "audits": core.KindAudit, "flows": core.KindFlow,
@@ -81,7 +95,7 @@ func Load(clone, commit string) (core.Input, string, []string, error) {
 		return core.Input{}, "", nil, err
 	}
 	in := core.Input{OutputsName: path.Base(cfg.OutputsDir), ReviewTargetSince: cfg.ReviewTargetSince}
-	files := treeFiles{}
+	files := TreeFiles{}
 	skipped := []string{}
 	tr := tar.NewReader(bytes.NewReader(archive))
 	prefix := strings.TrimSuffix(cfg.OutputsDir, "/") + "/"
@@ -152,7 +166,7 @@ func Compare(in core.Input) ([]Difference, error) {
 	}
 	for _, w := range res.Writes {
 		before := original[string(w.Kind)+"\x00"+w.ID]
-		diffs = append(diffs, Difference{Record: w.ID, What: strings.Join(w.What, " / "), Lines: lineDiff(before, w.Text)})
+		diffs = append(diffs, Difference{Record: w.ID, What: strings.Join(w.What, " / "), Lines: LineDiff(before, w.Text)})
 	}
 	return diffs, nil
 }
@@ -174,8 +188,8 @@ func Run(clone, commit string) (Report, error) {
 	return Report{Spec: SpecVersion, Commit: sha, Counts: counts, Skipped: skipped, Differences: diffs}, nil
 }
 
-// lineDiff は 2 つの本文の違う行 (`- 前` / `+ 後`)。行の数が同じなら行ごと、違えば最長共通部分列で並べる。
-func lineDiff(a, b string) []string {
+// LineDiff は 2 つの本文の違う行 (`- 前` / `+ 後`)。行の数が同じなら行ごと、違えば最長共通部分列で並べる。
+func LineDiff(a, b string) []string {
 	la := strings.Split(a, "\n")
 	lb := strings.Split(b, "\n")
 	n, m := len(la), len(lb)
