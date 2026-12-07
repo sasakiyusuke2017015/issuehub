@@ -84,7 +84,7 @@ func compareStored(ctx context.Context, q Querier, project string, want []core.R
 		switch {
 		case !ok:
 			diffs = append(diffs, parity.Difference{Record: r.ID, What: "commit にあり issuehub に無い"})
-		case m.Text != r.Text:
+		case !sameText(m.Text, r.Text):
 			diffs = append(diffs, parity.Difference{Record: r.ID, What: "文書が違う", Lines: parity.LineDiff(r.Text, m.Text)})
 		}
 	}

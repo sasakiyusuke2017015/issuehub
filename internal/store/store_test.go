@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"issuehub/core"
+	"issuehub/internal/parity"
 )
 
 var ctx = context.Background()
@@ -179,6 +180,46 @@ func TestImportRollsBackWhenStoredRevisionDiffers(t *testing.T) {
 	var n int
 	if err := s.Pool.QueryRow(ctx, "SELECT count(*) FROM changesets WHERE project = 'sample'").Scan(&n); err != nil || n != 0 {
 		t.Fatalf("版の記録が残る: %d %v", n, err)
+	}
+}
+
+// CRLF と LF の混じった sync 済みの記録も取り込める。書き出しは改行の違いを除いて同じ。
+func TestImportMixedLineEndings(t *testing.T) {
+	src := t.TempDir()
+	if err := os.CopyFS(src, os.DirFS("testdata")); err != nil {
+		t.Fatal(err)
+	}
+	rel := filepath.Join("outputs", "issues", "I-0001-sample.md")
+	raw, err := os.ReadFile(filepath.Join(src, rel))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mixed := strings.TrimSuffix(string(raw), "\n") + "\r\n"
+	if err := os.WriteFile(filepath.Join(src, rel), []byte(mixed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	repo, sha := gitRepo(t, src)
+	in, full, _, err := parity.Load(repo, sha)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := newStore(t)
+	if _, err := s.Import(ctx, ProjectSpec{ID: "sample"}, in, full); err != nil {
+		t.Fatal(err)
+	}
+	if diffs, _, err := s.Parity(ctx, "sample", in); err != nil || len(diffs) != 0 {
+		t.Fatalf("parity = %v %v", diffs, err)
+	}
+	doc, err := s.GetRecord(ctx, "sample", "I-0001", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sameText(doc.Body, mixed) {
+		t.Fatalf("改行の違いのほかに違う:\n%s", doc.Body)
+	}
+	// 改行の違いのほかの違いは許さない
+	if sameText(doc.Body, mixed+"x") {
+		t.Fatal("本文の違いを見逃す")
 	}
 }
 
@@ -457,6 +498,45 @@ func TestExportRefusesNonEmptyDir(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "x"), nil, 0o644)
 	if _, err := s.ExportDir(ctx, "sample", dir, true); err == nil {
 		t.Fatal("空でない書き出し先に書いた")
+	}
+}
+
+func TestListRevisionsPages(t *testing.T) {
+	s := newStore(t)
+	importSample(t, s)
+	for v := 2; v <= 3; v++ {
+		if _, err := s.Pool.Exec(ctx, `INSERT INTO changesets (project, version, author, channel, message, record_ids)
+			VALUES ('sample', $1, 't', 'api', 'm', '{P-0001}')`, v); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Pool.Exec(ctx, `INSERT INTO record_revisions (project, record_id, revision, version, body, human_state, sha256)
+			VALUES ('sample', 'P-0001', $1, $2, 'b', '', $3)`, v, int64(v), sha256Hex("b")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.Pool.Exec(ctx, "UPDATE records SET current_revision = 3 WHERE project = 'sample' AND id = 'P-0001'"); err != nil {
+		t.Fatal(err)
+	}
+	got := []int{}
+	cursor := ""
+	for pages := 0; ; pages++ {
+		page, err := s.ListRevisions(ctx, "sample", "P-0001", Page{Limit: 2, Cursor: cursor})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if page.Total != 3 || pages > 1 {
+			t.Fatalf("ページ = %+v", page)
+		}
+		for _, r := range page.Items {
+			got = append(got, r.Revision)
+		}
+		if page.NextCursor == nil {
+			break
+		}
+		cursor = *page.NextCursor
+	}
+	if !reflect.DeepEqual(got, []int{3, 2, 1}) {
+		t.Fatalf("改訂 = %v", got)
 	}
 }
 

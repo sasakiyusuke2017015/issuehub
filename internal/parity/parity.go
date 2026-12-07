@@ -41,6 +41,20 @@ type config struct {
 	BaseBranch        string `json:"baseBranch"`
 }
 
+// outputsDirOf は設定の記録の置き場を、issueflow の config.mjs と同じに正規化する (バックスラッシュを `/` に・`./` や重なった `/` を畳む・末尾の `/` を外す)。
+// リポジトリの外 (絶対パス・`..`) と、リポジトリそのもの (`.`) は誤り。
+func outputsDirOf(dir string) (string, error) {
+	if dir == "" {
+		dir = "outputs"
+	}
+	slashed := strings.ReplaceAll(dir, "\\", "/")
+	clean := path.Clean(slashed)
+	if strings.HasPrefix(slashed, "/") || clean == ".." || strings.HasPrefix(clean, "../") || clean == "." {
+		return "", fmt.Errorf("issueflow.config.json: outputsDir はリポジトリの中の相対パスで書く: %q", dir)
+	}
+	return clean, nil
+}
+
 // BaseBranch は commit の issueflow.config.json の基準ブランチ (書いていなければ空)。
 func BaseBranch(clone, commit string) (string, error) {
 	raw, err := git(clone, "show", commit+":issueflow.config.json")
@@ -86,9 +100,9 @@ func Load(clone, commit string) (core.Input, string, []string, error) {
 		if err := json.Unmarshal(raw, &cfg); err != nil {
 			return core.Input{}, "", nil, fmt.Errorf("issueflow.config.json: %v", err)
 		}
-		if cfg.OutputsDir == "" {
-			cfg.OutputsDir = "outputs"
-		}
+	}
+	if cfg.OutputsDir, err = outputsDirOf(cfg.OutputsDir); err != nil {
+		return core.Input{}, "", nil, err
 	}
 	archive, err := git(clone, "archive", "--format=tar", sha, cfg.OutputsDir)
 	if err != nil {
@@ -98,7 +112,8 @@ func Load(clone, commit string) (core.Input, string, []string, error) {
 	files := TreeFiles{}
 	skipped := []string{}
 	tr := tar.NewReader(bytes.NewReader(archive))
-	prefix := strings.TrimSuffix(cfg.OutputsDir, "/") + "/"
+	prefix := cfg.OutputsDir + "/"
+	matched := false
 	for {
 		h, err := tr.Next()
 		if err == io.EOF {
@@ -111,6 +126,7 @@ func Load(clone, commit string) (core.Input, string, []string, error) {
 		if !ok || rel == "" {
 			continue
 		}
+		matched = true
 		rel = strings.TrimSuffix(rel, "/")
 		switch h.Typeflag {
 		case tar.TypeDir:
@@ -146,6 +162,10 @@ func Load(clone, commit string) (core.Input, string, []string, error) {
 		in.Records = append(in.Records, core.Record{ID: parsed.ID, Name: parsed.Name, Kind: kind, Text: string(body)})
 	}
 	in.Files = files
+	if !matched {
+		// 置き場の読み出しが空の集まりとして通ると、取り込みも照合も「記録 0 本・違い 0 件」で成功してしまう
+		return core.Input{}, "", nil, fmt.Errorf("%s の %s/ に記録の置き場のファイルが無い", sha[:12], cfg.OutputsDir)
+	}
 	return in, sha, skipped, nil
 }
 

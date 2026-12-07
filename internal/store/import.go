@@ -153,6 +153,13 @@ func adoptRecordSettings(ctx context.Context, tx pgx.Tx, p projectRow, spec Proj
 	return err
 }
 
+// sameText は 2 つの文書が改行コード (CRLF と LF) の違いを除いて同じか。
+// 生成物を取り除く・差し込むと、CRLF と LF の混じった文書は 1 つの改行コードに揃う (issueflow の sync が書き換えた文書と同じ)。
+// 書き出しは commit の記録と改行の違いを除いて同じになる (P-0001 の「取り込みと書き出し」)。
+func sameText(a, b string) bool {
+	return a == b || strings.ReplaceAll(a, "\r\n", "\n") == strings.ReplaceAll(b, "\r\n", "\n")
+}
+
 // compareTexts は want と got を記録ごとに比べ、違う記録・片方にだけある記録を並べる。
 func compareTexts(want, got []core.Record) []string {
 	key := func(r core.Record) string { return string(r.Kind) + "\x00" + r.ID }
@@ -168,7 +175,7 @@ func compareTexts(want, got []core.Record) []string {
 		switch {
 		case !ok:
 			out = append(out, r.ID+": 取り込んだ側に無い")
-		case text != r.Text:
+		case !sameText(text, r.Text):
 			out = append(out, r.ID+": 文書が違う")
 		}
 	}
