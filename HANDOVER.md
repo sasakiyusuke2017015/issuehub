@@ -26,11 +26,11 @@ ai_edu のセッションで進めていた issuehub の計画を、このリポ
 
 ## 次にやること
 
-### 1. 計画レビュー v18 を Codex に頼む
+### 1. 計画レビュー v19 を Codex に頼む
 
-v17（[R-0017](outputs/reviews/R-0017-extract-issueflow-review.md)）の B1・B2 と、GitHub に移したことで決め直した前提（論点 17・image と ui は Gitea の Registry のまま）を反映した。
-中身は P-0001 の判断ログの 2026-12-07 の最後の 2 行と、R-0017 の `## 対応`。依頼文は下書き `outputs/reviews/R-new-extract-issueflow-review.md` の `## 依頼` にある。
-Codex の起動は人が `/ask-codex` を打ったときだけ。APPROVE なら計画 v18 の行を `承認` にし、「巻き取る記録」の当て方（ai_edu 側の docs の変更）→ PR 1 に進む。
+v18（`outputs/reviews/R-new-extract-issueflow-review.md`・NEEDS WORK）の B1〜B6 を反映した（`## 対応` と P-0001 の判断ログの最後の行）。
+GitHub は webhook を受けず定期の照会だけ（笹木さん）。ai_edu の P-0440・F-0732 は ai_edu 側の受け皿として残す（「記録の持ち方（この Plan）」）。
+次は人が `/ask-codex` を打って v19 の計画レビューを取る（下書きは `R-new2-extract-issueflow-review.md`）。APPROVE なら計画行を `承認` にし、「巻き取る記録」の当て方（ai_edu 側の docs の変更）→ PR 1 に進む。
 
 ### 3. このリポジトリの整備（計画と並行してよい）
 
