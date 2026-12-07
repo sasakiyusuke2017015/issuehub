@@ -95,14 +95,20 @@ func withoutCode(line string) string {
 }
 
 // brokenBareURLs は 1 行の、後ろの文字を取り込んで壊れた裸の URL。
-func brokenBareURLs(line string) []string { return brokenBareURLsIn(line, &htmlState{}) }
+func brokenBareURLs(line string) []string {
+	return brokenBareURLsOf(maskHTMLSection([]string{maskMarkdownLinks(line)})[0])
+}
 
-// brokenBareURLsIn は節の中の 1 行を見る。st は前の行から続く HTML の開くタグの様子 (行をまたぐ属性)。
-func brokenBareURLsIn(line string, st *htmlState) []string {
-	// HTML のタグを先に消す (属性値の中の `<https://…` を山括弧のリンクと読まない)。
-	// 画像を先に消してから外側のリンクを消す (`[![i](a.png)](https://x)` の `](https://x)` を残さない)
-	masked := angleLinkRe.ReplaceAllString(maskHTMLTags(withoutCode(line), st), " ")
-	masked = linkRe.ReplaceAllString(imageLinkRe.ReplaceAllString(masked, " "), " ")
+// maskMarkdownLinks はコードと Markdown のリンク・画像を空白にする。画像を先に消してから外側のリンクを消す
+// (`[![i](a.png)](https://x)` の `](https://x)` を残さない)。リンクのタイトルの `<a` を HTML のタグと読まないよう、タグより先に消す。
+func maskMarkdownLinks(line string) string {
+	return linkRe.ReplaceAllString(imageLinkRe.ReplaceAllString(withoutCode(line), " "), " ")
+}
+
+// brokenBareURLsOf はリンクとタグを消した後の 1 行から壊れた裸の URL を拾う。山括弧のリンクはタグの後に消す
+// (属性値の中の `<https://…` を山括弧のリンクと読まない)。
+func brokenBareURLsOf(masked string) []string {
+	masked = angleLinkRe.ReplaceAllString(masked, " ")
 	out := []string{}
 	for _, extent := range bareURLRe.FindAllString(masked, -1) {
 		if len(urlASCIIRe.FindString(extent)) < len(extent) {
@@ -112,52 +118,75 @@ func brokenBareURLsIn(line string, st *htmlState) []string {
 	return out
 }
 
-// htmlState は開いたまま行を越えた HTML の開くタグの様子 (quote は属性値の開いた引用符)。
-type htmlState struct {
-	inTag bool
-	quote byte
-}
-
-// maskHTMLTags は HTML の開くタグ (`<a href="…">`) を空白 1 つにする。属性値の引用符の中の `>` ではタグを閉じない。
-// 行の終わりまで閉じない開くタグは、次の行の `>` まで続く (st に持ち越す)。
-func maskHTMLTags(line string, st *htmlState) string {
+// maskHTMLSection は節の行の HTML の開くタグ (`<a href="…">`) を空白にする。属性値の引用符の中の `>` ではタグを閉じない。
+// 閉じる `>` が同じ行か、直後に続く字下げした行 (手順の続きの行) にあるときだけタグとして消す。閉じない `<`・`\<` はタグにしない。
+func maskHTMLSection(lines []string) []string {
+	out := make([]string, len(lines))
 	var b strings.Builder
-	i := 0
-	if st.inTag {
-		end, closed := scanAttributes(line, 0, st)
-		b.WriteByte(' ')
-		if !closed {
-			return b.String()
+	li, i := 0, 0
+	for li < len(lines) {
+		line := lines[li]
+		if i >= len(line) {
+			out[li] = b.String()
+			b.Reset()
+			li, i = li+1, 0
+			continue
 		}
-		i = end
-	}
-	for i < len(line) {
-		if start := htmlTagName(line, i); start > 0 {
-			if start == len(line) {
-				st.inTag, st.quote = true, 0
-				b.WriteByte(' ')
-				return b.String()
-			}
-			if line[start] == '>' {
+		if start := htmlTagName(line, i); start > 0 && (i == 0 || line[i-1] != '\\') {
+			if start < len(line) && line[start] == '>' {
 				b.WriteByte(' ')
 				i = start + 1
 				continue
 			}
-			if isJSSpace(rune(line[start])) {
-				st.inTag, st.quote = true, 0
-				end, closed := scanAttributes(line, start, st)
-				b.WriteByte(' ')
-				if !closed {
-					return b.String()
+			if start == len(line) || isJSSpace(rune(line[start])) {
+				if lj, end, ok := htmlTagClose(lines, li, start); ok {
+					b.WriteByte(' ')
+					for li < lj {
+						out[li] = b.String()
+						b.Reset()
+						li++
+						b.WriteByte(' ')
+					}
+					i = end
+					continue
 				}
-				i = end
-				continue
 			}
 		}
 		b.WriteByte(line[i])
 		i++
 	}
-	return b.String()
+	return out
+}
+
+func isIndentedLine(l string) bool { return l != "" && (l[0] == ' ' || l[0] == '\t') }
+
+// htmlTagClose は lines[li][from:] から属性を読み、引用符の外の `>` の行と直後の位置を返す。
+// 行を越えるのは、直後に続く字下げした行だけ。
+func htmlTagClose(lines []string, li, from int) (lj, end int, ok bool) {
+	var quote byte
+	for lj = li; lj < len(lines); lj++ {
+		if lj > li && !isIndentedLine(lines[lj]) {
+			return 0, 0, false
+		}
+		line := lines[lj]
+		i := 0
+		if lj == li {
+			i = from
+		}
+		for ; i < len(line); i++ {
+			switch c := line[i]; {
+			case quote != 0:
+				if c == quote {
+					quote = 0
+				}
+			case c == '"' || c == '\'':
+				quote = c
+			case c == '>':
+				return lj, i + 1, true
+			}
+		}
+	}
+	return 0, 0, false
 }
 
 // htmlTagName は line[at] が `<` とタグ名で始まるなら、タグ名の直後の位置 (でなければ 0)。
@@ -171,24 +200,6 @@ func htmlTagName(line string, at int) int {
 		i++
 	}
 	return i
-}
-
-// scanAttributes は属性を読み、引用符の外の `>` の直後の位置を返す (閉じたら st.inTag を下ろす)。
-func scanAttributes(line string, from int, st *htmlState) (end int, closed bool) {
-	for i := from; i < len(line); i++ {
-		switch c := line[i]; {
-		case st.quote != 0:
-			if c == st.quote {
-				st.quote = 0
-			}
-		case c == '"' || c == '\'':
-			st.quote = c
-		case c == '>':
-			st.inTag = false
-			return i + 1, true
-		}
-	}
-	return len(line), false
 }
 
 type assetLine struct {
@@ -314,10 +325,15 @@ func validateAssetSection(s assetSection, files Files) []string {
 	}
 	counts := map[string]*count{}
 	order := []string{}
-	html := &htmlState{}
-	for _, l := range assetSectionLines(s.text, s.heading) {
+	lines := assetSectionLines(s.text, s.heading)
+	prepped := make([]string, len(lines))
+	for k, l := range lines {
+		prepped[k] = maskMarkdownLinks(l.text)
+	}
+	masked := maskHTMLSection(prepped)
+	for k, l := range lines {
 		where := s.whereOf(l.sub)
-		for _, u := range brokenBareURLsIn(l.text, html) {
+		for _, u := range brokenBareURLsOf(masked[k]) {
 			errs = append(errs, fmt.Sprintf("%s の %d 行目: 裸の URL の後ろに文字が続いている (URL の終わりまでを <…> で囲む。例: <%s>): %s", where, l.n, urlASCIIRe.FindString(u), u))
 		}
 		for _, m := range imageRe.FindAllStringSubmatchIndex(withoutCode(l.text), -1) {

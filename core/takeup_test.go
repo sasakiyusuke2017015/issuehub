@@ -73,7 +73,7 @@ func TestAssetCheckDetails(t *testing.T) {
 			t.Errorf("リンクや HTML の属性を裸の URL にした: %s → %v", line, got)
 		}
 	}
-	for _, line := range []string{`<a href="https://x.test/">確認</a> と https://y.test/）です`, `<a title="確認 > 詳細" href="https://x.test/">確認</a> と https://y.test/）です`, `< https://y.test/）です`, `<https://x.test/> と <b>太字</b> と https://y.test/）です`} {
+	for _, line := range []string{`<a href="https://x.test/">確認</a> と https://y.test/）です`, `<a title="確認 > 詳細" href="https://x.test/">確認</a> と https://y.test/）です`, `< https://y.test/）です`, `<https://x.test/> と <b>太字</b> と https://y.test/）です`, `<a title="閉じない https://y.test/）です`, `[確認](https://x.test/ "<a の表示") と https://y.test/）です`, `\<a href と https://y.test/）です`} {
 		if got := brokenBareURLs(line); len(got) != 1 || got[0] != "https://y.test/）です" {
 			t.Errorf("タグの外の裸の URL を見逃した: %s → %v", line, got)
 		}
@@ -82,6 +82,13 @@ func TestAssetCheckDetails(t *testing.T) {
 	multi := "# P-0001: x\n\n## 検証\n\n- [ ] <a title=\"確認\"\n  href=\"https://x.test/日本\">確認</a> と https://y.test/）です\n- [ ] https://z.test/）です\n"
 	if got := validatePlanAssets("P-0001", multi, "outputs", statFiles{}); len(got) != 2 || !strings.Contains(got[0], "6 行目") || !strings.HasSuffix(got[0], "https://y.test/）です") || !strings.Contains(got[1], "7 行目") {
 		t.Errorf("行をまたぐタグの読みが違う: %v", got)
+	}
+	// タグにならない <a (リンクのタイトル・\<a・閉じない <a) は次の手順へ持ち越さない
+	for _, first := range []string{`[確認](https://x.test/ "<a の表示") を押す`, `\<a`, `<a title="閉じない`} {
+		text := "# P-0001: x\n\n## 検証\n\n- [ ] " + first + "\n- [ ] https://y.test/）を開く\n"
+		if got := validatePlanAssets("P-0001", text, "outputs", statFiles{}); len(got) != 1 || !strings.Contains(got[0], "6 行目") {
+			t.Errorf("%s の次の手順の裸の URL を見逃した: %v", first, got)
+		}
 	}
 	text := "# P-0001: x\n\n## 検証\n\n- [ ] https://ja.wikipedia.org/wiki/日本 を開く\n"
 	got := validatePlanAssets("P-0001", text, "outputs", statFiles{})
