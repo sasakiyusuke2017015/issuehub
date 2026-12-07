@@ -98,3 +98,13 @@
 - CN2 と EN3 の見送り先を確認した。[forge.apiBase の URL の規則](../issues/I-new-forge-apibase-url-rules.md)、[API の転送とタイムアウト](../issues/I-new-api-path-redirect-and-timeouts.md)
 
 BLOCKED
+
+## 対応
+
+取り込む側（Claude Code）の対応。直した版は ebd29a5。
+
+- F1: 接続の指定のどこにパスワードがあるかを当てにいくのをやめ、受け付ける書き方を絞った。[migrate.go](../../internal/db/migrate.go) の `dumpTargetOf` は、パスワードを URL の userinfo だけで受け付け、libpq と同じ区切り（最初の `@` が最初の `/` より前にあるときの `@` まで、その中の最初の `:` の後）で元の文字列から切り取る。切り取った後の指定（そのままと `%XX` を戻した形の両方）に `password` の語が残れば、値を出さずに止める（query・空白を挟んだキー・`%77` で書いたキー・キーワードの形・`sslpassword`）。切り取る前と後の指定を pgx が同じ接続先（host・port・DB・利用者・予備の host）に読むことも確かめ、違えば止める。生の `?` を含むパスワードも、dump の指定に残らない。偽の pg_dump で引数にパスワードが出ないことと、止める 9 つの形をテストした
+- F2: pg_dump には、pgx が読む `PG` の環境変数（pgconn の `parseEnvSettings` の一覧）だけを渡し、`PGHOSTADDR`・`PGSYSCONFDIR` など libpq だけが読む変数は渡さない。偽の pg_dump に `PGHOSTADDR` が届かないことをテストし、本物の pg_dump 16 で、届かないアドレスの `PGHOSTADDR` を入れたまま指定どおりの DB を dump できることを確かめた
+- F3: 取り込みの検査は、次の番号（最大 + 1）が int4 に入らない番号（2147483647 以上）を `422 invalid` で止める。上限ちょうどと 1 つ手前をテストした
+
+`go test ./...`（Postgres 16 の DB を使うテストを含む）が緑。ai_edu の 243759e4 を作り直した DB に `issuehub migrate`（dump あり）から取り込み直し（40 秒）、`projects parity` 違い 0 件。
