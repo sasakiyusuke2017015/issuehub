@@ -65,6 +65,10 @@ func TestLoadRefusesOutsideOrEmptyOutputsDir(t *testing.T) {
 
 // 基準ブランチと reviewTargetSince も issueflow と同じに読む (前後の空白を落とし、形を検査する)。
 func TestLoadReadsConfigLikeIssueflow(t *testing.T) {
+	ok, okSha := repoWithConfig(t, `{ "forge": { "type": "gitea", "apiBase": " https://h/api/v1/ ", "tokenFrom": { "teaLogin": "x" } } }`)
+	if _, _, _, err := Load(ok, okSha); err != nil {
+		t.Fatalf("issueflow が通す forge を止めた: %v", err)
+	}
 	repo, sha := repoWithConfig(t, `{ "name": "x", "defaultOwner": "y", "forge": null, "baseBranch": " develop ", "reviewTargetSince": " 2099-01-01 " }`)
 	in, _, _, err := Load(repo, sha)
 	if err != nil {
@@ -86,6 +90,14 @@ func TestLoadReadsConfigLikeIssueflow(t *testing.T) {
 		`{ "outputsDir": 1 }`,
 		`{ "baseBranch": null }`,
 		`{ "forge": "gitea" }`,
+		`{ "forge": {} }`,
+		`{ "forge": { "type": "github", "apiBase": "https://h/api/v1", "tokenFrom": { "teaLogin": "x" } } }`,
+		`{ "forge": { "type": "gitea", "apiBase": " ", "tokenFrom": { "teaLogin": "x" } } }`,
+		`{ "forge": { "type": "gitea", "apiBase": "ftp://h/api", "tokenFrom": { "teaLogin": "x" } } }`,
+		`{ "forge": { "type": "gitea", "apiBase": "https://h/api?x=1", "tokenFrom": { "teaLogin": "x" } } }`,
+		`{ "forge": { "type": "gitea", "apiBase": "https://h/api", "tokenFrom": { "teaLogin": " " } } }`,
+		`{ "forge": { "type": "gitea", "apiBase": "https://h/api", "tokenFrom": { "teaLogin": "x", "token": "y" } } }`,
+		`{ "forge": { "type": "gitea", "apiBase": "https://h/api", "tokenFrom": { "teaLogin": "x" }, "repo": "a/b" } }`,
 		`null`,
 		`[]`,
 	} {

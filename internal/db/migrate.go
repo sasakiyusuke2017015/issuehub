@@ -174,7 +174,11 @@ func dumpBefore(ctx context.Context, opts MigrateOptions) (string, error) {
 		pgDump = "pg_dump"
 	}
 	file := filepath.Join(dir, "db.dump")
-	dbname, password := splitPassword(opts.DatabaseURL)
+	dbname, password, err := splitPassword(opts.DatabaseURL)
+	if err != nil {
+		os.RemoveAll(dir)
+		return "", err
+	}
 	cmd := exec.CommandContext(ctx, pgDump, "--format=custom", "--file="+file, "--dbname="+dbname)
 	if password != "" {
 		cmd.Env = append(os.Environ(), "PGPASSWORD="+password)
@@ -188,19 +192,109 @@ func dumpBefore(ctx context.Context, opts MigrateOptions) (string, error) {
 	return dir, nil
 }
 
-// splitPassword は接続の URL からパスワードを外す (pg_dump の引数はほかの利用者からも ps で見えるので、パスワードは環境変数で渡す)。
-// URL の形でない接続の指定 (`host=... password=...`) はそのまま返す。
-func splitPassword(dbURL string) (string, string) {
-	u, err := url.Parse(dbURL)
-	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") || u.User == nil {
-		return dbURL, ""
+// splitPassword は接続の指定からパスワードを外す (pg_dump の引数はほかの利用者からも ps で見えるので、パスワードは環境変数で渡す)。
+// 読むのは libpq の 2 つの形: URL (`postgres://u:p@h/db?password=p`) とキーワード (`host=h password=p`)。
+// libpq と同じく、URL では query の password が userinfo より勝ち、キーワードでは後の password が勝つ。
+// どちらの形にも読めない指定は、パスワードが引数に残りうるので止める。
+func splitPassword(dsn string) (string, string, error) {
+	if strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://") {
+		u, err := url.Parse(dsn)
+		if err != nil {
+			return "", "", errors.New("接続の URL が読めない")
+		}
+		password := ""
+		if u.User != nil {
+			password, _ = u.User.Password()
+			u.User = url.User(u.User.Username())
+		}
+		q, err := url.ParseQuery(u.RawQuery)
+		if err != nil {
+			return "", "", errors.New("接続の URL の query が読めない")
+		}
+		if v, ok := q["password"]; ok {
+			password = v[len(v)-1]
+			q.Del("password")
+			u.RawQuery = q.Encode()
+		}
+		return u.String(), password, nil
 	}
-	password, ok := u.User.Password()
-	if !ok {
-		return dbURL, ""
+	pairs, err := parseConninfo(dsn)
+	if err != nil {
+		return "", "", err
 	}
-	u.User = url.User(u.User.Username())
-	return u.String(), password
+	password := ""
+	kept := make([]string, 0, len(pairs))
+	for _, kv := range pairs {
+		if kv[0] == "password" {
+			password = kv[1]
+			continue
+		}
+		kept = append(kept, kv[0]+"='"+strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(kv[1])+"'")
+	}
+	return strings.Join(kept, " "), password, nil
+}
+
+// parseConninfo は libpq のキーワードの形 (`key = value` を空白で区切る。値は単一引用符で囲めて、\ で 1 文字を逃がす) を読む。
+func parseConninfo(s string) ([][2]string, error) {
+	var out [][2]string
+	i := 0
+	skip := func() {
+		for i < len(s) && strings.ContainsRune(" \t\n\r\f\v", rune(s[i])) {
+			i++
+		}
+	}
+	for {
+		skip()
+		if i >= len(s) {
+			break
+		}
+		start := i
+		for i < len(s) && s[i] != '=' && !strings.ContainsRune(" \t\n\r\f\v", rune(s[i])) {
+			i++
+		}
+		key := s[start:i]
+		skip()
+		if key == "" || i >= len(s) || s[i] != '=' {
+			return nil, errors.New("接続の指定が URL (postgres://) でもキーワード (key=value) の形でもない")
+		}
+		i++
+		skip()
+		var b strings.Builder
+		if i < len(s) && s[i] == '\'' {
+			i++
+			closed := false
+			for i < len(s) {
+				c := s[i]
+				i++
+				if c == '\\' && i < len(s) {
+					b.WriteByte(s[i])
+					i++
+					continue
+				}
+				if c == '\'' {
+					closed = true
+					break
+				}
+				b.WriteByte(c)
+			}
+			if !closed {
+				return nil, errors.New("接続の指定の引用符が閉じていない")
+			}
+		} else {
+			for i < len(s) && !strings.ContainsRune(" \t\n\r\f\v", rune(s[i])) {
+				if s[i] == '\\' && i+1 < len(s) {
+					i++
+				}
+				b.WriteByte(s[i])
+				i++
+			}
+		}
+		out = append(out, [2]string{key, b.String()})
+	}
+	if len(out) == 0 {
+		return nil, errors.New("接続の指定が空")
+	}
+	return out, nil
 }
 
 // newBackupDir は置き場の下に、この実行だけのディレクトリを作る。同じ名前が既にあれば (同じ秒の別の実行) 後ろに -2・-3 … を付ける。

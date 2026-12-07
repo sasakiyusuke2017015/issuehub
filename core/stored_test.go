@@ -100,9 +100,16 @@ func spacedGeneratedRows(text string) string {
 	return text
 }
 
-func strip(t *testing.T, kind Kind, id, text string) string {
+// strip は記録 1 本を、ほかの記録 (others) と一緒の集まりとして取り除いた文書を返す。
+func strip(t *testing.T, kind Kind, id, text string, others ...Record) string {
 	t.Helper()
-	return StripRecord(Record{ID: id, Name: id + "-x", Kind: kind, Text: text}).Text
+	return Strip(append([]Record{{ID: id, Name: id + "-x", Kind: kind, Text: text}}, others...))[0].Text
+}
+
+// childOf は P-0001 の PR 1 を切り出した子 Plan P-0002。
+func childOf() Record {
+	text := "# Plan: c\n\n| 項目 | 値 |\n|---|---|\n| ステータス | ✅ 検証完了 |\n| 作成日時 | 2026-11-02 11:00 JST |\n\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n| 分岐元 | P-0001 / PR 1 | |\n"
+	return Record{ID: "P-0002", Name: "P-0002-c", Kind: KindPlan, Text: text}
 }
 
 func TestStripKeepsHumanValues(t *testing.T) {
@@ -113,19 +120,29 @@ func TestStripKeepsHumanValues(t *testing.T) {
 		}
 		return s
 	}
-	got := strip(t, KindPlan, "P-0001", plan("🟡 実装中", true))
+	got := strip(t, KindPlan, "P-0001", plan("🟡 実装中", true), childOf())
 	if !strings.Contains(got, "| ステータス |  |") || strings.Contains(got, "| レビュー | R-0001 | 生成 |") || !strings.Contains(got, "| PR | PR 1 | x | 統合 |  |") {
 		t.Fatalf("導ける生成物が残る:\n%s", got)
 	}
 	if !strings.Contains(got, "| 検証 | 検証 1 | x | 済み | 2026-11-03 笹木 手順で確認 |") {
 		t.Fatalf("昇格した検証行を変えた:\n%s", got)
 	}
-	if got := strip(t, KindPlan, "P-0001", plan("❌ 撤回", true)); !strings.Contains(got, "| ステータス | ❌ 撤回 |") || !strings.Contains(got, "| PR | PR 1 | x | 統合 | P-0002 |") {
-		t.Fatalf("撤回の Plan の人の値を消した:\n%s", got)
-	}
 	merged := strings.Replace(plan("🔗 親 Plan に統合", true), "| レビュー | R-0001 | 生成 |", "| 統合先 | P-0003 | |", 1)
-	if got := strip(t, KindPlan, "P-0001", merged); !strings.Contains(got, "| PR | PR 1 | x | 統合 | P-0002 |") {
-		t.Fatalf("統合先のある Plan の統合行の参照を消した:\n%s", got)
+	// 子が 1 本に決まる `統合` 行の参照は、撤回・統合先のある Plan でも sync が書き戻すので取り除く
+	for name, text := range map[string]string{"撤回": plan("❌ 撤回", true), "統合先": merged} {
+		got := strip(t, KindPlan, "P-0001", text, childOf())
+		if !strings.Contains(got, "| PR | PR 1 | x | 統合 |  |") {
+			t.Fatalf("%s の Plan の、子から導ける参照が残る:\n%s", name, got)
+		}
+		if name == "撤回" && !strings.Contains(got, "| ステータス | ❌ 撤回 |") {
+			t.Fatalf("撤回の Plan の人の値を消した:\n%s", got)
+		}
+	}
+	// 子の無い `統合` 行の参照は sync が触らない人の値なので残す
+	for name, text := range map[string]string{"実装中": plan("🟡 実装中", true), "撤回": plan("❌ 撤回", true), "統合先": merged} {
+		if got := strip(t, KindPlan, "P-0001", text); !strings.Contains(got, "| PR | PR 1 | x | 統合 | P-0002 |") {
+			t.Fatalf("%s の Plan の、子の無い参照を消した:\n%s", name, got)
+		}
 	}
 	if got := strip(t, KindPlan, "P-0001", "# Plan: p\n\n| 項目 | 値 |\n|---|---|\n| ステータス | ✅ 検証完了 |\n"); strings.Contains(got, "## 系譜") {
 		t.Fatalf("系譜の無い文書に節を足した:\n%s", got)
@@ -147,5 +164,27 @@ func TestStripKeepsHumanValues(t *testing.T) {
 		HumanStateOf(Record{ID: "P-0001", Kind: KindPlan, Text: plan("❌ 撤回", true)}) != HumanWithdrawn ||
 		HumanStateOf(Record{ID: "P-0001", Kind: KindPlan, Text: plan("🟡 実装中", true)}) != HumanNone {
 		t.Fatal("人が書く状態の読みが違う")
+	}
+}
+
+// 撤回の Plan の、子が 1 本に決まる `統合` 行の参照は、取り除いて差し込み直すと元に戻る (改訂には参照を持たない)。
+func TestStripRenderMergedRefOfWithdrawnPlan(t *testing.T) {
+	parent := "# Plan: p\n\n| 項目 | 値 |\n|---|---|\n| ステータス | ❌ 撤回 |\n| 作成日時 | 2026-11-02 10:00 JST |\n\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n| 分岐先 | P-0002 | 生成 · PR 1 |\n\n## 進捗\n\n| 種類 | ID | 内容 | 状態 | 参照 |\n|---|---|---|---|---|\n| 計画 | 計画 | x | 承認 | v1 |\n| PR | PR 1 | x | 統合 | P-0002 |\n| 検証 | 検証 1 | x | スキップ | 撤回 |\n"
+	in := Input{Records: []Record{{ID: "P-0001", Name: "P-0001-p", Kind: KindPlan, Text: parent}, childOf()}}
+	if res, err := Build(in); err != nil || len(res.Writes) > 0 {
+		t.Fatalf("入力が sync 済みでない: %v %+v", err, res.Writes)
+	}
+	stripped := Strip(in.Records)
+	if strings.Contains(stripped[0].Text, "| 統合 | P-0002 |") {
+		t.Fatalf("改訂に参照が残る:\n%s", stripped[0].Text)
+	}
+	back := in
+	back.Records = stripped
+	got, _, err := Render(back)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got[0].Text != parent {
+		t.Fatalf("差し込み直すと戻らない:\n%s", got[0].Text)
 	}
 }

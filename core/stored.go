@@ -12,7 +12,7 @@ import (
 //
 // 取り除くもの:
 //   - Plan ヘッダの `ステータス` の値 (進捗表か `統合先` から導ける Plan だけ。`❌ 撤回` は人の値で残す)
-//   - 進捗表の `統合` 行の参照 (撤回でも統合先のある Plan でもないとき)
+//   - 進捗表の `統合` 行の参照 (集まりの中で切り出した子が 1 本に決まり、参照がその子の ID のとき。sync が書き戻す条件と同じ)
 //   - フローと起票の `状態` の値 (起票の `やらない` は人の値で残す)
 //   - `## 系譜` の生成行
 //
@@ -92,8 +92,8 @@ func blankMergedRef(text string, row ProgressRow) string {
 	return next
 }
 
-// StripRecord は記録 1 本から生成物を取り除く。
-func StripRecord(r Record) Record {
+// stripRecord は記録 1 本から生成物を取り除く。plans は集まりの全 Plan (`統合` 行の子を引く)。
+func stripRecord(r Record, plans *Plans) Record {
 	out := r
 	text := r.Text
 	switch r.Kind {
@@ -103,13 +103,14 @@ func StripRecord(r Record) Record {
 		if !withdrawn && (p.Progress != nil || merged) {
 			text = blankHeaderValue(text, "ステータス")
 		}
-		// `統合` 行の参照を導けるのは、撤回でも統合先のある Plan でもないときだけ。sync はその 2 つの Plan の進捗表を検査しないので、
-		// 切り出した子の無い参照 (人が書いた値) も sync 済みとして通る。それを消すと差し込みで戻らない
-		if !withdrawn && !merged {
-			for _, row := range p.Progress {
-				if row.State == "統合" && row.Ref != "" {
-					text = blankMergedRef(text, row)
-				}
+		// sync は、切り出した子が 1 本に決まる `統合` 行の参照をその子の ID に書き直す (撤回・統合先のある Plan も)。
+		// 子が無い・2 本以上の行の参照は sync が触らない人の値なので残す
+		for _, row := range p.Progress {
+			if row.State != "統合" || row.Ref == "" {
+				continue
+			}
+			if children := mergeChildren(p, row, plans); len(children) == 1 && children[0] == row.Ref {
+				text = blankMergedRef(text, row)
 			}
 		}
 	case KindFlow:
@@ -128,9 +129,15 @@ func StripRecord(r Record) Record {
 
 // Strip は記録の集まりから生成物を取り除く。
 func Strip(records []Record) []Record {
+	plans := NewPlans()
+	for _, r := range records {
+		if r.Kind == KindPlan {
+			plans.Add(planOf(r, r.Text))
+		}
+	}
 	out := make([]Record, len(records))
 	for i, r := range records {
-		out[i] = StripRecord(r)
+		out[i] = stripRecord(r, plans)
 	}
 	return out
 }

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/url"
 	"os/exec"
 	"path"
 	"regexp"
@@ -70,8 +71,47 @@ func readConfig(clone, sha string) (config, error) {
 // configKeys は config.mjs の TOP_KEYS。
 var configKeys = map[string]bool{"name": true, "outputsDir": true, "defaultOwner": true, "forge": true, "baseBranch": true, "reviewTargetSince": true}
 
-// decodeConfig は config.mjs と同じ形の検査で読む: 全体は { ... }・知らない項目は誤り・文字列の項目は文字列・forge は { ... } か null
-// (forge の中身は記録の導出に使わないので見ない)。
+// checkForge は config.mjs の forgeOf と同じ検査 (値は記録の導出に使わないので読み捨てる)。
+func checkForge(raw json.RawMessage) error {
+	var forge map[string]json.RawMessage
+	if json.Unmarshal(raw, &forge) != nil || forge == nil {
+		return fmt.Errorf("forge は { type, apiBase, tokenFrom } の形で書く")
+	}
+	for k := range forge {
+		if k != "type" && k != "apiBase" && k != "tokenFrom" {
+			return fmt.Errorf("知らない項目: forge.%s", k)
+		}
+	}
+	var typ, apiBase, login string
+	if json.Unmarshal(forge["type"], &typ) != nil || typ != "gitea" {
+		return fmt.Errorf("forge.type は gitea のどれか")
+	}
+	if json.Unmarshal(forge["apiBase"], &apiBase) != nil || core.JSTrim(apiBase) == "" {
+		return fmt.Errorf("forge.apiBase が無い")
+	}
+	u, err := url.Parse(core.JSTrim(apiBase))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("forge.apiBase は http(s) の URL で書く")
+	}
+	if u.RawQuery != "" || u.Fragment != "" {
+		return fmt.Errorf("forge.apiBase に ? や # を付けない")
+	}
+	var token map[string]json.RawMessage
+	if json.Unmarshal(forge["tokenFrom"], &token) != nil || token == nil {
+		return fmt.Errorf("forge.tokenFrom.teaLogin が無い")
+	}
+	for k := range token {
+		if k != "teaLogin" {
+			return fmt.Errorf("知らない項目: forge.tokenFrom.%s", k)
+		}
+	}
+	if json.Unmarshal(token["teaLogin"], &login) != nil || core.JSTrim(login) == "" {
+		return fmt.Errorf("forge.tokenFrom.teaLogin が無い")
+	}
+	return nil
+}
+
+// decodeConfig は config.mjs と同じ形の検査で読む: 全体は { ... }・知らない項目は誤り・文字列の項目は文字列・forge は null か checkForge の形。
 func decodeConfig(raw []byte, cfg *config) error {
 	var top map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &top); err != nil || top == nil {
@@ -82,9 +122,10 @@ func decodeConfig(raw []byte, cfg *config) error {
 			return fmt.Errorf("知らない項目: %s", k)
 		}
 		if k == "forge" {
-			var obj map[string]json.RawMessage
-			if string(v) != "null" && json.Unmarshal(v, &obj) != nil {
-				return fmt.Errorf("forge は { type, apiBase, tokenFrom } の形で書く")
+			if string(v) != "null" {
+				if err := checkForge(v); err != nil {
+					return err
+				}
 			}
 			continue
 		}
