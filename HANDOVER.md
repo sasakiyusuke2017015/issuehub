@@ -4,7 +4,7 @@ ai_edu のセッションで進めていた issuehub の計画を、このリポ
 
 ## 流れ
 
-1. このリポジトリで P-0001 の計画レビューを APPROVE まで進める（いまは v17 NEEDS WORK を反映した v18 の依頼前）
+1. このリポジトリで P-0001 の計画レビューを APPROVE まで進める（いまは v18 NEEDS WORK を反映した v19 の依頼前）
 2. P-0001 の実装計画（PR 1〜PR 6）を、このリポジトリの PR として作る
 3. build した issuehub を立て、ai_edu の記録を取り込んで切り替える（P-0001 の PR 7・PR 8。ai_edu 側の PR）
 4. 続けて wanonwan の記録も issuehub に持たせる（P-0001 の「この後の段」。別の Plan）
@@ -26,14 +26,15 @@ ai_edu のセッションで進めていた issuehub の計画を、このリポ
 
 ## 次にやること
 
-### 1. 計画レビュー v18 を依頼する
+### 1. 計画レビュー v19 を依頼する
 
 v17（[R-0017](outputs/reviews/R-0017-extract-issueflow-review.md)）の B1・B2 と、GitHub に置いたことで変わる前提は、ブランチ `docs/extract-issueflow` で P-0001 に反映した（R-0017 の `## 対応` と判断ログ）。
 
-- 人が `docs/extract-issueflow` で `/ask-codex plan` を打ち、Codex の計画レビュー（v18）を取る。NEEDS WORK なら反映して v19
+- v18（`outputs/reviews/R-new-extract-issueflow-review.md`・Codex・NEEDS WORK）は、前回の B1・B2 を解消と判定し、B3（ai_edu の取り込み先で移した後の番号を引く検証）と N1 を指摘した。どちらも反映済み
+- 人が `docs/extract-issueflow` で `/ask-codex plan` を打ち、Codex の計画レビュー（v19）を取る。NEEDS WORK なら反映して次の版
 - APPROVE になったら、記録に番号を振って（`pnpm issueflow assign`）push し、PR 1 に着手する（push と PR は人に確かめてから）
 
-検証の手順は、既存の番号を変えないよう節の末尾に足す（いま 1b は 23・1c は 29・1e は 10・2a は 14・3b は 12 手順）。
+検証の手順は、既存の番号を変えないよう節の末尾に足す（いま 1b は 23・1c は 29・1e は 10・2a は 15・3b は 13 手順）。
 
 ### 2. GitHub に置いたことで決めた前提
 

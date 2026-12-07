@@ -4,7 +4,7 @@
 
 | 項目 | 値 |
 |---|---|
-| ステータス | 📝 計画作成中 |
+| ステータス | 🟠 計画差し戻し |
 | 作成日時 | 2026-12-05 02:25 JST |
 | 担当 | Claude Code + 笹木さん |
 | ブランチ | issuehub のリポジトリの作業ブランチ（PR 1〜PR 6）・ai_edu の作業ブランチ（PR 7・PR 8） |
@@ -32,6 +32,7 @@
 | レビュー | R-0015 | 生成 |
 | レビュー | R-0016 | 生成 |
 | レビュー | R-0017 | 生成 |
+| レビュー | R-new-extract-issueflow-review | 生成 |
 | 回収 | I-0001 | 生成 · F-0001 |
 
 ## 目的
@@ -493,6 +494,7 @@ ai_edu の記録を `ai-edu` プロジェクトへ移し、ai_edu のリポジ�
 
 - PR 1〜PR 6（PR 3b を含む）の成果物は issuehub のリポジトリ（GitHub）の PR で、進捗表の `参照` に `#<PR>` を書く
 - PR 7・PR 8 は ai_edu のリポジトリ（Gitea）の PR。この記録の `#<PR>` は issuehub のリポジトリの番号なので、進捗表の `参照` は `PR なし（ai_edu の PR）` と書き、ai_edu の PR の番号・対象の sha・コードレビューの置き場は判断ログに書く
+- ai_edu のプロジェクト（`ai-edu`・検証用の `ai-edu-copy` など）には、この Plan は移す前の番号（P-0440・起票 I-0757・フロー F-0732）で入り、`issuehub` プロジェクトには P-0001・I-0001・F-0001 で入る。検証で ai_edu のプロジェクトの記録を引くときは ai_edu の番号を使う
 - この Plan と起票・フロー・Review は、2026-12-07 に issuehub のリポジトリの `outputs/` に番号を振り直して移した（ai_edu の P-0440 → P-0001。対応は冒頭の注記）。issuehub が動くまでは、このリポジトリの `outputs/` を issueflow で持ち、PR 6 の後に issuehub の `issuehub` プロジェクトへ取り込む。ai_edu の P-0440 は移した先を指す注記だけを持つ
 
 ## 実装計画
@@ -549,7 +551,7 @@ ai_edu の記録を `ai-edu` プロジェクトへ移し、ai_edu のリポジ�
 - [ ] `docker compose up -d` を流して前提の上限まで待つ → `docker compose ps` で issuehub・postgres・storage が `healthy` で、migrate が `exited (0)`
 - [ ] `docker compose exec issuehub issuehub import ai-edu-copy /import/ai_edu $S` を流し、かかった時間を控える → 出力の種類ごとの件数が、`C:/issuehub-import/ai_edu/outputs` の `plans`・`reviews`・`issues`・`audits`・`flows` のファイルの数と同じで、検証台帳が 1 件
 - [ ] `docker compose exec issuehub issuehub parity ai-edu-copy /import/ai_edu $S` を流す → 出力の最後の行が「違い 0 件」
-- [ ] `curl.exe -s http://localhost:6020/api/v1/records/ai-edu-copy/P-0001` を引く → 本文の 1 行目が clone の `outputs/plans/P-0001-extract-issueflow.md` の 1 行目と同じで、ヘッダの `ステータス` も同じ
+- [ ] `curl.exe -s http://localhost:6020/api/v1/records/ai-edu-copy/P-0440` を引く（P-0440 は、この Plan を issuehub のリポジトリへ移す前の ai_edu の記録。取り込みは ai_edu の番号を変えない） → 本文の 1 行目が clone の `outputs/plans/P-0440-extract-issueflow.md` の 1 行目と同じで、ヘッダの `ステータス` も同じ
 - [ ] clone で `git grep -l "❌ 撤回" -- outputs/plans` の 1 本目と `git grep -l "| 状態 | やらない |" -- outputs/issues` の 1 本目を選び、それぞれ `curl.exe -s http://localhost:6020/api/v1/records/ai-edu-copy/<ID>` で引く → ヘッダの値が `❌ 撤回`・`やらない` のまま
 - [ ] `curl.exe -s http://localhost:6020/api/v1/projects/ai-edu-copy` を引く → 種類ごとの次の番号が、clone の各置き場の番号の最大 + 1
 - [ ] `docker compose exec issuehub issuehub export ai-edu-copy /tmp/export` の後に `docker compose cp issuehub:/tmp/export C:/issuehub-export` を流し、`git diff --no-index --ignore-cr-at-eol --stat C:/issuehub-import/ai_edu/outputs C:/issuehub-export/outputs` を流す → 出力が `outputs/README.md` の 1 行だけ
@@ -745,6 +747,7 @@ token は、コマンドが標準出力に出す値をそのままシェルの�
 - [ ] 開発 PC で `curl.exe -s -o C:/issuehub-pull-stg.tar.gz "<入口の URL>/api/v1/projects/ai-edu-rehearsal/export?client=<自分の PC の名前>"` を流して展開し、`manifest.json` と照らす → すべて合う
 - [ ] `docker compose exec issuehub issuehub token revoke stg/verify` を流し、`docker compose exec issuehub issuehub project drop ai-edu-rehearsal` を流す → `curl -s http://localhost:6020/api/v1/projects` に `ai-edu-rehearsal` が無い
 - [ ] `docker compose exec issuehub issuehub project create issuehub --forge github --repo sasakiyusuke2017015/issuehub` を流し、GitHub の issuehub のリポジトリでマージ済みの PR の番号を 1 つ選んで `docker compose exec issuehub issuehub pr-sync issuehub --pr <その番号>` を流す → `curl -s http://localhost:6020/api/v1/projects/issuehub/prs/<その番号>` の状態が `merged`（stg サーバから `api.github.com` に届く）
+- [ ] issuehub のリポジトリの clone を README の場所に作って `/import/issuehub` に読み取りだけで bind mount し、`I=$(git -C <issuehub の clone> rev-parse origin/main)` で sha を変数に入れてから、`docker compose exec issuehub issuehub import issuehub /import/issuehub "$I"` と `docker compose exec issuehub issuehub parity issuehub /import/issuehub "$I"` を流す → `parity` の最後の行が「違い 0 件」で、`curl -s http://localhost:6020/api/v1/records/issuehub/P-0001` の本文の 1 行目が clone の `outputs/plans/P-0001-extract-issueflow.md` の 1 行目と同じで、`docker compose exec -e ISSUEHUB_URL=http://localhost:6020 issuehub issuehub line issuehub P-0001` にフロー F-0001 と起票 I-0001 が出る（この Plan は `issuehub` プロジェクトに P-0001 として入る）
 
 ### 検証 2b
 
@@ -767,7 +770,7 @@ stg の issuehub を Gitea の OAuth2 のアプリとして登録し（リダイ
 - [ ] stg で `docker compose exec issuehub issuehub import ai-edu /import/ai_edu "$S"` の後に `docker compose exec issuehub issuehub parity ai-edu /import/ai_edu "$S"` を流す → 出力の最後の行が「違い 0 件」
 - [ ] 開発 PC で、PR 7 をマージした後の develop を `git fetch origin` で取り、`git ls-tree --name-only origin/develop outputs` を流す → 何も出ない
 - [ ] 開発 PC の ai_edu の worktree で、自分の token を `ISSUEHUB_TOKEN` に入れて `issuehub new I ai-edu switch-check --title "切り替えの確認用の起票"` を流す → 振られた ID が、切替元の sha の起票の番号の最大 + 1
-- [ ] 同じ worktree で `issuehub line ai-edu P-0001` を流す → この Plan のフローが出る
+- [ ] 同じ worktree で `issuehub line ai-edu P-0440` を流す（P-0440 は、この Plan を移す前の ai_edu の記録） → ai_edu のフロー F-0732 が出て、P-0440 と起票 I-0757 が載っている
 - [ ] 同じ worktree で Claude Code のセッションを始める → セッションの開始で写しが `%USERPROFILE%\issuehub-snapshots\ai-edu\` に取られ、`curl -s https://<入口>/api/v1/projects/ai-edu` の写しの最後の時刻が今
 - [ ] stg で `docker ps --filter name=ai-edu-stg-issueflow --format '{{.Status}}'` を流す → 何も出ない（棚が止まっている）
 
@@ -787,6 +790,7 @@ stg の issuehub を Gitea の OAuth2 のアプリとして登録し（リダイ
 - [ ] Codex の対話のセッション（ai_edu の worktree で人が開く。`ISSUEHUB_URL` に届く設定）で、スキルの一覧に `$issue-review` があることを見てから、引数なしで `$issue-review` を流す → レビュー待ちの表（`pnpm review-queue` の出力と同じ行）を出して止まり、確認を取る前にレビューを始めない。読んだ正本として `.claude/commands/issue-review.md` を挙げる
 - [ ] 承認済みで残りの行のある Plan を 1 本選び、`/issue-backlog <その Plan の ID>` を流す → その Plan の所属するフローだけが出て、ほかのフローの Plan の行が出ない
 - [ ] `/myturn` を流し、続けて `issuehub backlog ai-edu --summary` を流す → `/myturn` の段の件数の 1 行の数が、`--summary` の区分ごとの数と同じ
+- [ ] 10 行目と同じ Codex のセッションで `$issue-review 一覧だけ` を流す → レビュー待ちの表（10 行目と同じ行）だけを出して終わり、レビューを始めるかを聞かず、レビューも始めない
 
 ## リスク
 
@@ -919,7 +923,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 |---|---|---|---|
 | P-0247 | 検証 2 | 移行結果の実地確認（導出・台帳の 1 行で複数の Plan が済みになる・保留のトリガーの到達・索引） | 検証 1a の 3 行目（parity で、ステータスと台帳から導いた検証の状態が issueflow と一致する）と検証 3b の 4 行目（`/issue-sync` の報告）と PR 3 の自動テスト（台帳の 1 行を済みにすると、参照する 2 本の Plan の検証行が同じ版で済みになる）と PR 3b の自動テスト（保留のトリガーの PR が開いている間は到達に出ず、マージ済みになると出る）（索引 `outputs/README.md` と `plan-progress-check.mjs` の実測はやめる（索引を書き出さず、その道具が無くなる）） |
 | P-0247 | 検証 3 | 棚の札と詳細の進捗表・ずれた行の「要同期」 | 検証 1c の 3 行目（「要同期」の印はやめる（生成物を書き出さないので、ずれが起きない）） |
-| P-0267 | 検証 1 | 新しいルールで課題を 1 件立て、完了まで記録だけで辿れる | 検証 3a の 4・5 行目（作る・引く）と検証 3b の 4・5 行目（`/issue-sync` と `/issue-plan-review` の取り込み） |
+| P-0267 | 検証 1 | 新しいルールで課題を 1 件立て、完了まで記録だけで辿れる | 検証 3a の 4・5 行目（起票を作る・ai_edu の Plan の所属するフローを引く）と検証 3b の 4・5 行目（`/issue-sync` と `/issue-plan-review` の取り込み） |
 | P-0289 | 検証 2 | stg の棚の表示・保存・docs PR・確認のチェック・回収 | 検証 2b と検証 1c の 14 行目（確認のチェック）（docs PR と回収はやめる（保存は DB に入り、docs PR を作らない）） |
 | P-0302 | 検証 1 | stg の棚で検索 → 記録のページの一巡と、検索の時間（p95 が 300 ms 以内） | 検証 2a の 6・7 行目（時間と記録のページ）と検証 1c の 23 行目（ブラウザで検索の結果から該当の区画へ移る） |
 | P-0305 | 検証 1 | 共有の棚で起票 → docs PR → 課題のページの一巡（再送・応答の喪失・却下） | 検証 1c の 12 行目と検証 2b の 4 行目（起票）、検証 1c の 18 行目と PR 5 の画面の試験（応答を失った後の送り直しで同じ起票を返す）（docs PR とその却下はやめる（保存は DB に入る）） |
@@ -950,7 +954,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | P-0362 | 検証 2 | 周辺図・横断の対応表の図と表の一致 | PR 5 の画面の試験（線種とラベルで範囲・所属・依存・統合・分割を区別する。ノードから範囲と根拠へ進める。キーボードと 390px で操作できる。周辺図・横断の対応表・根拠の一覧が同じ記録と関係の集まりを示す。統合・分割の履歴を前後に切り替えると元のフローと後継が入れ替わり、全部の後継へ辿れる。語句・範囲・完了済みの絞り込みで図と表の集まりが同じに変わり、所属は変わらない） |
 | P-0362 | 検証 3 | backlog のフローごとの束ねと、Plan の単位の一覧との件数の一致・不正な所属と持ち主のいないコード行のエラー | 検証 1b の 23 行目と PR 3 の自動テスト（どのフローにも入らない起票になる更新・実装の持ち主のいないコード行になる更新は 422 で何も入らない） |
 | P-0362 | 検証 4 | 「済んでいる疑い」と、起票の新しさのチェックのやり直し | PR 3 の自動テスト（決着済みの行を「済んでいる疑い」に出さない）（フローを 1 本ずつ見るやり直しと監査はやめる（一度きりの棚卸しで、この巻き取りで行と起票を決着させた）） |
-| P-0376 | 検証 1 | `review-queue` のテストと、Claude Code と Codex での `/issue-review`・`$issue-review` の呼び出し | PR 7 のスクリプトのテスト（`review-queue` が issuehub を読む）と検証 3b の 5・6・10 行目（5 行目は Claude Code の計画レビューの製品と保存先、6 行目は Codex の新しい計画レビューでレビュアー欄が Codex になり issuehub に入る、10 行目は Codex の `$issue-review` のスキルの発見・正本を読むこと・引数なしで表を出して止まること）と検証 1g の 4 行目（Codex のコードレビューの製品と保存先） |
+| P-0376 | 検証 1 | `review-queue` のテストと、Claude Code と Codex での `/issue-review`・`$issue-review` の呼び出し | PR 7 のスクリプトのテスト（`review-queue` が issuehub を読む）と検証 3b の 5・6・10・13 行目（5 行目は Claude Code の計画レビューの製品と保存先、6 行目は Codex の新しい計画レビューでレビュアー欄が Codex になり issuehub に入る、10 行目は Codex の `$issue-review` のスキルの発見・正本を読むこと・引数なしで表を出して止まること、13 行目は「一覧だけ」で表だけを出して終わること）と検証 1g の 4 行目（Codex のコードレビューの製品と保存先） |
 | P-0383 | 検証 1 | 手順の印の部品の操作・キーボード・ダーク・全部チェック | 検証 1c の 9 行目と PR 5 の画面の試験（印が押すたびに 未 → OK → 不具合 → 未 と変わる。Shift で 1 つ戻る。Tab・Space・Enter で操作できる。ダークで 3 つの印が見分けられる。外部のリンクは新しいタブで開く） |
 | P-0383 | 検証 2 | 手順に印を付けて保存し、全部 OK で行が済みになる | 検証 1c の 8・9・22 行目（develop の commit と trailer はやめる（保存は DB に入る）。不具合で起票の入口を出さない形はやめる（P-0359 の不具合の起票に合わせ、検証 1c の 16 行目）） |
 | P-0383 | 検証 2b | 保存後の記録が検査を通る | 検証 1b の 8 行目（検査はサーバの中で書き込みのたびに流れる） |
@@ -1056,6 +1060,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 2026-12-07 | 計画レビュー v17（Codex・R-0017・NEEDS WORK）の B1・B2 を反映した（見送りなし）。B1: 検証 3b の 5 行目は Claude Code の判定と明示し、6 行目を「別の製品の判定は再利用せず Codex がレビューし、Codex の APPROVE ができるまで進める」に書き直し、Codex の APPROVE を再利用元にして「済み」と待ちの解消を確かめる 9 行目を足した。B2: 元の手順のうち対応の無かったものを結んだ。検証 1c の 23〜27 行目（検索の結果から区画へ・まとめてコピーの見出しと前提・あなたの番から手順の無い行を備考つきで済みにする・保存の直後の board と catalog・CLI と線の一覧の一致）、検証 3b の 10〜12 行目（Codex の `$issue-review`・`/issue-backlog <ID>`・`/myturn` の件数）、PR 3・PR 3b・PR 5・PR 7 の自動テストの中身（台帳の 1 行で複数の Plan が済み・保留のトリガーの到達・不正な所属の拒否・左のペイン・入力の保護・図と表の一致と履歴と絞り込み・期限切れの絞り込み・スクリプトの件数）。docs PR のマージを待つ「反映」の表示はやめる範囲に書いた。あわせて、コマンドの表に `audit` と `backlog` の Plan の ID・`--summary` を足した（「Gitea とのつながり」で参照していた `audit` が表に無かった）。既存の手順の番号は変えず、足す手順は各検証の最後に置いた | Review の指摘のとおり。5 行目が Claude Code の判定のままでは、正しい実装が 6 行目の「済み」に合格できない。元の手順の一部だけを引き継ぐと、残りを確かめないまま閉じる |
 | 2026-12-07 | リポジトリを GitHub に置いたことで変わる前提を決めた（笹木さん）。(1) コードのリポジトリは GitHub の `sasakiyusuke2017015/issuehub`（基準ブランチ `main`）。PR 1〜PR 6 はこのリポジトリの PR で、進捗表の `参照` に `#<PR>` を書く。PR 7・PR 8 は ai_edu（Gitea）の PR で、`参照` は `PR なし（ai_edu の PR）`、番号は判断ログに書く。(2) ブラウザのログインは Gitea の OAuth2 と GitHub の OAuth の両方（論点 11 を a から改めた）。人の 2 つの名前は `user link` で結び、表示名を 1 つにする。(3) PR の状態はプロジェクトごとに Gitea か GitHub から取る（論点 15 は a のまま、両方の置き場で行う）。社内 LAN の stg には GitHub の webhook が届かないので、GitHub のプロジェクトは定期の照会で入る。(4) image と `@ai-education/ui` の置き場は Gitea の Registry のまま。検証 1c の 28・29 行目、検証 1e の 9・10 行目、検証 2a の最後の行、PR 3b と PR 5 の自動テストを足した | ai_edu は Gitea のままで、issuehub 自身の PR は GitHub にできる。両方の PR の確認待ちを動かすには置き場をプロジェクトごとに選べる必要がある。stg サーバは同じサーバの Registry から pull でき、image の置き場を変える理由が無い。ログインを両方にすると作る量は増えるが、GitHub だけの協力者も保存した本人として残せる |
 | 2026-12-07 | **issuehub のサーバとコマンドを Go で書く**（論点 17 = b。笹木さん。技術構成の見直しの提案を受けて）。画面は React と TypeScript の SPA のままで、ビルドの成果物を Go の embed でバイナリに入れる。HTTP は Go の標準のサーバで、リバースプロキシは標準の構成に含めない。DB（PostgreSQL と pgvector）と storage（Garage）は別のコンポーネントのまま。記録の中核は issueflow から写さず、issueflow を仕様にして Go で書き直し、照合のテスト（issueflow のテストの入力で同じ結果）と parity で確かめる。コマンドは同じバイナリで、入口の `/download/` から配る（「この後の段」の「コマンドを配る」はこの Plan に入った）。API の定義は OpenAPI の文書を正にし、Go の型と画面の型と MCP の道具を作る。取り込みは issuehub の中核の検査を通し、issueflow の `check` は取り込む人が clone で先に確かめる。MCP のサーバを Go でどう作るか（使う部品）は PR 3b の前に調べて判断ログに書く | Gitea のように、入れやすく長く動かせる独立したサービスを目指す。1 つのバイナリで配れ、実行時に Node が要らず、サーバとコマンドを同じ言語で持てる。まだコードが無く、計画レビューの依頼の前なので、変える費用が最も小さい。費用は PR 1 に出る（写すはずだった約 11,400 行を書き直す）。性能とメモリの差は実測していない |
+| 2026-12-07 | 計画レビュー v18（Codex・NEEDS WORK。対象版 964a8058。Review は仮の名前 `R-new-extract-issueflow-review`）の B3 と N1 を反映した（見送りなし）。前回の B1・B2 は解消と判定された。B3: ai_edu の取り込み先で、移した後の番号 P-0001 を引いていた検証を直した。検証 1a の 4 行目と検証 3a の 5 行目は、ai_edu に実在する P-0440（フロー F-0732・起票 I-0757）を引く。この Plan が `issuehub` プロジェクトに P-0001 として入ることは、検証 2a の最後の行（issuehub のリポジトリの記録の取り込み・parity・`line`）で確かめる。「記録の持ち方（この Plan）」に、プロジェクトごとの番号を書いた。N1: Codex の `$issue-review 一覧だけ` を検証 3b の 13 行目に足し、表 4 の P-0376 に結んだ | Review の指摘のとおり。番号を振り直して移したときに、ai_edu のプロジェクトを引く検証の ID まで一緒に置き換わっていた。取り込みは ai_edu の番号を変えないので、正しい実装でも期待する結果にならない |
 
 ## 進捗
 
@@ -1063,7 +1068,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 |---|---|---|---|---|
 | 計画 | 計画 | 計画レビュー（土台の版。2026-12-07 の組み直しで設計が変わった） | 承認 | v8 APPROVE · PR なし（基準ブランチへ直 push） |
 | 計画 | 計画 v13 | 計画レビュー（DB だけを正本にし、ai_edu の記録を移す版） | 承認 | v13 APPROVE |
-| 計画 | 計画 v18 | 計画レビュー（巻き取りの記録を当て、洗い出し直しで見つけた記録を足した版。issuehub のリポジトリに移した後の版） | 作成中 | v17 NEEDS WORK |
+| 計画 | 計画 v19 | 計画レビュー（巻き取りの記録を当て、洗い出し直しで見つけた記録を足した版。issuehub のリポジトリに移し、GitHub の前提と Go の採用を入れた版） | 差し戻し | v18 NEEDS WORK |
 | PR | PR 1 | 記録の中核（issueflow を仕様にして Go で書き直す）・照合のテスト・一致の検査 | 未着手 | — |
 | PR | PR 2 | DB の migration・取り込み・書き出し・読む API・コマンドの読む口 | 未着手 | — · 人の確認: DB の migration（issuehub 専用の DB） |
 | PR | PR 3 | 書き込み・番号・検査・人が書く状態・版・操作の口・token・メモ・Review の対象版・review-kit・backlog | 未着手 | — · 人の確認: 認証と書き込みの口 |
