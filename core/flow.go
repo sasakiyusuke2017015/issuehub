@@ -103,9 +103,9 @@ type ReplacementRow struct {
 
 // Replacement は `## 置換`。HasRecord は表の前の記録の行 (`YYYY-MM-DD 担当: 理由`) が読めたか。
 type Replacement struct {
-	HasRecord                 bool
-	Date, RecordOwner, Reason string
-	Rows                      []ReplacementRow
+	HasRecord                       bool
+	Line, Date, RecordOwner, Reason string
+	Rows                            []ReplacementRow
 }
 
 // MigrationRow は `## 移行` の 1 行。
@@ -117,9 +117,9 @@ type MigrationRow struct {
 
 // Migration は `## 移行`。HasRecord は表の前の記録の行 (`YYYY-MM-DD 移行: 基準 <sha>`) が読めたか。
 type Migration struct {
-	HasRecord  bool
-	Date, Base string
-	Rows       []MigrationRow
+	HasRecord        bool
+	Line, Date, Base string
+	Rows             []MigrationRow
 }
 
 type flowTable struct {
@@ -130,24 +130,24 @@ type flowTable struct {
 
 // Flow はフロー 1 本を読んだもの。
 type Flow struct {
-	Name        string
-	ID          string
-	TitleID     *string
-	Title       string
-	Header      map[string]string
-	Priority    string
-	State       string
-	Owner       string
-	Created     string
-	Lineage     Lineage
-	Problem     string
-	Conditions  []Condition
-	IssueMap    []IssueMapEntry
-	PlanMap     []PlanMapEntry
-	Replacement *Replacement
-	Migration   *Migration
+	Name        string            `json:"name"`
+	ID          string            `json:"id"`
+	TitleID     *string           `json:"titleId"`
+	Title       string            `json:"title"`
+	Header      map[string]string `json:"header"`
+	Priority    string            `json:"priority"`
+	State       string            `json:"state"`
+	Owner       string            `json:"owner"`
+	Created     string            `json:"created"`
+	Lineage     Lineage           `json:"lineage"`
+	Problem     string            `json:"problem"`
+	Conditions  []Condition       `json:"conditions"`
+	IssueMap    []IssueMapEntry   `json:"issueMap"`
+	PlanMap     []PlanMapEntry    `json:"planMap"`
+	Replacement *Replacement      `json:"-"`
+	Migration   *Migration        `json:"-"`
 	tables      map[string]*flowTable
-	Text        string
+	Text        string `json:"-"`
 }
 
 func paragraphBeforeTable(lines []string, heading string) string {
@@ -306,7 +306,7 @@ func ParseFlow(text, name string) *Flow {
 	if t := c.tables[replacementHeading]; t != nil {
 		rep := &Replacement{}
 		if m := replacementRecordRe.FindStringSubmatch(paragraphBeforeTable(lines, replacementHeading)); m != nil {
-			rep.HasRecord, rep.Date, rep.RecordOwner, rep.Reason = true, m[1], m[2], m[3]
+			rep.HasRecord, rep.Line, rep.Date, rep.RecordOwner, rep.Reason = true, m[0], m[1], m[2], m[3]
 		}
 		for _, r := range t.body {
 			rep.Rows = append(rep.Rows, ReplacementRow{cellAt(r, 0), cellAt(r, 1), cellAt(r, 2), cellAt(r, 3)})
@@ -316,7 +316,7 @@ func ParseFlow(text, name string) *Flow {
 	if t := c.tables[migrationHeading]; t != nil {
 		mig := &Migration{}
 		if m := migrationRecordRe.FindStringSubmatch(paragraphBeforeTable(lines, migrationHeading)); m != nil {
-			mig.HasRecord, mig.Date, mig.Base = true, m[1], m[2]
+			mig.HasRecord, mig.Line, mig.Date, mig.Base = true, m[0], m[1], m[2]
 		}
 		for _, r := range t.body {
 			row := MigrationRow{State: jsTrim(cellAt(r, 0)), Plans: []string{}}

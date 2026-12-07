@@ -42,6 +42,9 @@ type Input struct {
 	Files Files
 	// ReviewTargetSince の日 (YYYY-MM-DD) 以降の Review は `対象版` (40 桁) が要る。空なら見ない
 	ReviewTargetSince string
+	// Strict なら、フローへ写す前の手書きの 回収 を許さない (issueflow の既定の check と同じ)。
+	// 偽なら作業中 (sync・check --draft) と同じく、手書きの 回収 を持つ Plan は所属を満たすとみなす
+	Strict bool
 }
 
 // Write は書き換わる記録 1 本。
@@ -271,8 +274,13 @@ func Build(in Input) (res Result, err error) {
 	errs = append(errs, validateFlows(flows, ctx)...)
 	errs = append(errs, validateIssues(issues, withStatus, flows.len() == 0)...)
 	if flows.len() > 0 {
-		// 作業中 (check --draft) と同じく、手書きの 回収 を持つ Plan は assign がフローへ写す前として所属を満たすとみなす
-		errs = append(errs, validateFlowCoverage(flows, ctx, pendingRecoveryPlans(withStatus, issues))...)
+		if in.Strict {
+			errs = append(errs, validateFlowCoverage(flows, ctx, map[string]bool{})...)
+			errs = append(errs, validateRecoveryMix(withStatus, flowsOf.byIssue)...)
+		} else {
+			// 作業中 (check --draft) と同じく、手書きの 回収 を持つ Plan は assign がフローへ写す前として所属を満たすとみなす
+			errs = append(errs, validateFlowCoverage(flows, ctx, pendingRecoveryPlans(withStatus, issues))...)
+		}
 	} else {
 		errs = append(errs, validatePlanLines(withStatus, issues)...)
 	}

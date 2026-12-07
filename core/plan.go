@@ -754,7 +754,10 @@ func (ps *Plans) branchIndex() map[string][]string {
 }
 
 func mergeChildren(plan *Plan, row ProgressRow, plans *Plans) []string {
-	return plans.branchIndex()[plan.ID+" / "+row.ID]
+	if children := plans.branchIndex()[plan.ID+" / "+row.ID]; children != nil {
+		return children
+	}
+	return []string{}
 }
 
 func mergedInto(plan *Plan) []string { return lineageTargets(plan.Lineage, "統合先") }
