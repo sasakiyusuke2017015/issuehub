@@ -39,11 +39,13 @@ v17（[R-0017](outputs/reviews/R-0017-extract-issueflow-review.md)）の B1・B2
 
 P-0001 の判断ログ（2026-12-07）が正。コードのリポジトリと PR 1〜6 は GitHub、ログインは Gitea と GitHub の両方、PR の状態はプロジェクトごとに Gitea か GitHub、image と `@ai-education/ui` は Gitea の Registry のまま。
 
+サーバとコマンドは Go の 1 つのバイナリで、画面（React と TypeScript の SPA）を埋め込む（論点 17）。記録の中核は issueflow から写さず、issueflow を仕様にして Go で書き直す。
+
 ### 3. このリポジトリの整備（計画と並行してよい）
 
 - `.claude/rules/git-workflow.md`・`git-recovery.md`・`check-placement.md`・`agent-orchestration.md` の ai_edu 前提（develop・Gitea・`pnpm verify`・`/integration-verify`）を、このリポジトリに合わせて直す。直すまでは: 基準のブランチは `main`、PR は GitHub、検査は `pnpm issueflow check`
 - [ask-codex.md](.claude/commands/ask-codex.md) の worktree のパスを、このリポジトリに合わせて読み替える（`codex exec -C "C:/Users/NT-210174/temp2/issuehub" ...`。safe.directory も同じパス）
-- `issueflow` は ai_edu の `packages/issueflow` を手元のパスから流している（[package.json](package.json)）。PR 1 で記録の中核をこのリポジトリに写すまでの仮
+- `issueflow` は ai_edu の `packages/issueflow` を手元のパスから流している（[package.json](package.json)）。PR 6 の後に記録を issuehub の `issuehub` プロジェクトへ取り込むまでの仮
 - remote は `origin`（GitHub の `sasakiyusuke2017015/issuehub`）。`main` は push 済みで、作業ブランチの push と PR は人に確かめてから
 
 ## 守ること

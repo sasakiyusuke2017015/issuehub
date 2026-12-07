@@ -73,10 +73,10 @@ Codex / `code-reviewer` Agent を起動する際は、依頼文に以下のブ�
 レビュー方針:
 - 指摘は [BLOCKER] / [NICE-TO-HAVE] にラベル分けすること。
 - [BLOCKER] がなければ verdict は APPROVE。[NICE-TO-HAVE] のみで差し戻さない。
-- 現行スタック（Next.js 16 / React 19 / postgres.js + packages/db の migration / @ai-education/ui）は変えない前提。
+- 現行スタック（Go の標準の HTTP サーバ / PostgreSQL と pgvector / Garage / React と TypeScript の SPA / @ai-education/ui）は変えない前提。
   代替ライブラリや全面的な作り直しは指摘しない（レビューのスコープを絞るための線引きで、これらの設計を優遇する意味ではない）。
 - 当 PR で変更されていない既存コードの bad practice は指摘しない。
 - Review file 末尾に verdict (APPROVE / NEEDS WORK / BLOCKED) を 1 行で明示すること。
 ```
 
-「現行スタック」の行と実態（`apps/web` の依存）との照合は [`scripts/__tests__/review-stack-line.test.mjs`](../../scripts/__tests__/review-stack-line.test.mjs) が持つ。
+「現行スタック」の行は [P-0001](../../outputs/plans/P-0001-extract-issueflow.md) の「構成」と論点 17 に合わせる。
