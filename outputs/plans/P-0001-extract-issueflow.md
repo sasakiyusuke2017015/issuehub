@@ -44,6 +44,7 @@
 | レビュー | R-new2-extract-issueflow-review | 生成 |
 | レビュー | R-new3-extract-issueflow-code-review | 生成 |
 | レビュー | R-new3-extract-issueflow-review | 生成 |
+| レビュー | R-new4-extract-issueflow-code-review | 生成 |
 | レビュー | R-new4-extract-issueflow-review | 生成 |
 | レビュー | R-new5-extract-issueflow-review | 生成 |
 | レビュー | R-new6-extract-issueflow-review | 生成 |
@@ -1206,6 +1207,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 2026-12-08 | PR 1 のコードレビュー v1（Codex・NEEDS WORK）の B1〜B5 を反映した。B2 は表が 0 個を断らない（`decide` が判断ログの無い Plan に通ることを検証 1b が求める。2 つ以上だけを知らせる）。N1 は I-new-fixture-spec-sha-check、N2 の前半は I-new-fixture-dedupe-files に起票して見送った | 対応は Review の「対応」の節 |
 | 2026-12-08 | PR 1 のコードレビュー v2（Codex・NEEDS WORK）の B3・B5 と NICE-TO-HAVE 2 件を反映した（見送りなし）。B3 は属性値の引用符の中の `>` でタグを閉じない。B5 は関数ごとの対応の行に `withdrawnConditions`・`loadReviews`・`loadAudits`・`provisionalFiles` を足した | 対応は Review の「対応」の節 |
 | 2026-12-08 | PR 1 のコードレビュー v3（Codex・NEEDS WORK）の B3 を反映した（見送りなし）。HTML のタグを山括弧のリンクより先に除き、行をまたぐ開くタグは次の行の `>` まで属性として読む | 対応は Review の「対応」の節 |
+| 2026-12-08 | PR 1 のコードレビュー v4（Codex・NEEDS WORK）の B4 を反映した（見送りなし）。行をまたぐ開くタグは、閉じる `>` が直後の字下げした続きの行にあるときだけ読み、Markdown のリンクをタグより先に消す | 対応は Review の「対応」の節 |
 
 ## 進捗
 
@@ -1214,7 +1216,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 計画 | 計画 | 計画レビュー（土台の版。2026-12-07 の組み直しで設計が変わった） | 承認 | v8 APPROVE · PR なし（基準ブランチへ直 push） |
 | 計画 | 計画 v13 | 計画レビュー（DB だけを正本にし、ai_edu の記録を移す版） | 承認 | v13 APPROVE |
 | 計画 | 計画 v30 | 計画レビュー（v25 に、別の端末で決めた Go の採用・forge なしのプロジェクト・AI を内包しない・名詞 → 動詞のコマンドを足した版。v26〜v29 の指摘を反映） | 承認 | v30 APPROVE |
-| PR | PR 1 | 記録の中核（issueflow を仕様にして Go で書き直す）・照合のテスト・一致の検査（issuehub のリポジトリ） | 差し戻し | v3 NEEDS WORK |
+| PR | PR 1 | 記録の中核（issueflow を仕様にして Go で書き直す）・照合のテスト・一致の検査（issuehub のリポジトリ） | 差し戻し | v4 NEEDS WORK |
 | PR | PR 2 | DB の migration・取り込み・書き出し・読む API・コマンドの読む口（issuehub のリポジトリ） | 未着手 | — · 人の確認: DB の migration（issuehub 専用の DB） |
 | PR | PR 3 | 書き込み・番号・検査・人が書く状態・版・操作の口・token・メモ・Review の対象版・review-kit・backlog（issuehub のリポジトリ） | 未着手 | — · 人の確認: 認証と書き込みの口 |
 | PR | PR 3b | MCP・Gitea の webhook・PR の状態の表・Gitea と GitHub の定期の照会（issuehub のリポジトリ） | 未着手 | — · 人の確認: Gitea に webhook を足す |
