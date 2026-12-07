@@ -28,11 +28,11 @@ ai_edu のセッションで進めていた issuehub の計画を、このリポ
 
 ### 1. PR 1 に着手する
 
-P-0001 は計画レビュー v30（Codex）で APPROVE（`outputs/reviews/R-new14-extract-issueflow-review.md`）。計画行は `承認`、ステータスは ⚪ 実装待ち。
+P-0001 は計画レビュー v30（Codex）で APPROVE（R-0031）。計画行は `承認`、ステータスは ⚪ 実装待ち。
 v25 の APPROVE の後に、別の端末で決めた Go の採用（論点 18）・forge なしのプロジェクト・AI を内包しない・名詞 → 動詞のコマンドを書き足し（v26）、v26〜v29 の NEEDS WORK を反映した（判断ログ）。
-別の端末の v18 の Review は `R-new9-…`、v19 の下書きを使った v26 の Review は `R-new10-…`。
+別の端末の v18 の Review は R-0018、v19 の下書きを使った v26 の Review は R-0027。
 次は PR 1（Go の module・`core/` の書き直し・照合の fixture・`issuehub dev parity`）。ブランチは `feature/extract-issueflow-pr1`。
-見送った NICE-TO-HAVE は起票した: v25 の N1 は `outputs/issues/I-new-restore-kept-target-test.md`（PR 3 の自動テストで足す）、v30 の N1 は `outputs/issues/I-new-reuse-test-base-sha.md`（検証 1g を行うときに手順へ足す）。
+見送った NICE-TO-HAVE は起票した: v25 の N1 は I-0003（PR 3 の自動テストで足す）、v30 の N1 は I-0004（検証 1g を行うときに手順へ足す）。
 ai_edu の P-0440 の PR 1 の説明（「issueflow から写す」）は v26 以降の内容（Go で書き直す）に合わせて直す（ai_edu の worktree で。push は人に確かめてから）。
 
 「巻き取る記録」の「当て方」は ai_edu の develop に直 push した（`243759e43`）。P-0440 は受け皿の形、F-0732 の起票の対応 52 行に確認の印、
