@@ -15,6 +15,8 @@
 | 関係 | 相手 | 備考 |
 |---|---|---|
 | 対象 | P-0001 | PR 1 v1。比較元 cd71e954（docs/extract-issueflow の先頭） |
+| 派生先 | I-new-fixture-dedupe-files | 生成 |
+| 派生先 | I-new-fixture-spec-sha-check | 生成 |
 
 ## 依頼
 
@@ -83,3 +85,15 @@
 - fixture はコミット済みの JSON を再生した。ローカルに D4 の `scripts/test-history-audit.mjs` がないため、新規 Go テストの否定アサーションを差分で確認した。
 
 NEEDS WORK
+
+## 対応
+
+取り込む側（Claude Code）の対応。
+
+- B1: 中核は Plan とフローの ID を `Record.ID` から取り、名前からは slug だけを取る（`core/build.go` の `planOf`・`flowOf`、`core/line.go`）。fixture の build のすべての入力で、Plan・フロー・起票の名前を空にした版と互いに入れ替えた版が同じ結果になることを確かめる（`sameWithoutNames`。ID の上書きを外すと 532 件落ちる）
+- B2: 表が 0 個（節が無い・表が無い・フェンスの中だけ）は入力エラーにしない。Plan の `decide` は論点の決定と理由を書く操作で、検証 1b の `plan-with-issue.json` は論点 1 を持ち判断ログを持たないまま `decide` が通ることを求める。0 個を断ると、この手順と issueflow のテストの入力（論点のある Plan に判断ログが無い）が入力エラーになる。足す先が決まらないのは 2 つ以上のときだけなので、2 つ以上を知らせ、0 個を通すことをテストで固定した（操作の口が表を足すのは PR 3）
+- B3: HTML のタグの属性（`<a href="…">`・`<img src="…">`）を裸の URL の判定から除き、HTML のリンクの後ろの裸の URL は拾うことをテストした。I-0509 の 2 に合わせ、直し方に ASCII で切った値を「例」として出す
+- B4: 例外の理由を文字列で比べる（`setTableCell` の 4 件。理由の文言を変えると落ちることを確かめた）
+- B5: 関数ごとの対応の表を P-0001 の判断ログに、issueflow のファイルごとに 1 行で書いた（節を足すと APPROVE の後の Plan の変更になり、判断ログに 2 つ目の表を置くと I-0316 に当たる）
+- N1: 見送り。I-new-fixture-spec-sha-check に起票した
+- N2: 後半（書き換えを診断の行に限る）は直した。前半（重複の判定にファイルの様子を含める）は見送り、I-new-fixture-dedupe-files に起票した
