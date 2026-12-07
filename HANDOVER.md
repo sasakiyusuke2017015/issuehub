@@ -26,11 +26,12 @@ ai_edu のセッションで進めていた issuehub の計画を、このリポ
 
 ## 次にやること
 
-### 1. 計画レビュー v25 を Codex に頼む
+### 1. 巻き取りの当て方（ai_edu の記録）→ PR 1
 
-v24（`outputs/reviews/R-new7-extract-issueflow-review.md`・NEEDS WORK・BLOCKER 1 件）の B1 を反映した（`## 対応` と P-0001 の判断ログの最後の行）。
-主な変更: Review の `対象` と `対象版` は作ったときに固定する（後の更新で変えると 422）。
-次は人が `/ask-codex` を打って v25 の計画レビューを取る（下書きは `R-new8-extract-issueflow-review.md`。頼む前に進捗表の計画行を `計画 v25`・`レビュー待ち` に置き換えて commit する。行を足すと「承認でない計画行は 1 本まで」で sync が落ちる）。APPROVE なら計画行を `承認` にし、「巻き取る記録」の当て方（ai_edu 側の docs の変更）→ PR 1 に進む。
+P-0001 の計画レビュー v25（Codex・`outputs/reviews/R-new8-extract-issueflow-review.md`）が APPROVE。計画行は `承認`。
+v25 の N1（NICE-TO-HAVE）は `outputs/issues/I-new-restore-kept-target-test.md` に起票して見送った（PR 3 の自動テストで足す）。
+次は P-0001 の「巻き取る記録」の「当て方」を、ai_edu の worktree で ai_edu の手順で当てる（P-0435 の PR 0 が develop に入った後。当てる前に洗い出し直す）。その後 PR 1 に着手する。
+Plan を変えたら計画レビューを取り直す。このブランチ（docs/extract-issueflow）は未 push。push と GitHub の PR は人に確かめてから（仮の名前の記録は push の直前に `issueflow assign` で番号を振る）。
 
 ### 3. このリポジトリの整備（計画と並行してよい）
 
