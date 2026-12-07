@@ -49,6 +49,7 @@ func cmdRecordsList(kind string) command {
 		if kind != "" && *k != "" {
 			return errUsage
 		}
+		kind := kind
 		if kind == "" {
 			kind = *k
 		}

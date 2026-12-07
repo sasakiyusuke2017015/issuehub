@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -53,9 +54,13 @@ func cmdServe(e env, args []string) error {
 	mux := http.NewServeMux()
 	mux.Handle("/api/", api.New(st, log))
 	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return err
+	}
 	errs := make(chan error, 1)
-	go func() { errs <- srv.ListenAndServe() }()
-	log.Info("issuehub を起動した", "addr", addr, "version", version.Version)
+	go func() { errs <- srv.Serve(ln) }()
+	log.Info("issuehub を起動した", "addr", ln.Addr().String(), "version", version.Version)
 	select {
 	case err := <-errs:
 		return err
@@ -123,4 +128,8 @@ func getJSON(url string, v any) error {
 	return json.NewDecoder(res.Body).Decode(v)
 }
 
-var httpClient = &http.Client{Timeout: 60 * time.Second}
+// httpClient は転送を辿らない (`..` を含む ID などでサーバが別の口へ転送した応答を、頼んだ口の応答として読まない)。
+var httpClient = &http.Client{
+	Timeout:       60 * time.Second,
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}

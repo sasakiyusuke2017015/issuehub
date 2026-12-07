@@ -120,8 +120,15 @@ func TestStripKeepsHumanValues(t *testing.T) {
 	if !strings.Contains(got, "| 検証 | 検証 1 | x | 済み | 2026-11-03 笹木 手順で確認 |") {
 		t.Fatalf("昇格した検証行を変えた:\n%s", got)
 	}
-	if got := strip(t, KindPlan, "P-0001", plan("❌ 撤回", true)); !strings.Contains(got, "| ステータス | ❌ 撤回 |") {
-		t.Fatalf("撤回を消した:\n%s", got)
+	if got := strip(t, KindPlan, "P-0001", plan("❌ 撤回", true)); !strings.Contains(got, "| ステータス | ❌ 撤回 |") || !strings.Contains(got, "| PR | PR 1 | x | 統合 | P-0002 |") {
+		t.Fatalf("撤回の Plan の人の値を消した:\n%s", got)
+	}
+	merged := strings.Replace(plan("🔗 親 Plan に統合", true), "| レビュー | R-0001 | 生成 |", "| 統合先 | P-0003 | |", 1)
+	if got := strip(t, KindPlan, "P-0001", merged); !strings.Contains(got, "| PR | PR 1 | x | 統合 | P-0002 |") {
+		t.Fatalf("統合先のある Plan の統合行の参照を消した:\n%s", got)
+	}
+	if got := strip(t, KindPlan, "P-0001", "# Plan: p\n\n| 項目 | 値 |\n|---|---|\n| ステータス | ✅ 検証完了 |\n"); strings.Contains(got, "## 系譜") {
+		t.Fatalf("系譜の無い文書に節を足した:\n%s", got)
 	}
 	// 進捗表も 統合先 も無い閉じた Plan のステータスは導けない入力なので残す
 	if got := strip(t, KindPlan, "P-0001", plan("✅ 検証完了", false)); !strings.Contains(got, "| ステータス | ✅ 検証完了 |") {

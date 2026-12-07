@@ -185,11 +185,11 @@ func (s *server) records(w http.ResponseWriter, req *http.Request) error {
 func (s *server) record(w http.ResponseWriter, req *http.Request) error {
 	at := 0
 	if v := req.URL.Query().Get("at"); v != "" {
-		n, err := strconv.Atoi(v)
+		n, err := strconv.ParseInt(v, 10, 32)
 		if err != nil || n < 1 {
 			return badRequest("at は 1 以上の改訂の番号: %q", v)
 		}
-		at = n
+		at = int(n)
 	}
 	doc, err := s.store.GetRecord(req.Context(), req.PathValue("project"), req.PathValue("id"), at)
 	if err != nil {

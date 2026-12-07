@@ -12,7 +12,7 @@ import (
 //
 // 取り除くもの:
 //   - Plan ヘッダの `ステータス` の値 (進捗表か `統合先` から導ける Plan だけ。`❌ 撤回` は人の値で残す)
-//   - 進捗表の `統合` 行の参照
+//   - 進捗表の `統合` 行の参照 (撤回でも統合先のある Plan でもないとき)
 //   - フローと起票の `状態` の値 (起票の `やらない` は人の値で残す)
 //   - `## 系譜` の生成行
 //
@@ -99,12 +99,17 @@ func StripRecord(r Record) Record {
 	switch r.Kind {
 	case KindPlan:
 		p := planOf(r, text)
-		if !strings.HasPrefix(p.status(), StatusWithdrawn) && (p.Progress != nil || len(mergedInto(p)) > 0) {
+		withdrawn, merged := strings.HasPrefix(p.status(), StatusWithdrawn), len(mergedInto(p)) > 0
+		if !withdrawn && (p.Progress != nil || merged) {
 			text = blankHeaderValue(text, "ステータス")
 		}
-		for _, row := range p.Progress {
-			if row.State == "統合" && row.Ref != "" {
-				text = blankMergedRef(text, row)
+		// `統合` 行の参照を導けるのは、撤回でも統合先のある Plan でもないときだけ。sync はその 2 つの Plan の進捗表を検査しないので、
+		// 切り出した子の無い参照 (人が書いた値) も sync 済みとして通る。それを消すと差し込みで戻らない
+		if !withdrawn && !merged {
+			for _, row := range p.Progress {
+				if row.State == "統合" && row.Ref != "" {
+					text = blankMergedRef(text, row)
+				}
 			}
 		}
 	case KindFlow:
@@ -114,7 +119,7 @@ func StripRecord(r Record) Record {
 			text = blankHeaderValue(text, "状態")
 		}
 	}
-	if r.Kind != KindLedger {
+	if r.Kind != KindLedger && lineageSectionOf(splitLineBreaks(text)) != nil {
 		text = writeLineage(text, nil)
 	}
 	out.Text = text
@@ -130,7 +135,8 @@ func Strip(records []Record) []Record {
 	return out
 }
 
-// renderPasses は Render が Build を繰り返す上限。統合の行き先の段の数だけ要る。
+// renderPasses は Render が Build を繰り返す上限。空にしたステータスを戻した後に、閉じた Plan の判定・系譜・状態が決まるまで回す
+// (fixture と ai_edu の記録では 3 回までで決まる)。
 const renderPasses = 8
 
 // placeholder は空にした値の仮の値。検査を通すためだけに入れ、Build が導いた値で置き換える。

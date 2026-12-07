@@ -223,6 +223,44 @@ func TestImportMixedLineEndings(t *testing.T) {
 	}
 }
 
+// 撤回の Plan と統合先のある Plan の、切り出した子の無い `統合` 行の参照は人の値で、取り込んでも消えない。
+func TestImportKeepsUnderivedMergeRefs(t *testing.T) {
+	src := t.TempDir()
+	if err := os.CopyFS(src, os.DirFS("testdata")); err != nil {
+		t.Fatal(err)
+	}
+	rel := filepath.Join(src, "outputs", "plans", "P-0002-withdrawn.md")
+	raw, err := os.ReadFile(rel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := "| PR | PR 2 | 切り出した実装 | 統合 | P-0009 に切り出す予定だった |"
+	prev := "| PR | PR 1 | やめた実装 | 廃止 | 撤回した |"
+	if !strings.Contains(string(raw), prev) {
+		t.Fatal("行を足す位置が無い")
+	}
+	text := strings.Replace(string(raw), prev, prev+"\n"+row, 1)
+	if err := os.WriteFile(rel, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	repo, sha := gitRepo(t, src)
+	in, full, _, err := parity.Load(repo, sha)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := newStore(t)
+	if _, err := s.Import(ctx, ProjectSpec{ID: "sample"}, in, full); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := s.GetRecord(ctx, "sample", "P-0002", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(doc.Body, row) {
+		t.Fatalf("参照が消えた:\n%s", doc.Body)
+	}
+}
+
 func TestImportSetsNextNumbersToMaxPlusOne(t *testing.T) {
 	s := newStore(t)
 	importSample(t, s)

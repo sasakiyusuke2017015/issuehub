@@ -135,7 +135,7 @@ func TestImportExportParityAndReadCommands(t *testing.T) {
 	if r := runWith(client, "records", "list", "sample", "--kind", "issue"); r.code != 0 || strings.Count(r.stdout, "\n") != 2 || !strings.Contains(r.stdout, "I-0002  やらない") {
 		t.Fatalf("records list --kind issue = %+v", r)
 	}
-	if r := runWith(client, "records", "list", "sample", "--kind", "note"); r.code != 2 {
+	if r := runWith(client, "records", "list", "sample", "--kind", "note"); r.code != 2 || !strings.Contains(r.stderr, "--kind は") {
 		t.Fatalf("知らない種類 = %+v", r)
 	}
 	if r := runWith(client, "records", "get", "sample", "I-0002"); r.code != 0 || r.stdout != string(want) {
@@ -143,6 +143,10 @@ func TestImportExportParityAndReadCommands(t *testing.T) {
 	}
 	if r := runWith(client, "records", "get", "sample", "I-0009"); r.code != 2 || !strings.Contains(r.stderr, "記録が無い") {
 		t.Fatalf("無い記録 = %+v", r)
+	}
+	// `..` はサーバが別の口へ転送する。転送を辿って別の口の応答を記録として出さない
+	if r := runWith(client, "records", "get", "sample", ".."); r.code != 2 || r.stdout != "" {
+		t.Fatalf("records get .. = %+v", r)
 	}
 	if r := runWith(client, "changesets", "list", "sample"); r.code != 0 || !strings.Contains(r.stdout, "import") || !strings.Contains(r.stdout, "8 件") {
 		t.Fatalf("changesets list = %+v", r)

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -173,7 +174,11 @@ func dumpBefore(ctx context.Context, opts MigrateOptions) (string, error) {
 		pgDump = "pg_dump"
 	}
 	file := filepath.Join(dir, "db.dump")
-	cmd := exec.CommandContext(ctx, pgDump, "--format=custom", "--file="+file, "--dbname="+opts.DatabaseURL)
+	dbname, password := splitPassword(opts.DatabaseURL)
+	cmd := exec.CommandContext(ctx, pgDump, "--format=custom", "--file="+file, "--dbname="+dbname)
+	if password != "" {
+		cmd.Env = append(os.Environ(), "PGPASSWORD="+password)
+	}
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
@@ -181,6 +186,21 @@ func dumpBefore(ctx context.Context, opts MigrateOptions) (string, error) {
 		return "", fmt.Errorf("%s: %v: %s", pgDump, err, strings.TrimSpace(stderr.String()))
 	}
 	return dir, nil
+}
+
+// splitPassword は接続の URL からパスワードを外す (pg_dump の引数はほかの利用者からも ps で見えるので、パスワードは環境変数で渡す)。
+// URL の形でない接続の指定 (`host=... password=...`) はそのまま返す。
+func splitPassword(dbURL string) (string, string) {
+	u, err := url.Parse(dbURL)
+	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") || u.User == nil {
+		return dbURL, ""
+	}
+	password, ok := u.User.Password()
+	if !ok {
+		return dbURL, ""
+	}
+	u.User = url.User(u.User.Username())
+	return u.String(), password
 }
 
 // newBackupDir は置き場の下に、この実行だけのディレクトリを作る。同じ名前が既にあれば (同じ秒の別の実行) 後ろに -2・-3 … を付ける。

@@ -167,6 +167,10 @@ func loadProject(ctx context.Context, q Querier, id string, lock bool) (projectR
 		sql += " FOR UPDATE"
 	}
 	var p projectRow
+	if !projectIDRe.MatchString(id) {
+		// 形の違う ID (UTF-8 でないバイト・NUL を含む) を DB に渡すと 500 になるので、ここで無いことにする
+		return p, notFound("プロジェクトが無い: %q", id)
+	}
 	err := q.QueryRow(ctx, sql, id).Scan(&p.ID, &p.Name, &p.Forge, &p.Repo, &p.BaseBranch, &p.OutputsName, &p.ReviewTargetSince, &p.Version, &p.Frozen)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return p, notFound("プロジェクトが無い: %s", id)

@@ -65,7 +65,7 @@ func TestLoadRefusesOutsideOrEmptyOutputsDir(t *testing.T) {
 
 // 基準ブランチと reviewTargetSince も issueflow と同じに読む (前後の空白を落とし、形を検査する)。
 func TestLoadReadsConfigLikeIssueflow(t *testing.T) {
-	repo, sha := repoWithConfig(t, `{ "baseBranch": " develop ", "reviewTargetSince": " 2099-01-01 " }`)
+	repo, sha := repoWithConfig(t, `{ "name": "x", "defaultOwner": "y", "forge": null, "baseBranch": " develop ", "reviewTargetSince": " 2099-01-01 " }`)
 	in, _, _, err := Load(repo, sha)
 	if err != nil {
 		t.Fatal(err)
@@ -82,6 +82,12 @@ func TestLoadReadsConfigLikeIssueflow(t *testing.T) {
 		`{ "baseBranch": "main/" }`,
 		`{ "reviewTargetSince": "2026-13-01" }`,
 		`{ "reviewTargetSince": "2026/11/13" }`,
+		`{ "outputDir": "outputs" }`,
+		`{ "outputsDir": 1 }`,
+		`{ "baseBranch": null }`,
+		`{ "forge": "gitea" }`,
+		`null`,
+		`[]`,
 	} {
 		repo, sha := repoWithConfig(t, c)
 		if _, _, _, err := Load(repo, sha); err == nil {

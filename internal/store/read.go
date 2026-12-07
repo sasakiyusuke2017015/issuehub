@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -210,12 +211,24 @@ func decodeCursor(c string, n int) ([]string, error) {
 	if err != nil {
 		return nil, badCursor()
 	}
+	if !utf8.Valid(raw) {
+		return nil, badCursor()
+	}
 	parts := strings.Split(string(raw), "\x00")
 	if len(parts) != n {
 		return nil, badCursor()
 	}
 	return parts, nil
 }
+
+// atoi32 は DB の integer の列に入る数を読む (範囲の外は誤り。DB に渡すと 500 になる)。
+func atoi32(s string) (int, error) {
+	n, err := strconv.ParseInt(s, 10, 32)
+	return int(n), err
+}
+
+// validRecordID は記録の ID として DB に渡せる文字列か (UTF-8 で NUL を含まない)。
+func validRecordID(id string) bool { return utf8.ValidString(id) && !strings.ContainsRune(id, 0) }
 
 func badCursor() error {
 	return &Error{Status: 400, Code: "bad_request", Message: "cursor が読めない"}
@@ -241,7 +254,7 @@ func listRecords(ctx context.Context, q Querier, project, kind string, page Page
 		if err != nil {
 			return out, err
 		}
-		n, err := strconv.Atoi(parts[1])
+		n, err := atoi32(parts[1])
 		if err != nil {
 			return out, badCursor()
 		}
@@ -296,6 +309,9 @@ func getRecord(ctx context.Context, q Querier, project, id string, at int) (Reco
 		return RecordDoc{}, err
 	}
 	var doc RecordDoc
+	if !validRecordID(id) {
+		return doc, notFound("記録が無い: %s/%q", project, id)
+	}
 	var body string
 	m, err := scanMeta(q.QueryRow(ctx, `SELECT `+recordColumns+`, d.body FROM records r
 		JOIN derived d ON d.project = r.project AND d.record_id = r.id
@@ -350,7 +366,7 @@ func listRevisions(ctx context.Context, q Querier, project, id string, page Page
 		if err != nil {
 			return out, err
 		}
-		n, err := strconv.Atoi(parts[0])
+		n, err := atoi32(parts[0])
 		if err != nil {
 			return out, badCursor()
 		}

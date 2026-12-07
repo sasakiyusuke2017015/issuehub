@@ -11,7 +11,8 @@
         "operationId": "getVersion",
         "summary": "サーバの版",
         "responses": {
-          "200": { "description": "版", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Version" } } } }
+          "200": { "description": "版", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Version" } } } },
+          "405": { "$ref": "#/components/responses/Error" }
         }
       }
     },
@@ -20,7 +21,8 @@
         "operationId": "getOpenAPI",
         "summary": "この定義の文書",
         "responses": {
-          "200": { "description": "OpenAPI の文書", "content": { "application/json": { "schema": { "type": "object" } } } }
+          "200": { "description": "OpenAPI の文書", "content": { "application/json": { "schema": { "type": "object" } } } },
+          "405": { "$ref": "#/components/responses/Error" }
         }
       }
     },
@@ -35,7 +37,8 @@
         "responses": {
           "200": { "description": "1 ページ", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ProjectPage" } } } },
           "400": { "$ref": "#/components/responses/Error" },
-          "500": { "$ref": "#/components/responses/Error" }
+          "500": { "$ref": "#/components/responses/Error" },
+          "405": { "$ref": "#/components/responses/Error" }
         }
       }
     },
@@ -47,7 +50,8 @@
         "responses": {
           "200": { "description": "プロジェクト", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ProjectDetail" } } } },
           "404": { "$ref": "#/components/responses/Error" },
-          "500": { "$ref": "#/components/responses/Error" }
+          "500": { "$ref": "#/components/responses/Error" },
+          "405": { "$ref": "#/components/responses/Error" }
         }
       }
     },
@@ -65,7 +69,8 @@
           "200": { "description": "1 ページ", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RecordPage" } } } },
           "400": { "$ref": "#/components/responses/Error" },
           "404": { "$ref": "#/components/responses/Error" },
-          "500": { "$ref": "#/components/responses/Error" }
+          "500": { "$ref": "#/components/responses/Error" },
+          "405": { "$ref": "#/components/responses/Error" }
         }
       }
     },
@@ -82,7 +87,8 @@
           "200": { "description": "文書", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RecordDoc" } } } },
           "400": { "$ref": "#/components/responses/Error" },
           "404": { "$ref": "#/components/responses/Error" },
-          "500": { "$ref": "#/components/responses/Error" }
+          "500": { "$ref": "#/components/responses/Error" },
+          "405": { "$ref": "#/components/responses/Error" }
         }
       }
     },
@@ -100,7 +106,8 @@
           "200": { "description": "1 ページ", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RevisionPage" } } } },
           "400": { "$ref": "#/components/responses/Error" },
           "404": { "$ref": "#/components/responses/Error" },
-          "500": { "$ref": "#/components/responses/Error" }
+          "500": { "$ref": "#/components/responses/Error" },
+          "405": { "$ref": "#/components/responses/Error" }
         }
       }
     },
@@ -117,7 +124,8 @@
           "200": { "description": "1 ページ", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ChangesetPage" } } } },
           "400": { "$ref": "#/components/responses/Error" },
           "404": { "$ref": "#/components/responses/Error" },
-          "500": { "$ref": "#/components/responses/Error" }
+          "500": { "$ref": "#/components/responses/Error" },
+          "405": { "$ref": "#/components/responses/Error" }
         }
       }
     },
@@ -129,7 +137,8 @@
         "responses": {
           "200": { "description": "tar.gz", "content": { "application/gzip": { "schema": { "type": "string", "format": "binary" } } } },
           "404": { "$ref": "#/components/responses/Error" },
-          "500": { "$ref": "#/components/responses/Error" }
+          "500": { "$ref": "#/components/responses/Error" },
+          "405": { "$ref": "#/components/responses/Error" }
         }
       }
     }

@@ -48,7 +48,7 @@ type config struct {
 func readConfig(clone, sha string) (config, error) {
 	var cfg config
 	if raw, err := git(clone, "show", sha+":issueflow.config.json"); err == nil {
-		if err := json.Unmarshal(raw, &cfg); err != nil {
+		if err := decodeConfig(raw, &cfg); err != nil {
 			return config{}, fmt.Errorf("issueflow.config.json: %v", err)
 		}
 	}
@@ -65,6 +65,43 @@ func readConfig(clone, sha string) (config, error) {
 		return config{}, fmt.Errorf("issueflow.config.json: reviewTargetSince は日付 (YYYY-MM-DD) で書く: %q", cfg.ReviewTargetSince)
 	}
 	return cfg, nil
+}
+
+// configKeys は config.mjs の TOP_KEYS。
+var configKeys = map[string]bool{"name": true, "outputsDir": true, "defaultOwner": true, "forge": true, "baseBranch": true, "reviewTargetSince": true}
+
+// decodeConfig は config.mjs と同じ形の検査で読む: 全体は { ... }・知らない項目は誤り・文字列の項目は文字列・forge は { ... } か null
+// (forge の中身は記録の導出に使わないので見ない)。
+func decodeConfig(raw []byte, cfg *config) error {
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &top); err != nil || top == nil {
+		return fmt.Errorf("{ ... } の形で書く")
+	}
+	for k, v := range top {
+		if !configKeys[k] {
+			return fmt.Errorf("知らない項目: %s", k)
+		}
+		if k == "forge" {
+			var obj map[string]json.RawMessage
+			if string(v) != "null" && json.Unmarshal(v, &obj) != nil {
+				return fmt.Errorf("forge は { type, apiBase, tokenFrom } の形で書く")
+			}
+			continue
+		}
+		var str string
+		if err := json.Unmarshal(v, &str); err != nil || string(v) == "null" {
+			return fmt.Errorf("%s は文字列で書く", k)
+		}
+		switch k {
+		case "outputsDir":
+			cfg.OutputsDir = str
+		case "baseBranch":
+			cfg.BaseBranch = str
+		case "reviewTargetSince":
+			cfg.ReviewTargetSince = str
+		}
+	}
+	return nil
 }
 
 // outputsDirOf は記録の置き場を config.mjs と同じに正規化する (空なら outputs・バックスラッシュを `/` に・`./` や重なった `/` を畳む・末尾の `/` を外す)。

@@ -120,6 +120,19 @@ func TestDumpKeepsEarlierBackupOfTheSameSecond(t *testing.T) {
 	}
 }
 
+func TestSplitPassword(t *testing.T) {
+	for _, c := range []struct{ in, url, password string }{
+		{"postgres://u:p%40ss@h:5432/db?sslmode=disable", "postgres://u@h:5432/db?sslmode=disable", "p@ss"},
+		{"postgresql://u@h/db", "postgresql://u@h/db", ""},
+		{"host=h user=u password=p dbname=db", "host=h user=u password=p dbname=db", ""},
+	} {
+		url, password := splitPassword(c.in)
+		if url != c.url || password != c.password {
+			t.Errorf("%s = %s %q", c.in, url, password)
+		}
+	}
+}
+
 func TestMigrateNeedsBackupDir(t *testing.T) {
 	if _, err := Migrate(context.Background(), MigrateOptions{DatabaseURL: "postgres://unused"}); err == nil {
 		t.Fatal("バックアップの置き場が無くても止まらない")

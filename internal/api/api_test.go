@@ -295,6 +295,14 @@ func TestResponsesMatchOpenAPI(t *testing.T) {
 		{"GET", "/api/v1/projects/sample/changesets", "/api/v1/projects/{project}/changesets", 200},
 		{"GET", "/api/v1/projects/sample/changesets?cursor=%21", "/api/v1/projects/{project}/changesets", 400},
 		{"GET", "/api/v1/projects/nothing/export", "/api/v1/projects/{project}/export", 404},
+		// クライアントが送った形の違う値は、DB に渡さずに 400 か 404 にする
+		{"GET", "/api/v1/projects/sample/records/P-0001?at=99999999999", "/api/v1/projects/{project}/records/{id}", 400},
+		{"GET", "/api/v1/projects/sample/records?cursor=UAA5OTk5OTk5OTk5OQ", "/api/v1/projects/{project}/records", 400},
+		{"GET", "/api/v1/projects/sample/records/P-0001/revisions?cursor=OTk5OTk5OTk5OTk", "/api/v1/projects/{project}/records/{id}/revisions", 400},
+		{"GET", "/api/v1/projects?cursor=_w", "/api/v1/projects", 400},
+		{"GET", "/api/v1/projects/%ff", "/api/v1/projects/{project}", 404},
+		{"GET", "/api/v1/projects/sample/records/%ff", "/api/v1/projects/{project}/records/{id}", 404},
+		{"GET", "/api/v1/projects/sample/records/P-0001%00", "/api/v1/projects/{project}/records/{id}", 404},
 	}
 	for _, c := range calls {
 		t.Run(c.method+" "+c.path, func(t *testing.T) {
