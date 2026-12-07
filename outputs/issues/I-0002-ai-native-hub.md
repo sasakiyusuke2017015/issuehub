@@ -1,4 +1,4 @@
-# I-new-ai-native-hub: issuehub を、AI エージェントの開発資産（Skills・Agents・Rules など）を蓄えて育てる基盤に発展させたい
+# I-0002: issuehub を、AI エージェントの開発資産（Skills・Agents・Rules など）を蓄えて育てる基盤に発展させたい
 
 | 項目 | 値 |
 |---|---|

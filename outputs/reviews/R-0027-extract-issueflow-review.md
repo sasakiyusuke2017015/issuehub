@@ -22,10 +22,10 @@
 
 - 作業ディレクトリは issuehub のリポジトリで、レビュー対象のブランチ docs/extract-issueflow をチェックアウトしています
 - 手順と観点は .claude/commands/issue-plan-review.md に従ってください（ai_edu から写したルールです。ai_edu の構成を指す箇所は、このリポジトリに読み替えてください）
-- 対象: outputs/plans/P-0001-extract-issueflow.md（回収する起票は outputs/issues/I-0001-extract-issueflow.md、フローは outputs/flows/F-0001-extract-issueflow.md。派生した起票 outputs/issues/I-new-ai-native-hub.md）
-- 前回のレビューは outputs/reviews/R-new8-extract-issueflow-review.md（v25・APPROVE・対象版 dac18020946ea4219983e993cbdd599f90efec8c）です。APPROVE の後に Plan を変えたので取り直します。前回の対象版からの差分は git diff dac18020946ea4219983e993cbdd599f90efec8c 05158b267219246c7aaacc5a8d63e1c7c99d357f -- outputs .claude で見られます（間に別の端末の commit の merge があり、その中身は採らずに決定だけを書き足しています）
+- 対象: outputs/plans/P-0001-extract-issueflow.md（回収する起票は outputs/issues/I-0001-extract-issueflow.md、フローは outputs/flows/F-0001-extract-issueflow.md。派生した起票 outputs/issues/I-0002-ai-native-hub.md）
+- 前回のレビューは outputs/reviews/R-0026-extract-issueflow-review.md（v25・APPROVE・対象版 dac18020946ea4219983e993cbdd599f90efec8c）です。APPROVE の後に Plan を変えたので取り直します。前回の対象版からの差分は git diff dac18020946ea4219983e993cbdd599f90efec8c 05158b267219246c7aaacc5a8d63e1c7c99d357f -- outputs .claude で見られます（間に別の端末の commit の merge があり、その中身は採らずに決定だけを書き足しています）
 - 元の Plan（表 4 の行）と ai_edu の P-0440・F-0732 は ai_edu の記録で、このリポジトリの隣の ../ai_edu の outputs/ にあります
-- 保存先: outputs/reviews/R-new10-extract-issueflow-review.md（この依頼文を書いた下書きです。`## 依頼` は残し、判定と指摘を同じファイルに書いてください。仮の名前のまま、番号は振らないでください）
+- 保存先: outputs/reviews/R-0027-extract-issueflow-review.md（この依頼文を書いた下書きです。`## 依頼` は残し、判定と指摘を同じファイルに書いてください。仮の名前のまま、番号は振らないでください）
 - 対象版: 05158b267219246c7aaacc5a8d63e1c7c99d357f
 - 同じ対象・同じ対象版・同じ種類で、レビュアー欄が Codex の判定付き Review が既にあれば、レビューし直さずに「済み · <既存 Review のパス> · <verdict>」と返し、保存先にも同じ判定を書いてください（判定の表を同じ値で埋め、指摘の欄に「既存 Review <ID> を再利用」、末尾の verdict も同じ値）。レビュアー欄が別の製品（Claude Code など）の Review は、同じ対象版でも済みにせずレビューしてください
 - Review はこの保存先のファイルに判定を書いて完了です（「済み」も同じ）。チャットへの返答だけでは完了になりません。最後に保存先に判定があることを確かめてください
@@ -37,7 +37,7 @@
 前回（v25・APPROVE）からの変更（判断ログの最後の 3 行）: 別の端末で決めていたことを v25 に書き足した。
 1. issuehub のサーバとコマンドを Go で書く（論点 18）。記録の中核は issueflow を仕様にして Go で書き直し、issueflow のテストの入力から作った fixture で照合のテストを通す。コマンドは同じバイナリで /download/ から配る。API の定義は OpenAPI の文書を正にする。PR 1・PR 5・PR 6 の中身とリスクを合わせた
 2. forge なしのプロジェクト（projects create で --forge を省く。照会を流さず、確認待ちは人が confirm で確認済みにできる）。PR 3b の自動テストに 1 項目を足した
-3. issuehub は AI を動かす機能を内包しない（対象外。この後の段は AI 開発資産の管理・起票 I-new-ai-native-hub）
+3. issuehub は AI を動かす機能を内包しない（対象外。この後の段は AI 開発資産の管理・起票 I-0002）
 4. コマンドを名詞 → 動詞の形にそろえた（issuehub issues new・records get・projects import など。検証の手順のコマンドもすべて書き換えた。API と MCP の道具の名前は変えない）
 5. 別の端末の v18 の Review（R-new9）の B3・N1 は v25 で解消済みと判断した（判断ログ）
 
@@ -74,8 +74,8 @@
 ## Plan レビュー
 
 - PR 1 は仕様 SHA、ファイル・関数の対応表、Go で書き直す中核、旧版の出力を記録した fixture、全記録の導出の差分 0 件を定めている。PR 2 の DB と PR 6 の compose に先立ち、記録集合を入力にして中核を照合できる。複数の Plan、差し戻し、レビュー種別、分担した行の完了を個別に試験する方針もある。 [中核の設計](../plans/P-0001-extract-issueflow.md#L242) · [実装計画](../plans/P-0001-extract-issueflow.md#L529)
-- OpenAPI を定義元にする PR 2、MCP をつなぐ PR 3b、SPA を埋め込む PR 5、バイナリの配布と実機検証を持つ PR 6 の順は整合している。AI の実行は対象外とされ、AI 開発資産の管理は派生起票へ渡されている。 [API の決まり](../plans/P-0001-extract-issueflow.md#L300) · [派生起票](../issues/I-new-ai-native-hub.md)
-- R-new9 の B3 が扱ったプロジェクトと ID の混同は解消している。1a は ai_edu の P-0001 の H1 と状態を照らし、3a は ai_edu の F-0732 を引く。N1 の Codex の `一覧だけ` は、オフラインで新規 Review を作らずに停止する検証 1g に移っている。検証 3b にあるのは Claude Code の一覧確認。判断ログ 1161 行目の N1 の参照先は 1g に合わせると追いやすい。 [R-new9](R-new9-extract-issueflow-review.md) · [検証 1a](../plans/P-0001-extract-issueflow.md#L593) · [検証 1g](../plans/P-0001-extract-issueflow.md#L788) · [検証 3b](../plans/P-0001-extract-issueflow.md#L865)
+- OpenAPI を定義元にする PR 2、MCP をつなぐ PR 3b、SPA を埋め込む PR 5、バイナリの配布と実機検証を持つ PR 6 の順は整合している。AI の実行は対象外とされ、AI 開発資産の管理は派生起票へ渡されている。 [API の決まり](../plans/P-0001-extract-issueflow.md#L300) · [派生起票](../issues/I-0002-ai-native-hub.md)
+- R-new9 の B3 が扱ったプロジェクトと ID の混同は解消している。1a は ai_edu の P-0001 の H1 と状態を照らし、3a は ai_edu の F-0732 を引く。N1 の Codex の `一覧だけ` は、オフラインで新規 Review を作らずに停止する検証 1g に移っている。検証 3b にあるのは Claude Code の一覧確認。判断ログ 1161 行目の N1 の参照先は 1g に合わせると追いやすい。 [R-new9](R-0018-extract-issueflow-review.md) · [検証 1a](../plans/P-0001-extract-issueflow.md#L593) · [検証 1g](../plans/P-0001-extract-issueflow.md#L788) · [検証 3b](../plans/P-0001-extract-issueflow.md#L865)
 - ai_edu のローカル参照 `origin/develop`（`243759e43`）で表 4 の元 Plan の対象行に P-0440 を理由とするスキップがあることを確認した。P-0267 の起票から解決までの確認は 3a・3b、P-0376 の Codex の一覧だけと引数なしの操作は 1g に対応する。F-0001 の P-0001 に対する c1〜c4 の対応は Plan の表と一致し、F-0732 が別に持つ P-0439 の検証は B3 に記した。 [表 4](../plans/P-0001-extract-issueflow.md#L994) · [F-0001](../flows/F-0001-extract-issueflow.md#実施の対応)
 
 ## 過去事例からの教訓
