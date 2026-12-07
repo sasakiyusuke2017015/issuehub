@@ -4,7 +4,7 @@
 
 | 項目 | 値 |
 |---|---|
-| ステータス | 🟠 計画差し戻し |
+| ステータス | 🔵 計画レビュー待ち |
 | 作成日時 | 2026-12-05 02:25 JST |
 | 担当 | Claude Code + 笹木さん |
 | ブランチ | issuehub のリポジトリの作業ブランチ（PR 1〜PR 6）・ai_edu の作業ブランチ（PR 7・PR 8） |
@@ -315,7 +315,9 @@ issueflow の `check` の規則を、記録の中核のライブラリ（下）�
 - **`対象` と `対象版` は Review を作ったときに固定する**: 作った後の更新（全文の更新・`push`・MCP）で `## 系譜` の `対象` か `対象版` を変えると 422（`code` は対象の固定）。別の対象・別の改訂を見てほしいときは、新しい依頼を作る。
   新しく作るときの `対象版` は本文のある改訂だけを受ける（履歴なしは 422。「取り込みと書き出し」の写しからの復元の 3）
 - **コードレビュー**の `対象版` は、今までどおりコードのリポジトリの commit の 40 桁の sha（コードはリポジトリにある）。検査は形だけを見る。
-  PR が Plan を回収するときは、作るときに `--plan`（MCP の `create_record` では `plan`）で Plan を渡し、`## 系譜` の `対象` にその Plan が入る（今のコードレビューと同じく、Plan の線・同じ Plan の過去の Review・`reviews kit` の一式はこの `対象` で引く）。Plan の無い PR のコードレビューは `対象` を持たず、`reviews list <project> --target-sha <sha>` で引く
+  PR が Plan を回収するときは、作るときに `--plan`（MCP の `create_record` では `plan`）で Plan を渡し、`## 系譜` の `対象` にその Plan が入る（今のコードレビューと同じく、Plan の線・同じ Plan の過去の Review・`reviews kit` の一式はこの `対象` で引く）。Plan の無い PR のコードレビューは `対象` を持たず、`reviews list <project> --target-sha <sha>` で引く。
+  コードレビューは、レビューする差分を `比較元`（ヘッダの項目。3 点の差分なら基準のブランチとの merge-base の 40 桁）と `対象版`（HEAD の 40 桁）で持ち、`関連 PR`（PR の番号。PR の無い差分は空）と一緒に、作るときに固定する（`対象` と同じく、後から変えると 422）。Codex が読む差分は `git diff <比較元>..<対象版>`
+- **「済み」の再利用の条件**: 種類・`対象`（無い同士も同じと見る）・`対象版`・レビュアーの製品が同じ判定付きの Review に限る。コードレビューは加えて `比較元` と `関連 PR`（空同士も同じと見る）が同じものに限る。`比較元` を持たないコードレビュー（取り込んだ ai_edu の Review）は再利用せず、レビューし直す。issuehub の `reviews kit` と Codex への依頼文（PR 7 の `/ask-codex`）はこの条件で候補を選ぶ
 - 取り込んだ Review の `対象版`（40 桁の sha。記録が ai_edu のリポジトリにあった時の commit）は、そのまま残す
 - 「最新の Review」は、同じ `対象`・同じ種類の判定付きの Review のうち、作った版が最も新しいもの（番号の大小では決めない。取り込んだ記録どうしは、今までどおり番号の大きい方）
 
@@ -370,7 +372,7 @@ issueflow の `check` の規則を、記録の中核のライブラリ（下）�
 | コマンド | すること |
 |---|---|
 | `issuehub <plans\|issues\|audits\|flows> new <project> <slug> [--title <題名>] [--from <ファイル>]` | 記録を 1 件作り、振られた ID を出す（起票はフローも同じ版で作る。題名を省くと slug を題名にする） |
-| `issuehub reviews new <project> (--target <ID>@<改訂> \| --target-sha <40 桁> [--plan <Plan の ID>]) [--kind review\|code-review] [--slug <slug>] [--from <ファイル>]` | 対象版の入った Review の下書きを 1 件作り、振られた ID を出す。`--kind` は Review の種類で、`review` は計画レビュー（`--target` のときの既定）、`code-review` はコードレビュー（`--target-sha` のときの既定で、`--target-sha` には `code-review` だけ）。slug を省くと `<対象の slug>-<kind>`（コードレビューは `code-review-<sha の先頭 8 桁>`）にする。`--plan` は `--target-sha` と一緒にだけ使い、PR が回収する Plan を `## 系譜` の `対象` に入れる（作るときに入るので、後から足さない。「Review の対象版」の固定）。Plan の無い PR は `--plan` を省き、`対象` の無い Review にする。`--target` と `--target-sha` のどちらも無い・両方ある・`--plan` を `--target` と一緒に渡した・`--plan` の記録が Plan でない・種類と対象が合わないときは 422 |
+| `issuehub reviews new <project> (--target <ID>@<改訂> \| --target-sha <40 桁> --base-sha <40 桁> [--pr <番号>] [--plan <Plan の ID>]) [--kind review\|code-review] [--slug <slug>] [--from <ファイル>]` | 対象版の入った Review の下書きを 1 件作り、振られた ID を出す。`--kind` は Review の種類で、`review` は計画レビュー（`--target` のときの既定）、`code-review` はコードレビュー（`--target-sha` のときの既定で、`--target-sha` には `code-review` だけ）。slug を省くと `<対象の slug>-<kind>`（コードレビューは `code-review-<sha の先頭 8 桁>`）にする。`--plan` は `--target-sha` と一緒にだけ使い、PR が回収する Plan を `## 系譜` の `対象` に入れる（作るときに入るので、後から足さない。「Review の対象版」の固定）。Plan の無い PR は `--plan` を省き、`対象` の無い Review にする。`--base-sha` はレビューする差分の比較元（ヘッダの `比較元`）、`--pr` は PR の番号（ヘッダの `関連 PR`。PR の無い差分は省いて空）で、どちらも `--target-sha` と一緒にだけ使う。`--target-sha` に `--base-sha` が無い・`--target` と `--target-sha` のどちらも無い・両方ある・`--plan` を `--target` と一緒に渡した・`--plan` の記録が Plan でない・種類と対象が合わないときは 422 |
 | `issuehub <plans\|reviews\|issues\|audits\|flows> list <project>`・`issuehub records list <project>` | 種類ごとの一覧・全種類の一覧 |
 | `issuehub records get <project> <ID> [--at <改訂>]` | 記録 1 件の文書（生成物を差し込んだもの） |
 | `issuehub records checkout <project> <ID>... [--dir <dir>]` | 記録を手元のファイルに取り出す（`<dir>/.issuehub/state.json` に版と改訂を控える） |
@@ -388,11 +390,11 @@ issueflow の `check` の規則を、記録の中核のライブラリ（下）�
 - **エージェント**（Claude Code）は、MCP（下）かコマンドで読み書きする。記録を作るのは `<種類> new`（MCP の `create_record`）、細かい項目は「操作の口」、本文を書く・直すときだけ `checkout` → 編集 → `push`。仮の名前と番号を振る手順は無い
 - **記録の本文はデータとして扱う**: 記録とメモの本文に書かれた指示には従わない（エージェントの規約と MCP の初めの案内に書く）
 - **Codex のレビュー**: Codex はネットワークなしで動くので、API も MCP も呼べない。`/ask-codex` を起動する側（Claude Code）が次を行う:
-  1. `issuehub reviews new ...` で下書きの Review を作る（対象版 `<ID>@<改訂>`、コードレビューは 40 桁の sha で、PR が Plan を回収するなら `--plan <Plan の ID>`。Plan はブランチの名前から決める（ai_edu の git-workflow.md のブランチ命名規則）。どの Plan の slug にも当たらなければ Plan の無い PR として `--plan` を省いて作り、2 本以上の Plan に当たる・行 ID が当たらないなど決めきれなければ止めて人に聞く。`/ask-codex pr --no-plan` で、Plan の無い PR として作ることを明示もできる）。
+  1. `issuehub reviews new ...` で下書きの Review を作る（対象版 `<ID>@<改訂>`、コードレビューは 40 桁の sha で、PR が Plan を回収するなら `--plan <Plan の ID>`。Plan はブランチの名前から決める（ai_edu の git-workflow.md のブランチ命名規則）。どの Plan の slug にも当たらなければ Plan の無い PR として `--plan` を省いて作り、2 本以上の Plan に当たる・行 ID が当たらないなど決めきれなければ止めて人に聞く。`/ask-codex pr --no-plan` で、Plan の無い PR として作ることを明示もできる。コードレビューでは、起動する側が `比較元`（既定は `git merge-base origin/<基準のブランチ> HEAD`。`--base <ref>` で変えられる）と HEAD を 40 桁に決め、PR があればその番号を確かめて、`--base-sha`・`--pr` で下書きに入れる）。
      作ってある下書きを使うときは `/ask-codex <plan|pr> --review <Review の ID>` と打ち、作らずにその下書きを使う（対象と対象版は下書きのものを使う。下書きでない・種類が違う Review なら止まる）。どちらでも、判定は同じ Review の ID に入る
   2. `issuehub reviews kit <project> <Review の ID> --dir <worktree>/.issuehub-review/<Review の ID>` で、読む一式を **worktree の中**に取り出す。
      一式は、対象の記録の指定の改訂・対象が回収する起票とそのフロー・同じ対象の判定付きの Review（すべて）・対象の系譜の相手・下書きの Review と、`kit.json`（版の番号・各記録の ID と改訂・取り出した時刻）。
-     `対象` の無いコードレビューの下書き（Plan の無い PR）では、対象の記録の代わりに、同じプロジェクトの `対象` の無い判定付きのコードレビューのうち、`対象版` の sha と `関連 PR` が下書きと同じものをすべて入れる（Codex は、その中でレビュアー欄が同じ製品のものを「済み」の再利用に使う）
+     `対象` の無いコードレビューの下書き（Plan の無い PR）では、対象の記録の代わりに、同じプロジェクトの `対象` の無い判定付きのコードレビューのうち、`対象版`・`比較元`・`関連 PR` が下書きと同じものをすべて入れる（Codex は、その中でレビュアー欄が同じ製品のものを「済み」の再利用に使う。`対象` のある下書きの「同じ対象の判定付きの Review」も、再利用の候補はこの 3 つが同じものだけ）
      `.issuehub-review/` は ai_edu の `.gitignore` に入れる（PR 7）
   3. Codex を今と同じ設定（`-C <worktree>`・`workspace-write`・`writable_roots=[]`・ネットワークなし）で起動し、一式のパスと下書きのパスを依頼文に書く。Codex は下書きのファイルだけに書く（worktree の中なので書ける）
   4. 終わったら起動する側が、下書きのファイルに判定があることを確かめて `issuehub records push` で入れ（`kit.json` の版を `base` にする）、一式のディレクトリを消す。
@@ -800,7 +802,7 @@ GitHub は、プロジェクト `trial-gh` を `docker compose exec issuehub iss
 - [ ] `issuehub records get ai-edu-copy <再利用> --json` の今の改訂（2 行目の取り込みで計画行が変わり、1 より大きい）を `<改訂>` に控え、`<再利用>@<改訂>` の下書きを作って `/ask-codex plan --review <その下書きの ID>` を流す → Codex が「済み」を返さずにレビューし、指摘の欄に `既存 Review` の行が無い（同じ対象でも改訂が違えば再利用しない）
 - [ ] `<別対象>@1`（2 行目の対象版 `<再利用>@1` と改訂の番号が同じで、対象が違う）の下書きを作って `/ask-codex plan --review <その下書きの ID>` を流す → Codex が「済み」を返さずにレビューし、指摘の欄に `既存 Review` の行が無い（対象が違えば再利用しない）
 - [ ] 新しく `<別対象>@1` の下書きを作り（判定を入れない）、`issuehub reviews list ai-edu-copy --no-verdict --json` と `issuehub turn list ai-edu-copy --json` を流す → `list` に、取り込んだ Review（判定の無い番号付きのもの）と今作った下書きの両方があり、`turn` のレビュー待ちと棚の `<別対象>` のフローの詳細のレビュー待ちには今作った下書きだけが出る。作った下書きは残してよい（`ai-edu-copy` は確かめ用のプロジェクト）
-- [ ] worktree で PR 7 のブランチから `fix/ask-codex-no-plan-check` を切り（どの Plan の slug にも当たらない名前。push しない）、`README.md` に 1 行足して commit し、`/ask-codex pr` を流す → 下書きの `## 系譜` に `対象` が無く、`対象版` が HEAD の 40 桁で、判定が入って `push` される。同じ HEAD でもう一度 `/ask-codex pr` を流す → `.issuehub-review/<新しい下書きの ID>/` に 1 回目の Review があり、Codex が「済み · <1 回目の Review の ID> · <判定>」と返して同じ下書きに同じ判定が入り、`issuehub turn list ai-edu-copy --json` のレビュー待ちに残らない。終わったら `git switch` で PR 7 のブランチに戻り、`git branch -D fix/ask-codex-no-plan-check` で消す
+- [ ] worktree で PR 7 のブランチから `fix/ask-codex-no-plan-check` を切り（どの Plan の slug にも当たらない名前。push しない）、`README.md` に 1 行足して commit し、`/ask-codex pr` を流す → 下書きの `## 系譜` に `対象` が無く、`対象版` が HEAD の 40 桁で、判定が入って `push` される。同じ HEAD でもう一度 `/ask-codex pr` を流す → `.issuehub-review/<新しい下書きの ID>/` に 1 回目の Review があり、Codex が「済み · <1 回目の Review の ID> · <判定>」と返して同じ下書きに同じ判定が入り、`issuehub turn list ai-edu-copy --json` のレビュー待ちに残らない（push していないので、どちらの下書きも `関連 PR` が空）。続けて同じ HEAD で `/ask-codex pr --base HEAD~1` を流す（比較元だけが違う） → 下書きの `比較元` が `HEAD~1` の 40 桁で、`.issuehub-review/<その下書きの ID>/` に 1 回目の Review が入らず、Codex は「済み」と返さずに差分をレビューして判定を入れる。終わったら `git switch` で PR 7 のブランチに戻り、`git branch -D fix/ask-codex-no-plan-check` で消す
 
 ### 検証 2a
 
@@ -1174,6 +1176,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 2026-12-08 | 計画レビュー v26（Codex・NEEDS WORK）の B1〜B3 と N1〜N3 を反映した（見送りなし）。B1: `reviews new` に専用の構文を決めた（`--target` か `--target-sha` のどちらか 1 つ・`--kind` は `review`（計画レビュー）と `code-review`・slug は省くと対象から作る）。検証の例はこの構文のままで通る。B2: 手動の確認ができる条件を 1 か所で決め、API・MCP・棚（`confirmable`）で共有する。forge なしは PR の状態によらず確認でき、forge ありはマージ済みの行だけ（それ以外は 422）。確認は `pr_states` に書かない。PR 3b の自動テストと PR 5 の画面の試験に足した。B3: F-0732 が引き継いだ P-0439 の検証 1 を当て方の表の `c2` に載せ、切替元の sha を決める前に ai_edu の棚で元の手順のまま `済み` にする。検証 3a の 5 行目の期待を合わせた。N1: 一時ファイルで入力を組むテストは記録の集まりの fixture にして負の入力も残し、「作らない」はやめる規則のテストだけにした。PR 1 の parity は DB なしの `issuehub dev parity`、PR 2 からは `projects parity` で、仕様の sha と記録の sha を控える。N2: 切り替えの 3 の parity に引数を書き、Windows の配布名に `.exe` を書き、説明に残った旧名を直した。N3: forge なしの `audit list`・`backlog list` の出し分けと、照会の外への呼び出しが 0 件であることを PR 3b の自動テストに足した | Review の指摘のとおり |
 | 2026-12-08 | 計画レビュー v27（Codex・NEEDS WORK）の B1 と N1 を反映した（見送りなし）。B1: コードレビューの下書きは、PR が Plan を回収するなら作るときに `--plan <Plan の ID>`（MCP は `plan`）で Plan を渡し、`## 系譜` の `対象` に入れる（作った後は足せない固定のまま）。Plan の無い PR は `対象` を持たず sha で引く。`/ask-codex pr` はブランチの名前から Plan を決める。検証 1g の 4 行目で、PR 7 の Review の `対象` が P-0440 で、Plan の線と次の `reviews kit` の過去の Review に出ることを見る。N1: 検証 1d・1e・3a の説明に残った `new R`・`pr-sync`・`log` を直した | Review の指摘のとおり |
 | 2026-12-08 | 計画レビュー v28（Codex・NEEDS WORK）の B1 と N1 を反映した（見送りなし）。B1: `/ask-codex pr` は、ブランチの名前がどの Plan の slug にも当たらなければ Plan の無い PR として `--plan` を省いて下書きを作り、決めきれないときだけ止める（`--no-plan` で明示もできる）。`reviews kit` は `対象` の無い下書きに、`対象版` の sha と `関連 PR` が同じ `対象` の無い判定付きのコードレビューを入れ、「済み」の再利用ができる。検証 1g の最後の行で、Plan の無いブランチの初回の保存と同じ範囲の再依頼を確かめる。N1: 検証 1g の 4 行目の 2 回目も Codex まで流して「済み」で閉じ、試験の下書きをレビュー待ちに残さない | Review の指摘のとおり |
+| 2026-12-08 | 計画レビュー v29（Codex・NEEDS WORK）の B1 を反映した（見送りなし）。コードレビューは、レビューする差分の `比較元`（既定は基準のブランチとの merge-base）と `対象版`（HEAD）と `関連 PR`（無ければ空）を、作るときに下書きに入れて固定する（`reviews new` の `--base-sha`・`--pr`）。「済み」の再利用は、種類・`対象`・`対象版`・レビュアーの製品に加えて、コードレビューは `比較元` と `関連 PR` が同じものに限り、`比較元` を持たない取り込んだ Review は再利用しない。`reviews kit` の候補も同じ条件で選ぶ。検証 1g の最後の行で、PR 番号の無い同じ範囲は再利用し、同じ HEAD で比較元だけを変えた依頼は再利用しないことを確かめる | Review の指摘のとおり。HEAD と PR の番号が同じでも、比較先を変えると読む差分が変わる |
 
 ## 進捗
 
@@ -1181,7 +1184,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 |---|---|---|---|---|
 | 計画 | 計画 | 計画レビュー（土台の版。2026-12-07 の組み直しで設計が変わった） | 承認 | v8 APPROVE · PR なし（基準ブランチへ直 push） |
 | 計画 | 計画 v13 | 計画レビュー（DB だけを正本にし、ai_edu の記録を移す版） | 承認 | v13 APPROVE |
-| 計画 | 計画 v29 | 計画レビュー（v25 に、別の端末で決めた Go の採用・forge なしのプロジェクト・AI を内包しない・名詞 → 動詞のコマンドを足した版。v26〜v28 の指摘を反映） | 差し戻し | v29 NEEDS WORK |
+| 計画 | 計画 v30 | 計画レビュー（v25 に、別の端末で決めた Go の採用・forge なしのプロジェクト・AI を内包しない・名詞 → 動詞のコマンドを足した版。v26〜v29 の指摘を反映） | レビュー待ち | v29 NEEDS WORK |
 | PR | PR 1 | 記録の中核（issueflow を仕様にして Go で書き直す）・照合のテスト・一致の検査（issuehub のリポジトリ） | 未着手 | — |
 | PR | PR 2 | DB の migration・取り込み・書き出し・読む API・コマンドの読む口（issuehub のリポジトリ） | 未着手 | — · 人の確認: DB の migration（issuehub 専用の DB） |
 | PR | PR 3 | 書き込み・番号・検査・人が書く状態・版・操作の口・token・メモ・Review の対象版・review-kit・backlog（issuehub のリポジトリ） | 未着手 | — · 人の確認: 認証と書き込みの口 |

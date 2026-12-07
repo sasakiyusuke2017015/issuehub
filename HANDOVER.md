@@ -26,12 +26,12 @@ ai_edu のセッションで進めていた issuehub の計画を、このリポ
 
 ## 次にやること
 
-### 1. 計画レビュー v29 → PR 1
+### 1. 計画レビュー v30 → PR 1
 
-P-0001 は v29 のレビュー待ち。v25 の APPROVE の後に、別の端末で決めた Go の採用（論点 18）・forge なしのプロジェクト・AI を内包しない・名詞 → 動詞のコマンドを書き足し（v26）、v26〜v28 の NEEDS WORK を反映した（判断ログ）。
-**v29 のレビューは途中で止まっている**（2026-12-08）: `/ask-codex plan` で起動した Codex が、ワークスペースのクレジット切れで判定を書く前に終わった。下書き `outputs/reviews/R-new13-extract-issueflow-review.md`（対象版 `437e2343`・依頼文入り・判定なし）はブランチに入っている。クレジットが戻ったら `/ask-codex plan` を打ち直す（Plan を変えていなければ同じ下書きと対象版で流す）。
+P-0001 は v30 のレビュー待ち。v25 の APPROVE の後に、別の端末で決めた Go の採用（論点 18）・forge なしのプロジェクト・AI を内包しない・名詞 → 動詞のコマンドを書き足し（v26）、v26〜v29 の NEEDS WORK を反映した（判断ログ）。
+v29 のレビューはクレジット切れで一度止まり、流し直して NEEDS WORK（`outputs/reviews/R-new13-extract-issueflow-review.md`）。
 別の端末の v18 の Review は `R-new9-…`、v19 の下書きを使った v26 の Review は `R-new10-…`。
-v29 の APPROVE を取ってから PR 1（Go の module・`core/` の書き直し・照合の fixture・`issuehub dev parity`）に着手する。
+v30 の APPROVE を取ってから PR 1（Go の module・`core/` の書き直し・照合の fixture・`issuehub dev parity`）に着手する。
 v25 の N1（NICE-TO-HAVE）は `outputs/issues/I-new-restore-kept-target-test.md` に起票して見送った（PR 3 の自動テストで足す）。
 
 「巻き取る記録」の「当て方」は ai_edu の develop に直 push した（`243759e43`）。P-0440 は受け皿の形、F-0732 の起票の対応 52 行に確認の印、
