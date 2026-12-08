@@ -30,8 +30,8 @@
 - 対象: outputs/plans/P-0001-extract-issueflow.md の PR 2（実装計画の 2、設計の「記録の持ち方」「API」「コマンド」のうち PR 2 に当てた所、判断ログの 2026-12-08 の PR 2 の行）。差分は git diff 6a5437d1e57849bb85b4543b336393f4ad586953...HEAD（main の上に積んでいます）
 - 仕様は ai_edu の develop 243759e436bc24d33ae9e8c77b81473a525732f9 の packages/issueflow/lib です。隣の ../ai_edu で git -C ../ai_edu show 243759e436bc24d33ae9e8c77b81473a525732f9:packages/issueflow/lib/<ファイル> で読めます（../ai_edu には書き込まないでください）
 - DB を使うテスト（internal/store・internal/api・internal/db・cmd/issuehub）は ISSUEHUB_TEST_DATABASE_URL が無いと飛ばします。サンドボックスから手元の Postgres に繋がらなければ飛ぶので、その場合はコードとテストを読んで確かめてください。実装側では Postgres 16 で go test ./... が全部緑で、ai_edu の 243759e4 を作り直した DB に取り込み直した結果を各 Review の対応の節に書いています
-- 前回の Codex のレビューは outputs/reviews/R-new6-extract-issueflow-code-review.md（v5・BLOCKED・対象版 7962acf72cb842437a93cafb4cf1a42567a69629。DN6 の 3 件）です。同じ時期に実装と同じ製品の途中のレビューとして Claude Code の 2 回目 outputs/reviews/R-new7-extract-issueflow-code-review.md（NEEDS WORK・対象版 b07eec2c・E1 と EN1〜EN3）も受けました。両方の指摘への対応が十分か、そのあとの変更で新しい穴ができていないかを確かめてください。対応は各 Review の末尾の「対応」の節と、Plan の判断ログの 2026-12-08 の v5 の行にあります。前回の対象版からの差分は git diff 7962acf72cb842437a93cafb4cf1a42567a69629 80a0530652c356968491e5a0f6e3b41ddafbd3e6 で見られます。v1〜v4 は outputs/reviews/R-new-・R-new2-・R-new3-・R-new5-extract-issueflow-code-review.md、Claude Code の 1 回目は R-new4- です
-- 保存先: outputs/reviews/R-new8-extract-issueflow-code-review.md（この依頼文を書いた下書きです。`## 依頼` は残し、判定と指摘を同じファイルに書いてください。仮の名前のまま、番号は振らないでください）
+- 前回の Codex のレビューは outputs/reviews/R-0045-extract-issueflow-code-review.md（v5・BLOCKED・対象版 7962acf72cb842437a93cafb4cf1a42567a69629。DN6 の 3 件）です。同じ時期に実装と同じ製品の途中のレビューとして Claude Code の 2 回目 outputs/reviews/R-0043-extract-issueflow-code-review.md（NEEDS WORK・対象版 b07eec2c・E1 と EN1〜EN3）も受けました。両方の指摘への対応が十分か、そのあとの変更で新しい穴ができていないかを確かめてください。対応は各 Review の末尾の「対応」の節と、Plan の判断ログの 2026-12-08 の v5 の行にあります。前回の対象版からの差分は git diff 7962acf72cb842437a93cafb4cf1a42567a69629 80a0530652c356968491e5a0f6e3b41ddafbd3e6 で見られます。v1〜v4 は outputs/reviews/R-new-・R-new2-・R-new3-・R-0044-extract-issueflow-code-review.md、Claude Code の 1 回目は R-new4- です
+- 保存先: outputs/reviews/R-0046-extract-issueflow-code-review.md（この依頼文を書いた下書きです。`## 依頼` は残し、判定と指摘を同じファイルに書いてください。仮の名前のまま、番号は振らないでください）
 - 対象版: 80a0530652c356968491e5a0f6e3b41ddafbd3e6
 - 同じ対象・同じ対象版・同じ種類で、レビュアー欄が Codex の判定付き Review が既にあれば、レビューし直さずに「済み · <既存 Review のパス> · <verdict>」と返し、保存先にも同じ判定を書いてください（判定の表を同じ値で埋め、指摘の欄に「既存 Review <ID> を再利用」、末尾の verdict も同じ値）。レビュアー欄が別の製品（Claude Code など）の Review は、同じ対象版でも済みにせずレビューしてください
 - Review はこの保存先のファイルに判定を書いて完了です（「済み」も同じ）。チャットへの返答だけでは完了になりません。最後に保存先に判定があることを確かめてください
@@ -44,7 +44,7 @@
 1. DN6: pg_dump に渡す接続の指定は組み直さず、URL の userinfo のパスワードと query の password の項目、キーワードの形の password の組だけを元の文字列から切り取る（値は %XX だけを戻し + は + のまま）。sslpassword と、service（接続の指定か PGSERVICE）と一緒に書いたパスワードは dump の前に止める
 2. Claude Code の 2 回目の E1: ヘッダ表に同じ key の行が 2 行ある記録は、その値を改訂から取り除かない
 3. EN1: DB の制約で入らない記録（同じ ID・UTF-8 でないか NUL を含む本文と名前・int4 に収まらない番号）は取り込みの検査で 422 invalid にする
-4. v5 の CN2（apiBase の URL の範囲）と 2 回目の EN3（API の 307・timeout）は見送り、outputs/issues/I-new-forge-apibase-url-rules.md と I-new-api-path-redirect-and-timeouts.md に起票した
+4. v5 の CN2（apiBase の URL の範囲）と 2 回目の EN3（API の 307・timeout）は見送り、outputs/issues/I-0010-forge-apibase-url-rules.md と I-0009-api-path-redirect-and-timeouts.md に起票した
 
 特に見てほしい点: 前回の指摘が解消したか。そのあとの変更で新しい食い違いができていないか。BLOCKER は、実際の記録で誤った結果になる・データを失う・要件を満たさないものに絞ってください。Plan の検証 1a の書き方と実装の食い違い（URL の形・書き出しの比較で README 以外にも違うファイルがある）は把握していて、計画レビューで扱います。
 
@@ -95,7 +95,7 @@
 
 ## フォローアップ
 
-- CN2 と EN3 の見送り先を確認した。[forge.apiBase の URL の規則](../issues/I-new-forge-apibase-url-rules.md)、[API の転送とタイムアウト](../issues/I-new-api-path-redirect-and-timeouts.md)
+- CN2 と EN3 の見送り先を確認した。[forge.apiBase の URL の規則](../issues/I-0010-forge-apibase-url-rules.md)、[API の転送とタイムアウト](../issues/I-0009-api-path-redirect-and-timeouts.md)
 
 BLOCKED
 

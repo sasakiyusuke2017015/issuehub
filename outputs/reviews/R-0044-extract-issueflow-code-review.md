@@ -25,8 +25,8 @@
 - 対象: outputs/plans/P-0001-extract-issueflow.md の PR 2（実装計画の 2、設計の「記録の持ち方」「API」「コマンド」のうち PR 2 に当てた所、判断ログの 2026-12-08 の PR 2 の行）。差分は git diff 6a5437d1e57849bb85b4543b336393f4ad586953...HEAD（main の上に積んでいます）
 - 仕様は ai_edu の develop 243759e436bc24d33ae9e8c77b81473a525732f9 の packages/issueflow/lib です。隣の ../ai_edu で git -C ../ai_edu show 243759e436bc24d33ae9e8c77b81473a525732f9:packages/issueflow/lib/<ファイル> で読めます（../ai_edu には書き込まないでください）
 - DB を使うテスト（internal/store・internal/api・internal/db・cmd/issuehub）は ISSUEHUB_TEST_DATABASE_URL が無いと飛ばします。サンドボックスから手元の Postgres に繋がらなければ飛ぶので、その場合はコードとテストを読んで確かめてください。実装側では Postgres 16 で go test ./... が全部緑で、ai_edu の 243759e4 を作り直した DB に取り込み直した結果を各 Review の対応の節に書いています
-- 前回の Codex のレビューは outputs/reviews/R-new3-extract-issueflow-code-review.md（v3・BLOCKED・対象版 e7289a8e4f3fba73b837761fdafec6464c23215a。B7 の残件）です。その後に、実装と同じ製品の途中のレビューとして Claude Code のレビュー outputs/reviews/R-new4-extract-issueflow-code-review.md（NEEDS WORK・C1・CN1〜CN3・DN1〜DN7）を挟んで直しました。v3 の指摘への対応が十分か、そのあとの変更で新しい穴ができていないかを確かめてください。対応は各 Review の末尾の「対応」の節と、Plan の判断ログの 2026-12-08 の行にあります。前回の対象版からの差分は git diff e7289a8e4f3fba73b837761fdafec6464c23215a b07eec2c4761aac1f34d7d6a5531dab59cfd54ab で見られます。v1・v2 は outputs/reviews/R-new-・R-new2-extract-issueflow-code-review.md です
-- 保存先: outputs/reviews/R-new5-extract-issueflow-code-review.md（この依頼文を書いた下書きです。`## 依頼` は残し、判定と指摘を同じファイルに書いてください。仮の名前のまま、番号は振らないでください）
+- 前回の Codex のレビューは outputs/reviews/R-0041-extract-issueflow-code-review.md（v3・BLOCKED・対象版 e7289a8e4f3fba73b837761fdafec6464c23215a。B7 の残件）です。その後に、実装と同じ製品の途中のレビューとして Claude Code のレビュー outputs/reviews/R-0042-extract-issueflow-code-review.md（NEEDS WORK・C1・CN1〜CN3・DN1〜DN7）を挟んで直しました。v3 の指摘への対応が十分か、そのあとの変更で新しい穴ができていないかを確かめてください。対応は各 Review の末尾の「対応」の節と、Plan の判断ログの 2026-12-08 の行にあります。前回の対象版からの差分は git diff e7289a8e4f3fba73b837761fdafec6464c23215a b07eec2c4761aac1f34d7d6a5531dab59cfd54ab で見られます。v1・v2 は outputs/reviews/R-new-・R-0040-extract-issueflow-code-review.md です
+- 保存先: outputs/reviews/R-0044-extract-issueflow-code-review.md（この依頼文を書いた下書きです。`## 依頼` は残し、判定と指摘を同じファイルに書いてください。仮の名前のまま、番号は振らないでください）
 - 対象版: b07eec2c4761aac1f34d7d6a5531dab59cfd54ab
 - 同じ対象・同じ対象版・同じ種類で、レビュアー欄が Codex の判定付き Review が既にあれば、レビューし直さずに「済み · <既存 Review のパス> · <verdict>」と返し、保存先にも同じ判定を書いてください（判定の表を同じ値で埋め、指摘の欄に「既存 Review <ID> を再利用」、末尾の verdict も同じ値）。レビュアー欄が別の製品（Claude Code など）の Review は、同じ対象版でも済みにせずレビューしてください
 - Review はこの保存先のファイルに判定を書いて完了です（「済み」も同じ）。チャットへの返答だけでは完了になりません。最後に保存先に判定があることを確かめてください
@@ -40,7 +40,7 @@
 2. Claude Code のレビューの C1: 撤回の Plan と統合先のある Plan の統合行の参照は、人の値として改訂に残す（sync はその 2 つの Plan の進捗表を検査しないので、子の無い参照も sync 済みとして通る）
 3. CN1・CN2・CN3: 系譜の節の無い文書に節を足さない・issueflow.config.json を config.mjs と同じ形の検査で読む（知らない項目・文字列でない値を止める）・Render の上限のコメント
 4. DN1〜DN6: API は範囲外の数・UTF-8 でない cursor・形の違う ID を DB に渡さず 400 か 404・コマンドの --kind の変数・転送を辿らない・OpenAPI に 405・bind してから起動のログ・pg_dump にパスワードを環境変数で渡す
-5. DN7: 見送り、outputs/issues/I-new-note-kind-enum.md に起票した
+5. DN7: 見送り、outputs/issues/I-0008-note-kind-enum.md に起票した
 
 特に見てほしい点: 前回の指摘が解消したか。そのあとの変更で新しい食い違いができていないか。BLOCKER は、実際の記録で誤った結果になる・データを失う・要件を満たさないものに絞ってください。Plan の検証 1a の書き方と実装の食い違い（URL の形・書き出しの比較で README 以外にも違うファイルがある）は把握していて、計画レビューで扱います。
 
@@ -78,7 +78,7 @@
 | CN1・CN3 | 系譜の節がないときは取り除き処理で節を追加しない。Render のコメントはステータスを戻した後の導出の順序に沿っている。 |
 | DN1 | 改訂番号と int4 のカーソルは 32 ビットで検査し、カーソルの不正 UTF-8 と ID の不正 UTF-8・NUL を DB の問い合わせへ渡さない。元の再現入力を追加した API テストも確認した。 |
 | DN2〜DN5 | `--kind` は呼び出しごとの変数になった。CLI の HTTP クライアントはリダイレクトを辿らず、OpenAPI に 405 が加わった。起動ログは bind 成功後に出る。 |
-| DN7 | [I-new-note-kind-enum](../issues/I-new-note-kind-enum.md) に記録済み。 |
+| DN7 | [I-0008](../issues/I-0008-note-kind-enum.md) に記録済み。 |
 
 ## 運用 / インフラ影響
 

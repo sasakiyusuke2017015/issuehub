@@ -30,8 +30,8 @@
 - 対象: outputs/plans/P-0001-extract-issueflow.md の PR 2（実装計画の 2、設計の「記録の持ち方」「API」「コマンド」のうち PR 2 に当てた所、判断ログの 2026-12-08 の PR 2 の行）。差分は git diff 6a5437d1e57849bb85b4543b336393f4ad586953...HEAD（main の上に積んでいます）
 - 仕様は ai_edu の develop 243759e436bc24d33ae9e8c77b81473a525732f9 の packages/issueflow/lib です。隣の ../ai_edu で git -C ../ai_edu show 243759e436bc24d33ae9e8c77b81473a525732f9:packages/issueflow/lib/<ファイル> で読めます（../ai_edu には書き込まないでください）
 - DB を使うテスト（internal/store・internal/api・internal/db・cmd/issuehub）は ISSUEHUB_TEST_DATABASE_URL が無いと飛ばします。サンドボックスから手元の Postgres に繋がらなければ飛ぶので、その場合はコードとテストを読んで確かめてください。実装側では Postgres 16 で go test ./... が全部緑で、ai_edu の 243759e4 を作り直した DB に取り込み直した結果を各 Review の対応の節に書いています
-- 前回のレビューは outputs/reviews/R-new8-extract-issueflow-code-review.md（Codex の v6・BLOCKED・対象版 80a0530652c356968491e5a0f6e3b41ddafbd3e6。F1〜F3）です。その指摘への対応が十分か、そのあとの変更で新しい穴ができていないかを確かめてください。対応は R-new8 の末尾の「対応」の節と、Plan の判断ログの 2026-12-08 の v6 の行にあります。前回の対象版からの差分は git diff 80a0530652c356968491e5a0f6e3b41ddafbd3e6 52f01b378743109dab02ae0cad6c5ea528f20187 で見られます。v1〜v5 は outputs/reviews/R-new-・R-new2-・R-new3-・R-new5-・R-new6-extract-issueflow-code-review.md、Claude Code の途中のレビューは R-new4-・R-new7- です
-- 保存先: outputs/reviews/R-new9-extract-issueflow-code-review.md（この依頼文を書いた下書きです。`## 依頼` は残し、判定と指摘を同じファイルに書いてください。仮の名前のまま、番号は振らないでください）
+- 前回のレビューは outputs/reviews/R-0046-extract-issueflow-code-review.md（Codex の v6・BLOCKED・対象版 80a0530652c356968491e5a0f6e3b41ddafbd3e6。F1〜F3）です。その指摘への対応が十分か、そのあとの変更で新しい穴ができていないかを確かめてください。対応は R-new8 の末尾の「対応」の節と、Plan の判断ログの 2026-12-08 の v6 の行にあります。前回の対象版からの差分は git diff 80a0530652c356968491e5a0f6e3b41ddafbd3e6 52f01b378743109dab02ae0cad6c5ea528f20187 で見られます。v1〜v5 は outputs/reviews/R-new-・R-new2-・R-new3-・R-new5-・R-0045-extract-issueflow-code-review.md、Claude Code の途中のレビューは R-new4-・R-new7- です
+- 保存先: outputs/reviews/R-0047-extract-issueflow-code-review.md（この依頼文を書いた下書きです。`## 依頼` は残し、判定と指摘を同じファイルに書いてください。仮の名前のまま、番号は振らないでください）
 - 対象版: 52f01b378743109dab02ae0cad6c5ea528f20187
 - 同じ対象・同じ対象版・同じ種類で、レビュアー欄が Codex の判定付き Review が既にあれば、レビューし直さずに「済み · <既存 Review のパス> · <verdict>」と返し、保存先にも同じ判定を書いてください（判定の表を同じ値で埋め、指摘の欄に「既存 Review <ID> を再利用」、末尾の verdict も同じ値）。レビュアー欄が別の製品（Claude Code など）の Review は、同じ対象版でも済みにせずレビューしてください
 - Review はこの保存先のファイルに判定を書いて完了です（「済み」も同じ）。チャットへの返答だけでは完了になりません。最後に保存先に判定があることを確かめてください
@@ -89,7 +89,7 @@
 - [x] パスワード引数と環境変数の回帰テスト、および番号上限の回帰テストを個別に実行して成功。
 - [x] ai_edu の指定 commit で `dev parity` を実行し、4,149 本・違い 0 件。G2 の属性を指定した再実行は 4,148 本・違い 0 件。
 - [x] G1 と G3 はメモリ上のダミー設定で対象版の `dumpTargetOf` と pgx を確認した。G1 の libpq 16.14 は、接続の確立を伴わず選択した DB 名を確認した。
-- [ ] `ISSUEHUB_TEST_DATABASE_URL` は未設定で、ローカルの PostgreSQL ソケットも応答しなかったため、DB を使うテストと G1・G2 の DB 上の動作確認は未実施。該当コードとテストを読んだ。実装側の PostgreSQL 16 での結果は [前回 Review の対応](R-new8-extract-issueflow-code-review.md#対応) を参照。
+- [ ] `ISSUEHUB_TEST_DATABASE_URL` は未設定で、ローカルの PostgreSQL ソケットも応答しなかったため、DB を使うテストと G1・G2 の DB 上の動作確認は未実施。該当コードとテストを読んだ。実装側の PostgreSQL 16 での結果は [前回 Review の対応](R-0046-extract-issueflow-code-review.md#対応) を参照。
 - [ ] `scripts/test-history-audit.mjs` はこのリポジトリに無いため未実施。変更された Go のテストを確認した。
 
 ## フォローアップ

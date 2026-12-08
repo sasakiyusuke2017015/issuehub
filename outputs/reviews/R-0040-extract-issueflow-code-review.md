@@ -15,7 +15,7 @@
 | 関係 | 相手 | 備考 |
 |---|---|---|
 | 対象 | P-0001 | PR 2 v2。比較元 6a5437d1（main）。前回 v1（BLOCKED）の反映を見る |
-| 派生先 | I-new-spaced-row-after-state-change | 生成 |
+| 派生先 | I-0007 | 生成 |
 
 ## 依頼
 
@@ -26,8 +26,8 @@
 - 対象: outputs/plans/P-0001-extract-issueflow.md の PR 2（実装計画の 2、設計の「記録の持ち方」「API」「コマンド」のうち PR 2 に当てた所、判断ログの 2026-12-08 の PR 2 の行）。差分は git diff 6a5437d1e57849bb85b4543b336393f4ad586953...HEAD（main の上に積んでいます）
 - 仕様は ai_edu の develop 243759e436bc24d33ae9e8c77b81473a525732f9 の packages/issueflow/lib です。隣の ../ai_edu で git -C ../ai_edu show 243759e436bc24d33ae9e8c77b81473a525732f9:packages/issueflow/lib/<ファイル> で読めます（../ai_edu には書き込まないでください）
 - DB を使うテスト（internal/store・internal/api・internal/db・cmd/issuehub）は ISSUEHUB_TEST_DATABASE_URL が無いと飛ばします。サンドボックスから手元の Postgres に繋がらなければ飛ぶので、その場合はコードとテストを読んで確かめてください。実装側では Postgres 16 で go test ./... が全部緑で、ai_edu の 243759e4 を作り直した DB に取り込み直した結果（取り込み 39 秒・projects parity 違い 0 件・書き出しの比較）を Review の対応の節に書いています
-- 前回のレビューは outputs/reviews/R-new-extract-issueflow-code-review.md（v1・BLOCKED・対象版 6734dcc83833ac5ca23ee42e13fc46be2baf5f8d）です。その指摘（B1〜B6・N1）への対応が十分か、対応で新しい穴ができていないかを確かめてください。取り込む側の対応は同じファイルの末尾の「対応」の節と、Plan の判断ログの 2026-12-08 の行（コードレビュー v1 の反映）にあります。前回の対象版からの差分は git diff 6734dcc83833ac5ca23ee42e13fc46be2baf5f8d 07600312c87babc8657c6419eac71ef2fd1041bc で見られます
-- 保存先: outputs/reviews/R-new2-extract-issueflow-code-review.md（この依頼文を書いた下書きです。`## 依頼` は残し、判定と指摘を同じファイルに書いてください。仮の名前のまま、番号は振らないでください）
+- 前回のレビューは outputs/reviews/R-0039-extract-issueflow-code-review.md（v1・BLOCKED・対象版 6734dcc83833ac5ca23ee42e13fc46be2baf5f8d）です。その指摘（B1〜B6・N1）への対応が十分か、対応で新しい穴ができていないかを確かめてください。取り込む側の対応は同じファイルの末尾の「対応」の節と、Plan の判断ログの 2026-12-08 の行（コードレビュー v1 の反映）にあります。前回の対象版からの差分は git diff 6734dcc83833ac5ca23ee42e13fc46be2baf5f8d 07600312c87babc8657c6419eac71ef2fd1041bc で見られます
+- 保存先: outputs/reviews/R-0040-extract-issueflow-code-review.md（この依頼文を書いた下書きです。`## 依頼` は残し、判定と指摘を同じファイルに書いてください。仮の名前のまま、番号は振らないでください）
 - 対象版: 07600312c87babc8657c6419eac71ef2fd1041bc
 - 同じ対象・同じ対象版・同じ種類で、レビュアー欄が Codex の判定付き Review が既にあれば、レビューし直さずに「済み · <既存 Review のパス> · <verdict>」と返し、保存先にも同じ判定を書いてください（判定の表を同じ値で埋め、指摘の欄に「既存 Review <ID> を再利用」、末尾の verdict も同じ値）。レビュアー欄が別の製品（Claude Code など）の Review は、同じ対象版でも済みにせずレビューしてください
 - Review はこの保存先のファイルに判定を書いて完了です（「済み」も同じ）。チャットへの返答だけでは完了になりません。最後に保存先に判定があることを確かめてください
@@ -91,7 +91,7 @@
 
 ## 検証
 
-- [x] `go build ./...`、`go vet ./...`、`go test -count=1 -v ./...`、`git diff --check 6a5437d...HEAD` が成功した。レビュー環境には `ISSUEHUB_TEST_DATABASE_URL` が無く、DB を使うテストはスキップされた。該当するコードとテストを読んで確認した。実装側の PostgreSQL 16 の実行結果は [前回 Review の対応](R-new-extract-issueflow-code-review.md#対応) にある。
+- [x] `go build ./...`、`go vet ./...`、`go test -count=1 -v ./...`、`git diff --check 6a5437d...HEAD` が成功した。レビュー環境には `ISSUEHUB_TEST_DATABASE_URL` が無く、DB を使うテストはスキップされた。該当するコードとテストを読んで確認した。実装側の PostgreSQL 16 の実行結果は [前回 Review の対応](R-0039-extract-issueflow-code-review.md#対応) にある。
 - [x] `go run ./cmd/issuehub dev parity ../ai_edu 243759e436bc24d33ae9e8c77b81473a525732f9` は 4,149 件で差分 0 件だった。
 - [x] 一時 Go テストで B7 の 8 件から 0 件への欠落、B8 の改行だけの本文差分、N2 の状態を戻した際の空白の違いを再現した。
 - [x] ai_edu の指定版の D4 を対象差分に適用した。Go は自動照合の対象外なので、追加された Go テストの否定アサーションと削除されたコードを照合した。削除した実装の不在を固定する追加は見当たらなかった。
@@ -104,7 +104,7 @@ BLOCKED
 
 - B7: 記録の置き場の指定を issueflow の `config.mjs` と同じに正規化する（[parity.go](../../internal/parity/parity.go) の `outputsDirOf`。バックスラッシュを `/` に・`./` と重なった `/` を畳む・末尾の `/` を外す）。リポジトリの外（絶対パス・`..`）と `.` は止める。置き場のファイルが 1 つも読めない commit は、記録 0 本として通さずに止める。`""`・`outputs`・`./outputs`・`outputs/`・`outputs//`・`.\outputs` で 8 本を読むことと、外の指定と置き場の無い commit が止まることをテストした（直す前は 5 件落ちる）
 - B8: 取り込みの前の往復・取り込みの中の照合・`projects parity` の commit との比べは、改行コード（CRLF と LF）の違いだけを許す（[import.go](../../internal/store/import.go) の `sameText`）。生成物を取り除いて差し込むと、混じった文書は 1 つの改行コードに揃う（issueflow の sync が書き換えた文書と同じ）。Plan の「取り込みと書き出し」の「改行の違いを除いて同じ」に合わせた。生成物の写しと導き直した文書の比べは今までどおり厳密。末尾の 1 行だけ CRLF の起票を取り込み、parity が違い 0 件で、改行のほかの違いは見逃さないことをテストした（直す前は取り込みが 422）
-- N2: 見送る（PR 2 には版を進める操作が無い）。PR 3 の書き込みで決めるものとして I-new-spaced-row-after-state-change に起票した
+- N2: 見送る（PR 2 には版を進める操作が無い）。PR 3 の書き込みで決めるものとして I-0007 に起票した
 - N3: 1 本の記録に改訂を 3 つ入れ、2 件ずつのページで 3・2・1 の順に重なりも抜けもなく読めることをテストした
 
 ai_edu の 243759e4 を作り直した DB に取り込み直し、取り込み 40 秒・`projects parity` 違い 0 件・書き出しの違いは前と同じであることを確かめた。

@@ -1,4 +1,4 @@
-# I-new-forge-apibase-url-rules: issueflow.config.json の forge.apiBase が受け付ける URL の範囲を issueflow と揃える
+# I-0010: issueflow.config.json の forge.apiBase が受け付ける URL の範囲を issueflow と揃える
 
 | 項目 | 値 |
 |---|---|
@@ -10,7 +10,7 @@
 
 | 関係 | 相手 | 備考 |
 |---|---|---|
-| 派生元 | R-new6-extract-issueflow-code-review | PR 2 のコードレビュー v5（Codex）の CN2 |
+| 派生元 | R-0045 | PR 2 のコードレビュー v5（Codex）の CN2 |
 
 取り込みで読む `issueflow.config.json` の `forge.apiBase` を、Go の `url.Parse` で検査している。issueflow の `config.mjs` は JavaScript の `new URL` で、受け付ける範囲が少し違う
 （Go は `https://forge.example:65536` を通し、issueflow は止める。`https:forge.example` は issueflow が通し、Go は止める）。

@@ -14,7 +14,7 @@
 | 関係 | 相手 | 備考 |
 |---|---|---|
 | 対象 | P-0001 | PR 2。Claude Code の 1 回目（NEEDS WORK）の対応の後の版。Codex の v4 と同じ版を並べて見た。比較元 6a5437d1（main） |
-| 派生先 | I-new-api-path-redirect-and-timeouts | 生成 |
+| 派生先 | I-0009 | 生成 |
 
 ## 依頼
 
@@ -71,4 +71,4 @@ NEEDS WORK
 - E1: [stored.go](../../core/stored.go) の `blankHeaderValue` は、ヘッダ表に key の行が 1 行だけのときだけ値を取り除く（Plan の `ステータス` も同じ関数を通る）。fixture の 299 の集まりすべてで、起票とフローの `状態` の行の前に別の値の `状態` の行を足した集まりが、取り除いて差し込み直すと元に戻ることをテストした（直す前は 978 件の違い）
 - EN1: 見送らずに直した。取り込みの検査の段で、同じ ID の記録・UTF-8 でないか NUL を含む本文と名前・int4 に収まらない番号を見て、`422 invalid` で記録の名前を並べて止める（DB の誤りまで進まない）。テストを足した
 - EN2: Codex の v4 の DN6 の対応で直した（その後 v5 の対応で、元の文字列から切り取る形にした）
-- EN3: 見送り、[I-new-api-path-redirect-and-timeouts](../issues/I-new-api-path-redirect-and-timeouts.md) に起票した（書く口を足す PR 3 で決める）
+- EN3: 見送り、[I-0009](../issues/I-0009-api-path-redirect-and-timeouts.md) に起票した（書く口を足す PR 3 で決める）

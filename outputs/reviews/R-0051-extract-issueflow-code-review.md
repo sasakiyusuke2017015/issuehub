@@ -62,7 +62,7 @@ verdict: APPROVE
 
 ## 対応
 
-取り込む側（Claude Code）の対応。直した版は 40198ed。KN3 は見送り、既にある起票 I-new-forge-apibase-url-rules（Codex の v5 の CN2。`forge.apiBase` の受け付ける範囲を issueflow と揃える）で扱う。
+取り込む側（Claude Code）の対応。直した版は 40198ed。KN3 は見送り、既にある起票 I-0010（Codex の v5 の CN2。`forge.apiBase` の受け付ける範囲を issueflow と揃える）で扱う。
 
 - KN1: [parity.go](../../internal/parity/parity.go) の `Load` は、記録の位置（種類のディレクトリそのもの・その直下の `.md`・検証台帳）の symlink を、読めなかったファイルに `<パス> (symlink)` で出す。`projects import` はそれで止まり、`projects parity` は読めなかったファイルがあれば違い 0 件でも 1 を返す（DB の記録と照らせていないため）
 - KN2: [import.go](../../internal/store/import.go) の `invalidRecords` は、起票とフローの見出しの ID がファイル名の ID と違えば 422 にする（ファイル名のある取り込みでだけ見る。core は ID を鍵にするので見ないまま）

@@ -18,7 +18,7 @@
 | 関係 | 相手 | 備考 |
 |---|---|---|
 | 対象 | P-0001 | PR 2 v5。比較元 6a5437d1（main）。前回 v4（BLOCKED）の反映を見る |
-| 派生先 | I-new-forge-apibase-url-rules | 生成 |
+| 派生先 | I-0010 | 生成 |
 
 ## 依頼
 
@@ -29,8 +29,8 @@
 - 対象: outputs/plans/P-0001-extract-issueflow.md の PR 2（実装計画の 2、設計の「記録の持ち方」「API」「コマンド」のうち PR 2 に当てた所、判断ログの 2026-12-08 の PR 2 の行）。差分は git diff 6a5437d1e57849bb85b4543b336393f4ad586953...HEAD（main の上に積んでいます）
 - 仕様は ai_edu の develop 243759e436bc24d33ae9e8c77b81473a525732f9 の packages/issueflow/lib です。隣の ../ai_edu で git -C ../ai_edu show 243759e436bc24d33ae9e8c77b81473a525732f9:packages/issueflow/lib/<ファイル> で読めます（../ai_edu には書き込まないでください）
 - DB を使うテスト（internal/store・internal/api・internal/db・cmd/issuehub）は ISSUEHUB_TEST_DATABASE_URL が無いと飛ばします。サンドボックスから手元の Postgres に繋がらなければ飛ぶので、その場合はコードとテストを読んで確かめてください。実装側では Postgres 16 で go test ./... が全部緑で、ai_edu の 243759e4 を作り直した DB に取り込み直した結果を各 Review の対応の節に書いています
-- 前回の Codex のレビューは outputs/reviews/R-new5-extract-issueflow-code-review.md（v4・BLOCKED・対象版 b07eec2c4761aac1f34d7d6a5531dab59cfd54ab。DN6 と C1 の残件・CN2 の残件）です。その指摘への対応が十分か、そのあとの変更で新しい穴ができていないかを確かめてください。対応はその Review の末尾の「対応」の節と、Plan の判断ログの 2026-12-08 の v4 の行にあります。前回の対象版からの差分は git diff b07eec2c4761aac1f34d7d6a5531dab59cfd54ab 7962acf72cb842437a93cafb4cf1a42567a69629 で見られます。v1〜v3 は outputs/reviews/R-new-・R-new2-・R-new3-extract-issueflow-code-review.md、実装と同じ製品の途中のレビュー（Claude Code）は R-new4- です
-- 保存先: outputs/reviews/R-new6-extract-issueflow-code-review.md（この依頼文を書いた下書きです。`## 依頼` は残し、判定と指摘を同じファイルに書いてください。仮の名前のまま、番号は振らないでください）
+- 前回の Codex のレビューは outputs/reviews/R-0044-extract-issueflow-code-review.md（v4・BLOCKED・対象版 b07eec2c4761aac1f34d7d6a5531dab59cfd54ab。DN6 と C1 の残件・CN2 の残件）です。その指摘への対応が十分か、そのあとの変更で新しい穴ができていないかを確かめてください。対応はその Review の末尾の「対応」の節と、Plan の判断ログの 2026-12-08 の v4 の行にあります。前回の対象版からの差分は git diff b07eec2c4761aac1f34d7d6a5531dab59cfd54ab 7962acf72cb842437a93cafb4cf1a42567a69629 で見られます。v1〜v3 は outputs/reviews/R-new-・R-new2-・R-0041-extract-issueflow-code-review.md、実装と同じ製品の途中のレビュー（Claude Code）は R-new4- です
+- 保存先: outputs/reviews/R-0045-extract-issueflow-code-review.md（この依頼文を書いた下書きです。`## 依頼` は残し、判定と指摘を同じファイルに書いてください。仮の名前のまま、番号は振らないでください）
 - 対象版: 7962acf72cb842437a93cafb4cf1a42567a69629
 - 同じ対象・同じ対象版・同じ種類で、レビュアー欄が Codex の判定付き Review が既にあれば、レビューし直さずに「済み · <既存 Review のパス> · <verdict>」と返し、保存先にも同じ判定を書いてください（判定の表を同じ値で埋め、指摘の欄に「既存 Review <ID> を再利用」、末尾の verdict も同じ値）。レビュアー欄が別の製品（Claude Code など）の Review は、同じ対象版でも済みにせずレビューしてください
 - Review はこの保存先のファイルに判定を書いて完了です（「済み」も同じ）。チャットへの返答だけでは完了になりません。最後に保存先に判定があることを確かめてください
@@ -101,6 +101,6 @@ BLOCKED
 - DN6（URL の組み直し）: 組み直すのをやめた。[migrate.go](../../internal/db/migrate.go) の `splitPassword` は、URL では userinfo のパスワードと query の `password` の項目だけを元の文字列から切り取り、残りの query は元の符号化と順序のまま残す（値は `%XX` だけを戻し、`+` は `+` のまま）。キーワードの形も `password` の組だけを切り取る。`dbname=issue%20hub&password=dummy`・`+` を含むパスワードなどの指定で、pgx が元の指定で読む接続先（host・port・DB・利用者・パスワード）と、dump に渡す指定と `PGPASSWORD` で読む接続先が同じことをテストした（組み直す実装では落ちる）
 - DN6（`sslpassword`）: 環境変数で渡せないので、URL とキーワードのどちらの形でも、値を出さずに dump の前に止める（鍵のパスフレーズを外した鍵を使う案内）
 - DN6（service）: 接続の指定が `service` を使う・`PGSERVICE` がある、のどちらかでパスワードを書いた指定は、dump の前に止める（pg_service.conf か .pgpass に書く案内）。偽の pg_dump のテストで、この 4 つの形で pg_dump を起動しないことを確かめた
-- CN2（`apiBase` の URL の範囲）: 見送り、[I-new-forge-apibase-url-rules](../issues/I-new-forge-apibase-url-rules.md) に起票した。PR 2 の導出は `forge` の値を使わない
+- CN2（`apiBase` の URL の範囲）: 見送り、[I-0010](../issues/I-0010-forge-apibase-url-rules.md) に起票した。PR 2 の導出は `forge` の値を使わない
 
 `go test ./...`（Postgres 16 の DB を使うテストを含む）が緑。本物の pg_dump 16 で、キーワードの形・query の形・userinfo の形の指定から dump できる。`issuehub dev parity` は違い 0 件。ai_edu の 243759e4 を作り直した DB に取り込み直し（41 秒）、`projects parity` 違い 0 件。

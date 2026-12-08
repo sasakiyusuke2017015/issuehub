@@ -27,8 +27,8 @@
 - 対象: outputs/plans/P-0001-extract-issueflow.md の PR 2（実装計画の 2、設計の「記録の持ち方」「API」「コマンド」のうち PR 2 に当てた所、判断ログの 2026-12-08 の PR 2 の行）。差分は git diff 6a5437d1e57849bb85b4543b336393f4ad586953...HEAD（main の上に積んでいます）
 - 仕様は ai_edu の develop 243759e436bc24d33ae9e8c77b81473a525732f9 の packages/issueflow/lib です。隣の ../ai_edu で git -C ../ai_edu show 243759e436bc24d33ae9e8c77b81473a525732f9:packages/issueflow/lib/<ファイル> で読めます（../ai_edu には書き込まないでください）
 - DB を使うテスト（internal/store・internal/api・internal/db・cmd/issuehub）は ISSUEHUB_TEST_DATABASE_URL が無いと飛ばします。サンドボックスから手元の Postgres に繋がらなければ飛ぶので、その場合はコードとテストを読んで確かめてください。実装側では Postgres 16 で go test ./... が全部緑で、ai_edu の 243759e4 を作り直した DB に取り込み直した結果を各 Review の対応の節に書いています
-- 前回の Codex のレビューは outputs/reviews/R-new11-extract-issueflow-code-review.md（v9・BLOCKED・対象版 537916b1b920f5621f2b12b7a23588c7d6d070fd。H1 の残件と I1）です。そのあと実装と同じ製品の途中のレビューとして Claude Code の 3 回目 outputs/reviews/R-new12-extract-issueflow-code-review.md（APPROVE・JN1〜JN3）と 4 回目 outputs/reviews/R-new13-extract-issueflow-code-review.md（APPROVE・KN1〜KN4）を受け、指摘を直しました。v9 の指摘への対応が十分か、そのあとの変更で新しい穴ができていないかを確かめてください。対応は各 Review の末尾の「対応」の節と、Plan の判断ログの 2026-12-08 の v9・Claude Code の 3 回目・4 回目の行にあります。前回の対象版からの差分は git diff 537916b1b920f5621f2b12b7a23588c7d6d070fd b32ace9cf527fb4b1b95c81aafc8f6d99ee54c99 で見られます。v1〜v8 は outputs/reviews/R-new-・R-new2-・R-new3-・R-new5-・R-new6-・R-new8-・R-new9-・R-new10-extract-issueflow-code-review.md、Claude Code の 1・2 回目は R-new4-・R-new7- です
-- 保存先: outputs/reviews/R-new14-extract-issueflow-code-review.md（この依頼文を書いた下書きです。`## 依頼` は残し、判定と指摘を同じファイルに書いてください。仮の名前のまま、番号は振らないでください）
+- 前回の Codex のレビューは outputs/reviews/R-0049-extract-issueflow-code-review.md（v9・BLOCKED・対象版 537916b1b920f5621f2b12b7a23588c7d6d070fd。H1 の残件と I1）です。そのあと実装と同じ製品の途中のレビューとして Claude Code の 3 回目 outputs/reviews/R-0050-extract-issueflow-code-review.md（APPROVE・JN1〜JN3）と 4 回目 outputs/reviews/R-0051-extract-issueflow-code-review.md（APPROVE・KN1〜KN4）を受け、指摘を直しました。v9 の指摘への対応が十分か、そのあとの変更で新しい穴ができていないかを確かめてください。対応は各 Review の末尾の「対応」の節と、Plan の判断ログの 2026-12-08 の v9・Claude Code の 3 回目・4 回目の行にあります。前回の対象版からの差分は git diff 537916b1b920f5621f2b12b7a23588c7d6d070fd b32ace9cf527fb4b1b95c81aafc8f6d99ee54c99 で見られます。v1〜v8 は outputs/reviews/R-new-・R-new2-・R-new3-・R-new5-・R-new6-・R-new8-・R-new9-・R-0048-extract-issueflow-code-review.md、Claude Code の 1・2 回目は R-new4-・R-new7- です
+- 保存先: outputs/reviews/R-0052-extract-issueflow-code-review.md（この依頼文を書いた下書きです。`## 依頼` は残し、判定と指摘を同じファイルに書いてください。仮の名前のまま、番号は振らないでください）
 - 対象版: b32ace9cf527fb4b1b95c81aafc8f6d99ee54c99
 - 同じ対象・同じ対象版・同じ種類で、レビュアー欄が Codex の判定付き Review が既にあれば、レビューし直さずに「済み · <既存 Review のパス> · <verdict>」と返し、保存先にも同じ判定を書いてください（判定の表を同じ値で埋め、指摘の欄に「既存 Review <ID> を再利用」、末尾の verdict も同じ値）。レビュアー欄が別の製品（Claude Code など）の Review は、同じ対象版でも済みにせずレビューしてください
 - Review はこの保存先のファイルに判定を書いて完了です（「済み」も同じ）。チャットへの返答だけでは完了になりません。最後に保存先に判定があることを確かめてください
@@ -41,7 +41,7 @@
 1. I1: dump の DB と利用者は、接続の指定を読み直さず、migration のセッションが接続した時の値（conn.Config()）を使う
 2. H1 の残件: 末尾に接続先を足した指定を pgx で読み直し、host・port・hostaddr・DB・利用者・target_session_attrs=any・fallback が固定した値になっていなければ dump の前に止める（末尾の \・値の無い key= が足した項目を呑み込む形を見つける）
 3. Claude Code の 3 回目: 記録の設定に baseBranch が無ければプロジェクトの基準ブランチを残す。種類のディレクトリに記録の名前でない .md があれば取り込みを止める。崩れた query を 400 にする
-4. Claude Code の 4 回目: 記録の位置の symlink と、起票・フローの見出しの ID がファイル名と違う記録で取り込みを止める。仮の名前には直し方を出す。projects parity は読めなかったファイルがあれば 1 を返す。forge.apiBase の URL の範囲（KN3）は既にある起票 I-new-forge-apibase-url-rules で扱う
+4. Claude Code の 4 回目: 記録の位置の symlink と、起票・フローの見出しの ID がファイル名と違う記録で取り込みを止める。仮の名前には直し方を出す。projects parity は読めなかったファイルがあれば 1 を返す。forge.apiBase の URL の範囲（KN3）は既にある起票 I-0010 で扱う
 
 特に見てほしい点: 前回の指摘が解消したか。そのあとの変更で新しい食い違いができていないか。BLOCKER は、実際の記録で誤った結果になる・データを失う・要件を満たさないものに絞ってください。Plan の検証 1a の書き方と実装の食い違い（URL の形・書き出しの比較で README 以外にも違うファイルがある）は把握していて、計画レビューで扱います。
 
@@ -83,7 +83,7 @@
 - [x] Go 1.27.4 で `go build ./...`、`go vet ./...`、`go test -count=1 ./...`、`git diff --check 6a5437d...HEAD` が成功。`TestDumpTargetKeepsSecretsOutOfDSN` と `TestImportStopsOnBadRecordNames` の個別実行も成功。
 - [x] `go run ./cmd/issuehub dev parity ../ai_edu 243759e436bc24d33ae9e8c77b81473a525732f9` は 4,149 件、違い 0 件。固定版の `outputs/` には J1 に該当する gitlink がない。J1 は issueflow の `outputs-sync.mjs` の `loadKind` と、対象版の木の読み取りから照合までの分岐を読んで確認した。
 - [x] ai_edu の D4 を対象差分に読み取り専用で適用して当たり 0 件。Go テストは D4 の対象外のため差分を直接確認した。
-- [ ] `ISSUEHUB_TEST_DATABASE_URL` が未設定のため、DB を使う回帰テストと実データの DB 取り込みはレビュー環境では未実行。該当コードとテスト、実装側の PostgreSQL 16 での実行結果を確認した。[v9 の対応](R-new11-extract-issueflow-code-review.md#対応)、[Claude Code 3 回目の対応](R-new12-extract-issueflow-code-review.md#対応)、[Claude Code 4 回目の対応](R-new13-extract-issueflow-code-review.md#対応)
+- [ ] `ISSUEHUB_TEST_DATABASE_URL` が未設定のため、DB を使う回帰テストと実データの DB 取り込みはレビュー環境では未実行。該当コードとテスト、実装側の PostgreSQL 16 での実行結果を確認した。[v9 の対応](R-0049-extract-issueflow-code-review.md#対応)、[Claude Code 3 回目の対応](R-0050-extract-issueflow-code-review.md#対応)、[Claude Code 4 回目の対応](R-0051-extract-issueflow-code-review.md#対応)
 
 verdict: BLOCKED
 

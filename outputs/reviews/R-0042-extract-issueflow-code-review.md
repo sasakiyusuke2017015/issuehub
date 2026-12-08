@@ -14,7 +14,7 @@
 | 関係 | 相手 | 備考 |
 |---|---|---|
 | 対象 | P-0001 | PR 2。Codex の v3（BLOCKED）の対応の後、Codex の v4 の前に挟む Claude Code のレビュー。比較元 6a5437d1（main） |
-| 派生先 | I-new-note-kind-enum | 生成 |
+| 派生先 | I-0008 | 生成 |
 
 ## 依頼
 
@@ -101,6 +101,6 @@ NEEDS WORK
 - DN4: OpenAPI のすべての口に 405 の誤りの形を載せた（HEAD は受けない）
 - DN5: `serve` は `net.Listen` が通ってから起動のログを出す
 - DN6: `pg_dump` には、URL の形の接続からパスワードを外して `PGPASSWORD` で渡す（`host=... password=...` の形はそのまま）。パスワードを含む URL で migrate のテストが通る
-- DN7: 見送る。メモを足す PR で揃えるものとして I-new-note-kind-enum に起票した
+- DN7: 見送る。メモを足す PR で揃えるものとして I-0008 に起票した
 
 ai_edu の 243759e4 を作り直した DB に取り込み直し、取り込み 39 秒・`projects parity` 違い 0 件・書き出しの違いは前と同じであることを確かめた。
