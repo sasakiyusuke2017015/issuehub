@@ -57,6 +57,7 @@
 | レビュー | R-new-extract-issueflow-code-review | 生成 |
 | レビュー | R-new10-extract-issueflow-code-review | 生成 |
 | レビュー | R-new11-extract-issueflow-code-review | 生成 |
+| レビュー | R-new12-extract-issueflow-code-review | 生成 |
 | レビュー | R-new2-extract-issueflow-code-review | 生成 |
 | レビュー | R-new3-extract-issueflow-code-review | 生成 |
 | レビュー | R-new4-extract-issueflow-code-review | 生成 |
@@ -1241,6 +1242,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 2026-12-08 | コードレビュー v7（Codex・BLOCKED）の G1・G2 と NICE-TO-HAVE の G3 を反映した（見送りなし）。pg_dump に渡す指定の末尾に、pgx が元の指定から読んだ host・port・DB・利用者を足して接続先を固定し（`hostaddr` は空にする）、値が空の `PG` の環境変数は渡さない。記録は `git archive` ではなく commit の木（`ls-tree`）と blob（`cat-file --batch`）を直接読む。service の判定は項目単位にし、前後に空白のあるパスワードと `#` のある URL は止める | pgx と libpq は service の節や同じキーの重複を違う値に読むので、書き方を絞るだけでは接続先がずれる経路が残る。migration が繋いだ値で上書きすれば、libpq は後に書いた値を使うので同じ DB を指す。`git archive` は export-ignore・export-subst の属性（`.git/info/attributes` を含む）で記録を落とし本文を書き換える |
 | 2026-12-08 | コードレビュー v8（Codex・BLOCKED）の H1 を反映した（見送りなし）。pg_dump の接続先は、pgx が指定から読んだ候補ではなく、migration のセッションが実際に繋いだサーバ（接続の相手のアドレス）に固定する。TCP は `hostaddr`・`port` と 1 つの `host`（TLS ならサーバ名、そうでなければ port と IP で候補から 1 つに決める。決まらなければ止める）、unix ソケットはそのディレクトリと port。`target_session_attrs=any` にして libpq に選び直させない | 候補の選び方（`target_session_attrs` など）も pgx と libpq で読み方が違い、候補を並べて渡すと別のサーバの同じ名前の DB を dump しうる。pgx は繋いだ候補を外に出さないので、ソケットの相手から決める |
 | 2026-12-08 | コードレビュー v9（Codex・BLOCKED）の H1 の残件と I1 を反映した（見送りなし）。dump の DB・利用者は migration のセッションが接続した時の値を使う。末尾に足した接続先は、足した後の指定を pgx で読み直して効いていることを確かめ、効かなければ dump の前に止める | 接続の指定を読み直すと、lock を待つ間に service の節が変わった時に別の DB を指す。元の指定の末尾が足した項目を値として呑み込む形（末尾の `\`・値の無い項目）は、足した後なら pgx と libpq が同じに読むので、pgx の読み直しで見つかる |
+| 2026-12-08 | Claude Code の 3 回目のレビュー（APPROVE・NICE-TO-HAVE 3 件）を受け、3 件とも直した（起票なし）。取り込みは、記録の設定に baseBranch が無ければプロジェクトの基準ブランチを残し、種類のディレクトリに記録の名前でない `.md` があれば止める。読む API は崩れた query を 400 にする | issueflow は baseBranch に既定値を持たず、名前の崩れたファイルは check の入力エラー。崩れた query を黙って捨てると、頼んだ cursor と違うページが 200 で返る |
 
 ## 進捗
 
