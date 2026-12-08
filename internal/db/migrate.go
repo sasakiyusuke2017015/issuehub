@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -211,9 +212,10 @@ var pgxEnv = map[string]bool{
 var errSecretInDSN = errors.New("接続の指定のパスワードは URL の userinfo (postgres://<利用者>:<パスワード>@<host>/<DB>) か、PGPASSWORD・.pgpass で渡す (ほかの書き方は pg_dump の引数に出うるので止める)")
 
 // dumpTargetOf は migration の接続の指定 (dsn) と環境 (environ) から、pg_dump に渡す指定と環境変数を作る。
-// 指定の中のパスワードは URL の userinfo だけを受け付け、その部分だけを元の文字列から切り取る (組み直すと符号化が変わり、別の DB を指しうる)。
+// 指定の中のパスワードは URL の userinfo だけを受け付け、その部分だけを元の文字列から切り取る (組み直すと符号化が変わる)。
 // 切り取った後に password の語が残る指定 (query・キーワードの形・sslpassword など) は、引数に出うるので止める。
-// 切り取る前と後で pgx の読む接続先が変わる指定も止める。
+// 接続先 (host・port・DB・利用者) は、migration と同じく pgx が元の指定から読んだ値を指定の末尾に足して固定する。
+// libpq は後に書いた値を使うので、service・同じキーの重複などで pgx と libpq の読み方が違っても、dump は migration と同じ DB を指す。
 func dumpTargetOf(dsn string, environ []string) (dumpTarget, error) {
 	stripped, password, err := cutUserinfoPassword(dsn)
 	if err != nil {
@@ -226,11 +228,15 @@ func dumpTargetOf(dsn string, environ []string) (dumpTarget, error) {
 	if strings.Contains(lower, "password") {
 		return dumpTarget{}, errSecretInDSN
 	}
+	if strings.TrimSpace(password) != password {
+		return dumpTarget{}, errors.New("接続の URL のパスワードの前後に空白がある (pgx と pg_dump で読み方が違う)。パスワードは PGPASSWORD か .pgpass で渡す")
+	}
 	env := make([]string, 0, len(environ)+1)
-	service := strings.Contains(lower, "service")
+	service := usesService(stripped)
 	for _, kv := range environ {
 		name, value, _ := strings.Cut(kv, "=")
-		if strings.HasPrefix(name, "PG") && !pgxEnv[name] {
+		// 値が空の変数は pgx が読まない (libpq は空の PGSERVICE を名前が空の service として探す)
+		if strings.HasPrefix(name, "PG") && (!pgxEnv[name] || value == "") {
 			continue
 		}
 		if name == "PGSERVICE" && value != "" {
@@ -246,12 +252,105 @@ func dumpTargetOf(dsn string, environ []string) (dumpTarget, error) {
 			// libpq は service のパスワードを PGPASSWORD より先に使うので、指定のパスワードが dump に効かない
 			return dumpTarget{}, errors.New("service (pg_service.conf) を使う接続の指定にはパスワードを書かない (pg_service.conf か .pgpass に書く)")
 		}
-		if err := sameServer(dsn, stripped); err != nil {
-			return dumpTarget{}, err
-		}
 		env = append(env, "PGPASSWORD="+password)
 	}
-	return dumpTarget{DSN: stripped, Env: env}, nil
+	pinned, err := pinServer(dsn, stripped)
+	if err != nil {
+		return dumpTarget{}, err
+	}
+	return dumpTarget{DSN: pinned, Env: env}, nil
+}
+
+var keywordService = regexp.MustCompile(`(?i)(^|\s)service\s*=`)
+
+// usesService は接続の指定が service の項目を持つか (URL は query のキー、キーワードの形はキー)。
+func usesService(dsn string) bool {
+	if !isURL(dsn) {
+		return keywordService.MatchString(dsn)
+	}
+	_, query, ok := strings.Cut(dsn, "?")
+	if !ok {
+		return false
+	}
+	for _, pair := range strings.Split(query, "&") {
+		key, _, _ := strings.Cut(pair, "=")
+		for _, unescape := range []func(string) (string, error){url.PathUnescape, url.QueryUnescape} {
+			if k, err := unescape(key); err == nil && strings.EqualFold(strings.TrimSpace(k), "service") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isURL(dsn string) bool {
+	return strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://")
+}
+
+// pinServer は、pgx が元の指定 (dsn) から読む接続先を、pg_dump に渡す指定 (stripped) の末尾に足す。
+// hostaddr は空にする (libpq だけが読み、host より先に使う)。
+func pinServer(dsn, stripped string) (string, error) {
+	cfg, err := pgconn.ParseConfig(dsn)
+	if err != nil {
+		return "", errors.New("接続の指定が読めない")
+	}
+	hosts, ports := []string{}, []string{}
+	seen := map[string]bool{}
+	add := func(host string, port uint16) {
+		key := fmt.Sprintf("%s\x00%d", host, port)
+		if !seen[key] {
+			seen[key] = true
+			hosts = append(hosts, host)
+			ports = append(ports, strconv.Itoa(int(port)))
+		}
+	}
+	add(cfg.Host, cfg.Port)
+	for _, f := range cfg.Fallbacks {
+		add(f.Host, f.Port)
+	}
+	for _, h := range hosts {
+		if strings.Contains(h, ",") {
+			return "", errors.New("接続先の host に , がある")
+		}
+	}
+	pins := [][2]string{{"host", strings.Join(hosts, ",")}, {"hostaddr", ""}, {"port", strings.Join(ports, ",")}, {"dbname", cfg.Database}, {"user", cfg.User}}
+	var b strings.Builder
+	b.WriteString(stripped)
+	if isURL(stripped) {
+		if strings.Contains(stripped, "#") {
+			return "", errors.New("接続の URL に # がある (pgx と pg_dump で読み方が違う)")
+		}
+		sep := "&"
+		switch {
+		case !strings.Contains(stripped, "?"):
+			sep = "?"
+		case strings.HasSuffix(stripped, "?") || strings.HasSuffix(stripped, "&"):
+			sep = ""
+		}
+		for _, p := range pins {
+			b.WriteString(sep + p[0] + "=" + percentEncode(p[1]))
+			sep = "&"
+		}
+		return b.String(), nil
+	}
+	for _, p := range pins {
+		b.WriteString(" " + p[0] + "='" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(p[1]) + "'")
+	}
+	return b.String(), nil
+}
+
+// percentEncode は英数字と -._~ のほかをすべて %XX にする (libpq は query の + を空白に戻さない)。
+func percentEncode(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte("-._~", c) >= 0 {
+			b.WriteByte(c)
+		} else {
+			fmt.Fprintf(&b, "%%%02X", c)
+		}
+	}
+	return b.String()
 }
 
 // cutUserinfoPassword は URL の userinfo のパスワードを切り取る。libpq と同じく、userinfo は最初の `@` が最初の `/` より前にあるときの `@` まで、
@@ -280,26 +379,6 @@ func cutUserinfoPassword(dsn string) (string, string, error) {
 		return "", "", errors.New("接続の URL のパスワードが読めない")
 	}
 	return scheme + user + rest[at:], password, nil
-}
-
-// sameServer は、パスワードを切り取る前と後の指定を pgx が同じ接続先 (host・port・DB・利用者) に読むことを確かめる。
-func sameServer(dsn, stripped string) error {
-	a, err1 := pgconn.ParseConfig(dsn)
-	b, err2 := pgconn.ParseConfig(stripped)
-	if err1 != nil || err2 != nil {
-		return errors.New("接続の指定が読めない")
-	}
-	key := func(c *pgconn.Config) string {
-		k := fmt.Sprintf("%s\x00%d\x00%s\x00%s", c.Host, c.Port, c.Database, c.User)
-		for _, f := range c.Fallbacks {
-			k += fmt.Sprintf("\x00%s\x00%d", f.Host, f.Port)
-		}
-		return k
-	}
-	if key(a) != key(b) {
-		return errors.New("接続の指定のパスワードを切り取ると接続先が変わる。パスワードは PGPASSWORD か .pgpass で渡す")
-	}
-	return nil
 }
 
 // newBackupDir は置き場の下に、この実行だけのディレクトリを作る。同じ名前が既にあれば (同じ秒の別の実行) 後ろに -2・-3 … を付ける。

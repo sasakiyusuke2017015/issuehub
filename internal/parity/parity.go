@@ -3,7 +3,6 @@
 package parity
 
 import (
-	"archive/tar"
 	"bytes"
 	"encoding/json"
 	"fmt"
@@ -48,7 +47,7 @@ type config struct {
 // (前後の空白を落とし、置き場を正規化し、基準ブランチと reviewTargetSince の形を検査する)。ファイルが無ければ既定値。
 func readConfig(clone, sha string) (config, error) {
 	var cfg config
-	if raw, err := git(clone, "show", sha+":issueflow.config.json"); err == nil {
+	if raw, err := git(clone, "cat-file", "blob", sha+":issueflow.config.json"); err == nil {
 		if err := decodeConfig(raw, &cfg); err != nil {
 			return config{}, fmt.Errorf("issueflow.config.json: %v", err)
 		}
@@ -197,7 +196,7 @@ func git(clone string, args ...string) ([]byte, error) {
 	return out, nil
 }
 
-// TreeFiles は tar から読んだ置き場のファイル (画像の検査に使う)。
+// TreeFiles は commit の木から読んだ置き場のファイル (画像の検査に使う)。
 type TreeFiles map[string]core.FileInfo
 
 func (t TreeFiles) Stat(rel string) core.FileInfo { return t[rel] }
@@ -206,7 +205,71 @@ var kindByDir = map[string]core.Kind{
 	"plans": core.KindPlan, "reviews": core.KindReview, "issues": core.KindIssue, "audits": core.KindAudit, "flows": core.KindFlow,
 }
 
-// Load は clone の commit の記録を読む。作業ツリーは触らない (`git archive` で読む)。
+// treeEntry は `git ls-tree -l` の 1 行。
+type treeEntry struct {
+	mode, kind, oid, path string
+	size                  int64
+}
+
+// listTree は commit の木のうち dir の下を、属性 (export-ignore など) に左右されずに並べる。
+func listTree(clone, sha, dir string) ([]treeEntry, error) {
+	out, err := git(clone, "--literal-pathspecs", "ls-tree", "-r", "-t", "-l", "-z", "--full-tree", sha, "--", dir)
+	if err != nil {
+		return nil, err
+	}
+	entries := []treeEntry{}
+	for _, line := range strings.Split(string(out), "\x00") {
+		if line == "" {
+			continue
+		}
+		meta, name, ok := strings.Cut(line, "\t")
+		fields := strings.Fields(meta)
+		if !ok || len(fields) != 4 {
+			return nil, fmt.Errorf("git ls-tree の行が読めない: %q", line)
+		}
+		e := treeEntry{mode: fields[0], kind: fields[1], oid: fields[2], path: name}
+		if fields[3] != "-" {
+			if e.size, err = strconv.ParseInt(fields[3], 10, 64); err != nil {
+				return nil, fmt.Errorf("git ls-tree の大きさが読めない: %q", line)
+			}
+		}
+		entries = append(entries, e)
+	}
+	return entries, nil
+}
+
+// readBlobs は blob の中身を、変換 (export-subst・filter・textconv) を通さずに 1 つの git で読む。
+func readBlobs(clone string, oids []string) ([][]byte, error) {
+	if len(oids) == 0 {
+		return nil, nil
+	}
+	cmd := exec.Command("git", "-C", clone, "cat-file", "--batch")
+	cmd.Stdin = strings.NewReader(strings.Join(oids, "\n") + "\n")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("git cat-file --batch: %v: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	bodies := make([][]byte, 0, len(oids))
+	for _, oid := range oids {
+		header, rest, ok := bytes.Cut(out, []byte("\n"))
+		fields := strings.Fields(string(header))
+		if !ok || len(fields) != 3 || fields[0] != oid || fields[1] != "blob" {
+			return nil, fmt.Errorf("git cat-file --batch の見出しが読めない: %q", header)
+		}
+		size, err := strconv.Atoi(fields[2])
+		if err != nil || size < 0 || len(rest) < size+1 || rest[size] != '\n' {
+			return nil, fmt.Errorf("git cat-file --batch の中身が読めない: %s", oid)
+		}
+		bodies = append(bodies, rest[:size])
+		out = rest[size+1:]
+	}
+	return bodies, nil
+}
+
+// Load は clone の commit の記録を読む。作業ツリーは触らず、commit の木と blob を直接読む
+// (`git archive` は export-ignore・export-subst の属性で、記録を落としたり本文を書き換えたりする)。
 func Load(clone, commit string) (core.Input, string, []string, error) {
 	full, err := git(clone, "rev-parse", "--verify", commit+"^{commit}")
 	if err != nil {
@@ -217,45 +280,38 @@ func Load(clone, commit string) (core.Input, string, []string, error) {
 	if err != nil {
 		return core.Input{}, "", nil, err
 	}
-	archive, err := git(clone, "archive", "--format=tar", sha, cfg.OutputsDir)
+	entries, err := listTree(clone, sha, cfg.OutputsDir)
 	if err != nil {
 		return core.Input{}, "", nil, err
 	}
 	in := core.Input{OutputsName: path.Base(cfg.OutputsDir), ReviewTargetSince: cfg.ReviewTargetSince}
 	files := TreeFiles{}
 	skipped := []string{}
-	tr := tar.NewReader(bytes.NewReader(archive))
 	prefix := cfg.OutputsDir + "/"
 	matched := false
-	for {
-		h, err := tr.Next()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return core.Input{}, "", nil, err
-		}
-		rel, ok := strings.CutPrefix(h.Name, prefix)
+	type pending struct {
+		oid    string
+		record core.Record
+	}
+	reads := []pending{}
+	for _, e := range entries {
+		rel, ok := strings.CutPrefix(e.path, prefix)
 		if !ok || rel == "" {
 			continue
 		}
 		matched = true
-		rel = strings.TrimSuffix(rel, "/")
-		switch h.Typeflag {
-		case tar.TypeDir:
+		switch {
+		case e.kind != "blob":
+			// 木と submodule (commit) は、git archive と同じくディレクトリとして扱う
 			files[rel] = core.FileInfo{Exists: true}
 			continue
-		case tar.TypeSymlink:
+		case e.mode == "120000":
 			files[rel] = core.FileInfo{Exists: true, Symlink: true}
 			continue
 		}
-		files[rel] = core.FileInfo{Exists: true, Regular: true, Size: h.Size}
+		files[rel] = core.FileInfo{Exists: true, Regular: true, Size: e.size}
 		if rel == "verification-ledger.md" {
-			body, err := io.ReadAll(tr)
-			if err != nil {
-				return core.Input{}, "", nil, err
-			}
-			in.Records = append(in.Records, core.Record{ID: "ledger", Name: "verification-ledger", Kind: core.KindLedger, Text: string(body)})
+			reads = append(reads, pending{e.oid, core.Record{ID: "ledger", Name: "verification-ledger", Kind: core.KindLedger}})
 			continue
 		}
 		dir, name := path.Split(rel)
@@ -268,17 +324,25 @@ func Load(clone, commit string) (core.Input, string, []string, error) {
 			skipped = append(skipped, rel)
 			continue
 		}
-		body, err := io.ReadAll(tr)
-		if err != nil {
-			return core.Input{}, "", nil, err
-		}
-		in.Records = append(in.Records, core.Record{ID: parsed.ID, Name: parsed.Name, Kind: kind, Text: string(body)})
+		reads = append(reads, pending{e.oid, core.Record{ID: parsed.ID, Name: parsed.Name, Kind: kind}})
 	}
-	in.Files = files
 	if !matched {
 		// 置き場の読み出しが空の集まりとして通ると、取り込みも照合も「記録 0 本・違い 0 件」で成功してしまう
 		return core.Input{}, "", nil, fmt.Errorf("%s の %s/ に記録の置き場のファイルが無い", sha[:12], cfg.OutputsDir)
 	}
+	oids := make([]string, len(reads))
+	for i, r := range reads {
+		oids[i] = r.oid
+	}
+	bodies, err := readBlobs(clone, oids)
+	if err != nil {
+		return core.Input{}, "", nil, err
+	}
+	for i, r := range reads {
+		r.record.Text = string(bodies[i])
+		in.Records = append(in.Records, r.record)
+	}
+	in.Files = files
 	return in, sha, skipped, nil
 }
 

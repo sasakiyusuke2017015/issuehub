@@ -2,7 +2,9 @@ package db
 
 import (
 	"context"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -144,9 +146,11 @@ func TestDumpTargetKeepsSecretsOutOfDSN(t *testing.T) {
 		{"postgres://u:dummy@h/db?dbname=issue%20hub", "postgres://u@h/db?dbname=issue%20hub", "dummy"},
 		{"postgres://u:a+b@h/db", "postgres://u@h/db", "a+b"},
 		{"host=h user=u dbname=db", "host=h user=u dbname=db", "old"},
+		// host の名前に service の語があっても service の項目ではない
+		{"postgres://u:p@db.service.consul/db", "postgres://u@db.service.consul/db", "p"},
 	} {
 		got, err := dumpTargetOf(c.in, environ)
-		if err != nil || got.DSN != c.dsn {
+		if err != nil || !strings.HasPrefix(got.DSN, c.dsn) {
 			t.Errorf("%s = %s %v", c.in, got.DSN, err)
 			continue
 		}
@@ -183,6 +187,10 @@ func TestDumpTargetKeepsSecretsOutOfDSN(t *testing.T) {
 		"host=h sslpassword=p",
 		"postgres://u:p@h/db?service=s",
 		"postgres://u:%zz@h/db",
+		// pgx と pg_dump で読み方が違う形
+		"postgres://u:%20p@h/db",
+		"postgres://u:p%20@h/db",
+		"postgres://u:p@h/db#x",
 	} {
 		if _, err := dumpTargetOf(in, nil); err == nil {
 			t.Errorf("%q を止めない", in)
@@ -190,6 +198,23 @@ func TestDumpTargetKeepsSecretsOutOfDSN(t *testing.T) {
 	}
 	if _, err := dumpTargetOf("postgres://u:p@h/db", []string{"PGSERVICE=s"}); err == nil {
 		t.Error("PGSERVICE があるのにパスワードを PGPASSWORD で渡した")
+	}
+	// 接続先は pgx が元の指定から読んだ値を末尾に足して固定する (libpq は同じキーの後の値を使う)
+	for in, suffix := range map[string]string{
+		"postgres://u@h/first?dbname=first&dbname=last": "&host=h&hostaddr=&port=5432&dbname=%s&user=u",
+		"host=h user=u dbname=a dbname=last":            " host='h' hostaddr='' port='5432' dbname='%s' user='u'",
+	} {
+		cfg, err := pgconn.ParseConfig(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := dumpTargetOf(in, nil)
+		if want := fmt.Sprintf(suffix, cfg.Database); err != nil || !strings.HasSuffix(got.DSN, want) {
+			t.Errorf("%s: 接続先を固定しない: %s (want 末尾 %s) %v", in, got.DSN, want, err)
+		}
+	}
+	if got, err := dumpTargetOf(`host=h user=u dbname='it\'s \\x'`, nil); err != nil || !strings.HasSuffix(got.DSN, ` dbname='it\'s \\x' user='u'`) {
+		t.Errorf("キーワードの形の値を逃がさない: %s %v", got.DSN, err)
 	}
 	// userinfo のパスワードに生の ? があっても、dump の指定にパスワードを残さない (止めるか、切り取る)
 	if got, err := dumpTargetOf("postgres://u:p?w@h/db", nil); err == nil && strings.Contains(got.DSN, "p?w") {
@@ -290,5 +315,54 @@ func TestConcurrentMigrateAppliesOnce(t *testing.T) {
 	entries, _ := os.ReadDir(backup)
 	if len(entries) != 1 {
 		t.Fatalf("dump の置き場 = %d 個, want 1", len(entries))
+	}
+}
+
+// dump は migration を当てる DB を指す。service の節に dbname が 2 行あると pgx は後、libpq は前を読むので、
+// 接続先を固定しなければ別の DB の dump が成功して適用が進む。
+func TestMigrateDumpsTheDatabaseItMigrates(t *testing.T) {
+	admin := dbtest.URL(t) // DB が無ければここで飛ばす
+	restore, err := exec.LookPath("pg_restore")
+	if err != nil {
+		t.Skip("pg_restore が無い")
+	}
+	cfg, err := pgconn.ParseConfig(admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PGSERVICE", "")
+	t.Setenv("PGPASSWORD", cfg.Password)
+	dbName := func(u string) string { c, _ := pgconn.ParseConfig(u); return c.Database }
+	for name, dsnOf := range map[string]func(first, last string) string{
+		"service の dbname が 2 行": func(first, last string) string {
+			file := filepath.Join(t.TempDir(), "pg_service.conf")
+			body := fmt.Sprintf("[s]\nhost=%s\nport=%d\nuser=%s\ndbname=%s\ndbname=%s\n", cfg.Host, cfg.Port, cfg.User, first, last)
+			if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PGSERVICEFILE", file)
+			return "service=s"
+		},
+		"query の dbname が 2 つ": func(first, last string) string {
+			return fmt.Sprintf("postgres://%s@%s:%d/x?dbname=%s&dbname=%s", cfg.User, cfg.Host, cfg.Port, first, last)
+		},
+	} {
+		first, last := dbtest.URL(t), dbtest.URL(t)
+		backup := t.TempDir()
+		res, err := Migrate(context.Background(), MigrateOptions{DatabaseURL: dsnOf(dbName(first), dbName(last)), BackupDir: backup})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		migrated := dbName(last)
+		if tableExists(t, first, "schema_migrations") {
+			migrated = dbName(first)
+		}
+		out, err := exec.Command(restore, "--list", filepath.Join(res.Backup, "db.dump")).CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s: %v: %s", name, err, out)
+		}
+		if !strings.Contains(string(out), "dbname: "+migrated+"\n") {
+			t.Errorf("%s: migration を当てた %s ではない DB を dump した:\n%s", name, migrated, out)
+		}
 	}
 }

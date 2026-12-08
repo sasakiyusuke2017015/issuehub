@@ -107,3 +107,85 @@ func TestLoadReadsConfigLikeIssueflow(t *testing.T) {
 		}
 	}
 }
+
+// 記録は commit の木から読み、アーカイブ用の属性 (export-ignore・export-subst) に左右されない。
+func TestLoadIgnoresArchiveAttributes(t *testing.T) {
+	repo, sha := repoWithConfig(t, `{}`)
+	want, _, _, err := Load(repo, sha)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attrs := "outputs/plans/** export-ignore\noutputs/** export-subst\noutputs/** filter=boom\n"
+	if err := os.WriteFile(filepath.Join(repo, ".git", "info", "attributes"), []byte(attrs), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("git", "-C", repo, "config", "filter.boom.smudge", "false").CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	got, _, _, err := Load(repo, sha)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantFiles, gotFiles := want.Files.(TreeFiles), got.Files.(TreeFiles)
+	if len(got.Records) != len(want.Records) || len(gotFiles) != len(wantFiles) {
+		t.Fatalf("属性で記録が変わった: 記録 %d → %d 本・ファイル %d → %d 本", len(want.Records), len(got.Records), len(wantFiles), len(gotFiles))
+	}
+	plans := 0
+	for i, r := range got.Records {
+		if r != want.Records[i] {
+			t.Fatalf("%s の本文が変わった", r.ID)
+		}
+		if r.Kind == "plan" {
+			plans++
+		}
+	}
+	if plans == 0 {
+		t.Fatal("fixture に Plan が無く、export-ignore を確かめられない")
+	}
+}
+
+// 本文の `$Format:%H$` は export-subst で書き換えず、commit の本文のまま読む。
+func TestLoadKeepsFormatPlaceholders(t *testing.T) {
+	repo, _ := repoWithConfig(t, `{}`)
+	if err := os.WriteFile(filepath.Join(repo, ".git", "info", "attributes"), []byte("outputs/** export-subst\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(repo, "outputs", "plans")
+	entries, err := os.ReadDir(path)
+	if err != nil || len(entries) == 0 {
+		t.Fatalf("Plan が無い: %v", err)
+	}
+	file := filepath.Join(path, entries[0].Name())
+	body, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, append(body, []byte("\n$Format:%H$\n")...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run := func(args ...string) string {
+		out, err := exec.Command("git", append([]string{"-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false"}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	run("commit", "-q", "-am", "置き換えの印")
+	next := run("rev-parse", "HEAD")
+	got, _, _, err := Load(repo, next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, r := range got.Records {
+		if strings.Contains(r.Text, "$Format:%H$") {
+			found = true
+		}
+		if strings.Contains(r.Text, next) {
+			t.Fatalf("%s の本文が export-subst で書き換わった", r.ID)
+		}
+	}
+	if !found {
+		t.Fatal("本文の $Format:%H$ が残っていない")
+	}
+}
