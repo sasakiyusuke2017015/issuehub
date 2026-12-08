@@ -392,6 +392,72 @@ func TestKitAfterDropIsConflict(t *testing.T) {
 	}
 }
 
+// 一式の下書きをサーバで確かめられない (読み出しの失敗・同じ世代で記録が無い) ときは、何も送らずに止まる。
+func TestKitPushStopsWhenDraftUnreadable(t *testing.T) {
+	client, _, _ := clientFixture(t)
+	mustRun(t, client, "reviews", "new", "sample", "--target", "P-0001@1")
+	dir := t.TempDir()
+	mustRun(t, client, "reviews", "kit", "sample", "R-0002", "--dir", dir)
+	target, err := url.Parse(client["ISSUEHUB_URL"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	failing, status := "", 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method == "GET" && failing != "" && req.URL.Path == "/api/v1/projects/sample/records/"+failing {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(status)
+			io.WriteString(w, `{"error":"失敗","code":"x"}`)
+			return
+		}
+		proxy.ServeHTTP(w, req)
+	}))
+	defer srv.Close()
+	via := map[string]string{"ISSUEHUB_URL": srv.URL, "ISSUEHUB_TOKEN": client["ISSUEHUB_TOKEN"]}
+
+	// kit.json の下書きを判定済みの R-0001 に書き換え、R-0001 の判定を書き換える。下書きの読み出しが失敗しても送らない
+	kitPath := filepath.Join(dir, "kit.json")
+	original := readFile(t, kitPath)
+	writeFile(t, kitPath, strings.Replace(original, `"draft": "R-0002"`, `"draft": "R-0001"`, 1))
+	judged, _ := filepath.Glob(filepath.Join(dir, "reviews", "R-0001-*.md"))
+	if len(judged) != 1 {
+		t.Fatalf("判定済みの Review のファイル: %v", judged)
+	}
+	judgedText := readFile(t, judged[0])
+	writeFile(t, judged[0], strings.Replace(judgedText, "| 最終判定 | APPROVE |", "| 最終判定 | BLOCKED |", 1))
+	failing, status = "R-0001", http.StatusBadGateway
+	v := projectVersion(t, client)
+	if r := runWith(via, "records", "push", dir, "-m", "判定"); r.code == 0 || !strings.Contains(r.stderr, "下書き R-0001 を確かめられない") {
+		t.Fatalf("下書きを読めない push = %+v", r)
+	}
+	if projectVersion(t, client) != v {
+		t.Fatal("下書きを読めない push で版が進んだ")
+	}
+	if got := mustRun(t, client, "records", "get", "sample", "R-0001").stdout; !strings.Contains(got, "| 最終判定 | APPROVE |") {
+		t.Fatalf("R-0001 の判定が書き換わった:\n%s", got)
+	}
+
+	// 同じ世代で下書きが 404 のときも送らない
+	writeFile(t, judged[0], judgedText)
+	writeFile(t, kitPath, original)
+	drafts, _ := filepath.Glob(filepath.Join(dir, "reviews", "R-0002-*.md"))
+	setVerdict(t, drafts[0], "APPROVE")
+	failing, status = "R-0002", http.StatusNotFound
+	if r := runWith(via, "records", "push", dir, "-m", "判定"); r.code == 0 || !strings.Contains(r.stderr, "下書き R-0002 を確かめられない") {
+		t.Fatalf("下書きが 404 の push = %+v", r)
+	}
+	if projectVersion(t, client) != v {
+		t.Fatal("下書きが 404 の push で版が進んだ")
+	}
+	// 読めれば送る
+	failing = ""
+	mustRun(t, via, "records", "push", dir, "-m", "判定")
+	if got := mustRun(t, client, "records", "get", "sample", "R-0002").stdout; !strings.Contains(got, "| 最終判定 | APPROVE |") {
+		t.Fatalf("R-0002:\n%s", got)
+	}
+}
+
 // コマンドの書き込みは opId を付け、応答の前に接続が切れたら同じ opId で送り直す (起票が 2 件にならない)。
 func TestWriteRetriesWithSameOpID(t *testing.T) {
 	client, _, _ := clientFixture(t)
