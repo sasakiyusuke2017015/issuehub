@@ -97,3 +97,13 @@
 - G1・G2 の修正をレビューする。
 
 verdict: BLOCKED
+
+## 対応
+
+取り込む側（Claude Code）の対応。直した版は 93691fe。見送った指摘は無い。
+
+- G1: [migrate.go](../../internal/db/migrate.go) の `pinServer` が、pg_dump に渡す指定の末尾に、pgx が元の指定から読んだ接続先（host と fallback の host・port・DB・利用者。`hostaddr` は空）を足す。libpq は同じキーの後の値を使うので、service の節や query・キーワードの重複を pgx と違って読んでも、dump は migration と同じ DB を指す。値が空の `PG` の環境変数は渡さない（libpq は空の `PGSERVICE` を名前が空の service として探す）。[migrate_test.go](../../internal/db/migrate_test.go) の `TestMigrateDumpsTheDatabaseItMigrates` が、中身を区別できる 2 つの DB（service の節に dbname が 2 行・query に dbname が 2 つ）で、migration を当てた DB と dump の DB 名（`pg_restore --list`）が同じことを本物の pg_dump で確かめる。固定を外すと service の例で別の DB を dump して落ちる
+- G2: [parity.go](../../internal/parity/parity.go) の `Load` は `git archive` をやめ、commit の木（`git ls-tree -r -t -l -z`）と blob（`git cat-file --batch`。変換を通さない）を直接読む。設定（`issueflow.config.json`）も `cat-file blob` で読む。[parity_test.go](../../internal/parity/parity_test.go) が、`.git/info/attributes` の export-ignore・export-subst・filter で記録の数・ファイル・本文が変わらないこと、本文の `$Format:%H$` を書き換えないことを確かめる（`git archive` の版では落ちる）
+- G3: service の判定を項目単位にした（URL は query のキー、キーワードの形は空白か先頭の後の `service=`）。host の名前の `db.service.consul` では止めない。userinfo のパスワードの前後に空白があるもの、`#` のある URL は止める
+
+`go test ./...`（Postgres 16 の DB を使うテストを含む）が緑。`issuehub dev parity` は 4,149 本・違い 0 件。ai_edu の 243759e4 を作り直した DB に `issuehub migrate`（dump あり）から取り込み直し（40 秒）、`projects parity` 違い 0 件。
