@@ -329,7 +329,7 @@ func TestReviewKitAndPush(t *testing.T) {
 	plan := filepath.Join(dir, "plans", "P-0001-sample.md")
 	writeFile(t, plan, old+"\n書き換えた\n")
 	setVerdict(t, draft, "NEEDS WORK")
-	if r := runWith(client, "records", "push", dir, "-m", "判定"); r.code == 0 || !strings.Contains(r.stderr, "下書きでないファイルが変わっている") || !strings.Contains(r.stderr, "P-0001") {
+	if r := runWith(client, "records", "push", dir, "--draft", "R-0002", "-m", "判定"); r.code == 0 || !strings.Contains(r.stderr, "下書きでないファイルが変わっている") || !strings.Contains(r.stderr, "P-0001") {
 		t.Fatalf("下書きでないファイルを変えた push = %+v", r)
 	}
 	if projectVersion(t, client) != before {
@@ -338,7 +338,7 @@ func TestReviewKitAndPush(t *testing.T) {
 
 	// 戻して送ると下書きの Review だけが入り、対象の今の改訂と本文は変わらず、古い改訂なので計画行も変えない
 	writeFile(t, plan, old)
-	r = mustRun(t, client, "records", "push", dir, "-m", "判定")
+	r = mustRun(t, client, "records", "push", dir, "--draft", "R-0002", "-m", "判定")
 	if !strings.Contains(r.stdout, "計画行は変えていない") {
 		t.Fatalf("push = %+v", r)
 	}
@@ -362,6 +362,7 @@ func TestReviewKitAndPush(t *testing.T) {
 	})
 	id, dir2, matches := currentPlanKit(t, client)
 	// kit.json の下書きを対象の Plan に書き換え、Plan のファイルを直しても、何も送らない
+	// (--draft に書き換えた ID を渡しても、サーバで判定の無い Review でないので止まる)
 	kitPath := filepath.Join(dir2, "kit.json")
 	original := readFile(t, kitPath)
 	writeFile(t, kitPath, strings.Replace(original, `"draft": "`+id+`"`, `"draft": "P-0001"`, 1))
@@ -369,7 +370,10 @@ func TestReviewKitAndPush(t *testing.T) {
 	planText := readFile(t, plan2)
 	writeFile(t, plan2, planText+"\n書き換えた\n")
 	v := projectVersion(t, client)
-	if r := runWith(client, "records", "push", dir2, "-m", "判定"); r.code == 0 || !strings.Contains(r.stderr, "判定の無い Review でない") || projectVersion(t, client) != v {
+	if r := runWith(client, "records", "push", dir2, "--draft", id, "-m", "判定"); r.code == 0 || !strings.Contains(r.stderr, "--draft") || projectVersion(t, client) != v {
+		t.Fatalf("書き換えた kit.json の push (依頼した下書きの ID) = %+v", r)
+	}
+	if r := runWith(client, "records", "push", dir2, "--draft", "P-0001", "-m", "判定"); r.code == 0 || !strings.Contains(r.stderr, "判定の無い Review でない") || projectVersion(t, client) != v {
 		t.Fatalf("書き換えた kit.json の push = %+v", r)
 	}
 	// 判定済みの別の Review (一式に入っている R-0002) に書き換えても、その判定を書き換えて送れない
@@ -381,14 +385,14 @@ func TestReviewKitAndPush(t *testing.T) {
 	}
 	judgedText := readFile(t, judged[0])
 	writeFile(t, judged[0], strings.Replace(judgedText, "| 最終判定 | NEEDS WORK |", "| 最終判定 | APPROVE |", 1))
-	if r := runWith(client, "records", "push", dir2, "-m", "判定"); r.code == 0 || !strings.Contains(r.stderr, "判定の無い Review でない") || projectVersion(t, client) != v {
+	if r := runWith(client, "records", "push", dir2, "--draft", "R-0002", "-m", "判定"); r.code == 0 || !strings.Contains(r.stderr, "判定の無い Review でない") || projectVersion(t, client) != v {
 		t.Fatalf("判定済みの Review に書き換えた kit.json の push = %+v", r)
 	}
 	writeFile(t, kitPath, original)
 	writeFile(t, judged[0], judgedText)
 	setVerdict(t, matches[0], "NEEDS WORK")
 	// 判定と計画行は 1 つの版で入る
-	if r := mustRun(t, client, "records", "push", dir2, "-m", "判定"); !strings.Contains(r.stdout, "P-0001 の計画行 計画 2 を 差し戻し にした") {
+	if r := mustRun(t, client, "records", "push", dir2, "--draft", id, "-m", "判定"); !strings.Contains(r.stdout, "P-0001 の計画行 計画 2 を 差し戻し にした") {
 		t.Fatalf("push = %+v", r)
 	}
 	if got := projectVersion(t, client); got != v+1 {
@@ -399,6 +403,91 @@ func TestReviewKitAndPush(t *testing.T) {
 	}
 	if r := runWith(client, "reviews", "kit", "sample", id, "--dir", t.TempDir()); r.code == 0 || !strings.Contains(r.stderr, "下書きの Review でない") {
 		t.Fatalf("判定の入った Review の kit = %+v", r)
+	}
+}
+
+// 一式の push は --draft で渡した下書きだけを送る。kit.json の下書きを別の判定の無い Review に替え、その控えを足しても
+// (R-new8 の再現の手順)、その Review にも、その対象の Plan の計画行にも書かない。
+func TestKitPushOnlyTheRequestedDraft(t *testing.T) {
+	client, _, _ := clientFixture(t)
+	editPlan(t, client, func(body string) string {
+		return strings.Replace(body, "| 計画 | 計画 | 計画レビュー | 承認 | v1 APPROVE |\n", "| 計画 | 計画 | 計画レビュー | 承認 | v1 APPROVE |\n| 計画 | 計画 2 | 計画レビュー（2 段目） | レビュー待ち | — |\n", 1)
+	})
+	var doc store.RecordDoc
+	if err := json.Unmarshal([]byte(mustRun(t, client, "records", "get", "sample", "P-0001", "--json").stdout), &doc); err != nil {
+		t.Fatal(err)
+	}
+	idA := strings.TrimSpace(mustRun(t, client, "reviews", "new", "sample", "--target", "P-0001@"+strconv.Itoa(doc.Revision)).stdout)
+	dirA := t.TempDir()
+	out := mustRun(t, client, "reviews", "kit", "sample", idA, "--dir", dirA).stdout
+	if !strings.Contains(out, "--draft "+idA) {
+		t.Fatalf("reviews kit が push に渡す下書きの ID を出さない:\n%s", out)
+	}
+	idB, _, mB := currentPlanKit(t, client)
+	fake := filepath.Join("reviews", idB+"-fake.md")
+	writeFile(t, filepath.Join(dirA, fake), readFile(t, mB[0]))
+	setVerdict(t, filepath.Join(dirA, fake), "APPROVE")
+	kitPath := filepath.Join(dirA, "kit.json")
+	original := readFile(t, kitPath)
+	tamper := func(draft string, version int64, dup bool) {
+		var st fileState
+		if err := json.Unmarshal([]byte(original), &st); err != nil {
+			t.Fatal(err)
+		}
+		st.Draft = draft
+		st.Records = append(st.Records, fileRecord{ID: idB, Kind: "review", Path: filepath.ToSlash(fake), Version: version, SHA256: "0", Role: "draft"})
+		if dup {
+			for _, r := range st.Records {
+				if r.ID == idA {
+					st.Records = append(st.Records, r)
+					break
+				}
+			}
+		}
+		raw, err := json.MarshalIndent(st, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, kitPath, string(raw))
+	}
+	untouched := func(what string) {
+		t.Helper()
+		if got := mustRun(t, client, "records", "get", "sample", idB).stdout; strings.Contains(got, "| 最終判定 | APPROVE |") {
+			t.Fatalf("%s: %s に判定が入った", what, idB)
+		}
+		if got := mustRun(t, client, "records", "get", "sample", "P-0001").stdout; !strings.Contains(got, "| 計画 | 計画 2 | 計画レビュー（2 段目） | レビュー待ち |") {
+			t.Fatalf("%s: P-0001 の計画行が変わった:\n%s", what, got)
+		}
+	}
+	var st fileState
+	if err := json.Unmarshal([]byte(original), &st); err != nil {
+		t.Fatal(err)
+	}
+	v := projectVersion(t, client)
+	for _, c := range []struct {
+		name  string
+		draft string
+		ver   int64
+		dup   bool
+		args  []string
+		want  string
+	}{
+		{"draft を替えて版を進めた控え", idB, st.Version + 1, false, []string{"--draft", idA}, "--draft"},
+		{"draft を替えて版をそろえた控え", idB, st.Version, false, []string{"--draft", idA}, "--draft"},
+		{"draft はそのまま・別の Review の控えの版を進めた", idA, st.Version + 1, false, []string{"--draft", idA}, "版"},
+		{"draft はそのまま・別の Review の控えを足した", idA, st.Version, false, []string{"--draft", idA}, "下書きでないファイルが変わっている"},
+		{"下書きの控えが 2 つ", idA, st.Version, true, []string{"--draft", idA}, "2 個"},
+		{"--draft が無い", idB, st.Version, false, nil, "--draft"},
+	} {
+		tamper(c.draft, c.ver, c.dup)
+		args := append([]string{"records", "push", dirA, "-m", "判定"}, c.args...)
+		if r := runWith(client, args...); r.code == 0 || !strings.Contains(r.stderr, c.want) {
+			t.Fatalf("%s: push = %+v", c.name, r)
+		}
+		if projectVersion(t, client) != v {
+			t.Fatalf("%s: 版が進んだ", c.name)
+		}
+		untouched(c.name)
 	}
 }
 
@@ -440,10 +529,10 @@ func TestKitPushPlanRowWithoutPlainID(t *testing.T) {
 	editPlan(t, client, func(body string) string {
 		return strings.Replace(body, "| 計画 | 計画 | 計画レビュー | 承認 | v1 APPROVE |", "| 計画 | 計画 v25 | 計画レビュー | レビュー待ち | — |", 1)
 	})
-	_, _, matches := currentPlanKit(t, client)
+	first, _, matches := currentPlanKit(t, client)
 	setVerdict(t, matches[0], "APPROVE")
 	v := projectVersion(t, client)
-	if r := mustRun(t, client, "records", "push", filepath.Dir(filepath.Dir(matches[0])), "-m", "判定"); !strings.Contains(r.stdout, "P-0001 の計画行 計画 v25 を 承認 にした") {
+	if r := mustRun(t, client, "records", "push", filepath.Dir(filepath.Dir(matches[0])), "--draft", first, "-m", "判定"); !strings.Contains(r.stdout, "P-0001 の計画行 計画 v25 を 承認 にした") {
 		t.Fatalf("push = %+v", r)
 	}
 	if got := mustRun(t, client, "records", "get", "sample", "P-0001").stdout; !strings.Contains(got, "| 計画 | 計画 v25 | 計画レビュー | 承認 |") || projectVersion(t, client) != v+1 {
@@ -453,7 +542,7 @@ func TestKitPushPlanRowWithoutPlainID(t *testing.T) {
 	id, dir, matches := currentPlanKit(t, client)
 	setVerdict(t, matches[0], "NEEDS WORK")
 	before := mustRun(t, client, "records", "get", "sample", "P-0001").stdout
-	if r := mustRun(t, client, "records", "push", dir, "-m", "判定"); !strings.Contains(r.stdout, "承認 でない計画行が 0 本") {
+	if r := mustRun(t, client, "records", "push", dir, "--draft", id, "-m", "判定"); !strings.Contains(r.stdout, "承認 でない計画行が 0 本") {
 		t.Fatalf("push = %+v", r)
 	}
 	if got := mustRun(t, client, "records", "get", "sample", "P-0001").stdout; got != before {
@@ -497,7 +586,7 @@ func TestKitPushPlanWithShotRefSendsVerdictOnly(t *testing.T) {
 	setVerdict(t, matches[0], "APPROVE")
 	before := mustRun(t, client, "records", "get", "sample", "P-0001").stdout
 	v := projectVersion(t, client)
-	if r := mustRun(t, client, "records", "push", dir, "-m", "判定"); !strings.Contains(r.stdout, "計画行は変えていない") || !strings.Contains(r.stdout, "画像の参照") {
+	if r := mustRun(t, client, "records", "push", dir, "--draft", id, "-m", "判定"); !strings.Contains(r.stdout, "計画行は変えていない") || !strings.Contains(r.stdout, "画像の参照") {
 		t.Fatalf("push = %+v", r)
 	}
 	if got := mustRun(t, client, "records", "get", "sample", "P-0001").stdout; got != before {
@@ -525,7 +614,7 @@ func TestKitAfterDropIsConflict(t *testing.T) {
 	mustRun(t, vars, "projects", "import", "sample", repo, sha)
 	mustRun(t, client, "records", "get", "sample", "P-0001") // 読む口は token なしで通る
 	client["ISSUEHUB_TOKEN"] = newToken()
-	if r := runWith(client, "records", "push", dir, "-m", "判定"); r.code == 0 || !strings.Contains(r.stderr, "409 generation_mismatch") {
+	if r := runWith(client, "records", "push", dir, "--draft", "R-0002", "-m", "判定"); r.code == 0 || !strings.Contains(r.stderr, "409 generation_mismatch") {
 		t.Fatalf("消す前の kit の push = %+v", r)
 	}
 }
@@ -678,7 +767,7 @@ func TestKitAfterRecreateWithoutTargetIsConflict(t *testing.T) {
 	mustRun(t, vars, "projects", "drop", "sample", "--confirm", "sample")
 	mustRun(t, vars, "projects", "create", "sample")
 	client["ISSUEHUB_TOKEN"] = newToken()
-	if r := runWith(client, "records", "push", dir, "-m", "判定"); r.code == 0 || !strings.Contains(r.stderr, "409 generation_mismatch") {
+	if r := runWith(client, "records", "push", dir, "--draft", "R-0002", "-m", "判定"); r.code == 0 || !strings.Contains(r.stderr, "409 generation_mismatch") {
 		t.Fatalf("作り直した後の kit の push = %+v", r)
 	}
 }
@@ -726,14 +815,14 @@ func TestKitPushWhenRecreatedBeforePlanRead(t *testing.T) {
 
 	mode = "fail"
 	v := projectVersion(t, client)
-	if r := runWith(via, "records", "push", dir, "-m", "判定"); r.code == 0 || !strings.Contains(r.stderr, "失敗") {
+	if r := runWith(via, "records", "push", dir, "--draft", "R-0002", "-m", "判定"); r.code == 0 || !strings.Contains(r.stderr, "失敗") {
 		t.Fatalf("同じ世代で Plan を読めない push = %+v", r)
 	}
 	if projectVersion(t, client) != v {
 		t.Fatal("同じ世代で Plan を読めない push で版が進んだ")
 	}
 	mode = "recreate"
-	if r := runWith(via, "records", "push", dir, "-m", "判定"); r.code == 0 || !strings.Contains(r.stderr, "409 generation_mismatch") {
+	if r := runWith(via, "records", "push", dir, "--draft", "R-0002", "-m", "判定"); r.code == 0 || !strings.Contains(r.stderr, "409 generation_mismatch") {
 		t.Fatalf("Plan を読む前に作り直された push = %+v", r)
 	}
 }
@@ -845,7 +934,7 @@ func TestKitPushStopsWhenDraftUnreadable(t *testing.T) {
 	writeFile(t, judged[0], strings.Replace(judgedText, "| 最終判定 | APPROVE |", "| 最終判定 | BLOCKED |", 1))
 	failing, status = "R-0001", http.StatusBadGateway
 	v := projectVersion(t, client)
-	if r := runWith(via, "records", "push", dir, "-m", "判定"); r.code == 0 || !strings.Contains(r.stderr, "下書き R-0001 を確かめられない") {
+	if r := runWith(via, "records", "push", dir, "--draft", "R-0001", "-m", "判定"); r.code == 0 || !strings.Contains(r.stderr, "下書き R-0001 を確かめられない") {
 		t.Fatalf("下書きを読めない push = %+v", r)
 	}
 	if projectVersion(t, client) != v {
@@ -861,7 +950,7 @@ func TestKitPushStopsWhenDraftUnreadable(t *testing.T) {
 	drafts, _ := filepath.Glob(filepath.Join(dir, "reviews", "R-0002-*.md"))
 	setVerdict(t, drafts[0], "APPROVE")
 	failing, status = "R-0002", http.StatusNotFound
-	if r := runWith(via, "records", "push", dir, "-m", "判定"); r.code == 0 || !strings.Contains(r.stderr, "下書き R-0002 を確かめられない") {
+	if r := runWith(via, "records", "push", dir, "--draft", "R-0002", "-m", "判定"); r.code == 0 || !strings.Contains(r.stderr, "下書き R-0002 を確かめられない") {
 		t.Fatalf("下書きが 404 の push = %+v", r)
 	}
 	if projectVersion(t, client) != v {
@@ -869,7 +958,7 @@ func TestKitPushStopsWhenDraftUnreadable(t *testing.T) {
 	}
 	// 読めれば送る
 	failing = ""
-	mustRun(t, via, "records", "push", dir, "-m", "判定")
+	mustRun(t, via, "records", "push", dir, "--draft", "R-0002", "-m", "判定")
 	if got := mustRun(t, client, "records", "get", "sample", "R-0002").stdout; !strings.Contains(got, "| 最終判定 | APPROVE |") {
 		t.Fatalf("R-0002:\n%s", got)
 	}

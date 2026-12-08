@@ -39,8 +39,9 @@ const usage = `使い方:
                                        本文を省くと題名だけの形、題名を省くと slug を題名にする (本文の ID は {{id}})
     issuehub reviews new <project> (--target <ID>@<改訂> | --target-sha <40 桁> --base-sha <40 桁> [--pr <番号>] [--plan <Plan の ID>])
                          [--kind review|code-review] [--slug <slug>] [--from <ファイル>]   依頼中の下書きを作る
-    issuehub records push [<dir>] -m <メッセージ> [--dry-run]
-                                       取り出したファイルの変更を 1 つの変更のまとまりで送る (一式からは下書きの Review だけ。
+    issuehub records push [<dir>] -m <メッセージ> [--draft <Review の ID>] [--dry-run]
+                                       取り出したファイルの変更を 1 つの変更のまとまりで送る (一式からは下書きの Review だけで、
+                                       その ID を --draft で渡す (kit.json の下書きと違えば送らない)。
                                        計画レビューの判定は、対象版が Plan の今の改訂のときだけ計画行に写す)
     issuehub notes add <project> (<本文> | --from <ファイル>)
     issuehub notes promote <project> <N-ID>   メモの題名で起票を作る (メモは残す)

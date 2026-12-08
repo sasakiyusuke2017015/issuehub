@@ -342,6 +342,7 @@ func cmdRecordsStatus(e env, args []string) error {
 func cmdRecordsPush(e env, args []string) error {
 	fs := flag.NewFlagSet("records push", flag.ContinueOnError)
 	message := fs.String("m", "", "")
+	draft := fs.String("draft", "", "")
 	dryRun := fs.Bool("dry-run", false, "")
 	asJSON := fs.Bool("json", false, "")
 	pos, err := parseArgs(fs, args, -1)
@@ -380,6 +381,15 @@ func cmdRecordsPush(e env, args []string) error {
 			ids = append(ids, r.ID+" ("+r.Path+")")
 		}
 		return fmt.Errorf("取り出したファイルが無い (何も送っていない。消すのは records push ではできない): %s", strings.Join(ids, "・"))
+	}
+	if kit {
+		// kit.json は一式のディレクトリ (レビュアーが書ける所) にあるので、送る下書きの ID は依頼した側が引数で渡し、
+		// kit.json の下書きと控えの形がその一式のままかを確かめる (別の Review と、その対象の Plan の計画行を書かせない)
+		if err := checkKitState(st, *draft); err != nil {
+			return err
+		}
+	} else if *draft != "" {
+		return fmt.Errorf("%w: --draft は一式 (reviews kit) の置き場だけで使う", errUsage)
 	}
 	if kit {
 		// 一式から送るのは下書きの Review だけ。ほかのファイルを変えていたら、古い改訂で対象を上書きしないよう何も送らない
@@ -488,6 +498,30 @@ func cmdRecordsPush(e env, args []string) error {
 	}
 	// 送らなかった記録は、取り出した版のまま残す
 	return saveState(root, stateFile, st)
+}
+
+// checkKitState は一式の控えを確かめる: 送る下書きの ID (引数) が kit.json の下書きと同じ・下書きの記録がちょうど 1 つ・
+// 全記録の版が一式の版と同じ。違えば何も送らない (版を書き換えて base を進める形・別の Review を足す形を止める)。
+func checkKitState(st fileState, draft string) error {
+	if draft == "" {
+		return fmt.Errorf("%w: 一式の置き場の push は送る下書きの ID を --draft <ID> で渡す (reviews kit が出した ID。何も送っていない)", errUsage)
+	}
+	if draft != st.Draft {
+		return fmt.Errorf("kit.json の下書き (%s) が --draft (%s) と違う (何も送っていない)", st.Draft, draft)
+	}
+	drafts := 0
+	for _, r := range st.Records {
+		if r.ID == st.Draft {
+			drafts++
+		}
+		if r.Version != st.Version {
+			return fmt.Errorf("kit.json の %s の版 (%d) が一式の版 (%d) と違う (何も送っていない)", r.ID, r.Version, st.Version)
+		}
+	}
+	if drafts != 1 {
+		return fmt.Errorf("kit.json に下書き %s の記録が %d 個ある (1 個のはず。何も送っていない)", st.Draft, drafts)
+	}
+	return nil
 }
 
 // checkKitDraft は一式の下書きを送ってよいかを確かめる。送ってよいのは、同じ世代で判定の無い Review と確かめられたときと、
@@ -617,5 +651,9 @@ func cmdReviewsKit(e env, args []string) error {
 		}
 		fmt.Fprintf(e.stdout, "%s  %s\n", r.Role, r.Path)
 	}
-	return saveState(root, kitFile, st)
+	if err := saveState(root, kitFile, st); err != nil {
+		return err
+	}
+	fmt.Fprintf(e.stdout, "判定を書いたら送る: issuehub records push %s --draft %s -m <メッセージ>\n", *dir, kit.Draft)
+	return nil
 }
