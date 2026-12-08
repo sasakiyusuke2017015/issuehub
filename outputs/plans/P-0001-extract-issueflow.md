@@ -93,6 +93,7 @@
 | レビュー | R-0071 | 生成 |
 | レビュー | R-0072 | 生成 |
 | レビュー | R-new-extract-issueflow-review | 生成 |
+| レビュー | R-new10-extract-issueflow-review | 生成 |
 | レビュー | R-new2-extract-issueflow-review | 生成 |
 | レビュー | R-new3-extract-issueflow-review | 生成 |
 | レビュー | R-new4-extract-issueflow-review | 生成 |
@@ -1095,6 +1096,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 2026-12-08 | PR 6（デプロイ・バックアップと復元）を子 Plan に切り出した。計画レビュー v45 の B1 は子 Plan の論点にした。理由: B1 は PR 6 と PR 4 の境界の設計で、PR 3 の着手を止めないため（人の判断） | 子 Plan は P-new-issuehub-deploy-backup（PR 6・検証 1d・2a・2b。B1 はその論点 1。P-new-issuehub-storage-search の論点 4 から同じ問いを指す）。本文は移すだけで、決めた中身は変えていない。写しからの復元の 3（履歴なしの上限）は PR 3 が作るので、P-0001 の「取り込みと書き出し」に残した |
 | 2026-12-08 | 計画レビュー v46（Codex・NEEDS WORK）の B1 と N1 を反映した（見送りなし）。B1: 書き込みの 2 で、権限を確かめ直した後・保存済みの結果（`op_results`）を返す前に `baseGeneration` を今の世代と照らし、違えば 409（`generation_mismatch`）で今の世代と版を返し、保存済みの結果は返さない。同じ世代の送り直しは、3 の版の競合の判定より先に保存済みの結果を返す。PR 3 の自動テストに、世代だけを変えた fixture での送り直しを足した。N1: 「当て方」に、F-0001 の導出では c3 に PR 6 の検証 1d も出ることを足した | Review（R-new8-extract-issueflow-review） |
 | 2026-12-08 | 計画レビュー v47（Codex・NEEDS WORK）の B1 と N1 を反映した（見送りなし）。B1: 保存済みの結果を返す再送の成功の応答は、作った記録の ID・変えた記録の一覧・コミットした版を保存済みの値のまま返し、世代は今のプロジェクトの世代を返す（保存したときの世代は返さない。`op_results` は世代を持たない）。応答の版はその操作がコミットした版で、今の先頭の版とは限らない。PR 3 の自動テストに、作成と操作の再送の (a)〜(d) を書いた。N1: エラー一覧の `generation_required` の条件を「`base` があり `baseGeneration` が無いとき」に揃えた | `op_results` は記録と同じ dump から戻るので、保存済みの結果があればその版は今の世代に在り、応答の世代と版の組を次の書き込みにそのまま使える。Review（R-new9-extract-issueflow-review） |
+| 2026-12-08 | 計画レビュー v48（Codex・APPROVE）。N1（再送の試験で、先頭の版を進めてから世代を変える）は Plan を変えずに起票 I-new-retry-test-head-advanced にした。PR 3 の実装に入る | APPROVE の後に Plan を変えると計画レビューの取り直しになるため。N1 は PR 3 の実装のときに PR 3 の自動テストへ足す。Review（R-new10-extract-issueflow-review） |
 
 ## 進捗
 
@@ -1103,7 +1105,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 計画 | 計画 | 計画レビュー（土台の版。2026-12-07 の組み直しで設計が変わった） | 承認 | v8 APPROVE · PR なし（基準ブランチへ直 push） |
 | 計画 | 計画 v13 | 計画レビュー（DB だけを正本にし、ai_edu の記録を移す版） | 承認 | v13 APPROVE |
 | 計画 | 計画 v30 | 計画レビュー（v25 に、別の端末で決めた Go の採用・forge なしのプロジェクト・AI を内包しない・名詞 → 動詞のコマンドを足した版。v26〜v29 の指摘を反映） | 承認 | v30 APPROVE · #1 |
-| 計画 | 計画 v31 | 計画レビュー（検証 1a の URL の形と、書き出しとの比較で期待する結果を、PR 2 の実装に合わせた版） | 差し戻し | v47 NEEDS WORK |
+| 計画 | 計画 v31 | 計画レビュー（検証 1a の URL の形と、書き出しとの比較で期待する結果を、PR 2 の実装に合わせた版） | 承認 | v48 APPROVE |
 | PR | PR 1 | 記録の中核（issueflow を仕様にして Go で書き直す）・照合のテスト・一致の検査（issuehub のリポジトリ） | マージ済み | v7 APPROVE · #2 · #3 |
 | PR | PR 2 | DB の migration・取り込み・書き出し・読む API・コマンドの読む口（issuehub のリポジトリ） | マージ済み | v11 APPROVE · #4 · 人の確認: DB の migration（issuehub 専用の DB） |
 | PR | PR 3 | 書き込み・番号・検査・人が書く状態・版・操作の口・token・メモ・Review の対象版・review-kit・backlog（issuehub のリポジトリ） | 未着手 | #5 · 人の確認: 認証と書き込みの口 |
