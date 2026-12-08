@@ -21,6 +21,7 @@
 | 関係 | 相手 | 備考 |
 |---|---|---|
 | 対象 | P-0001 | PR 3 の再レビュー（Codex の 4 回目）。前回は R-new7-extract-issueflow-code-review（Codex の v3・BLOCKED・対象版 a73738a9） |
+| 派生先 | I-new-update-refers-new-record | 生成 |
 
 ## 依頼
 
@@ -137,3 +138,25 @@ PR 3 のコードの再レビューをしてください。
 - [x] 両方のコード差分で `git diff --check` は成功した。D4 は issuehub に実行器が無いため、隣接する ai_edu の読み取り専用の照合関数に対象ツリーと 2 つの比較元を渡した。両方 0 件。実行器は Go を認識しないため、Go の試験差分は目視で確認した。変更前に存在した部品の不在だけを固定する追加は確認できなかった。
 
 BLOCKED
+
+## 対応
+
+取り込んだ側（Claude Code）が書く。5 件のうち 4 件（B22・B23 の一部・B24・B25）は前の直しで足した込み入った処理（語の新旧の推定・改行の後からの復元・取り出し直しの分岐）から出ていたので、継ぎ足さずに作りを単純にして種類ごと無くした。見送りなし。直したコードは 10fef586aa49ef8112af6b7c991bf3d1f1964001。
+
+| 指摘 | 対応 |
+|---|---|
+| B21 | 直した。push の後の取り出し直しを 1 本の流れにした（[files.go](../../cmd/issuehub/files.go) の `cmdRecordsPush`）。(1) 送った全部の記録の本文と、送った版の改訂を先にそろえる。(2) ファイルを 1 つずつ、置き換える直前に読み直して送った本文と比べ、同じなら取り出した本文で置き換え、違えば残す。(3) 控えを最後に 1 回書く。控えは、置き換えた記録は取り出した本文・その版・その改訂、残した記録は送った本文・送った版・その改訂の組。分岐ごとに別の経路で控えを書かない。試験 cmd の TestPushComparesEachFileJustBeforeWriting（2 つの記録を送り、後の記録の GET の間に先の記録のファイルを書き換える。書き換えたファイルは残り、もう一方は取り出し直され、控えはどちらも送った版・改訂 2 で本文の組が合う）。エディタとの競り合いは、置き換える直前の比較までしか防げない。比較してから書き込むまでの数行の隙間に保存されると上書きする（ファイルの比較と置き換えを原子的に行う手段が無い）。 |
+| B22 | 直した。語の新旧を推定する処理（`ReplaceAddedPlaceholders`・`addedPlaceholders`・行の差分・類似度）を消した。Plan の「番号」の節の決めに戻し、`{{id}}` と `{{new:<key>}}` を置き換えるのはその変更のまとまりで作る記録（本文・ヘッダ・系譜。コードの外。解決できない `{{new:…}}` は 422）だけにした。更新する記録（changeset の update・records push・issue-update・操作の口が組み立てた全文）は置き換えず、解決できない語にも数えず、送った文字のまま保存する（[store/write.go](../../internal/store/write.go) の `placeholders`）。比べる処理が無いので、更新は本文の長さに比例する。試験 store の TestLargeUpdateIsLinear（語を含む 5 MiB 弱の本文の更新が 20 秒以内で済み、送ったまま保存される。手元では約 3 秒）。 |
+| B23 | 直した。取り出し直しの (1) で、本文の GET と改訂の一覧のすべてのページの `generation` を、送った結果の世代と照らし、1 つでも違えば何も書かずに止まる（[files.go](../../cmd/issuehub/files.go) の `revisionAt`）。試験 cmd の TestPushStopsWhenRecreatedBeforeRevisions（本文の GET の後・改訂の一覧の GET の前に作り直すと、置き場の本文と控えが変わらずに止まる）。 |
+| B24 | 直した。後からの復元（`KeepLineEndings`）をやめ、行の中身と行ごとの改行を持つ土台（[jsstr.go](../../core/jsstr.go) の `lineDoc`）を作り、操作が書き換える関数（表のセル・ヘッダの値・状態・人が書く値・手順・判断ログ・論点・題名・本文・メモ・手順の起票の印・作るときの状態の行・置き換え）をすべてこの土台に通した。触らない行の中身と改行は元のバイト列のまま継ぐ。新しく書く行の改行は直前の行の改行にそろえる（先頭に足すときは次の行。改行の無い最後の行の後ろに足すときは、その行に本文で最初に出てくる改行を付け、足した最後の行を改行なしにする）。最後の行まで消すと、残った最後の行が消した最後の行の改行を継ぐので、`wontdo` は末尾に改行が無い起票でも付ける → 取り消すで元のバイト列に戻る。sync・assign の書き換え（issueflow と同じ出力を出す側）は今のまま。試験 core の TestOpsKeepEveryLineEnding（全部の操作を、LF・CRLF・混在・末尾に改行なしの 6 通りの入力に当て、変えた行と足した行のほかがバイト単位で同じで、中身は LF の入力に当てた結果と同じ。decide（論点の行と離れた判断ログ）と wontdo（ヘッダと末尾）を含む）・TestWontdoRoundTripKeepsBytes。 |
+| B25 | 直した。B22 と同じ直しで、更新の語を推定で置き換える処理そのものが無くなった。試験 store の TestUpdateKeepsPlaceholders（同じ変更で key `a` の起票を作りつつ、既にある記録の更新に `{{id}}`・`{{new:a}}`・`{{new:zz}}` を書くと、更新は送ったまま保存され、作る記録の `{{id}}`・`{{new:a}}` は置き換わる）・TestPlaceholdersInProseAreKept（このリポジトリの P-0001 と R-0009 の行を持つ記録への操作と全文の更新が、地の文を変えない）。 |
+
+決めた点:
+
+- `ng-issue` の印・起票の口の題名・メモの本文の扱いは今のまま。issue-update の `images` のキーは起票の ID で書く（更新なので `{{id}}` は更新する記録を指さず、422 `invalid_image_ref`）。OpenAPI の説明を直した
+- 更新する記録から同じ変更で作る記録の番号を指す使い方は、Plan の fixture・検証の手順・コマンドに無いことを確かめた（fixture の作る記録どうしは同じ変更の中で参照し、棚の系譜は人が既にある起票の ID を書く）。2 回の書き込みで行うものとして I-new-update-refers-new-record に起票した
+- 起票 I-new-placeholder-rewritten-line-ambiguous は、作りを変えて要らなくなったので取り下げた（やらない）。ファイルを消すと、書き換えない Review（R-new9・この Review）と判断ログの参照が解決できず `assign` が止まるので、消さずに `やらない` にした
+
+消したコード: core の `ReplaceAddedPlaceholders`・`addedPlaceholders`・`placeholderAt`・`commonLines`・`lineLikeness`・`KeepLineEndings` と、`Change` の `raw`。core/write.go は +21 −214。コード（試験を除く）全体で +201 −359（OpenAPI を含む）。
+
+検査: `go build ./...`・`go vet ./...`・`gofmt -l .`（出力なし）。`go test -count=1 ./...`（`ISSUEHUB_TEST_DATABASE_URL` あり・ai_edu の記録の試験 `ISSUEHUB_AIEDU_CLONE` あり）は全 package が ok（store 314 秒・cmd 164 秒・api 61 秒・db 52 秒・core 8 秒・parity 8 秒。TestBacklogMatchesIssueflowOnAIEdu・TestIssueCreateWithin3sOnAIEdu が PASS）。`-race -count=1` は `./core ./internal/store` の置き換え・改行・操作・並行の試験と、`./cmd/issuehub` の `TestPush|TestKit|TestWorkdirLock|TestCheckout|TestWriteCommands` が ok。改訂の一覧の世代の確かめを外すと TestPushStopsWhenRecreatedBeforeRevisions が落ちることを見た。改行の土台を全部の行を同じ改行で継ぐ形に壊すと TestOpsKeepEveryLineEnding が落ちることを見た。
