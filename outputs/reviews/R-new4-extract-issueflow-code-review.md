@@ -17,6 +17,7 @@
 | 関係 | 相手 | 備考 |
 |---|---|---|
 | 対象 | P-0001 | PR 3（実装計画の 3 と PR 3 の自動テスト）。比較元は origin/main。PR 3 のコードは 89bbfd621a87bf65dae86d2b58d2c196a0a1b637 より後の commit |
+| 派生先 | I-new-write-check-scope | 生成 |
 
 ## 依頼
 

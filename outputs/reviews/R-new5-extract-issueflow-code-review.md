@@ -17,6 +17,7 @@
 | 関係 | 相手 | 備考 |
 |---|---|---|
 | 対象 | P-0001 | PR 3 の再レビュー。Codex のコードレビュー v1（R-new4-extract-issueflow-code-review・対象版 b4a882af・BLOCKED）の直しの確認。Claude Code の前回は R-new3-extract-issueflow-code-review（対象版 fbeb2b1f・APPROVE）。見たコードの差分は fbeb2b1f..884ac323（3e122b98 の N15 の直しを含む）。884ac323 から HEAD 5bc19ff5 までの差は outputs/ と HANDOVER.md だけ（`git diff --no-renames --name-only 884ac323 HEAD` で確かめた） |
+| 派生先 | I-new-write-check-files-from-stored-images | 生成 |
 
 ## 依頼
 
@@ -141,3 +142,14 @@ PR 3 の再レビュー（Claude Code のコードレビュー 04）をしてく
 - N17・N18 は任意。見送るなら起票する（N18 は PR 4 で `Files` を保存済みの対応から引くときに確かめる）
 
 最終判定: NEEDS WORK
+
+## 対応
+
+取り込んだ側（Claude Code）が書く。
+
+| 指摘 | 対応 |
+|---|---|
+| B9 | 再現した（checkout の置き場への review-kit が通り、手元の直しを一式の古い改訂の本文で上書きした）。置き場の混在を禁じた: `reviews kit` は空か無い置き場にだけ書く（`state.json`・`kit.json`・記録のファイルのどれかがあれば何も書かずに止まる）。`records checkout` は `kit.json` のある置き場に書かない。`kit.json` と `state.json` の両方がある置き場は `status`・`push` が読まずに止まる。2 つの置き場がどちらのコマンドからも混ざらないので、`kit.json` を消しても一式の本文が `state.json` の控えの変更として送られる経路は無い。試験 `TestCheckoutAndKitDoNotShareWorkdir` |
+| N17 | 直した。書き込みの要求のうち、本文（`body` の文字列）でない欄の名前と値の、読んだ後の大きさの合計を 1 MiB で照らし、超えたら 413 `too_large`。試験 `TestNonBodyFieldsLimit`（`message`・`images` のキー・題名） |
+| N18 | 起票 I-new-write-check-files-from-stored-images にした（PR 4 で、書き込みの検査の `Files` を保存済みの画像の対応から引く） |
+| 全件の検査と Plan の検査の範囲 | 人の判断（2026-12-09・D7 = b）で、PR 3 では今の実装のままにし、起票 I-new-write-check-scope にした |
