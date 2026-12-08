@@ -277,7 +277,7 @@ issueflow の `check` の規則を、記録の中核のライブラリ（下）�
   Go のテストは、同じ入力で fixture と同じ結果（導出した値・検査のエラーの規則と記録と行）を返すことを確かめる。テストが一時ディレクトリにファイルを置くのが入力の組み立てのためだけなら、置いた記録を記録の集まりにして fixture にする（系譜の相手の不在のような負の入力も残す）。「作らない」にしてよいのは、この Plan でやめる規則（ファイル名の形・ファイル名と H1 の一致・仮の名前・`assign`・git の照会・生成物の一致）のテストだけで、対応の表にやめる規則の名前を理由として書く
 - **導出が同じことを機械で確かめる**: issuehub のリポジトリに一致の検査（`issuehub projects parity`）を持つ。リポジトリの `outputs/` の 1 つの commit について、
   その commit の issueflow の `sync` の結果（commit 済みのファイルの生成物）と、issuehub の中核の導出（取り込んだ記録から導いた生成物）を記録ごと・行ごとに比べ、違いを一覧にする。
-  違いが 0 件であることが、取り込みと切り替えの条件（検証 1a・検証 3a）。
+  終了コードが 0 で違いが 0 件であることが、取り込みと切り替えの条件（検証 1a・検証 3a）。記録として読めないファイル（名前の形が違う・symlink・submodule）があると、照合できた記録に違いが無くても終了コードは 1 になる。
   PR 1 では DB が無いので、開発用の `issuehub dev parity <clone> <sha>` が clone のその commit の `outputs/` を記録の集まりに読んで中核で導き、同じ比べ方をする。PR 2 からは `issuehub projects parity <project> <clone> <sha>` が取り込んだ記録で比べる（比べる中身は同じ）。どちらも、仕様にした issueflow の sha と照らした記録の sha を出力に出し、PR の本文に控える
 - `@sdt/issueflow` には依存しない（書き直した後は、issuehub の中核が正）
 
@@ -373,10 +373,10 @@ issueflow の `check` の規則を、記録の中核のライブラリ（下）�
 
 - `issuehub projects import <project> <git のディレクトリ> <sha>`（コンテナの中のコマンド。clone を読むだけで、元のリポジトリには書かない）が、その commit の `outputs/` の記録・検証台帳・画像を、
   番号を変えずに空のプロジェクトへ 1 つの版として入れる。生成物は取り除き、人が書く状態は分けて持つ（「記録の持ち方」）。`outputs/README.md` は入れない
-- 取り込みは、読んだ記録の集まりを issuehub の中核の検査に通し、落ちたら何も入れない。その commit で issueflow の `check` が通ることは、取り込む人が clone で先に確かめる（issuehub のバイナリは issueflow を流さない。ai_edu の develop は毎晩の CI が見ている）。取り込んだ後に `issuehub projects parity` を流し、違いが 0 件でなければ取り込みを戻す
+- 取り込みは、読んだ記録の集まりを issuehub の中核の検査に通し、落ちたら何も入れない。その commit で issueflow の `check` が通ることは、取り込む人が clone で先に確かめる（issuehub のバイナリは issueflow を流さない。ai_edu の develop は毎晩の CI が見ている）。取り込んだ後に `issuehub projects parity` を流し、終了コードが 0 で違いが 0 件でなければ取り込みを戻す
 - 空でないプロジェクトへの取り込みは止まる
 - `issuehub projects export <project> <ディレクトリ> [--legacy]` が、今の版の記録を issueflow の書式のファイル（生成物を差し込んだもの・ファイル名 `<ID>-<slug>.md`・置き場は `outputs/<種類>/`）に書き出す。
-  取り込んだ commit の `outputs/` と、取り込んだ直後に書き出したものは、改行の違いと `outputs/README.md` を除いて同じになる（検証 1a）。
+  取り込んだ commit の `outputs/` の記録（5 種類の置き場の番号付きのファイルと検証台帳）は、取り込んだ直後に書き出したものと改行の違いを除いて同じになる。取り込まないファイル（`outputs/README.md`・置き場の `_template.md`・`outputs/audits/` の下の記録でないファイル）は書き出しに出ない（検証 1a）。
   `--legacy` は切り替えを戻すときの形（「ai_edu の切り替え」の「戻し方」）で、記録を `<ディレクトリ>/outputs/`、メモを別の `<ディレクトリ>/notes/` に書き出す（メモはリポジトリに入れない）
 - 同じ書き出しを、API の `GET /api/v1/projects/<id>/export` が tar.gz で返す（「バックアップと復元」の写し）。中身は、記録とメモの Markdown（生成物を差し込んだもの）・記録が参照する画像（`outputs/shots/`）・依頼中の Review が対象版に指す記録の改訂の本文（今の改訂と違うときだけ。`revisions/<ID>@<改訂>.md`）・`manifest.json`（版の番号・種類ごとの次の番号・記録ごとの ID と slug と今の改訂の番号と人が書く状態と依頼中の印・`revisions/` に入れた改訂の一覧・各ファイルの SHA-256）。メモの添付の中身は含めない（名前と SHA-256 だけを manifest に書く）
 - **写しからの復元**は、git からの取り込みとは別のコマンド `issuehub projects restore-snapshot <project> <tar.gz>`（コンテナの中）。入力の検査は git の木と旧 issueflow ではなく manifest で行う:
@@ -522,7 +522,7 @@ ai_edu の記録を `ai-edu` プロジェクトへ移し、ai_edu のリポジ�
 1. PR 7 を、記録を読む所が issuehub を向いた状態で作り、戻すための PR のブランチも作る。開発 PC で検証 1f と 1g を行い、別の製品のコードレビューの APPROVE まで済ませる（マージはまだ）
 2. **記録の書き込みを止める**: stg の棚を「受付を閉じたまま、途中の操作の片付けだけ流す」状態で起動し直し（P-0435 の PR 0）、未完了の操作が 0 になるのを待つ。
    記録（`outputs/`）を変える PR のマージと直 push を止める。止めた時点の develop の先頭を**切替元の sha** として知らせる
-3. issuehub で `issuehub projects import ai-edu <clone> <切替元の sha> --forge gitea --repo sasaki_yusuke/ai_edu` と `issuehub projects parity ai-edu <clone> <切替元の sha>` を流す（取り込みはこの 1 回だけ。出力は担当が控える）。違いが 0 件でなければ止めて 2 の前に戻る（このときは ai_edu に何も変えていないので、棚を通常の状態で起動し直すだけで戻る）。
+3. issuehub で `issuehub projects import ai-edu <clone> <切替元の sha> --forge gitea --repo sasaki_yusuke/ai_edu` と `issuehub projects parity ai-edu <clone> <切替元の sha>` を流す（取り込みはこの 1 回だけ。出力は担当が控える）。`parity` の終了コードが 0 でないか違いが 0 件でなければ止めて 2 の前に戻る（このときは ai_edu に何も変えていないので、棚を通常の状態で起動し直すだけで戻る）。
    続けて、担当だけに書く権限を付ける: `issuehub users grant gitea:<担当の Gitea のユーザー名> ai-edu` と `issuehub tokens create --project ai-edu --scope write --name <担当>/cli`（値は担当の PC の `ISSUEHUB_TOKEN` にだけ入れる）。ほかの人には 6 まで付けない（旧い棚の受付を閉じてから正本を切り替えるまで、担当の確かめのほかに書き込みが入らない）
 4. PR 7 に develop（切替元）を取り込み、`outputs/` を消した版で、APPROVE の対象版からの差が `outputs/` の削除と取り込みだけであることを確かめてマージする
 5. マージの後、develop の先頭で `outputs/` が無いことと、ai_edu の worktree から `issuehub issues new ai-edu ...` で起票が作れることと、棚の `ai-edu` にブラウザで保存できることを確かめる（検証 3a）
@@ -537,7 +537,7 @@ ai_edu の記録を `ai-edu` プロジェクトへ移し、ai_edu のリポジ�
 
 1. `issuehub projects freeze ai-edu` で書き込みを止める（API・MCP・画面の書き込みが 423 になる）。止めた時点の版の番号を知らせる
 2. `issuehub projects export ai-edu <dir> --legacy` で、その版を書き出す（記録は `<dir>/outputs/`、メモは `<dir>/notes/`。issuehub で振った番号もそのままファイル名に出る。画像は `outputs/shots/`）
-3. 戻すための PR のブランチに、書き出した `outputs/` だけを足し、`pnpm issueflow sync` → `pnpm issueflow check` が通ることを確かめて、PR を出してマージする。`<dir>/notes/` は戻す担当の PC に保管する
+3. 戻すための PR のブランチに、書き出した `outputs/` と、旧 issueflow の運用に要る記録でないファイル（`outputs/README.md`・5 つの置き場の `_template.md`・`outputs/audits/issueflow-uiux-evidence/`）を足す。記録でないファイルは書き出しに無いので、切替元の sha から取り出す: `git checkout <切替元の sha> -- outputs/README.md outputs/plans/_template.md outputs/reviews/_template.md outputs/issues/_template.md outputs/audits/_template.md outputs/flows/_template.md outputs/audits/issueflow-uiux-evidence`。続けて `pnpm issueflow sync` → `pnpm issueflow check` が通ることを確かめて、PR を出してマージする。`<dir>/notes/` は戻す担当の PC に保管する
 4. stg の棚を通常の状態で起動し直し、棚で検証の手順を 1 つ保存できることを確かめる
 5. 戻したことを知らせる。issuehub の `ai-edu` は凍結のまま残す（消さない）
 - 戻した後に残らないもの: 改訂の履歴（git には書き出した 1 つの commit として入る）・版の「書いた人」・メモ（リポジトリに入れない）。どれも issuehub の凍結したプロジェクトで読める
@@ -570,6 +570,7 @@ ai_edu の記録を `ai-edu` プロジェクトへ移し、ai_edu のリポジ�
    自動テスト: 取り込みと書き出しで同じ `outputs/` に戻る・空でないプロジェクトへの取り込みは止まる・取り込んだ後の次の番号が種類ごとの最大 + 1・撤回とやらないを取り込んで書き出すと同じ値に戻る・
    未適用の migration があると適用の前に dump を取り、dump に失敗したら適用しない・2 つの `migrate` を同時に流しても 1 回だけ適用される
 3. **PR 3**: 書き込み（変更のまとまり・番号・`{{id}}` と `{{new:<key>}}`・生成物の取り除き・人が書く状態・検査・409・`dryRun`・上限・凍結・止まるとき）・「操作の口」・token（期限・最後に使った時刻・回数の上限）・メモ・Review の対象版・`review-kit` を作る。
+   生成物の取り除きは、PR 2 が改訂に残すもの（判断ログの 2026-12-08 の「PR 2 の生成物の持ち方」の行と、コードレビュー v1 の行の「行が sync の書く形のときだけ取り除く」）と同じ規則で書き込みにも当て、値が変わって行の形が戻る場合の扱いは [I-0007](../issues/I-0007-spaced-row-after-state-change.md) で決める。
    自動テスト: token なしは 401・期限切れは 401・`read` は 403・凍結中は 423・同時に作った 2 つの起票が別の番号になる（並べて 20 回）・クライアントが書いた ID は 422・消した番号を使い回さない・
    系譜を消す更新・存在しない相手・生成物を手で変えた文書は 422 で何も入らない・`❌ 撤回` と `やらない` は送れて、外すと導出の値に戻る・`base` の後に同じ記録が変わっていれば 409・別の記録だけなら通る・
    起票を作ると同じ版でフローができる・`回収` を書いた Plan がフローに写る・`{{new:<key>}}` がコードの中で置き換わらない・メモの本文の `` ai_edu の起票 `I-new-x` `` が記録の書き込みを止めない・
@@ -610,7 +611,7 @@ ai_edu の記録を `ai-edu` プロジェクトへ移し、ai_edu のリポジ�
 
 ## 検証
 
-検証は 2 つに分ける。**文書の導出が issueflow と同じこと**は `issuehub projects parity`（違い 0 件）で確かめる。**画面・コマンド・API・MCP が要件を満たすこと**は、下の手順と自動テストで別に確かめる（parity はこれの代わりにならない）。
+検証は 2 つに分ける。**文書の導出が issueflow と同じこと**は `issuehub projects parity`（終了コード 0 で違い 0 件）で確かめる。**画面・コマンド・API・MCP が要件を満たすこと**は、下の手順と自動テストで別に確かめる（parity はこれの代わりにならない）。
 「巻き取る記録」で元の Plan の検証をスキップにした行は、どの手順で同じことを確かめるかを「巻き取る記録」の 4 に書いた。
 行う順は 1a → 1b → 1e → 1c → 1d → 1h（PR 6 の後）→ 2a → 2b → 1f → 1g（PR 7 と戻すための PR のブランチを作った後・PR 7 のマージの前）→ 3a → 3b。各検証は、使うプロジェクトと token を前提に書く。
 
@@ -624,13 +625,13 @@ ai_edu の記録を `ai-edu` プロジェクトへ移し、ai_edu のリポジ�
 - 取り込みは約 4,000 本あり時間がかかる。コマンドが返るまで待ち、20 分たっても返らなければ不具合にする
 
 - [ ] `docker compose up -d` を流して前提の上限まで待つ → `docker compose ps` で issuehub・postgres・storage が `healthy` で、migrate が `exited (0)`
-- [ ] `docker compose exec issuehub issuehub projects import ai-edu-copy /import/ai_edu $S` を流し、かかった時間を控える → 出力の種類ごとの件数が、`C:/issuehub-import/ai_edu/outputs` の `plans`・`reviews`・`issues`・`audits`・`flows` のファイルの数と同じで、検証台帳が 1 件
-- [ ] `docker compose exec issuehub issuehub projects parity ai-edu-copy /import/ai_edu $S` を流す → 出力の最後の行が「違い 0 件」
+- [ ] `docker compose exec issuehub issuehub projects import ai-edu-copy /import/ai_edu $S` を流し、かかった時間を控える → 出力の種類ごとの件数が、clone の `$S` の番号付きの記録の数と同じで、検証台帳が 1 件。数は種類ごとに `git -C C:/issuehub-import/ai_edu ls-tree --name-only "$S" outputs/<置き場>/ | Select-String -Pattern "/[PRIAF]-[0-9]{4}-[^/]*\.md$" | Measure-Object` で取る（`<置き場>` は `plans`・`reviews`・`issues`・`audits`・`flows`。`_template.md` と記録でないファイルは数えない）
+- [ ] `docker compose exec issuehub issuehub projects parity ai-edu-copy /import/ai_edu $S` を流し、続けて `$LASTEXITCODE` を見る → 終了コードが 0 で、出力の最後の行が「違い 0 件」
 - [ ] `curl.exe -s http://localhost:6020/api/v1/projects/ai-edu-copy/records/P-0001` を引く → 応答の `body` の 1 行目が clone の `outputs/plans/` の `P-0001-` で始まるファイル（ai_edu の P-0001）の 1 行目と同じで、ヘッダの `ステータス` も同じ
 - [ ] clone で `git grep -l "❌ 撤回" -- outputs/plans` の 1 本目と `git grep -l "| 状態 | やらない |" -- outputs/issues` の 1 本目を選び、それぞれ `curl.exe -s http://localhost:6020/api/v1/projects/ai-edu-copy/records/<ID>` で引く → 応答の `body` のヘッダの値が `❌ 撤回`・`やらない` のまま
 - [ ] `curl.exe -s http://localhost:6020/api/v1/projects/ai-edu-copy` を引く → 種類ごとの次の番号が、clone の各置き場の番号の最大 + 1
 - [ ] `docker compose exec issuehub issuehub projects export ai-edu-copy /tmp/export` の後に `docker compose cp issuehub:/tmp/export C:/issuehub-export` を流し、`git diff --no-index --ignore-cr-at-eol --stat C:/issuehub-import/ai_edu/outputs C:/issuehub-export/outputs` を流す → 出力に出るファイルが、clone にだけある記録でないファイル（`outputs/README.md`・名前が `_template.md` のファイル・`outputs/audits/issueflow-uiux-evidence/` の下のファイル）だけ
-- [ ] `docker compose restart issuehub` の後に、3 行目の `parity` をもう一度流す → 出力の最後の行が「違い 0 件」
+- [ ] `docker compose restart issuehub` の後に、3 行目の `parity` をもう一度流し、続けて `$LASTEXITCODE` を見る → 終了コードが 0 で、出力の最後の行が「違い 0 件」
 - [ ] 2 行目で控えた取り込みの時間を、Plan の判断ログに書く → 書けている
 
 ### 検証 1b
@@ -653,7 +654,7 @@ ai_edu の記録を `ai-edu` プロジェクトへ移し、ai_edu のリポジ�
 - [ ] `issue.json` を認証のヘッダを付けずに書き込みの URL へ送る → 最後の行が `401` で、本文が `{"error": ..., "code": ..., "details": ...}` の形
 - [ ] `issue.json` を `-H "Authorization: Bearer $R"` を付けて送る → 最後の行が `403`
 - [ ] `issue.json` を `-H "Authorization: Bearer $W"` を付けて送る → 最後の行が `201` で、作った記録の ID が `I-0001`
-- [ ] `curl.exe -s http://localhost:6020/api/v1/records/trial/F-0001` を引く → `## 起票の対応` に `I-0001` の行がある
+- [ ] `curl.exe -s -w "\n%{http_code}\n" http://localhost:6020/api/v1/projects/trial/records/F-0001` を引く → 最後の行が `200` で、応答の `body` の `## 起票の対応` に `I-0001` の行がある
 - [ ] `with-id.json` を `$W` を付けて送る → 最後の行が `422` で、`code` が ID をサーバが振ることを示す語
 - [ ] `plan-with-issue.json` を `$W` を付けて送る → 最後の行が `201` で、作った記録が `I-0002` と `P-0001`
 - [ ] `issuehub records line trial P-0001` を流す → `P-0001` が `I-0002` の入っているフローに載っている
@@ -774,15 +775,15 @@ GitHub は、プロジェクト `trial-gh` を `docker compose exec issuehub iss
   `git -C C:/issuehub-rollback/ai_edu ls-tree --name-only HEAD outputs` が何も出さないこと（`outputs/` が無い）を確かめる
 - **戻す変更を当てる**: `git -C C:/issuehub-rollback/ai_edu merge --ff-only $RB` で、戻すための commit を当てる（`$RB` は `$P7` の子孫なので早送りになる）。
   当てた後も `outputs/` が無く、`.claude/rules/plan-review-workflow.md` が旧 issueflow の書き方に戻っていることを確かめる
-- **各回の戻し方**: 各回の終わりに `git -C C:/issuehub-rollback/ai_edu checkout --detach $P7` → `git -C C:/issuehub-rollback/ai_edu clean -fdx -- outputs` で開始の状態に戻し、次の回は「戻す変更を当てる」からやり直す
-- 予行は専用のプロジェクト `ai-edu-rb` で行う: 検証 1a と同じ `$S` で `docker compose exec issuehub issuehub projects import ai-edu-rb /import/ai_edu $S` と `parity` を流し（違い 0 件）、
+- **各回の戻し方**: 各回の終わりに `git -C C:/issuehub-rollback/ai_edu reset --hard` → `git -C C:/issuehub-rollback/ai_edu checkout --detach $P7` → `git -C C:/issuehub-rollback/ai_edu clean -fdx -- outputs` で開始の状態に戻し（`reset --hard` は、切替元の sha から取り出して index に載ったファイルを消す）、次の回は「戻す変更を当てる」からやり直す
+- 予行は専用のプロジェクト `ai-edu-rb` で行う: 検証 1a と同じ `$S` で `docker compose exec issuehub issuehub projects import ai-edu-rb /import/ai_edu $S` と `parity` を流し（`parity` の終了コードが 0 で、最後の行が「違い 0 件」）、
   `$B = docker compose exec -T issuehub issuehub tokens create --project ai-edu-rb --scope write --name verify/rb` を作って `$env:ISSUEHUB_TOKEN = $B` にする
 - 予行は 2 回: (A) 取り込んだ直後、(B) 書き込みを足した後。どちらも「開始の状態」→「戻す変更を当てる」の後に始める
 - 書き出しの置き場は回ごとに分ける: コンテナの中は `/tmp/rb-a`・`/tmp/rb-b`、PC は `C:/issuehub-rb-a`・`C:/issuehub-rb-b`。始める前に、PC の 2 つが無いことを確かめる（あれば `Remove-Item -Recurse` で消す）。コンテナの中は、書き出しの前に `docker compose exec issuehub rm -rf /tmp/rb-a /tmp/rb-b` で消す。やり直すときも同じく両方を消してから始める
 
 - [ ] (A) `docker compose exec issuehub issuehub projects freeze ai-edu-rb` の後に `issuehub issues new ai-edu-rb frozen-check` を流す → 終了コードが 0 以外で、423
-- [ ] (A) `docker compose exec issuehub issuehub projects export ai-edu-rb /tmp/rb-<回> --legacy` → `docker compose cp issuehub:/tmp/rb-<回> C:/issuehub-rb-<回>` を流し（`<回>` は `a`）、`C:/issuehub-rb-<回>/outputs` だけを clone の `outputs` に置いて、`pnpm --dir C:/issuehub-rollback/ai_edu issueflow sync` → `pnpm --dir C:/issuehub-rollback/ai_edu issueflow check` を流す → `check` が通る
-- [ ] (A) clone に `outputs/issues/_template.md` から仮の名前の起票 `` ai_edu の起票 `I-new-rb-check`.md `` を作り、`pnpm --dir C:/issuehub-rollback/ai_edu issueflow assign --no-fetch` → `check` を流す → 番号が振られ、`check` が通る
+- [ ] (A) `docker compose exec issuehub issuehub projects export ai-edu-rb /tmp/rb-<回> --legacy` → `docker compose cp issuehub:/tmp/rb-<回> C:/issuehub-rb-<回>` を流し（`<回>` は `a`）、`C:/issuehub-rb-<回>/outputs` だけを clone の `outputs` に置き、「戻し方」の 3 と同じ `git -C C:/issuehub-rollback/ai_edu checkout $S -- outputs/README.md outputs/plans/_template.md outputs/reviews/_template.md outputs/issues/_template.md outputs/audits/_template.md outputs/flows/_template.md outputs/audits/issueflow-uiux-evidence` で記録でないファイルを切替元の sha から戻して、`pnpm --dir C:/issuehub-rollback/ai_edu issueflow sync` → `pnpm --dir C:/issuehub-rollback/ai_edu issueflow check` を流す → `check` が通る
+- [ ] (A) clone に、2 行目で切替元の sha から戻した `outputs/issues/_template.md` から仮の名前の起票 `` ai_edu の起票 `I-new-rb-check`.md `` を作り、`pnpm --dir C:/issuehub-rollback/ai_edu issueflow assign --no-fetch` → `check` を流す → 番号が振られ、`check` が通る
 - [ ] (A) clone の手元の棚（`pnpm --dir C:/issuehub-rollback/ai_edu issueflow board`）を開き、検証の手順を 1 つ保存する → 保存でき、作業ツリーに差分が出る
 - [ ] (A) clone を「各回の戻し方」で開始の状態に戻し、`docker compose exec issuehub issuehub projects unfreeze ai-edu-rb` の後に `issuehub issues new ai-edu-rb unfrozen-check` を流す → 起票が作れる
 - [ ] (B) clone に「戻す変更を当てる」を流してから、起票 1 件・本文に `I-new-unresolved` を含むメモ 1 件（`issuehub notes add ai-edu-rb "戻しの確認 I-new-unresolved"`）・`P-0001@<今の改訂>` を対象版にした計画レビューの Review 1 件を作って ID を控え、(A) の 1・2 行目と同じ手順を `<回>` を `b` にして流す → `check` が通り、控えた起票と Review の ID が `C:/issuehub-rb-b/outputs/` と clone の `outputs/` の両方にあり、Review の `対象版` が `P-0001@<改訂>` のまま。メモは `C:/issuehub-rb-b/notes/` にあり、clone には無い
@@ -839,8 +840,8 @@ token は、コマンドが標準出力に出す値をそのままシェルの�
 
 - [ ] 起動の前に `docker inspect -f '{{.Name}} {{.RestartCount}}' $(docker ps -q --filter name=ai-edu-stg)` と `free -m` の出力を控える → `available` が、3 つの上限の合計に残す空きを足した値より多い
 - [ ] `docker compose pull` の後に `docker compose up -d` を流し、前提の上限まで待つ → `docker inspect -f '{{.State.Health.Status}} {{.RestartCount}}' issuehub issuehub-postgres issuehub-storage` が 3 行とも `healthy 0`
-- [ ] `docker compose exec issuehub issuehub projects import ai-edu-rehearsal /import/ai_edu "$S"` を流し、かかった時間を控える → 出力の種類ごとの件数が、clone の各置き場のファイルの数と同じ
-- [ ] `docker compose exec issuehub issuehub projects parity ai-edu-rehearsal /import/ai_edu "$S"` を流す → 出力の最後の行が「違い 0 件」
+- [ ] `docker compose exec issuehub issuehub projects import ai-edu-rehearsal /import/ai_edu "$S"` を流し、かかった時間を控える → 出力の種類ごとの件数が、clone の `$S` の番号付きの記録の数と同じで、検証台帳が 1 件。数は種類ごとに `git -C <clone> ls-tree --name-only "$S" outputs/<置き場>/ | grep -cE '/[PRIAF]-[0-9]{4}-[^/]*\.md$'` で取る（`<置き場>` は `plans`・`reviews`・`issues`・`audits`・`flows`）
+- [ ] `docker compose exec issuehub issuehub projects parity ai-edu-rehearsal /import/ai_edu "$S"; echo "exit $?"` を流す → 最後の行が `exit 0` で、その前の行が「違い 0 件」
 - [ ] `for i in 1 2 3; do curl -s -o /tmp/rb-board.json -w "%{http_code} %{time_total}\n" http://localhost:6020/p/ai-edu-rehearsal/api/board.json; grep -c '"stages":\[' /tmp/rb-board.json; done` を流し、続けて同じ版の応答を圧縮なしと圧縮ありで 1 回ずつ取る: `curl -s -o /tmp/rb-board.raw -w "%{size_download}\n" http://localhost:6020/p/ai-edu-rehearsal/api/board.json` と `curl -s -H "Accept-Encoding: gzip" -D /tmp/rb-board.h -o /tmp/rb-board.gz -w "%{size_download}\n" http://localhost:6020/p/ai-edu-rehearsal/api/board.json` と `gunzip -c /tmp/rb-board.gz | cmp - /tmp/rb-board.raw` を流す → 状態と時間の行が 3 つとも `200` で始まり、2 つ目と 3 つ目の時間が 0.3 以下で、`grep` の数が 3 回とも 1（`200` でない行・0 の数が 1 つでもあれば不具合）。`/tmp/rb-board.h` に `Content-Encoding: gzip` があり、圧縮ありの `size_download` が圧縮なしの 3 分の 1 以下で、`cmp` が何も出さない（展開すると同じ応答）。2 つの大きさを判断ログに書けている
 - [ ] `for i in $(seq 20); do curl -s -o /tmp/rb-search.json -w "%{http_code} %{time_total}\n" "http://localhost:6020/p/ai-edu-rehearsal/api/search?q=issueflow"; grep -o '"total":[0-9]*' /tmp/rb-search.json; done` を流し、時間を小さい順に並べて 19 番目（p95）を取る → 20 回とも `200` で `total` が 1 以上で、p95 が 0.3 以下。`nproc`・`lscpu` の `Model name`・繰り返しの回数 20・`docker stats --no-stream issuehub` のメモリを判断ログに書けている
 - [ ] `curl -s -G --data-urlencode "q=全文のあいまい検索" http://localhost:6020/p/ai-edu-rehearsal/api/search` を引き、続けて `curl -s -w "\n%{http_code}\n" "http://localhost:6020/p/ai-edu-rehearsal/api/doc?key=P-0302"` を引く → 検索の結果に `P-0302`（題名に「全文のあいまい検索」を含む）があり、`doc` の最後の行が `200` で、本文の H1 が `git -C <clone> show "$S":outputs/plans/P-0302-board-doc-pages.md` の 1 行目と同じ（Plan の H1 は ID を持たないので、題名で照らす）
@@ -876,7 +877,7 @@ stg の issuehub を Gitea の OAuth2 のアプリとして登録し（リダイ
 切り替えの 2〜6 の各段の後に、担当がその段の結果（棚の受付の表示・`import` と `parity` の出力・マージの sha・棚の停止）を知らせに控える。1・2・3・7 行目はその段の結果を、2 行目は 4 行目より前に（4 行目の起票の後は parity に違いが出る）見る。
 
 - [ ] stg で `curl -s https://<stg の棚の名前>:6010/api/board.json` を引く → 本文の受付が閉じていて、未完了の操作が 0 件（P-0435 の PR 0 の表示）
-- [ ] 切り替えの 3 で控えた `import` の出力を見て、stg で `docker compose exec issuehub issuehub changesets list ai-edu` と `docker compose exec issuehub issuehub projects parity ai-edu /import/ai_edu "$S"` を流す → `import` の出力の sha が `$S` で、`changesets list` の最初の版がその取り込みで、`parity` の最後の行が「違い 0 件」
+- [ ] 切り替えの 3 で控えた `import` の出力を見て、stg で `docker compose exec issuehub issuehub changesets list ai-edu` と `docker compose exec issuehub issuehub projects parity ai-edu /import/ai_edu "$S"; echo "exit $?"` を流す → `import` の出力の sha が `$S` で、`changesets list` の最初の版がその取り込みで、`parity` の出力の最後が「違い 0 件」と `exit 0`
 - [ ] 開発 PC で、PR 7 をマージした後の develop を `git fetch origin` で取り、`git ls-tree --name-only origin/develop outputs` を流す → 何も出ない
 - [ ] 開発 PC の ai_edu の worktree で、担当の token を `ISSUEHUB_TOKEN` に入れたまま `issuehub issues new ai-edu switch-check --title "切り替えの確認用の起票"` を流す → 振られた ID が、切替元の sha の起票の番号の最大 + 1
 - [ ] 同じ worktree で `issuehub records line ai-edu F-0732 --json` を流す → 「巻き取る記録」の 1・2 の起票が並び、`## 実施の対応` の c1〜c4 が「当て方」の表の行（P-0440 の行と、`c2` の P-0439 の `検証 1`）だけに結ばれていて、P-0439 の `検証 1` が `済み` で、起票の対応に `確認` の無い行と `仮:` の条件が無く、フローの `状態` が `未整理` でない。`issuehub records get ai-edu P-0247` の `検証 3` の行が `スキップ` で理由に `P-0440` がある（当て方の変更が切替元の sha に入っている）
@@ -911,7 +912,7 @@ stg の issuehub を Gitea の OAuth2 のアプリとして登録し（リダイ
 
 | リスク | 影響 | 対応 |
 |---|---|---|
-| issuehub の中核の導出が issueflow と違い、取り込んだ記録の状態が変わる（中核は Go で書き直すので、写すより起きやすい） | High | 照合のテスト（issueflow のテストの入力で同じ結果）を PR 1 で通し、一致の検査（`issuehub projects parity`）で ai_edu の全記録を記録ごと・行ごとに比べ、違いが 0 件でなければ取り込まない。検証 1a・2a・3a で確かめる |
+| issuehub の中核の導出が issueflow と違い、取り込んだ記録の状態が変わる（中核は Go で書き直すので、写すより起きやすい） | High | 照合のテスト（issueflow のテストの入力で同じ結果）を PR 1 で通し、一致の検査（`issuehub projects parity`）で ai_edu の全記録を記録ごと・行ごとに比べ、終了コードが 0 で違いが 0 件でなければ取り込まない。検証 1a・2a・3a で確かめる |
 | 中核の書き直しが長引き、PR 1 が終わらない | Medium | 仕様は issueflow のコードとテストで決まっている。対応の表で関数ごとに進み具合を見て、照合のテストと parity の違いの件数を減らしていく。違いが残る規則は判断ログに書いて人が決める |
 | コマンドのバイナリがサーバと違う版のまま使われる | Low | バイナリは入口の `/download/` からサーバと同じ版を配り、`issuehub version` が違いを知らせる。API は `/api/v1/` の中で壊す変更をしない |
 | 人が書く状態（`❌ 撤回`・`やらない`）を生成物として捨て、閉じた記録が開く | High | 人が書く状態を記録の列に分けて持ち、生成物の取り除きの対象から外す。取り込み・書き出し・操作の口の自動テストと検証 1a・1b で確かめる |
@@ -1250,6 +1251,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 2026-12-08 | Claude Code の 4 回目のレビュー（APPROVE・NICE-TO-HAVE 4 件）の KN1・KN2・KN4 を直し、KN3 は見送って既にある起票 I-0010 で扱う。取り込みは記録の位置の symlink と、起票・フローの見出しの ID がファイル名と違う記録を止め、仮の名前には直し方を出す。`projects parity` は読めなかったファイルがあれば 1 を返す | symlink の先は commit の木の外で読めず、黙って捨てると 1 本少ないまま成功し番号も再び振る。見出しの ID の検査はファイル名のある取り込みでだけできる。KN3 は Codex の v5 の CN2 と同じ中身 |
 | 2026-12-08 | コードレビュー v10（Codex・BLOCKED）の J1 を反映した（見送りなし）。記録の位置の submodule は、symlink と同じく読めなかったファイルに出し、取り込みを止めて `projects parity` を 1 にする | issueflow は submodule の checkout の中身を読むが、issuehub は親の commit の木しか読めず、黙ってディレクトリとして扱うと記録を落としたまま成功する |
 | 2026-12-08 | PR 2 は #4 でマージした（コードレビュー v11・Codex の APPROVE）。検証 1a を PR 2 の実装に合わせて直す: 4・5 行目の URL は設計の「API の決まり」の `/api/v1/projects/<project>/records/<ID>` で、見るのは応答の `body`。7 行目の書き出しとの比較で出るのは、clone にだけある記録でないファイル（`outputs/README.md`・`_template.md`・`outputs/audits/issueflow-uiux-evidence/` の下）。APPROVE の後に Plan を変えたので、計画レビューを取り直す（計画 v31） | 検証の手順が実装と違うと、手順のとおりに確かめた人が不具合と取り違える。取り込みは記録でないファイルを入れないので、書き出しに出ないのが正しい |
+| 2026-12-08 | 計画レビュー v31（Codex・NEEDS WORK）の B1〜B4 と N1 を反映した（見送りなし）。B1: 検証 1b の 4 行目の URL を `/api/v1/projects/trial/records/F-0001` にし、状態コード 200 と `body` を見る。B2: 検証 1a・2a の件数を、`$S` の番号付きの記録を種類ごとに数えた数にした（ai_edu の 243759e4 で plan 435・review 2243・issue 732・audit 36・flow 702 と取り込みの件数に合う）。設計の「取り込みと書き出し」は、記録は改行の違いを除いて同じで、取り込まないファイルは書き出しに出ないと書いた。B3: 戻し方の 3 で、旧 issueflow に要る記録でないファイル（`outputs/README.md`・`_template.md` 5 本・`outputs/audits/issueflow-uiux-evidence/`）を切替元の sha から `git checkout` で戻す。検証 1f は (A) の 2 行目で同じく `$S` から戻し、3 行目は戻した起票の雛形を使い、各回の戻し方に `reset --hard` を足した。B4: `parity` の合格の条件を、終了コード 0 と「違い 0 件」の両方にした（検証 1a・1f・2a・3a と、切り替えの 3・設計の文・リスクの表）。N1: 実装計画の PR 3 から、PR 2 の生成物の持ち方の判断ログと I-0007 を指した |
 
 ## 進捗
 

@@ -30,7 +30,7 @@ ai_edu のセッションで進めていた issuehub の計画を、このリポ
 
 ブランチ `feature/extract-issueflow-pr3`（main の上）。書き込み・番号・検査・人が書く状態・版・操作の口・token・メモ・Review の対象版・review-kit・backlog（P-0001 の実装計画の 3）。マージの前に人の確認（認証と書き込みの口）。
 
-- 計画レビューの取り直し待ち（計画 v31。人の `/ask-codex plan`）: 検証 1a の URL の形と書き出しとの比較の期待を PR 2 の実装に合わせた
+- 計画レビューの取り直し待ち（計画 v32。人の `/ask-codex plan`）: v31 の NEEDS WORK（検証の URL・件数の数え方・切り戻しの雛形・`parity` の終了コード）を直した
 
 ### 2. PR 2（マージ済み）
 
