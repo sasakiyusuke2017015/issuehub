@@ -279,7 +279,7 @@ func isRecordPath(rel string) bool {
 }
 
 // Load は clone の commit の記録を読む。3 つ目の値は、記録の位置にあって記録として読めなかったファイル
-// (名前の形が違う・symlink)。作業ツリーは触らず、commit の木と blob を直接読む
+// (名前の形が違う・symlink・submodule)。作業ツリーは触らず、commit の木と blob を直接読む
 // (`git archive` は export-ignore・export-subst の属性で、記録を落としたり本文を書き換えたりする)。
 func Load(clone, commit string) (core.Input, string, []string, error) {
 	full, err := git(clone, "rev-parse", "--verify", commit+"^{commit}")
@@ -315,6 +315,10 @@ func Load(clone, commit string) (core.Input, string, []string, error) {
 		case e.kind != "blob":
 			// 木と submodule (commit) は、git archive と同じくディレクトリとして扱う
 			files[rel] = core.FileInfo{Exists: true}
+			// 記録の位置の submodule は、issueflow は checkout の中身を読むが、ここは親の commit の木しか読めない
+			if e.kind == "commit" && isRecordPath(rel) {
+				skipped = append(skipped, rel+" (submodule)")
+			}
 			continue
 		case e.mode == "120000":
 			files[rel] = core.FileInfo{Exists: true, Symlink: true}
@@ -448,7 +452,7 @@ func Print(w io.Writer, r Report) {
 	fmt.Fprintf(w, "読んだ記録: %s\n", strings.Join(parts, "・"))
 	if len(r.Skipped) > 0 {
 		sort.Strings(r.Skipped)
-		fmt.Fprintf(w, "記録として読めなかったファイル %d 本 (名前の形が違うか symlink): %s\n", len(r.Skipped), strings.Join(r.Skipped, ", "))
+		fmt.Fprintf(w, "記録として読めなかったファイル %d 本 (名前の形が違う・symlink・submodule): %s\n", len(r.Skipped), strings.Join(r.Skipped, ", "))
 	}
 	for _, d := range r.Differences {
 		fmt.Fprintf(w, "%s: %s\n", d.Record, d.What)

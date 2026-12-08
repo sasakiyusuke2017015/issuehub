@@ -115,9 +115,15 @@ func TestImportStopsOnBadRecordNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	repo, sha := gitRepo(t, src)
-	r := runWith(map[string]string{"ISSUEHUB_DATABASE_URL": "postgres://unused"}, "projects", "import", "sample", repo, sha)
-	if r.code != 2 || !strings.Contains(r.stderr, "読めないファイルがある (3 本") || !strings.Contains(r.stderr, "plans/notes.md") || !strings.Contains(r.stderr, "flows/P-0009-wrong-dir.md") ||
-		!strings.Contains(r.stderr, "plans/P-0002-withdrawn.md (symlink)") {
+	// 記録の置き場が submodule なら、issueflow は checkout の中身を読むが、取り込みは親の commit の木しか読めない
+	for _, args := range [][]string{{"update-index", "--add", "--cacheinfo", "160000," + sha + ",outputs/audits"}, {"commit", "-q", "-m", "submodule"}} {
+		if out, err := exec.Command("git", append([]string{"-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+	}
+	r := runWith(map[string]string{"ISSUEHUB_DATABASE_URL": "postgres://unused"}, "projects", "import", "sample", repo, "HEAD")
+	if r.code != 2 || !strings.Contains(r.stderr, "読めないファイルがある (4 本") || !strings.Contains(r.stderr, "plans/notes.md") || !strings.Contains(r.stderr, "flows/P-0009-wrong-dir.md") ||
+		!strings.Contains(r.stderr, "plans/P-0002-withdrawn.md (symlink)") || !strings.Contains(r.stderr, "audits (submodule)") {
 		t.Fatalf("記録の名前でないファイルのある取り込み = %+v", r)
 	}
 }

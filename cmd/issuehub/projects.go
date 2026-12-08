@@ -111,8 +111,8 @@ func cmdProjectsImport(e env, args []string) error {
 		return err
 	}
 	if len(badNames) > 0 {
-		// 名前の形の違いは issueflow の check も入力エラーにする。記録の位置の symlink は、ここでは先を読めない
-		return fmt.Errorf("記録として読めないファイルがある (%d 本。ファイル名が <接頭辞>-<4 桁の番号>-<slug>.md の形でないか symlink): %s", len(badNames), strings.Join(badNames, ", "))
+		// 名前の形の違いは issueflow の check も入力エラーにする。記録の位置の symlink と submodule は、ここでは中身を読めない
+		return fmt.Errorf("記録として読めないファイルがある (%d 本。ファイル名が <接頭辞>-<4 桁の番号>-<slug>.md の形でないか、symlink か submodule): %s", len(badNames), strings.Join(badNames, ", "))
 	}
 	images, others := notImported(in)
 	if len(images) > 0 {

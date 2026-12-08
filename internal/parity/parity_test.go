@@ -189,3 +189,35 @@ func TestLoadKeepsFormatPlaceholders(t *testing.T) {
 		t.Fatal("本文の $Format:%H$ が残っていない")
 	}
 }
+
+// 記録の位置の submodule と symlink は、中身を commit の木から読めないので、黙って捨てずに読めないファイルに出す。
+// 記録の位置でない所 (置き場の下の別のディレクトリ) の submodule は出さない。
+func TestLoadReportsUnreadableRecordPositions(t *testing.T) {
+	repo, _ := repoWithConfig(t, `{ "outputsDir": "outputs" }`)
+	run := func(args ...string) string {
+		out, err := exec.Command("git", append([]string{"-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false"}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	sub := run("rev-parse", "HEAD")
+	// 監査の置き場を submodule にする (index に gitlink を足す。中身の commit はどれでもよい)
+	run("update-index", "--add", "--cacheinfo", "160000,"+sub+",outputs/audits")
+	run("update-index", "--add", "--cacheinfo", "160000,"+sub+",outputs/shots/vendor")
+	run("update-index", "--add", "--cacheinfo", "160000,"+sub+",outputs/plans/P-0009-linked.md")
+	run("commit", "-q", "-m", "submodule")
+	_, _, skipped, err := Load(repo, run("rev-parse", "HEAD"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(skipped, "\n")
+	for _, want := range []string{"audits (submodule)", "plans/P-0009-linked.md (submodule)"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("%q を出さない:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "shots/vendor") {
+		t.Errorf("記録の位置でない submodule を出した:\n%s", got)
+	}
+}
