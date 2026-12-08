@@ -49,3 +49,14 @@
 - v30 からの全差分を読み、上のほかに止まる穴は見つからなかった。`pnpm issueflow check --draft` は通る
 
 NEEDS WORK
+
+## 対応
+
+取り込む側（Claude Code）の対応。すべて反映した（見送りなし）。
+
+- B1: 「記録の持ち方」に世代を足した。プロジェクトは作るたびに新しい世代（`projects.generation`。UUID）を持ち、版は世代と組で指す。サーバのメモリのモデルは ID・世代・版で照らし、書き込みのロックの中で世代が DB と違えば読み直す。`base`・`checkout` の `state.json`・棚の表示している版にも世代を持たせ、違えば 409（`generation_mismatch`）。PR 3 の migration 0002 で足し、自動テストに「`drop` → 同じ ID への `import` の後、消す前のモデルを使わない・消す前の世代の `base` は 409」を足した
+- N1: 検証 1a の 4・5 行目を `-split '\n'` にした（バッククォートを使わない）
+- N2: 切り替えの 3 の確かめを、ホストからの `docker compose top issuehub` にした。image の実行の段は `pg_dump` と shell の道具を持ち、distroless にしないと書いた（`rm -rf` を使う手順がある）
+- N3: `drop` が消すのは、プロジェクトを鍵に持つすべての表の行（後の PR で足す表も挙げた）とし、新しい表は `projects` から `ON DELETE CASCADE` で辿れるようにする、storage の中身は `storage gc` が消す、と書いた
+- N4: 「記録の持ち方」の `record_revisions` の行と「消した記録の番号は使い回さない」に、プロジェクトの `drop` だけは例外と書いた
+- N5: `drop <id> --confirm <id>` にし、凍結中のプロジェクトでは止まると書いた。切り替えの 3・途中で止めるとき・検証 1f・2a の `drop` に `--confirm` を足した（1f は `unfreeze` の後、2a は凍結していない）。PR 3 の自動テストに「`--confirm` の ID が違う `drop` と凍結中の `drop` は何も消さない」を足した
