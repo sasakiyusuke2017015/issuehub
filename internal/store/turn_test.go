@@ -72,6 +72,17 @@ func TestTurnAndAudit(t *testing.T) {
 		t.Fatalf("棚卸し:\n%s", strings.Join(got, "\n"))
 	}
 
+	// 論点の決定は理由が要る (Plan のコマンドの表の --reason <理由>)。無ければ 422 で、版を増やさない
+	before := version(t, s, "sample")
+	for _, reason := range []string{"", "  "} {
+		_, err := s.Op(ctx, "sample", "P-0001", "decide", meta(who), OpInput{Issue: "論点 1", Choice: "b", Reason: reason})
+		if e := storeError(t, err); e.Status != 422 {
+			t.Fatalf("理由 %q の決定: %v", reason, err)
+		}
+	}
+	if v := version(t, s, "sample"); v != before {
+		t.Fatalf("理由の無い決定で版が増えた: %d → %d", before, v)
+	}
 	// 論点を決め、判定を入れると人の番から消える
 	if _, err := s.Op(ctx, "sample", "P-0001", "decide", meta(who), OpInput{Issue: "論点 1", Choice: "b", Reason: "試し"}); err != nil {
 		t.Fatal(err)

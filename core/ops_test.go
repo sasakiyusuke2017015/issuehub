@@ -54,7 +54,10 @@ func TestOpsChangeOnlyTheirLine(t *testing.T) {
 	if err != nil || !strings.Contains(next, "| 論点 1 | どうする | a. 右 b. 左 | a | 右がよい |") || !strings.Contains(next, "| 2026-12-08 | 論点 1: a | 右がよい |") {
 		t.Fatalf("decide: %v\n%s", err, next)
 	}
-	if _, err := Decide(opsPlan, "論点 1", "z", "", "2026-12-08"); !errors.As(err, new(*OpError)) {
+	if _, err := Decide(opsPlan, "論点 1", "a", " ", "2026-12-08"); !errors.As(err, new(*OpError)) {
+		t.Fatalf("理由の無い決定: %v", err)
+	}
+	if _, err := Decide(opsPlan, "論点 1", "z", "右", "2026-12-08"); !errors.As(err, new(*OpError)) {
 		t.Fatalf("選択肢の外: %v", err)
 	}
 	next, err = SetDue(KindPlan, opsPlan, "検証 1", "2027-01-31")

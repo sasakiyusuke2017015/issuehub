@@ -300,6 +300,9 @@ func Decide(text, issue, choice, reason, date string) (string, error) {
 	if reason, err = cellValue(reason, "理由"); err != nil {
 		return "", err
 	}
+	if reason == "" {
+		return "", &OpError{"論点の決定は理由が要る"}
+	}
 	if !isDecisionValue(*current, choice) {
 		return "", &OpError{"決定は選択肢の記号か「その他: <1 行>」: " + choice}
 	}
@@ -310,11 +313,7 @@ func Decide(text, issue, choice, reason, date string) (string, error) {
 	if next, err = tableCell(next, "## 論点", 0, issue, 4, reason); err != nil {
 		return "", err
 	}
-	r := reason
-	if r == "" {
-		r = "—"
-	}
-	return appendDecisionLog(next, "| "+date+" | "+issue+": "+choice+" | "+r+" |")
+	return appendDecisionLog(next, "| "+date+" | "+issue+": "+choice+" | "+reason+" |")
 }
 
 // LogDecision は判断ログに今日の日付で 1 行足す。

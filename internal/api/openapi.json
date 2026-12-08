@@ -563,7 +563,7 @@
       },
       "OpInput": {
         "type": "object",
-        "description": "操作ごとに使う欄が違う。row: row・state・ref / step: row・no・mark・note / steps: row / skip: row・reason / due: row・due / confirm: pr・note / decide: issue・choice・reason / log-decision: decision・reason / withdraw: undo / wontdo: reason か undo / priority: priority / issue-update: title・body・images / ng-issue: row・no・title・body・images (body と images は作る起票のもの。images の <ID か {{...}}> は {{id}} か {{new:issue}}。起票済みの手順では作らないので body と title は使わず、images の欄があれば (空のオブジェクトでも) 422 invalid_image_ref)。images を受けるのは issue-update と ng-issue だけで、ほかの操作は images の欄があれば (空のオブジェクトでも) 422 invalid_image_ref",
+        "description": "操作ごとに使う欄が違う。row: row・state・ref / step: row・no・mark・note / steps: row / skip: row・reason / due: row・due / confirm: pr・note / decide: issue・choice・reason (reason は要る。空なら 422 invalid) / log-decision: decision・reason / withdraw: undo / wontdo: reason か undo / priority: priority / issue-update: title・body・images / ng-issue: row・no・title・body・images (body と images は作る起票のもの。images の <ID か {{...}}> は {{id}} か {{new:issue}}。起票済みの手順では作らないので body と title は使わず、images の欄があれば (空のオブジェクトでも) 422 invalid_image_ref)。images を受けるのは issue-update と ng-issue だけで、ほかの操作は images の欄があれば (空のオブジェクトでも) 422 invalid_image_ref",
         "properties": {
           "opId": { "type": "string", "format": "uuid" },
           "base": { "type": "integer", "description": "付けたときは、対象の記録が base の後に変わっていれば 409" },

@@ -937,6 +937,25 @@ func TestPushDoesNotOverwriteFileEditedAfterSend(t *testing.T) {
 	}
 }
 
+// records decide は --reason が無ければサーバの 422 で止まり、Plan を変えない。
+func TestDecideNeedsReason(t *testing.T) {
+	client, _, _ := clientFixture(t)
+	editPlan(t, client, func(s string) string {
+		return strings.Replace(s, "## 判断ログ", "## 論点\n\n| ID | 問い | 選択肢 | 決定 | 理由 |\n|---|---|---|---|---|\n| 論点 1 | どうする | a. 右 b. 左 |  |  |\n\n## 判断ログ", 1)
+	})
+	before := projectVersion(t, client)
+	if r := runWith(client, "records", "decide", "sample", "P-0001", "論点 1", "a"); r.code == 0 || !strings.Contains(r.stderr, "422") || !strings.Contains(r.stderr, "理由") {
+		t.Fatalf("理由の無い decide = %+v", r)
+	}
+	if v := projectVersion(t, client); v != before {
+		t.Fatalf("理由の無い decide で版が増えた: %d → %d", before, v)
+	}
+	mustRun(t, client, "records", "decide", "sample", "P-0001", "論点 1", "a", "--reason", "右がよい")
+	if got := mustRun(t, client, "records", "get", "sample", "P-0001").stdout; !strings.Contains(got, "| 論点 1 | どうする | a. 右 b. 左 | a | 右がよい |") {
+		t.Fatalf("決めた後の P-0001:\n%s", got)
+	}
+}
+
 // 一式の下書きをサーバで確かめられない (読み出しの失敗・同じ世代で記録が無い) ときは、何も送らずに止まる。
 func TestKitPushStopsWhenDraftUnreadable(t *testing.T) {
 	client, _, _ := clientFixture(t)
