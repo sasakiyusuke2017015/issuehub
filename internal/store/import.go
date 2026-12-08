@@ -177,6 +177,10 @@ func adoptRecordSettings(ctx context.Context, tx pgx.Tx, p projectRow, spec Proj
 	if spec.Forge != "" && (spec.Forge != p.Forge || spec.Repo != p.Repo) {
 		return &Error{Status: 409, Code: "settings_mismatch", Message: fmt.Sprintf("プロジェクト %s の forge (%s %s) と指定 (%s %s) が違う", p.ID, p.Forge, p.Repo, spec.Forge, spec.Repo)}
 	}
+	if spec.BaseBranch == "" {
+		// 記録の設定に baseBranch が無ければ、プロジェクトを作った時の値を残す (issueflow は baseBranch に既定値を持たない)
+		spec.BaseBranch = p.BaseBranch
+	}
 	spec = spec.withDefaults()
 	_, err := tx.Exec(ctx, "UPDATE projects SET base_branch = $2, outputs_name = $3, review_target_since = $4 WHERE id = $1",
 		p.ID, spec.BaseBranch, spec.OutputsName, spec.ReviewTargetSince)

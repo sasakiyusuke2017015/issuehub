@@ -144,6 +144,25 @@ func TestImportIntoEmptyProjectAdoptsRecordSettings(t *testing.T) {
 	}
 }
 
+// 記録の設定に baseBranch が無ければ、プロジェクトを作った時の基準ブランチを残す (既定値で上書きしない)。
+func TestImportKeepsBaseBranchWhenRecordSettingsHaveNone(t *testing.T) {
+	s := newStore(t)
+	if err := s.CreateProject(ctx, ProjectSpec{ID: "sample", BaseBranch: "develop"}); err != nil {
+		t.Fatal(err)
+	}
+	in, _, sha := sample(t)
+	if _, err := s.Import(ctx, ProjectSpec{ID: "sample", OutputsName: in.OutputsName}, in, sha); err != nil {
+		t.Fatal(err)
+	}
+	p, err := loadProject(ctx, s.Pool, "sample", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.BaseBranch != "develop" {
+		t.Fatalf("基準ブランチ = %q, want develop", p.BaseBranch)
+	}
+}
+
 func TestImportRefusesDifferentForge(t *testing.T) {
 	s := newStore(t)
 	if err := s.CreateProject(ctx, ProjectSpec{ID: "sample", Forge: "gitea", Repo: "o/r"}); err != nil {

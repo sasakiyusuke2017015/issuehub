@@ -300,6 +300,10 @@ func TestResponsesMatchOpenAPI(t *testing.T) {
 		{"GET", "/api/v1/projects/sample/records?cursor=UAA5OTk5OTk5OTk5OQ", "/api/v1/projects/{project}/records", 400},
 		{"GET", "/api/v1/projects/sample/records/P-0001/revisions?cursor=OTk5OTk5OTk5OTk", "/api/v1/projects/{project}/records/{id}/revisions", 400},
 		{"GET", "/api/v1/projects?cursor=_w", "/api/v1/projects", 400},
+		// 形の崩れた query は黙って捨てずに 400 にする (捨てると 1 ページ目が 200 で返る)
+		{"GET", "/api/v1/projects?cursor=%%%", "/api/v1/projects", 400},
+		{"GET", "/api/v1/projects/sample/records?kind=%zz", "/api/v1/projects/{project}/records", 400},
+		{"GET", "/api/v1/projects/sample/records/P-0001?at=%", "/api/v1/projects/{project}/records/{id}", 400},
 		{"GET", "/api/v1/projects/%ff", "/api/v1/projects/{project}", 404},
 		{"GET", "/api/v1/projects/sample/records/%ff", "/api/v1/projects/{project}/records/{id}", 404},
 		{"GET", "/api/v1/projects/sample/records/P-0001%00", "/api/v1/projects/{project}/records/{id}", 404},

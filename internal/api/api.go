@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -120,9 +121,22 @@ func badRequest(format string, args ...any) error {
 	return &store.Error{Status: 400, Code: "bad_request", Message: fmt.Sprintf(format, args...)}
 }
 
+// query は URL の query を読む。形の崩れた組 (`%` の後が 16 進でないなど) を黙って捨てず、400 にする。
+func query(req *http.Request) (url.Values, error) {
+	q, err := url.ParseQuery(req.URL.RawQuery)
+	if err != nil {
+		return nil, badRequest("query が読めない: %v", err)
+	}
+	return q, nil
+}
+
 func page(req *http.Request) (store.Page, error) {
-	p := store.Page{Limit: defaultLimit, Cursor: req.URL.Query().Get("cursor")}
-	if v := req.URL.Query().Get("limit"); v != "" {
+	q, err := query(req)
+	if err != nil {
+		return store.Page{}, err
+	}
+	p := store.Page{Limit: defaultLimit, Cursor: q.Get("cursor")}
+	if v := q.Get("limit"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 1 || n > maxLimit {
 			return p, badRequest("limit は 1〜%d: %q", maxLimit, v)
@@ -170,7 +184,11 @@ func (s *server) records(w http.ResponseWriter, req *http.Request) error {
 	if err != nil {
 		return err
 	}
-	kind := req.URL.Query().Get("kind")
+	q, err := query(req)
+	if err != nil {
+		return err
+	}
+	kind := q.Get("kind")
 	if kind != "" && !slices.Contains(store.Kinds, kind) {
 		return badRequest("kind は %v のどれか: %q", store.Kinds, kind)
 	}
@@ -183,8 +201,12 @@ func (s *server) records(w http.ResponseWriter, req *http.Request) error {
 }
 
 func (s *server) record(w http.ResponseWriter, req *http.Request) error {
+	q, err := query(req)
+	if err != nil {
+		return err
+	}
 	at := 0
-	if v := req.URL.Query().Get("at"); v != "" {
+	if v := q.Get("at"); v != "" {
 		n, err := strconv.ParseInt(v, 10, 32)
 		if err != nil || n < 1 {
 			return badRequest("at は 1 以上の改訂の番号: %q", v)

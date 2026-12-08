@@ -95,6 +95,24 @@ func TestImportStopsOnImages(t *testing.T) {
 	}
 }
 
+// 種類のディレクトリに記録の名前でない .md があれば取り込まない (issueflow の check も入力エラーにする)。
+func TestImportStopsOnBadRecordNames(t *testing.T) {
+	src := t.TempDir()
+	if err := os.CopyFS(src, os.DirFS(filepath.Join("..", "..", "internal", "store", "testdata"))); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"plans/notes.md", "flows/P-0009-wrong-dir.md"} {
+		if err := os.WriteFile(filepath.Join(src, "outputs", name), []byte("# x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	repo, sha := gitRepo(t, src)
+	r := runWith(map[string]string{"ISSUEHUB_DATABASE_URL": "postgres://unused"}, "projects", "import", "sample", repo, sha)
+	if r.code != 2 || !strings.Contains(r.stderr, "形でない (2 本)") || !strings.Contains(r.stderr, "plans/notes.md") || !strings.Contains(r.stderr, "flows/P-0009-wrong-dir.md") {
+		t.Fatalf("記録の名前でないファイルのある取り込み = %+v", r)
+	}
+}
+
 func TestImportExportParityAndReadCommands(t *testing.T) {
 	vars := map[string]string{"ISSUEHUB_DATABASE_URL": dbtest.URL(t), "ISSUEHUB_BACKUP_DIR": t.TempDir()}
 	if r := runWith(vars, "migrate"); r.code != 0 || !strings.Contains(r.stdout, "適用した: 0001_records.sql") {

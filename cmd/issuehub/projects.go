@@ -106,9 +106,13 @@ func cmdProjectsImport(e env, args []string) error {
 	}
 	project, clone, commit := pos[0], pos[1], pos[2]
 	started := time.Now()
-	in, sha, _, err := parity.Load(clone, commit)
+	in, sha, badNames, err := parity.Load(clone, commit)
 	if err != nil {
 		return err
+	}
+	if len(badNames) > 0 {
+		// issueflow の check も入力エラーにする (種類のディレクトリの .md は、どれも記録の名前でなければならない)
+		return fmt.Errorf("ファイル名が <接頭辞>-<4 桁の番号>-<slug>.md の形でない (%d 本): %s", len(badNames), strings.Join(badNames, ", "))
 	}
 	images, others := notImported(in)
 	if len(images) > 0 {
