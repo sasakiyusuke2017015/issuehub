@@ -526,6 +526,27 @@ func TestOpIDRetries(t *testing.T) {
 	if _, err := s.Submit(ctx, "sample", m, withGen); storeError(t, err).Code != "generation_mismatch" {
 		t.Fatalf("前の世代の送り直し: %v", err)
 	}
+	// 操作の口も同じ: 先頭を進めてから世代だけを変えた送り直しは、最初にコミットした版と今の世代を返し、版も記録も増えない
+	opMeta := meta(who)
+	opMeta.Fingerprint = strings.Repeat("c", 64)
+	opID := "0b7d4f2a-8c1e-4a6b-9d3f-5e7a9c1b3d5f"
+	opFirst, err := s.Op(ctx, "sample", "P-0001", "priority", opMeta, OpInput{OpID: opID, Priority: str("P0")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Op(ctx, "sample", "I-0002", "priority", meta(who), OpInput{Priority: str("P1")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Pool.Exec(ctx, "UPDATE projects SET generation = gen_random_uuid() WHERE id = 'sample'"); err != nil {
+		t.Fatal(err)
+	}
+	p, _ = s.GetProject(ctx, "sample")
+	planBefore := body(t, s, "sample", "P-0001")
+	opAgain, err := s.Op(ctx, "sample", "P-0001", "priority", opMeta, OpInput{OpID: opID, Priority: str("P0")})
+	if err != nil || opAgain.Version != opFirst.Version || opAgain.Version == p.Version || opAgain.Generation != p.Generation ||
+		version(t, s, "sample") != p.Version || body(t, s, "sample", "P-0001") != planBefore {
+		t.Fatalf("世代の変わった後の操作の送り直し: %+v (初回 %+v・先頭 %d) %v", opAgain, opFirst, p.Version, err)
+	}
 	// token を取り消した後の送り直しは 401 で、保存済みの結果を返さない
 	if err := s.RevokeToken(ctx, "sample", "test/w"); err != nil {
 		t.Fatal(err)
