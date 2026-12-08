@@ -196,6 +196,9 @@ var beforeWriteLock func(project string)
 // afterFrozenCheck はテストが、凍結の判定の直後に書き込みを止めるためのもの。
 var afterFrozenCheck func(project string)
 
+// afterWriteTx はテストが、書き込みのトランザクションを終えた直後 (応答を返す前) に割り込むためのもの。
+var afterWriteTx func(project string)
+
 // Submit は変更のまとまりを書く。
 func (s *Store) Submit(ctx context.Context, project string, meta WriteMeta, in ChangesetInput) (WriteResult, error) {
 	return s.write(ctx, project, writeOp{meta: meta, opID: in.OpID, base: in.Base, baseGeneration: in.BaseGeneration, message: in.Message,
@@ -237,6 +240,9 @@ func (s *Store) write(ctx context.Context, project string, op writeOp) (WriteRes
 		out, next, err = s.writeTx(ctx, tx, project, op)
 		return err
 	})
+	if afterWriteTx != nil {
+		afterWriteTx(project)
+	}
 	var stored storedResult
 	var dry dryRunResult
 	switch {

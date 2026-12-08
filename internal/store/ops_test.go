@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -212,6 +213,53 @@ func TestWontdoUndoKeepsFencedExample(t *testing.T) {
 		t.Fatalf("取り消しの後の本文が、やらない にする前と違う:\n%q\n--- want\n%q", b, undone)
 	}
 	consistent(t, s, "sample")
+}
+
+// 起票済みの ng-issue は、既にある起票の ID と、同じロックの下で読んだ世代と版を返す (通常と dryRun)。
+// 応答を組むまでに drop と作り直しが入っても、世代をまたぐ組を返さない。
+func TestNgIssueReuseAnswersFromItsLock(t *testing.T) {
+	for _, dry := range []bool{false, true} {
+		t.Run(fmt.Sprintf("dryRun=%v", dry), func(t *testing.T) {
+			s := newStore(t)
+			in, _ := importSample(t, s)
+			who, _ := writerOf(t, s, "sample")
+			if _, err := s.Op(ctx, "sample", "P-0001", "step", meta(who), OpInput{Row: "検証 1", No: 2, Mark: "ng", Note: "保存できない"}); err != nil {
+				t.Fatal(err)
+			}
+			first, err := s.Op(ctx, "sample", "P-0001", "ng-issue", meta(who), OpInput{Row: "検証 1", No: 2, Title: str("保存できない")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			before, err := s.GetProject(ctx, "sample")
+			if err != nil {
+				t.Fatal(err)
+			}
+			afterWriteTx = func(string) {
+				afterWriteTx = nil
+				if err := s.DropProject(ctx, "sample", "sample"); err != nil {
+					t.Error(err)
+					return
+				}
+				_, _, sha := sample(t)
+				if _, err := s.Import(ctx, ProjectSpec{ID: "sample"}, in, sha); err != nil {
+					t.Error(err)
+				}
+			}
+			defer func() { afterWriteTx = nil }()
+			m := meta(who)
+			m.DryRun = dry
+			again, err := s.Op(ctx, "sample", "P-0001", "ng-issue", m, OpInput{Row: "検証 1", No: 2, Title: str("保存できない")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if again.Created["issue"] != first.Created["issue"] || again.Generation != before.Generation || again.Version != before.Version || again.DryRun != dry {
+				t.Fatalf("再送の応答 %+v, want 起票 %s・世代 %s・版 %d", again, first.Created["issue"], before.Generation, before.Version)
+			}
+			if now, err := s.GetProject(ctx, "sample"); err != nil || now.Generation == before.Generation {
+				t.Fatalf("作り直しが入っていない: %+v %v", now, err)
+			}
+		})
+	}
 }
 
 func TestNgIssueTwiceMakesOne(t *testing.T) {

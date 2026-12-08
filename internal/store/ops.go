@@ -177,7 +177,8 @@ func (s *Store) Op(ctx context.Context, project, id, op string, meta WriteMeta, 
 				if len(in.Images) > 0 {
 					return nil, nil, invalid("invalid_image_ref", fmt.Sprintf("%s の手順 %d は起票済み (%s) で、images の指す作る起票が無い", in.Row, in.No, existing), nil)
 				}
-				reuse = &WriteResult{Created: map[string]string{"issue": existing}, Records: []string{}, DryRun: meta.DryRun}
+				// 世代と版は、このロックの下で読んだもの (ロックを放してから読み直すと、作り直しをまたいだ組を返しうる)
+				reuse = &WriteResult{Version: m.version, Generation: m.generation, Created: map[string]string{"issue": existing}, Records: []string{}, DryRun: meta.DryRun}
 				return nil, nil, errReuse
 			}
 			if in.Title == nil || strings.TrimSpace(*in.Title) == "" {
@@ -209,11 +210,6 @@ func (s *Store) Op(ctx context.Context, project, id, op string, meta WriteMeta, 
 	}
 	res, err := s.write(ctx, project, w)
 	if errors.Is(err, errReuse) && reuse != nil {
-		p, perr := s.GetProject(ctx, project)
-		if perr != nil {
-			return WriteResult{}, perr
-		}
-		reuse.Version, reuse.Generation = p.Version, p.Generation
 		return *reuse, nil
 	}
 	return res, err
