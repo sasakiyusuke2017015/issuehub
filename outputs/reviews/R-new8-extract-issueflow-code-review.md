@@ -17,6 +17,8 @@
 | 関係 | 相手 | 備考 |
 |---|---|---|
 | 対象 | P-0001 | PR 3 の 5 回目の Claude Code のレビュー。Codex のコードレビュー v3（R-new7-extract-issueflow-code-review・対象版 a73738a9・BLOCKED）の後の版。HEAD 99b0021e と対象版 c50dd5dc の差は outputs/ だけ（`git diff --no-renames --name-only c50dd5dc HEAD` で確かめた） |
+| 派生先 | I-new-plan-command-table-kit-draft | 生成 |
+| 派生先 | I-new-unchanged-write-keeps-version | 生成 |
 
 ## 依頼
 
@@ -152,3 +154,17 @@ records push dirA -m 判定  → 終了コード 0・R-0003 に APPROVE・P-0001
 - B19 で一式の push に下書きの ID を渡す形にするなら、コマンドの表と「Codex のレビュー」の 4 に合わせる
 
 BLOCKED
+
+## 対応
+
+取り込んだ側（Claude Code）が書く。B18・B19・N20・N23・N24 は、指摘の壊れ方を再現する試験を先に書いて落ちることを見てから直した。N21 は一覧を足し、試験で固定した。N22 は Plan に決まりが無いので起票した（I-new-unchanged-write-keeps-version）。
+
+| 指摘 | 対応 |
+|---|---|
+| B18 | 再現した（取り込んだ記録の地の文の `{{id}}` を操作が記録の ID に書き換えた・地の文に `{{new:<key>}}` がある記録への操作と全文の更新が 422 になった）。操作の口は組み立てた全文を置き換えに通さない（`Change` の `raw`）。ng-issue の印だけは、番号を振った後に組み立て直す（`Change` の `after`。作った起票の ID をその 1 か所に書く）。全文の更新（changeset の update・records push・issue-update）は、前の改訂に無く新しく足した語だけを置き換える（core の ReplaceAddedPlaceholders。行を前の改訂と多重集合で対にし、対になった行の語は触らない。対にならなかった行では、前の改訂の対にならなかった行にあった語の数だけを残す）。前の改訂と同じ本文を送り直すと 1 バイトも変わらない。メモの本文は置き換えない（Plan の「番号」の節は作る記録の置き換えだけを決めていて、メモについては書いていない。判断ログに 1 行）。試験 store の TestPlaceholdersInProseAreKept（このリポジトリの P-0001 の判断ログの地の文の `{{id}}` と R-0009 の地の文の `{{new:<key>}}` の行を取り込んだ記録に入れ、priority・row・ng-issue・全文の更新・同じ本文の送り直しが指定の外を変えず 422 にならない）、cmd の TestPushKeepsPlaceholdersInProse、core の TestReplaceAddedPlaceholdersKeepsOldTokens |
+| B19 | 再現した（kit.json の draft を別の判定の無い Review に替えて控えを足すと、その Review に判定が入り、対象の Plan の計画行が `承認` になった）。一式の置き場の push は送る下書きの ID を `--draft <ID>` で受け、kit.json の下書きと違えば何も送らない。`--draft` の無い一式の push は使い方を案内して止まる（ほかの置き場で `--draft` を渡すのも使い方の誤り）。あわせて、控えの全記録の版が一式の版と同じ・下書きの記録がちょうど 1 つ・変わったファイルが下書きだけ、を確かめる。`reviews kit` は `--draft` を含めた push のコマンドを出す。Plan のコマンドの表に無い引数なので、判断ログに 1 行書き、表と「Codex のレビュー」の 4 に足す起票 I-new-plan-command-table-kit-draft を書いた。試験 TestKitPushOnlyTheRequestedDraft（Review の再現の手順＝draft の差し替えと控えの足し込み（版を進めた形とそろえた形）・別の Review の控えの版の書き換え・別の Review の控えの足し込み・下書きの控えの重複・`--draft` なしが止まり、版が進まない。`reviews kit` の出力に `--draft <ID>` がある） |
+| N20 | 直した。操作は前の本文の行ごとの改行を保って継ぎ直す（core の KeepLineEndings。前と同じ先頭と末尾の行、同じ数の中ほどの行の改行を写す。改行がそろった本文はそのまま）。試験 core の TestKeepLineEndings、store の TestOpsKeepMixedLineEndings（取り込みで改行が混ざったまま持つ台帳に due・step を当て、変えた行の外がバイトで同じ） |
+| N21 | 直した。エラーの `code` の一覧に 404 の `not_found`・405 の `method_not_allowed`・500 の `internal` を足した。試験 TestErrorCodesAreListed（API のコードが返す code の文字列がすべて一覧にある） |
+| N22 | 起票した（I-new-unchanged-write-keeps-version）。Plan の操作の表と「版」の節に、本文が変わらない書き込みで版を増やさない決まりが無い。422 にするか今の版を返すかを決めるのは Plan を変えるとき |
+| N23 | 直した。push は取り出し直す前に手元のファイルを読み直し、送った本文と違えば上書きせずに案内を出す。控えはその記録を送った本文で入った版に進め、次の push で送った後の変更だけを送れるようにする。試験 TestPushDoesNotOverwriteFileEditedAfterSend（送った後・取り出し直す前にファイルを書き換えると上書きせず案内が出て、次の push でその変更がサーバに入る） |
+| N24 | 直した。Plan のコマンドの表は `--reason <理由>` を要る引数にしているので、理由が空（空白だけを含む）の decide は 422 invalid（core の Decide。API・コマンドとも同じ所を通る）。判断ログの理由の `—` の補いは消した。OpenAPI の操作の説明に書いた。試験 store の TestTurnAndAudit（API の 422 と版が進まない）、cmd の TestDecideNeedsReason（コマンドの 422 と Plan が変わらない）、core の TestOpsChangeOnlyTheirLine |
