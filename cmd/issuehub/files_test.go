@@ -592,6 +592,80 @@ func TestCheckoutAndKitDoNotShareWorkdir(t *testing.T) {
 	}
 }
 
+// 置き場の種別の確かめから本文と控えの保存までは、置き場のロックで 1 つずつ通る。空の置き場を reviews kit と records checkout が
+// 同時に使い始めると、後から来た側が止まり、勝った側の本文と控えが一致する。残ったロックは案内を出して止まる。
+func TestWorkdirLock(t *testing.T) {
+	client, _, _ := clientFixture(t)
+	editPlan(t, client, func(body string) string {
+		return strings.Replace(body, "試しの Plan。", "試しの Plan。改訂 2 で足した。", 1)
+	})
+	mustRun(t, client, "reviews", "new", "sample", "--target", "P-0001@1")
+	dir := t.TempDir()
+	reached, release := make(chan struct{}), make(chan struct{})
+	afterWorkdirCheck = func(cmd string) {
+		if cmd == "kit" {
+			close(reached)
+			<-release
+		}
+	}
+	defer func() { afterWorkdirCheck = nil }()
+	kitDone := make(chan result)
+	go func() { kitDone <- runWith(client, "reviews", "kit", "sample", "R-0002", "--dir", dir) }()
+	<-reached
+	checkout := runWith(client, "records", "checkout", "sample", "P-0001", "--dir", dir)
+	close(release)
+	kit := <-kitDone
+	if kit.code != 0 {
+		t.Fatalf("先に来た reviews kit = %+v", kit)
+	}
+	if checkout.code == 0 || !strings.Contains(checkout.stderr, "使っている") {
+		t.Fatalf("後から来た records checkout = %+v", checkout)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".issuehub", "state.json")); !os.IsNotExist(err) {
+		t.Fatalf("checkout の控えが残った: %v", err)
+	}
+	var st fileState
+	if err := json.Unmarshal([]byte(readFile(t, filepath.Join(dir, "kit.json"))), &st); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range st.Records {
+		if !r.Unavailable && r.SHA256 != sha256Of([]byte(readFile(t, filepath.Join(dir, r.Path)))) {
+			t.Fatalf("%s の本文が控えと違う", r.ID)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".issuehub.lock")); !os.IsNotExist(err) {
+		t.Fatalf("ロックが残った: %v", err)
+	}
+
+	// 落ちたプロセスのロックが残っていれば、どのコマンドも何も書かずに止まり、消し方を案内する
+	locked := t.TempDir()
+	mustRun(t, client, "records", "checkout", "sample", "I-0001", "--dir", locked)
+	writeFile(t, filepath.Join(locked, ".issuehub.lock"), "残ったロック\n")
+	state := readFile(t, filepath.Join(locked, ".issuehub", "state.json"))
+	issue := filepath.Join(locked, "issues", "I-0001-sample.md")
+	writeFile(t, issue, readFile(t, issue)+"\n手元の直し。\n")
+	v := projectVersion(t, client)
+	for _, args := range [][]string{
+		{"records", "checkout", "sample", "P-0001", "--dir", locked},
+		{"records", "push", locked, "-m", "x"},
+	} {
+		if r := runWith(client, args...); r.code == 0 || !strings.Contains(r.stderr, ".issuehub.lock") {
+			t.Fatalf("%v = %+v", args, r)
+		}
+	}
+	if readFile(t, filepath.Join(locked, ".issuehub", "state.json")) != state || projectVersion(t, client) != v {
+		t.Fatal("ロックの残った置き場に書いた")
+	}
+	if _, err := os.Stat(filepath.Join(locked, "plans")); !os.IsNotExist(err) {
+		t.Fatalf("ロックの残った置き場に本文を書いた: %v", err)
+	}
+	kitLocked := t.TempDir()
+	writeFile(t, filepath.Join(kitLocked, ".issuehub.lock"), "残ったロック\n")
+	if r := runWith(client, "reviews", "kit", "sample", "R-0002", "--dir", kitLocked); r.code == 0 || !strings.Contains(r.stderr, ".issuehub.lock") {
+		t.Fatalf("ロックの残った置き場への reviews kit = %+v", r)
+	}
+}
+
 // 作り直したプロジェクトに一式の対象の Plan が無くても、消す前の kit.json の push は計画行を組まずに 409 (generation_mismatch)。
 func TestKitAfterRecreateWithoutTargetIsConflict(t *testing.T) {
 	client, vars, newToken := clientFixture(t)

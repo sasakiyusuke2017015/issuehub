@@ -7,7 +7,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -66,6 +65,28 @@ func openWorkdir(dir string, create bool) (*os.Root, error) {
 	return os.OpenRoot(dir)
 }
 
+// lockFile は置き場のロック。置き場の種別の確かめから本文と控えの保存までを、プロセスをまたいで 1 つずつ通す
+// (O_EXCL で作る。flock と違い Windows でも同じに動く)。
+const lockFile = ".issuehub.lock"
+
+// lockWorkdir は置き場のロックを取り、外す関数を返す。ロックがあれば止まる (落ちたプロセスのロックは人が消す)。
+func lockWorkdir(root *os.Root) (func(), error) {
+	f, err := root.OpenFile(lockFile, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if errors.Is(err, os.ErrExist) {
+		return nil, fmt.Errorf("置き場 %s は別の issuehub が使っている (%s がある。何も書いていない)。動いている issuehub が無ければ %s を消してから流し直す",
+			root.Name(), lockFile, filepath.Join(root.Name(), lockFile))
+	}
+	if err != nil {
+		return nil, err
+	}
+	fmt.Fprintf(f, "pid %d %s\n", os.Getpid(), time.Now().UTC().Format(time.RFC3339))
+	f.Close()
+	return func() { root.Remove(lockFile) }, nil
+}
+
+// afterWorkdirCheck は試験の継ぎ目: 置き場の種別を確かめた直後 (書き始める前) に呼ぶ。
+var afterWorkdirCheck func(cmd string)
+
 // localPath は置き場の中の相対パス (OS の区切り) を返す。置き場の外を指すパスは誤り (書かずに止まる)。
 func localPath(rel string) (string, error) {
 	p := filepath.FromSlash(rel)
@@ -111,18 +132,18 @@ func exists(root *os.Root, rel string) (bool, error) {
 	return err == nil, err
 }
 
-// emptyWorkdir は置き場に何も無いか。
+// emptyWorkdir は置き場に何も無いか (自分が取ったロックのファイルは数えない)。
 func emptyWorkdir(root *os.Root) (bool, error) {
 	f, err := root.Open(".")
 	if err != nil {
 		return false, err
 	}
 	defer f.Close()
-	names, err := f.Readdirnames(1)
-	if errors.Is(err, io.EOF) {
-		return true, nil
+	names, err := f.Readdirnames(-1)
+	if err != nil {
+		return false, err
 	}
-	return len(names) == 0, err
+	return !slices.ContainsFunc(names, func(n string) bool { return n != lockFile }), nil
 }
 
 // loadState は置き場の控えを読む (kit.json なら一式、state.json なら取り出した記録)。
@@ -233,11 +254,19 @@ func cmdRecordsCheckout(e env, args []string) error {
 		return err
 	}
 	defer root.Close()
+	unlock, err := lockWorkdir(root)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	if kitThere, err := exists(root, kitFile); err != nil || kitThere {
 		if err != nil {
 			return err
 		}
 		return fmt.Errorf("%s は一式の置き場 (%s がある)。取り出す記録は別の置き場に書く", *dir, kitFile)
+	}
+	if afterWorkdirCheck != nil {
+		afterWorkdirCheck("checkout")
 	}
 	st := fileState{Project: project, Generation: docs[0].Generation, Version: docs[0].Version, TakenAt: time.Now().UTC(), Records: []fileRecord{}}
 	if old, kit, err := loadState(root); err == nil && !kit && old.Project == project && old.Generation == st.Generation {
@@ -331,6 +360,12 @@ func cmdRecordsPush(e env, args []string) error {
 		return err
 	}
 	defer root.Close()
+	// 控えを読んでから、送った記録を取り出し直して控えを保存するまで、ほかのコマンドに置き場を書かせない
+	unlock, err := lockWorkdir(root)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	st, kit, err := loadState(root)
 	if err != nil {
 		return err
@@ -531,12 +566,20 @@ func cmdReviewsKit(e env, args []string) error {
 		return err
 	}
 	defer root.Close()
+	unlock, err := lockWorkdir(root)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	// 一式は空か無い置き場にだけ書く (取り出した記録や手元の直しを、一式の古い改訂の本文で上書きしない)
 	if empty, err := emptyWorkdir(root); err != nil || !empty {
 		if err != nil {
 			return err
 		}
 		return fmt.Errorf("一式は空か無い置き場にだけ書く: %s に何かある (何も書いていない)", *dir)
+	}
+	if afterWorkdirCheck != nil {
+		afterWorkdirCheck("kit")
 	}
 	for _, r := range kit.Records {
 		st.Records = append(st.Records, fileRecord{ID: r.ID, Kind: r.Kind, Slug: r.Slug, Revision: r.Revision, Version: kit.Version, Path: r.Path, SHA256: r.SHA256, Role: r.Role, Unavailable: r.Unavailable})
