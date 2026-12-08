@@ -427,6 +427,9 @@ func TestOpImagesAreChecked(t *testing.T) {
 			{"issue-update の対応", "I-0001", "issue-update", OpInput{Images: img("{{id}}")}, "image_missing"},
 			{"issue-update の別の記録", "I-0001", "issue-update", OpInput{Images: img("P-0001")}, "invalid_image_ref"},
 			{"起票済みの ng-issue", "P-0001", "ng-issue", OpInput{Row: "検証 1", No: 2, Title: str("白くなる"), Images: img("{{id}}")}, "invalid_image_ref"},
+			// 欄があれば空のオブジェクトでも断る (欄の有無で決める)
+			{"priority の空の images", "P-0001", "priority", OpInput{Priority: str("P1"), Images: map[string]string{}}, "invalid_image_ref"},
+			{"起票済みの ng-issue の空の images", "P-0001", "ng-issue", OpInput{Row: "検証 1", No: 2, Images: map[string]string{}}, "invalid_image_ref"},
 		} {
 			_, err := s.Op(ctx, "sample", c.id, c.op, m, c.in)
 			if e := storeError(t, err); e.Status != 422 || e.Code != c.code {

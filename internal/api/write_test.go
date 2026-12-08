@@ -71,6 +71,7 @@ func TestWritesMatchOpenAPI(t *testing.T) {
 		{"images 付きのメモ", "/api/v1/projects/sample/notes", "/api/v1/projects/{project}/notes", w, `{"body":"# メモ","images":{"x/a.png":"k"}}`, 400, "bad_request"},
 		{"操作の口", "/api/v1/projects/sample/records/P-0001/ops/priority", ops, w, `{"priority":"P1"}`, 201, ""},
 		{"操作の口の語彙の外", "/api/v1/projects/sample/records/P-0001/ops/priority", ops, w, `{"priority":"P9"}`, 422, "invalid"},
+		{"images を受けない操作の空の images", "/api/v1/projects/sample/records/P-0001/ops/priority", ops, w, `{"priority":"P1","images":{}}`, 422, "invalid_image_ref"},
 		{"操作の口の行が無い", "/api/v1/projects/sample/records/P-0001/ops/row", ops, w, `{"row":"PR 9","state":"実装中"}`, 404, "not_found"},
 		{"知らない操作", "/api/v1/projects/sample/records/P-0001/ops/nothing", ops, w, `{}`, 404, "not_found"},
 		{"Review の下書き", "/api/v1/projects/sample/records", "/api/v1/projects/{project}/records", w, `{"kind":"review","target":"P-0001@1"}`, 201, ""},

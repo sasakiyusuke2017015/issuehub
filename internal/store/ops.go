@@ -76,8 +76,8 @@ func (s *Store) Op(ctx context.Context, project, id, op string, meta WriteMeta, 
 		var err error
 		images := map[string]string{}
 		extra := []Change{}
-		// images を取るのは本文を送る操作 (issue-update・ng-issue) だけ。ほかの操作の images は画像の参照先の無い対応
-		if len(in.Images) > 0 && op != "issue-update" && op != "ng-issue" {
+		// images を取るのは本文を送る操作 (issue-update・ng-issue) だけ。ほかの操作は images の欄があれば (空のオブジェクトでも) 断る
+		if in.Images != nil && op != "issue-update" && op != "ng-issue" {
 			return nil, nil, invalid("invalid_image_ref", fmt.Sprintf("%s は images を受けない (images は issue-update・ng-issue だけ)", op), nil)
 		}
 		switch op {
@@ -174,7 +174,7 @@ func (s *Store) Op(ctx context.Context, project, id, op string, meta WriteMeta, 
 			}
 			if existing := core.IssueMarkOf(note); existing != "" {
 				// 起票は作らないので、images の指す作る起票が無い (本文と題名は使わない)
-				if len(in.Images) > 0 {
+				if in.Images != nil {
 					return nil, nil, invalid("invalid_image_ref", fmt.Sprintf("%s の手順 %d は起票済み (%s) で、images の指す作る起票が無い", in.Row, in.No, existing), nil)
 				}
 				// 世代と版は、このロックの下で読んだもの (ロックを放してから読み直すと、作り直しをまたいだ組を返しうる)
