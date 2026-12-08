@@ -127,6 +127,88 @@
           "500": { "$ref": "#/components/responses/Error" },
           "405": { "$ref": "#/components/responses/Error" }
         }
+      },
+      "post": {
+        "operationId": "submitChangeset",
+        "summary": "変更のまとまりを 1 つの版で入れる (記録の作成・更新・削除)。要求の知らない欄は 400",
+        "security": [{ "bearer": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/project" },
+          { "$ref": "#/components/parameters/dryRun" }
+        ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ChangesetInput" } } } },
+        "responses": {
+          "201": { "description": "入れた", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/WriteResult" } } } },
+          "200": { "description": "dryRun の結果 (入れていない)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/WriteResult" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" },
+          "423": { "$ref": "#/components/responses/Error" },
+          "429": { "$ref": "#/components/responses/Error" },
+          "500": { "$ref": "#/components/responses/Error" },
+          "503": { "$ref": "#/components/responses/Error" },
+          "405": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/api/v1/projects/{project}/issues": {
+      "post": {
+        "operationId": "createIssue",
+        "summary": "題名だけの起票と、その最小のフローを 1 つの版で作る",
+        "security": [{ "bearer": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/project" },
+          { "$ref": "#/components/parameters/dryRun" }
+        ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/IssueInput" } } } },
+        "responses": {
+          "201": { "description": "入れた", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/WriteResult" } } } },
+          "200": { "description": "dryRun の結果 (入れていない)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/WriteResult" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" },
+          "423": { "$ref": "#/components/responses/Error" },
+          "429": { "$ref": "#/components/responses/Error" },
+          "500": { "$ref": "#/components/responses/Error" },
+          "503": { "$ref": "#/components/responses/Error" },
+          "405": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/api/v1/projects/{project}/notes": {
+      "post": {
+        "operationId": "createNote",
+        "summary": "メモを作る (本文だけ。images と添付の欄は 400)",
+        "security": [{ "bearer": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/project" },
+          { "$ref": "#/components/parameters/dryRun" }
+        ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/NoteInput" } } } },
+        "responses": {
+          "201": { "description": "入れた", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/WriteResult" } } } },
+          "200": { "description": "dryRun の結果 (入れていない)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/WriteResult" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" },
+          "423": { "$ref": "#/components/responses/Error" },
+          "429": { "$ref": "#/components/responses/Error" },
+          "500": { "$ref": "#/components/responses/Error" },
+          "503": { "$ref": "#/components/responses/Error" },
+          "405": { "$ref": "#/components/responses/Error" }
+        }
       }
     },
     "/api/v1/projects/{project}/export": {
@@ -148,7 +230,11 @@
       "project": { "name": "project", "in": "path", "required": true, "schema": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$" } },
       "id": { "name": "id", "in": "path", "required": true, "schema": { "type": "string" }, "description": "記録の ID (`P-0001`。検証台帳は `V`)" },
       "limit": { "name": "limit", "in": "query", "required": false, "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 50 } },
+      "dryRun": { "name": "dryRun", "in": "query", "required": false, "schema": { "type": "string", "enum": ["1", "true", "0", "false"] }, "description": "1 か true なら検査と画像のキーの確かめまで行って戻す" },
       "cursor": { "name": "cursor", "in": "query", "required": false, "schema": { "type": "string" }, "description": "前のページの nextCursor" }
+    },
+    "securitySchemes": {
+      "bearer": { "type": "http", "scheme": "bearer", "description": "issuehub tokens create が出す token (プロジェクトごと・read / write)" }
     },
     "responses": {
       "Error": { "description": "誤り", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
@@ -159,8 +245,8 @@
         "required": ["error", "code", "details"],
         "properties": {
           "error": { "type": "string", "description": "人が読む 1 行" },
-          "code": { "type": "string", "description": "機械が読む語" },
-          "details": { "description": "422 は落ちた規則・記録・行の一覧、409 は対象の記録の今の改訂など" }
+          "code": { "type": "string", "description": "機械が読む語。409: base_conflict・generation_mismatch・base_ahead・duplicate_id・op_id_reused。422: id_assigned_by_server・target_fixed・revision_unavailable・generation_required・invalid_slug・image_missing・invalid_image_ref・generated_changed・check_failed・invalid。410: revision_unavailable。503: deadlock・shutting_down。400: bad_request。401: unauthorized。403: forbidden。413: too_large。423: frozen。429: rate_limited" },
+          "details": { "description": "422 は落ちた規則・記録・行の一覧、409 は base_conflict なら対象の記録の今の改訂、generation_mismatch と base_ahead なら今の世代と版" }
         }
       },
       "Version": {
@@ -169,7 +255,7 @@
         "properties": { "version": { "type": "string" } }
       },
       "Generation": { "type": "string", "format": "uuid", "description": "プロジェクトの世代 (作るたびに振る)。版は世代と組で指す" },
-      "Kind": { "type": "string", "enum": ["plan", "review", "issue", "audit", "flow", "ledger"] },
+      "Kind": { "type": "string", "enum": ["plan", "review", "issue", "audit", "flow", "ledger", "note"] },
       "Project": {
         "type": "object",
         "required": ["id", "name", "forge", "repo", "baseBranch", "version", "generation", "frozen"],
@@ -278,6 +364,66 @@
           "message": { "type": "string" },
           "records": { "type": "array", "items": { "type": "string" } },
           "createdAt": { "type": "string", "format": "date-time" }
+        }
+      },
+      "Images": {
+        "type": "object",
+        "additionalProperties": { "type": "string" },
+        "description": "<ID か {{new:<key>}}>/<名前> → storage のキー。名前は [A-Za-z0-9][A-Za-z0-9_-]*(\\.[A-Za-z0-9_-]+)*\\.(png|jpg|jpeg|webp) で 100 文字まで (Windows の予約名を除く)。指せるのは同じ変更で書く検査の対象の記録だけ (メモは 422 invalid_image_ref)。キーの行が無ければ 422 image_missing"
+      },
+      "Change": {
+        "type": "object",
+        "required": ["op"],
+        "properties": {
+          "op": { "type": "string", "enum": ["create", "update", "delete"] },
+          "kind": { "$ref": "#/components/schemas/Kind", "description": "作るときだけ" },
+          "id": { "type": "string", "description": "更新・削除する記録の ID (作るときに書くと 422 id_assigned_by_server)" },
+          "key": { "type": "string", "description": "同じ変更の中で {{new:<key>}} として参照する名前" },
+          "slug": { "type": "string", "description": "[A-Za-z0-9]+(-[A-Za-z0-9]+)* で 60 文字まで (外れたら 422 invalid_slug)。作るときに省くと題名から作る" },
+          "body": { "type": "string", "description": "文書。{{id}} と {{new:<key>}} はコードの外だけ置き換える。生成物の行は受け取って捨てる" }
+        }
+      },
+      "ChangesetInput": {
+        "type": "object",
+        "required": ["changes"],
+        "properties": {
+          "opId": { "type": "string", "format": "uuid", "description": "同じ opId と同じ要求の送り直しは前の結果を返す (7 日)" },
+          "base": { "type": "integer", "description": "読んだときの版。付けたら baseGeneration も付ける" },
+          "baseGeneration": { "$ref": "#/components/schemas/Generation" },
+          "message": { "type": "string" },
+          "changes": { "type": "array", "maxItems": 200, "items": { "$ref": "#/components/schemas/Change" } },
+          "images": { "$ref": "#/components/schemas/Images" }
+        }
+      },
+      "IssueInput": {
+        "type": "object",
+        "required": ["title"],
+        "properties": {
+          "opId": { "type": "string", "format": "uuid" },
+          "slug": { "type": "string", "description": "省くと題名から作る (英字の語が無ければ issue)" },
+          "title": { "type": "string" },
+          "body": { "type": "string" },
+          "priority": { "type": "string", "enum": ["", "P0", "P1", "P2", "P3"] },
+          "images": { "$ref": "#/components/schemas/Images" }
+        }
+      },
+      "NoteInput": {
+        "type": "object",
+        "required": ["body"],
+        "properties": {
+          "opId": { "type": "string", "format": "uuid" },
+          "body": { "type": "string", "description": "題名は最初の # の行 (無ければ最初の行)。本文は検査しない" }
+        }
+      },
+      "WriteResult": {
+        "type": "object",
+        "required": ["version", "generation", "created", "records", "dryRun"],
+        "properties": {
+          "version": { "type": "integer", "description": "コミットした版 (保存済みの結果を返す送り直しでは、その操作がコミットした版)" },
+          "generation": { "$ref": "#/components/schemas/Generation", "description": "今の世代" },
+          "created": { "type": "object", "additionalProperties": { "type": "string" }, "description": "key → 作った記録の ID" },
+          "records": { "type": "array", "items": { "type": "string" }, "description": "変えた記録の ID" },
+          "dryRun": { "type": "boolean" }
         }
       },
       "ChangesetPage": {

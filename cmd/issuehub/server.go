@@ -66,8 +66,12 @@ func cmdServe(e env, args []string) error {
 		return err
 	case <-ctx.Done():
 	}
-	log.Info("止める: 走っている要求の終わりを待つ", "wait", shutdownWait)
-	sctx, cancel := context.WithTimeout(context.Background(), shutdownWait)
+	log.Info("止める: 新しい書き込みを断り、走っている書き込みと要求の終わりを待つ", "wait", shutdownWait)
+	started := time.Now()
+	if !st.Drain(shutdownWait) {
+		log.Warn("走っている書き込みが待つ上限までに終わらなかった (書き込みは 1 つのトランザクションなので、止めても半端な版は残らない)")
+	}
+	sctx, cancel := context.WithTimeout(context.Background(), max(shutdownWait-time.Since(started), time.Second))
 	defer cancel()
 	if err := srv.Shutdown(sctx); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err

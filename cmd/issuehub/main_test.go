@@ -180,7 +180,7 @@ func TestImportExportParityAndReadCommands(t *testing.T) {
 	if r := runWith(client, "records", "list", "sample", "--kind", "issue"); r.code != 0 || strings.Count(r.stdout, "\n") != 2 || !strings.Contains(r.stdout, "I-0002  やらない") {
 		t.Fatalf("records list --kind issue = %+v", r)
 	}
-	if r := runWith(client, "records", "list", "sample", "--kind", "note"); r.code != 2 || !strings.Contains(r.stderr, "--kind は") {
+	if r := runWith(client, "records", "list", "sample", "--kind", "memo"); r.code != 2 || !strings.Contains(r.stderr, "--kind は") {
 		t.Fatalf("知らない種類 = %+v", r)
 	}
 	if r := runWith(client, "records", "get", "sample", "I-0002"); r.code != 0 || r.stdout != string(want) {

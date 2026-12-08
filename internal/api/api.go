@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"issuehub/internal/store"
 	"issuehub/internal/version"
@@ -45,17 +46,21 @@ var routes = []route{
 	{"GET", "/api/v1/projects/{project}/records/{id}", (*server).record},
 	{"GET", "/api/v1/projects/{project}/records/{id}/revisions", (*server).revisions},
 	{"GET", "/api/v1/projects/{project}/changesets", (*server).changesets},
+	{"POST", "/api/v1/projects/{project}/changesets", (*server).submitChangeset},
+	{"POST", "/api/v1/projects/{project}/issues", (*server).createIssue},
+	{"POST", "/api/v1/projects/{project}/notes", (*server).createNote},
 	{"GET", "/api/v1/projects/{project}/export", (*server).export},
 }
 
 type server struct {
-	store *store.Store
-	log   *slog.Logger
+	store  *store.Store
+	log    *slog.Logger
+	limits *limiter
 }
 
-// New は API の口を返す。読む口 (GET) は認証なし。
+// New は API の口を返す。読む口 (GET) は認証なし、書く口 (POST) は token が要る。
 func New(st *store.Store, log *slog.Logger) http.Handler {
-	s := &server{store: st, log: log}
+	s := &server{store: st, log: log, limits: &limiter{windows: map[int64]*window{}, now: time.Now}}
 	mux := http.NewServeMux()
 	byPattern := map[string][]route{}
 	order := []string{}

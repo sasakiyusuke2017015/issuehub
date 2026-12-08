@@ -1,0 +1,174 @@
+package api
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"issuehub/internal/store"
+)
+
+// 書き込みの口 (POST)。token (Authorization: Bearer) が要る。token ごとに 1 分 600 回まで。
+
+const (
+	rateLimit    = 600
+	rateWindow   = time.Minute
+	maxBodyBytes = 6 << 20 // 本文の合計 5MB の上限に、JSON の外側の分を足したもの
+)
+
+// limiter は token ごとの回数の上限 (1 分の窓)。
+type limiter struct {
+	mu      sync.Mutex
+	windows map[int64]*window
+	now     func() time.Time
+}
+
+type window struct {
+	start time.Time
+	count int
+}
+
+func (l *limiter) allow(id int64) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	t := l.now()
+	w := l.windows[id]
+	if w == nil || t.Sub(w.start) >= rateWindow {
+		w = &window{start: t}
+		l.windows[id] = w
+	}
+	w.count++
+	return w.count <= rateLimit
+}
+
+func (s *server) authenticate(req *http.Request) (store.Principal, error) {
+	h := req.Header.Get("Authorization")
+	value, ok := strings.CutPrefix(h, "Bearer ")
+	if !ok || strings.TrimSpace(value) == "" {
+		return store.Principal{}, &store.Error{Status: 401, Code: "unauthorized", Message: "token が要る (Authorization: Bearer <token>)"}
+	}
+	who, err := s.store.Authenticate(req.Context(), strings.TrimSpace(value))
+	if err != nil {
+		return who, err
+	}
+	if !s.limits.allow(who.TokenID) {
+		return who, &store.Error{Status: 429, Code: "rate_limited", Message: "token ごとの回数の上限 (1 分 600 回) を超えた"}
+	}
+	return who, nil
+}
+
+// readWrite は書き込みの要求を読む: 認証・本文・要求の指紋・dryRun。
+func (s *server) readWrite(req *http.Request) (store.WriteMeta, []byte, error) {
+	who, err := s.authenticate(req)
+	if err != nil {
+		return store.WriteMeta{}, nil, err
+	}
+	q, err := query(req)
+	if err != nil {
+		return store.WriteMeta{}, nil, err
+	}
+	dry := false
+	switch v := q.Get("dryRun"); v {
+	case "", "0", "false":
+	case "1", "true":
+		dry = true
+	default:
+		return store.WriteMeta{}, nil, badRequest("dryRun は 1 か true: %q", v)
+	}
+	body, err := io.ReadAll(io.LimitReader(req.Body, maxBodyBytes+1))
+	if err != nil {
+		return store.WriteMeta{}, nil, badRequest("本文が読めない: %v", err)
+	}
+	if len(body) > maxBodyBytes {
+		return store.WriteMeta{}, nil, &store.Error{Status: 413, Code: "too_large", Message: "要求が大きすぎる"}
+	}
+	dryKey := "0"
+	if dry {
+		dryKey = "1"
+	}
+	h := sha256.New()
+	for _, part := range []string{req.Method, req.URL.Path, dryKey, string(body)} {
+		h.Write([]byte(part))
+		h.Write([]byte{0})
+	}
+	return store.WriteMeta{Who: who, Channel: "api", Fingerprint: hex.EncodeToString(h.Sum(nil)), DryRun: dry}, body, nil
+}
+
+// decodeStrict は知らない欄を 400 にして JSON を読む。
+func decodeStrict(body []byte, v any) error {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		return badRequest("要求の JSON が読めない: %v", err)
+	}
+	if dec.More() {
+		return badRequest("要求の JSON の後ろに余りがある")
+	}
+	return nil
+}
+
+func writeResult(w http.ResponseWriter, res store.WriteResult) {
+	status := 201
+	if res.DryRun {
+		status = 200
+	}
+	writeJSON(w, status, res)
+}
+
+func (s *server) submitChangeset(w http.ResponseWriter, req *http.Request) error {
+	meta, body, err := s.readWrite(req)
+	if err != nil {
+		return err
+	}
+	var in store.ChangesetInput
+	if err := decodeStrict(body, &in); err != nil {
+		return err
+	}
+	res, err := s.store.Submit(req.Context(), req.PathValue("project"), meta, in)
+	if err != nil {
+		return err
+	}
+	writeResult(w, res)
+	return nil
+}
+
+func (s *server) createIssue(w http.ResponseWriter, req *http.Request) error {
+	meta, body, err := s.readWrite(req)
+	if err != nil {
+		return err
+	}
+	var in store.IssueInput
+	if err := decodeStrict(body, &in); err != nil {
+		return err
+	}
+	res, err := s.store.CreateIssue(req.Context(), req.PathValue("project"), meta, in)
+	if err != nil {
+		return err
+	}
+	writeResult(w, res)
+	return nil
+}
+
+func (s *server) createNote(w http.ResponseWriter, req *http.Request) error {
+	meta, body, err := s.readWrite(req)
+	if err != nil {
+		return err
+	}
+	var in store.NoteInput
+	if err := decodeStrict(body, &in); err != nil {
+		// images と添付の欄は受けない (添付は PR 4 から)
+		return err
+	}
+	res, err := s.store.CreateNote(req.Context(), req.PathValue("project"), meta, in)
+	if err != nil {
+		return err
+	}
+	writeResult(w, res)
+	return nil
+}

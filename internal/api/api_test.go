@@ -240,6 +240,13 @@ func gitRepo(t *testing.T, src string) (string, string) {
 
 func newServer(t *testing.T) *httptest.Server {
 	t.Helper()
+	srv, _, _ := newServerFull(t)
+	return srv
+}
+
+// newServerFull は sample を取り込んだサーバと、その置き場と、サーバのログ。
+func newServerFull(t *testing.T) (*httptest.Server, *store.Store, *syncBuffer) {
+	t.Helper()
 	url := dbtest.URL(t)
 	ctx := context.Background()
 	if _, err := db.Migrate(ctx, db.MigrateOptions{DatabaseURL: url, BackupDir: t.TempDir()}); err != nil {
@@ -258,9 +265,10 @@ func newServer(t *testing.T) *httptest.Server {
 	if _, err := st.Import(ctx, store.ProjectSpec{ID: "sample", Forge: "github", Repo: "owner/sample"}, in, full); err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(New(st, slog.New(slog.NewTextHandler(io.Discard, nil))))
+	logs := &syncBuffer{}
+	srv := httptest.NewServer(New(st, slog.New(slog.NewTextHandler(logs, nil))))
 	t.Cleanup(srv.Close)
-	return srv
+	return srv, st, logs
 }
 
 type call struct {
@@ -282,7 +290,8 @@ func TestResponsesMatchOpenAPI(t *testing.T) {
 		{"GET", "/api/v1/projects/sample/records", "/api/v1/projects/{project}/records", 200},
 		{"GET", "/api/v1/projects/sample/records?kind=plan&limit=1", "/api/v1/projects/{project}/records", 200},
 		{"GET", "/api/v1/projects/sample/records?limit=101", "/api/v1/projects/{project}/records", 400},
-		{"GET", "/api/v1/projects/sample/records?kind=note", "/api/v1/projects/{project}/records", 400},
+		{"GET", "/api/v1/projects/sample/records?kind=note", "/api/v1/projects/{project}/records", 200},
+		{"GET", "/api/v1/projects/sample/records?kind=memo", "/api/v1/projects/{project}/records", 400},
 		{"GET", "/api/v1/projects/sample/records/P-0001", "/api/v1/projects/{project}/records/{id}", 200},
 		{"GET", "/api/v1/projects/sample/records/V", "/api/v1/projects/{project}/records/{id}", 200},
 		{"GET", "/api/v1/projects/sample/records/P-0001?at=0", "/api/v1/projects/{project}/records/{id}", 400},
@@ -447,7 +456,7 @@ func TestValidatorCatchesMismatches(t *testing.T) {
 	}
 	for name, mutate := range map[string]func(map[string]any){
 		"必須が無い":  func(m map[string]any) { delete(m, "slug") },
-		"列挙の外":   func(m map[string]any) { m["kind"] = "note" },
+		"列挙の外":   func(m map[string]any) { m["kind"] = "memo" },
 		"型が違う":   func(m map[string]any) { m["revision"] = "1" },
 		"整数でない数": func(m map[string]any) { m["revision"] = 1.5 },
 	} {

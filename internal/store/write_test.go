@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"issuehub/core"
 )
@@ -549,4 +550,69 @@ func TestLimits(t *testing.T) {
 	if _, err := s.Submit(ctx, "sample", meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: "note", Body: &big}}}); storeError(t, err).Status != 413 {
 		t.Fatalf("5MB を超える本文: %v", err)
 	}
+}
+
+func TestDrainRefusesNewWritesAndWaitsForRunning(t *testing.T) {
+	s := newStore(t)
+	importSample(t, s)
+	who, _ := writerOf(t, s, "sample")
+	reached, release := make(chan struct{}), make(chan struct{})
+	afterFrozenCheck = func(string) { close(reached); <-release }
+	defer func() { afterFrozenCheck = nil }()
+	done := make(chan error)
+	go func() {
+		_, err := s.Submit(ctx, "sample", meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: "note", Body: str("# メモ\n")}}})
+		done <- err
+	}()
+	<-reached
+	afterFrozenCheck = nil
+	drained := make(chan bool)
+	go func() { drained <- s.Drain(10 * time.Second) }()
+	for !s.gate().closing.Load() {
+		time.Sleep(time.Millisecond)
+	}
+	if _, err := s.Submit(ctx, "sample", meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: "note", Body: str("# メモ\n")}}}); storeError(t, err).Status != 503 {
+		t.Fatalf("止まる途中の書き込み: %v", err)
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if !<-drained {
+		t.Fatal("待ち切れなかった")
+	}
+	if v := version(t, s, "sample"); v != 2 {
+		t.Fatalf("版 %d", v)
+	}
+}
+
+// 書き込みの途中でプロセスが止まる (接続が切れる) と、トランザクションごと戻って半端な版が残らない。
+func TestInterruptedWriteLeavesNothing(t *testing.T) {
+	s := newStore(t)
+	importSample(t, s)
+	who, _ := writerOf(t, s, "sample")
+	reached, release := make(chan struct{}), make(chan struct{})
+	afterFrozenCheck = func(string) { close(reached); <-release }
+	defer func() { afterFrozenCheck = nil }()
+	cctx, cancel := context.WithCancel(ctx)
+	done := make(chan error)
+	go func() {
+		_, err := s.Submit(cctx, "sample", meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: "issue", Slug: "a", Body: str(newIssue)}}})
+		done <- err
+	}()
+	<-reached
+	cancel()
+	close(release)
+	if err := <-done; err == nil {
+		t.Fatal("止めた書き込みが通った")
+	}
+	if v := version(t, s, "sample"); v != 1 {
+		t.Fatalf("版 %d", v)
+	}
+	var n int
+	s.Pool.QueryRow(ctx, "SELECT count(*) FROM records WHERE project = 'sample'").Scan(&n)
+	if n != 8 {
+		t.Fatalf("記録 %d 本", n)
+	}
+	consistent(t, s, "sample")
 }

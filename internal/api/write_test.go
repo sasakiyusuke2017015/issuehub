@@ -1,0 +1,135 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// syncBuffer はサーバのログ (書き込みが並ぶので鍵をかける)。
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+type writeCall struct {
+	name, path, pattern, token, body string
+	status                           int
+	code                             string
+}
+
+const apiIssue = "# {{id}}: API から起票\n\n| 項目 | 値 |\n|---|---|\n| 優先度 | P2 |\n| 作成日時 | 2026-12-08 10:00 JST |\n\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n"
+
+func TestWritesMatchOpenAPI(t *testing.T) {
+	srv, st, logs := newServerFull(t)
+	s := loadSpec(t)
+	ctx := context.Background()
+	w, err := st.CreateToken(ctx, "sample", "test/w", "write", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, _ := st.CreateToken(ctx, "sample", "test/r", "read", 0)
+	expired, _ := st.CreateToken(ctx, "sample", "test/x", "write", 1)
+	if _, err := st.Pool.Exec(ctx, "UPDATE api_tokens SET expires_at = now() - interval '1 second' WHERE name = 'test/x'"); err != nil {
+		t.Fatal(err)
+	}
+	issueBody, _ := json.Marshal(apiIssue)
+	changes := `{"changes":[{"op":"create","kind":"issue","key":"a","slug":"api","body":` + string(issueBody) + `}]}`
+	const cs = "/api/v1/projects/{project}/changesets"
+	for _, c := range []writeCall{
+		{"token なし", "/api/v1/projects/sample/changesets", cs, "", changes, 401, "unauthorized"},
+		{"知らない token", "/api/v1/projects/sample/changesets", cs, "ih_nothing", changes, 401, "unauthorized"},
+		{"期限切れ", "/api/v1/projects/sample/changesets", cs, expired, changes, 401, "unauthorized"},
+		{"read", "/api/v1/projects/sample/changesets", cs, r, changes, 403, "forbidden"},
+		{"知らない欄", "/api/v1/projects/sample/changesets", cs, w, `{"changes":[],"x":1}`, 400, "bad_request"},
+		{"クライアントが書いた ID", "/api/v1/projects/sample/changesets", cs, w, `{"changes":[{"op":"create","kind":"note","id":"N-0001","body":"# x"}]}`, 422, "id_assigned_by_server"},
+		{"dryRun", "/api/v1/projects/sample/changesets?dryRun=1", cs, w, changes, 200, ""},
+		{"作る", "/api/v1/projects/sample/changesets", cs, w, changes, 201, ""},
+		{"今の版より大きい base", "/api/v1/projects/sample/changesets", cs, w, `{"base":99,"baseGeneration":"00000000-0000-0000-0000-000000000000","changes":[{"op":"delete","id":"I-0001"}]}`, 409, "generation_mismatch"},
+		{"世代の無い base", "/api/v1/projects/sample/changesets", cs, w, `{"base":1,"changes":[{"op":"delete","id":"I-0001"}]}`, 422, "generation_required"},
+		{"起票", "/api/v1/projects/sample/issues", "/api/v1/projects/{project}/issues", w, `{"title":"題名だけの起票"}`, 201, ""},
+		{"メモ", "/api/v1/projects/sample/notes", "/api/v1/projects/{project}/notes", w, `{"body":"# メモ\n\n../shots/N-0001/a.png"}`, 201, ""},
+		{"images 付きのメモ", "/api/v1/projects/sample/notes", "/api/v1/projects/{project}/notes", w, `{"body":"# メモ","images":{"x/a.png":"k"}}`, 400, "bad_request"},
+		{"添付付きのメモ", "/api/v1/projects/sample/notes", "/api/v1/projects/{project}/notes", w, `{"body":"# メモ","attachments":[{"name":"a.txt"}]}`, 400, "bad_request"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			req, _ := http.NewRequest("POST", srv.URL+c.path, strings.NewReader(c.body))
+			if c.token != "" {
+				req.Header.Set("Authorization", "Bearer "+c.token)
+			}
+			res, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer res.Body.Close()
+			raw, _ := io.ReadAll(res.Body)
+			if res.StatusCode != c.status {
+				t.Fatalf("状態 = %d, want %d: %s", res.StatusCode, c.status, raw)
+			}
+			var v any
+			json.Unmarshal(raw, &v)
+			if c.code != "" && v.(map[string]any)["code"] != c.code {
+				t.Fatalf("code: %s", raw)
+			}
+			sc, _ := s.responseSchema(c.pattern, "POST", c.status)
+			if sc == nil {
+				t.Fatalf("定義に POST %s の %d が無い", c.pattern, c.status)
+			}
+			if errs := s.validate(sc, v, "応答"); len(errs) > 0 {
+				t.Fatalf("定義に合わない:\n%s", strings.Join(errs, "\n"))
+			}
+		})
+	}
+	var n int
+	st.Pool.QueryRow(ctx, "SELECT count(*) FROM records WHERE project = 'sample' AND kind = 'note'").Scan(&n)
+	if n != 1 {
+		t.Fatalf("メモが %d 件 (images・添付付きのメモが入った)", n)
+	}
+	// token の値はログにも DB にも出ない
+	var dump string
+	st.Pool.QueryRow(ctx, "SELECT string_agg(t::text, ' ') FROM api_tokens t").Scan(&dump)
+	for _, v := range []string{w, r, expired} {
+		if strings.Contains(logs.String(), v) || strings.Contains(dump, v) {
+			t.Fatal("token の値がログか DB に出た")
+		}
+	}
+}
+
+func TestRateLimit(t *testing.T) {
+	l := &limiter{windows: map[int64]*window{}, now: time.Now}
+	start := time.Now()
+	l.now = func() time.Time { return start }
+	for i := 0; i < rateLimit; i++ {
+		if !l.allow(1) {
+			t.Fatalf("%d 回目で止めた", i+1)
+		}
+	}
+	if l.allow(1) {
+		t.Fatal("601 回目を通した")
+	}
+	if !l.allow(2) {
+		t.Fatal("別の token まで止めた")
+	}
+	l.now = func() time.Time { return start.Add(rateWindow) }
+	if !l.allow(1) {
+		t.Fatal("次の 1 分で止めたまま")
+	}
+}
