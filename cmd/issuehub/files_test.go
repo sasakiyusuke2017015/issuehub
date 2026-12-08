@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -934,6 +935,56 @@ func TestPushDoesNotOverwriteFileEditedAfterSend(t *testing.T) {
 	mustRun(t, client, "records", "push", dir, "-m", "後から書いた分を送る")
 	if got := mustRun(t, client, "records", "get", "sample", "P-0001").stdout; !strings.Contains(got, "送る。後から書いた。") {
 		t.Fatalf("後から書いた分がサーバに無い:\n%s", got)
+	}
+}
+
+// 送った後・取り出し直す前に、別の人が同じ記録を変え、手元にも書き足したとき、控えは送った変更のまとまりの版になり、
+// 次の push は別の人の変更を競合として受ける (別の人の変更を黙って消さない)。
+func TestPushAfterOthersChangeKeepsTheirChange(t *testing.T) {
+	client, _, newToken := clientFixture(t)
+	other := map[string]string{"ISSUEHUB_URL": client["ISSUEHUB_URL"], "ISSUEHUB_TOKEN": newToken()}
+	dir := t.TempDir()
+	mustRun(t, client, "records", "checkout", "sample", "P-0001", "--dir", dir)
+	plan := filepath.Join(dir, "plans", "P-0001-sample.md")
+	writeFile(t, plan, strings.Replace(readFile(t, plan), "試しの Plan。", "試しの Plan。一回目。", 1))
+	sent := projectVersion(t, client) + 1
+	target, err := url.Parse(client["ISSUEHUB_URL"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	pushed := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method == "POST" && strings.HasSuffix(req.URL.Path, "/changesets") {
+			pushed = true
+		} else if pushed && req.Method == "GET" && req.URL.Path == "/api/v1/projects/sample/records/P-0001" {
+			pushed = false
+			if r := runWith(other, "records", "priority", "sample", "P-0001", "P0"); r.code != 0 {
+				t.Errorf("別の人の priority = %+v", r)
+			}
+			writeFile(t, plan, strings.Replace(readFile(t, plan), "一回目。", "一回目。二回目。", 1))
+		}
+		proxy.ServeHTTP(w, req)
+	}))
+	defer srv.Close()
+	via := map[string]string{"ISSUEHUB_URL": srv.URL, "ISSUEHUB_TOKEN": client["ISSUEHUB_TOKEN"]}
+	r := runWith(via, "records", "push", dir, "-m", "一回目")
+	if r.code != 0 || !strings.Contains(r.stderr, fmt.Sprintf("送った分は版 %d に入った", sent)) {
+		t.Fatalf("送った後に別の人が変えた push (送った版 %d) = %+v", sent, r)
+	}
+	var st fileState
+	if err := json.Unmarshal([]byte(readFile(t, filepath.Join(dir, filepath.FromSlash(stateFile)))), &st); err != nil {
+		t.Fatal(err)
+	}
+	// 取り込みが改訂 1、送った変更が改訂 2、別の人の priority が改訂 3
+	if st.Records[0].Version != sent || st.Records[0].Revision != 2 {
+		t.Fatalf("控えの版 %d・改訂 %d (送った版 %d・改訂 2)", st.Records[0].Version, st.Records[0].Revision, sent)
+	}
+	if r := runWith(client, "records", "push", dir, "-m", "二回目"); r.code == 0 || !strings.Contains(r.stderr, "base_conflict") {
+		t.Fatalf("別の人の変更の後の push = %+v", r)
+	}
+	if got := mustRun(t, client, "records", "get", "sample", "P-0001").stdout; !strings.Contains(got, "| 優先度 | P0 |") {
+		t.Fatalf("別の人の変更が消えた:\n%s", got)
 	}
 }
 
