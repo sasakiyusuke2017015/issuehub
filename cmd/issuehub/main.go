@@ -18,7 +18,9 @@ const usage = `使い方:
 
   API を引く (ISSUEHUB_URL):
     issuehub records list <project> [--kind <種類>] [--json]
-    issuehub <plans|reviews|issues|audits|flows> list <project> [--json]
+    issuehub <plans|issues|audits|flows> list <project> [--json]
+    issuehub reviews list <project> [--target <ID>] [--target-sha <40 桁>] [--no-verdict] [--json]
+    issuehub records line <project> <ID> [--json]   記録の ID からフローを引く
     issuehub records get <project> <ID> [--at <改訂>] [--json]
     issuehub changesets list <project> [--json]
 
@@ -86,7 +88,8 @@ var commands = map[string]command{
 	"version":           cmdVersion,
 	"records list":      cmdRecordsList(""),
 	"plans list":        cmdRecordsList("plan"),
-	"reviews list":      cmdRecordsList("review"),
+	"reviews list":      cmdReviewsList,
+	"records line":      cmdRecordsLine,
 	"issues list":       cmdRecordsList("issue"),
 	"audits list":       cmdRecordsList("audit"),
 	"flows list":        cmdRecordsList("flow"),

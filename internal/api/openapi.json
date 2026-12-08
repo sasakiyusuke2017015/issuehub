@@ -213,6 +213,23 @@
       }
     },
     "/api/v1/projects/{project}/reviews": {
+      "get": {
+        "operationId": "listReviews",
+        "summary": "Review を絞り込んで ID の順に全部返す (固定の項目・判定・依頼中の印つき)",
+        "parameters": [
+          { "$ref": "#/components/parameters/project" },
+          { "name": "target", "in": "query", "required": false, "schema": { "type": "string" }, "description": "系譜の 対象 (Plan か Audit の ID)" },
+          { "name": "targetSha", "in": "query", "required": false, "schema": { "type": "string" }, "description": "対象版 (コードレビューの 40 桁)" },
+          { "name": "noVerdict", "in": "query", "required": false, "schema": { "type": "string", "enum": ["1", "true", "0", "false"] }, "description": "判定の無い (下書きの) Review だけ" }
+        ],
+        "responses": {
+          "200": { "description": "Review の一覧", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ReviewPage" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "500": { "$ref": "#/components/responses/Error" },
+          "405": { "$ref": "#/components/responses/Error" }
+        }
+      },
       "post": {
         "operationId": "createReview",
         "summary": "対象版の入った Review の下書きを作る (依頼中の印が付く)。target (<ID>@<改訂>) か targetSha のどちらか 1 つ",
@@ -236,6 +253,23 @@
           "429": { "$ref": "#/components/responses/Error" },
           "500": { "$ref": "#/components/responses/Error" },
           "503": { "$ref": "#/components/responses/Error" },
+          "405": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/api/v1/projects/{project}/records/{id}/line": {
+      "get": {
+        "operationId": "getLine",
+        "summary": "記録の ID からフローを引く (issueflow line <ID> と同じ形。起票は入っているフロー 1 本、Plan は所属するフローすべて、どのフローにも属さない Plan は過去の線)",
+        "parameters": [
+          { "$ref": "#/components/parameters/project" },
+          { "$ref": "#/components/parameters/id" }
+        ],
+        "responses": {
+          "200": { "description": "線", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LineResult" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "500": { "$ref": "#/components/responses/Error" },
           "405": { "$ref": "#/components/responses/Error" }
         }
       }
@@ -498,6 +532,44 @@
           "body": { "type": "string", "description": "issue-update: 系譜の表より後ろの本文" },
           "images": { "$ref": "#/components/schemas/Images" },
           "due": { "type": "string", "format": "date" }
+        }
+      },
+      "ReviewPage": {
+        "type": "object",
+        "required": ["items", "total", "nextCursor", "generation"],
+        "properties": {
+          "items": { "type": "array", "items": { "$ref": "#/components/schemas/ReviewMeta" } },
+          "total": { "type": "integer" },
+          "nextCursor": { "type": ["string", "null"], "description": "いつも null (全部を返す)" },
+          "generation": { "$ref": "#/components/schemas/Generation" }
+        }
+      },
+      "ReviewMeta": {
+        "type": "object",
+        "required": ["id", "kind", "slug", "title", "revision", "humanState", "status", "state", "target", "targetVersion", "baseSha", "pr", "verdict", "reviewOpen"],
+        "properties": {
+          "id": { "type": "string" },
+          "kind": { "$ref": "#/components/schemas/Kind" },
+          "slug": { "type": "string" },
+          "title": { "type": "string" },
+          "revision": { "type": "integer" },
+          "humanState": { "type": "string" },
+          "status": { "type": "string" },
+          "state": { "type": "string" },
+          "target": { "type": "string" },
+          "targetVersion": { "type": "string" },
+          "baseSha": { "type": "string" },
+          "pr": { "type": "string" },
+          "verdict": { "type": "string" },
+          "reviewOpen": { "type": "boolean", "description": "reviews new で作り、まだ判定の入っていない依頼" }
+        }
+      },
+      "LineResult": {
+        "type": "object",
+        "required": ["lines"],
+        "properties": {
+          "lines": { "type": "array", "items": { "type": "object" }, "description": "線 (kind が flow はフロー、old は過去の線。形は issueflow line --json の線と同じ)" },
+          "notice": { "type": "string" }
         }
       },
       "ReviewInput": {

@@ -50,6 +50,8 @@ var routes = []route{
 	{"POST", "/api/v1/projects/{project}/issues", (*server).createIssue},
 	{"POST", "/api/v1/projects/{project}/notes", (*server).createNote},
 	{"POST", "/api/v1/projects/{project}/reviews", (*server).createReview},
+	{"GET", "/api/v1/projects/{project}/reviews", (*server).reviews},
+	{"GET", "/api/v1/projects/{project}/records/{id}/line", (*server).line},
 	{"POST", "/api/v1/projects/{project}/records/{id}/ops/{op}", (*server).recordOp},
 	{"GET", "/api/v1/projects/{project}/export", (*server).export},
 }
@@ -225,6 +227,36 @@ func (s *server) record(w http.ResponseWriter, req *http.Request) error {
 		return err
 	}
 	writeJSON(w, 200, doc)
+	return nil
+}
+
+func (s *server) reviews(w http.ResponseWriter, req *http.Request) error {
+	q, err := query(req)
+	if err != nil {
+		return err
+	}
+	f := store.ReviewFilter{Target: q.Get("target"), TargetSHA: q.Get("targetSha")}
+	switch v := q.Get("noVerdict"); v {
+	case "", "0", "false":
+	case "1", "true":
+		f.NoVerdict = true
+	default:
+		return badRequest("noVerdict は 1 か true: %q", v)
+	}
+	list, err := s.store.ListReviews(req.Context(), req.PathValue("project"), f)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 200, list)
+	return nil
+}
+
+func (s *server) line(w http.ResponseWriter, req *http.Request) error {
+	res, err := s.store.Line(req.Context(), req.PathValue("project"), req.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 200, res)
 	return nil
 }
 

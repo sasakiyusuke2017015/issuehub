@@ -95,6 +95,12 @@ func TestWriteCommands(t *testing.T) {
 	if r := runWith(client, "reviews", "new", "sample", "--target", "P-0001@99", "--kind", "review"); r.code == 0 || !strings.Contains(r.stderr, "改訂 99 が無い") {
 		t.Fatalf("無い改訂 = %+v", r)
 	}
+	if r := ok("reviews", "list", "sample", "--target", "P-0001", "--no-verdict"); !strings.HasPrefix(r.stdout, "R-0002  判定なし (依頼中)  P-0001  P-0001@1") || strings.Contains(r.stdout, "R-0001") {
+		t.Fatalf("reviews list = %+v", r)
+	}
+	if r := ok("records", "line", "sample", "I-0001"); !strings.HasPrefix(r.stdout, "F-0001  ") || !strings.Contains(r.stdout, "  P-0001  ") {
+		t.Fatalf("records line = %+v", r)
+	}
 	plan := filepath.Join(t.TempDir(), "plan.md")
 	if err := os.WriteFile(plan, []byte("# Plan: 閉じた Plan\n\n| 項目 | 値 |\n|---|---|\n| ステータス | ❌ 撤回 |\n| 優先度 |  |\n| 作成日時 | 2026-12-08 10:00 JST |\n\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n"), 0o644); err != nil {
 		t.Fatal(err)

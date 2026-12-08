@@ -130,3 +130,45 @@ func TestHistoryFloor(t *testing.T) {
 		t.Fatalf("実体のある改訂: %v", err)
 	}
 }
+
+func TestListReviewsAndLine(t *testing.T) {
+	s := newStore(t)
+	importSample(t, s)
+	who, _ := writerOf(t, s, "sample")
+	res, err := s.CreateReview(ctx, "sample", meta(who), ReviewInput{Target: "P-0001@1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sha := strings.Repeat("c", 40)
+	if _, err := s.CreateReview(ctx, "sample", meta(who), ReviewInput{TargetSHA: sha, BaseSHA: strings.Repeat("d", 40)}); err != nil {
+		t.Fatal(err)
+	}
+	ids := func(f ReviewFilter) string {
+		t.Helper()
+		page, err := s.ListReviews(ctx, "sample", f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := []string{}
+		for _, r := range page.Items {
+			out = append(out, r.ID)
+		}
+		return strings.Join(out, ",")
+	}
+	if got := ids(ReviewFilter{}); got != "R-0001,R-0002,R-0003" {
+		t.Fatalf("全部: %s", got)
+	}
+	if got := ids(ReviewFilter{Target: "P-0001", NoVerdict: true}); got != res.Created["review"] {
+		t.Fatalf("対象と判定なし: %s", got)
+	}
+	if got := ids(ReviewFilter{TargetSHA: sha}); got != "R-0003" {
+		t.Fatalf("対象版: %s", got)
+	}
+	line, err := s.Line(ctx, "sample", "I-0001")
+	if err != nil || len(line.Lines) != 1 || line.Lines[0].ID != "F-0001" {
+		t.Fatalf("線: %+v %v", line, err)
+	}
+	if _, err := s.Line(ctx, "sample", "N-0009"); storeError(t, err).Status != 404 {
+		t.Fatalf("無い記録の線: %v", err)
+	}
+}

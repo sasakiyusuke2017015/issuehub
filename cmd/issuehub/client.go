@@ -10,6 +10,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"issuehub/core"
 	"issuehub/internal/store"
 )
 
@@ -158,4 +159,104 @@ func cmdChangesetsList(e env, args []string) error {
 		fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%d 件\t%s\n", c.Version, c.CreatedAt.Local().Format("2006-01-02 15:04"), c.Author, c.Channel, len(c.Records), c.Message)
 	}
 	return w.Flush()
+}
+
+// cmdReviewsList は `reviews list <project> [--target <ID>] [--target-sha <40 桁>] [--no-verdict] [--json]`。
+func cmdReviewsList(e env, args []string) error {
+	fs := flag.NewFlagSet("reviews list", flag.ContinueOnError)
+	asJSON := fs.Bool("json", false, "")
+	target := fs.String("target", "", "")
+	targetSHA := fs.String("target-sha", "", "")
+	noVerdict := fs.Bool("no-verdict", false, "")
+	pos, err := parseArgs(fs, args, 1)
+	if err != nil {
+		return err
+	}
+	base, err := apiBase(e)
+	if err != nil {
+		return err
+	}
+	q := url.Values{}
+	if *target != "" {
+		q.Set("target", *target)
+	}
+	if *targetSHA != "" {
+		q.Set("targetSha", *targetSHA)
+	}
+	if *noVerdict {
+		q.Set("noVerdict", "1")
+	}
+	var page store.Paged[store.ReviewMeta]
+	if err := getJSON(projectPath(base, pos[0], "reviews")+"?"+q.Encode(), &page); err != nil {
+		return err
+	}
+	if *asJSON {
+		return printJSON(e, page.Items)
+	}
+	w := tabwriter.NewWriter(e.stdout, 0, 4, 2, ' ', 0)
+	for _, r := range page.Items {
+		verdict := r.Verdict
+		if verdict == "" {
+			verdict = "判定なし"
+		}
+		if r.ReviewOpen {
+			verdict += " (依頼中)"
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", r.ID, verdict, r.Target, r.TargetVersion, r.Title)
+	}
+	return w.Flush()
+}
+
+// cmdRecordsLine は `records line <project> <ID> [--json]`: 記録の ID からフローを引く。
+func cmdRecordsLine(e env, args []string) error {
+	fs := flag.NewFlagSet("records line", flag.ContinueOnError)
+	asJSON := fs.Bool("json", false, "")
+	pos, err := parseArgs(fs, args, 2)
+	if err != nil {
+		return err
+	}
+	base, err := apiBase(e)
+	if err != nil {
+		return err
+	}
+	var raw json.RawMessage
+	if err := getJSON(projectPath(base, pos[0], "records", pos[1], "line"), &raw); err != nil {
+		return err
+	}
+	if *asJSON {
+		var v any
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return err
+		}
+		return printJSON(e, v)
+	}
+	// 人が読む形に要る欄だけを読む (待ちの形は書き出し専用)
+	var res struct {
+		Notice string `json:"notice"`
+		Lines  []struct {
+			ID, Stage, Title string
+			Plans            []core.LinePlan
+			Reviews          []core.LineReview
+		} `json:"lines"`
+	}
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return err
+	}
+	if res.Notice != "" {
+		fmt.Fprintln(e.stdout, res.Notice)
+	}
+	for _, l := range res.Lines {
+		fmt.Fprintf(e.stdout, "%s  %s  %s\n", l.ID, l.Stage, l.Title)
+		for _, p := range l.Plans {
+			fmt.Fprintf(e.stdout, "  %s  %s  %s\n", p.ID, p.Status, p.Title)
+		}
+		for _, r := range l.Reviews {
+			v := "判定なし"
+			if r.Verdict != nil {
+				v = *r.Verdict
+			}
+			fmt.Fprintf(e.stdout, "  %s  %s  %s\n", r.ID, r.Kind, v)
+		}
+	}
+	return nil
 }
