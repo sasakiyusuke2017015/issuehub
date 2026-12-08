@@ -104,3 +104,22 @@
 - [x] D4 は隣接 ai_edu の `diffHits` に issuehub のルートと `origin/main` を渡して実行し、対象形式の当たりは 0 件。D4 のファイル選択は Go を含まないため、追加された Go テストの否定条件は差分でも確認した。現行仕様のエラー、非更新、非公開を確かめるものだった。
 
 BLOCKED
+
+## 対応
+
+取り込んだ側（Claude Code）が書く。B1〜B8 は、指摘の壊れ方を再現する試験を先に書いて落ちることを見てから直した。
+
+| 指摘 | 対応 |
+|---|---|
+| B1 | 再現した（追加の checkout の後と一部の push の後の古い本文の push が、どちらも入った）。控え（`state.json`）の記録ごとに取り出した版（`version`）を持ち、push は送る記録の取り出した版のうち最も古い版を `base` にする。追加の checkout と一部の push は、残した記録の版を進めない。試験 `TestPushUsesEachRecordsTakenVersion` |
+| B2 | 再現した（置き場の中の symlink で、checkout・review-kit が外に書き、status・push が外を読んだ）。置き場を `os.OpenRoot` で開き（Go 1.27.4）、本文・`state.json`・`kit.json` の読み書きを置き場からの相対にした。置き場の外を指す symlink（ディレクトリもファイルも）は辿らずに止まる。試験 `TestWorkdirSymlinksDoNotEscape`（checkout のディレクトリ・ファイル・控え、review-kit のディレクトリと `kit.json`、status と push の本文と控え） |
+| B3 | 再現した（ロックを待つ間に期限が過ぎた token で、通常の変更と保存済みの `opId` の送り直しが通った）。ロックの後の確かめ直しと保存済みの結果の期限を `clock_timestamp()` で判定する。ほかにロックの後で `now()` で判定している所は無かった（凍結は印で、認証と取り消しはロックを待たない 1 文）。試験 `TestTokenExpiringWhileWaitingForLockIs401` |
+| B4 | 再現した（下書きの読み出しが失敗すると、`kit.json` が指す判定済みの Review を書き換えて送った）。下書きを読めないときは送らずに止める。送るのは、同じ世代で判定の無い Review と確かめたときと、サーバの世代が `kit.json` と違う（送れば 409）と確かめたときだけ。試験 `TestKitPushStopsWhenDraftUnreadable`（502・同じ世代の 404・読めれば送る）。世代が違うときの 409 は `TestKitAfterDropIsConflict` で保つ |
+| B5 | 再現した（作る記録が 1 つの `{{id}}/<名前>` が `invalid_image_ref`）。画像の対応先の解決を 1 か所（`imageTarget`）にし、検査と生成物の導出の両方で使う。`{{id}}` は、この変更で作る記録（台帳を除く）がちょうど 1 つのときその記録を指す。0 か 2 つ以上なら 422 `invalid_image_ref`。通常の保存と dryRun で同じ結果。試験は `TestImages` に足した |
+| B6 | 再現した（`ng-issue` の `images` を捨てて起票が入った）。`ng-issue` は作る起票の本文（`body`。任意）と `images` を受け、起票の口と同じ画像の検査に通す。失敗のとき起票・フロー・手順の印・版は変わらない（通常の保存と dryRun）。OpenAPI の操作の説明に足した。試験 `TestNgIssueImages` |
+| B7 | 再現した（後で起票済みになった手順への古い `base` の `ng-issue` が成功し、後で印が外れた手順では 422）。操作の口は、保存済みの `opId` の照合の後、対象の今の値を読む前に、要求の時点で決まっている対象の記録で `base` の競合を見る。全部の操作が同じ経路（`writeOp` の `targets`）を通る。試験 `TestOpStaleBaseConflictsBeforeReadingCurrentValues`（`ng-issue` の 2 つと `wontdo` の取り消し） |
+| B8 | 再現した（5 MiB の本文が引用符と改行で 2 倍に膨らむと 413）。読み取りの上限を、5 MiB の本文が JSON のエスケープで最も膨らんだ形（`<` が 6 バイト）と外側の欄の分（6 × 5 MiB + 1 MiB）にし、本文の合計は読んだ本文で 5 MiB と照らす（`store.MaxChangeBytes`）。試験 `TestBodyLimitCountsDecodedText`（2 倍・6 倍の 5 MiB は 201、1 バイト超えると 413） |
+| 実装レビューの末尾（全件を `core.Render` に渡す） | 直していない（止めて司令塔に報告した）。Plan の「検査の範囲」は、変えた記録とつながる記録だけを読み直し、プロジェクト全体の規則は導出した表で見ると決めている。今の実装は全件で検査する。範囲を限るには中核の検査を部分の集まりで流せる形に変える必要があり、PR 3 の直しとしては大きい。3 秒の測定は対象版の後の `884ac323` で測り直した（温めた後の 3 件が 1.50 秒・1.47 秒・1.68 秒。温めない場合の 1 件目は 3.76 秒で、上限は見ない） |
+| N1 | 直した。成功の状態の後に応答の本文が途中で切れたとき（読めない・JSON が壊れている）も、同じ `opId` で送り直す。試験 `TestWriteRetriesWhenSuccessBodyIsCut` |
+| N2 | 直した。起票 I-new-plan-row-copy-with-images の本文に、手での `records row` も PR 3 では 422 `invalid_image_ref` になり、画像の参照のある Plan の計画行は PR 4 まで残ること、PR 4 で一式からの転記と手での行の更新の両方を確かめることを書いた |
+| N3 | 直した。HANDOVER.md の次にやることを今の状態（計画 v48 は承認済み・PR 3 はコードレビュー中・子 Plan 3 本は計画レビュー前・未 push の commit がある）にした |
