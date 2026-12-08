@@ -107,7 +107,6 @@ type modelRec struct {
 	stored         string // 人が書いた所 (今の改訂の本文)
 	rendered       string // 生成物を差し込んだ文書 (derived)
 	reviewOpen     bool
-	historyFloor   int
 }
 
 func (r *modelRec) core(text string) core.Record { return coreRecord(r.id, r.kind, r.slug, text) }
@@ -128,7 +127,7 @@ func (s *Store) loadModel(ctx context.Context, q Querier, p projectRow) (*model,
 	if m != nil && m.generation == p.Generation && m.version == p.Version && m.forge == p.Forge {
 		return m, nil
 	}
-	rows, err := q.Query(ctx, `SELECT r.id, r.kind, r.slug, r.current_revision, r.human_state, r.review_open, r.history_floor, v.body, d.body
+	rows, err := q.Query(ctx, `SELECT r.id, r.kind, r.slug, r.current_revision, r.human_state, r.review_open, v.body, d.body
 		FROM records r JOIN record_revisions v ON v.project = r.project AND v.record_id = r.id AND v.revision = r.current_revision
 		JOIN derived d ON d.project = r.project AND d.record_id = r.id
 		WHERE r.project = $1 AND NOT r.deleted`, p.ID)
@@ -140,7 +139,7 @@ func (s *Store) loadModel(ctx context.Context, q Querier, p projectRow) (*model,
 	for rows.Next() {
 		r := &modelRec{}
 		var human string
-		if err := rows.Scan(&r.id, &r.kind, &r.slug, &r.revision, &human, &r.reviewOpen, &r.historyFloor, &r.stored, &r.rendered); err != nil {
+		if err := rows.Scan(&r.id, &r.kind, &r.slug, &r.revision, &human, &r.reviewOpen, &r.stored, &r.rendered); err != nil {
 			return nil, err
 		}
 		r.human = core.HumanState(human)
