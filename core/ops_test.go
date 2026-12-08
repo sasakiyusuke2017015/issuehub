@@ -78,6 +78,40 @@ func TestOpsChangeOnlyTheirLine(t *testing.T) {
 	}
 }
 
+// 本文を書き換える操作は、コードフェンスの中の同じ形の見出し・行・表・手順を対象にせず、指定の行の外を変えない。
+func TestOpsSkipFencedLookalikes(t *testing.T) {
+	decoy := "```\n## 進捗\n\n| 種類 | ID | 内容 | 状態 | 参照 |\n|---|---|---|---|---|\n| PR | PR 1 | 例 | 未着手 | — |\n| 検証 | 検証 1 | 例 | 未 | 例・2026-01-01 |\n" +
+		"## 判断ログ\n\n| 日付 | 判断 | 理由 |\n|---|---|---|\n| 2026-01-01 | 例 | 例 |\n\n### 検証 1\n\n- [ ] 例 → 例\n## 論点\n\n| ID | 問い | 選択肢 | 決定 | 理由 |\n|---|---|---|---|---|\n| 論点 1 | 例 | a. 例 |  |  |\n```\n"
+	plan := strings.Replace(opsPlan, "## 系譜\n", decoy+"\n## 系譜\n", 1)
+	plan = strings.Replace(plan, "## 検証\n\n### 検証 1\n\n", "## 検証\n\n### 検証 1\n\n"+decoy+"\n", 1)
+	ref := "#12"
+	for name, run := range map[string]func(string) (string, error){
+		"row":          func(s string) (string, error) { return SetRow(KindPlan, s, "PR 1", "マージ待ち", &ref) },
+		"skip":         func(s string) (string, error) { return SkipRow(KindPlan, s, "検証 1", "要らない") },
+		"due":          func(s string) (string, error) { return SetDue(KindPlan, s, "検証 1", "2027-01-31") },
+		"step":         func(s string) (string, error) { return SetStep(KindPlan, s, "検証 1", 1, "ok", "2026-12-08", "a", "") },
+		"steps":        func(s string) (string, error) { return SetAllStepsOK(KindPlan, s, "検証 1", "2026-12-08", "a") },
+		"log-decision": func(s string) (string, error) { return LogDecision(s, "2026-12-08", "決めた", "理由") },
+		"decide":       func(s string) (string, error) { return Decide(s, "論点 1", "a", "右", "2026-12-08") },
+		"priority":     func(s string) (string, error) { return SetPriority(s, "P1") },
+		"withdraw":     func(s string) (string, error) { return SetHumanValue(KindPlan, s, StatusWithdrawn), nil },
+	} {
+		next, err := run(plan)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if strings.Count(next, decoy) != 2 {
+			t.Errorf("%s: フェンスの中を変えた:\n%s", name, next)
+		}
+		// フェンスを外した本文で同じ操作をしたときと、変わる所が同じ
+		bare, err := run(strings.ReplaceAll(plan, decoy+"\n", ""))
+		if err != nil || strings.ReplaceAll(next, decoy+"\n", "") != bare {
+			t.Errorf("%s: フェンスのある本文で変わる所が違う: %v\n%s\n--- want\n%s", name, err, strings.ReplaceAll(next, decoy+"\n", ""), bare)
+		}
+	}
+}
+
 // RemoveLastIssueNote は起票の本文 (系譜の表より後ろ) のコードフェンスの外の、AppendNote が足した形の最後の行と
 // その前の空行だけを外し、ほかは 1 バイトも変えない。
 func TestRemoveLastIssueNoteKeepsSurroundings(t *testing.T) {
