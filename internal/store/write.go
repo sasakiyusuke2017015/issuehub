@@ -183,7 +183,9 @@ type writeOp struct {
 	base           *int64
 	baseGeneration string
 	message        string
-	build          func(m *model) ([]Change, map[string]string, error)
+	// targets は要求の時点で決まっている、変える記録 (操作の口の対象)。build が今の値を読む前に base の競合を見る
+	targets []string
+	build   func(m *model) ([]Change, map[string]string, error)
 }
 
 // beforeWriteLock はテストが、1 の認証の後・2 のロックの前に書き込みを止めるためのもの。
@@ -314,6 +316,12 @@ func (s *Store) writeTx(ctx context.Context, tx pgx.Tx, project string, op write
 	if err != nil {
 		return WriteResult{}, nil, err
 	}
+	stale := op.base != nil && *op.base < p.Version
+	if stale && len(op.targets) > 0 {
+		if err := baseConflict(ctx, tx, project, *op.base, op.targets, m); err != nil {
+			return WriteResult{}, nil, err
+		}
+	}
 	changes, images, err := op.build(m)
 	if err != nil {
 		return WriteResult{}, nil, err
@@ -321,8 +329,8 @@ func (s *Store) writeTx(ctx context.Context, tx pgx.Tx, project string, op write
 	if err := checkLimits(changes); err != nil {
 		return WriteResult{}, nil, err
 	}
-	if op.base != nil && *op.base < p.Version {
-		if err := baseConflict(ctx, tx, project, *op.base, changes, m); err != nil {
+	if stale {
+		if err := baseConflict(ctx, tx, project, *op.base, changedIDs(changes), m); err != nil {
 			return WriteResult{}, nil, err
 		}
 	}
@@ -352,14 +360,19 @@ func checkLimits(changes []Change) error {
 	return nil
 }
 
-// baseConflict は、変える記録のどれかが base の後に変わっていれば 409 (その記録の今の改訂を返す)。
-func baseConflict(ctx context.Context, tx pgx.Tx, project string, base int64, changes []Change, m *model) error {
+// changedIDs は変更のうち、既にある記録を変える (作らない) ものの ID。
+func changedIDs(changes []Change) []string {
 	ids := []string{}
 	for _, c := range changes {
 		if c.Op != "create" && c.ID != "" {
 			ids = append(ids, c.ID)
 		}
 	}
+	return ids
+}
+
+// baseConflict は、ids の記録のどれかが base の後に変わっていれば 409 (その記録の今の改訂を返す)。
+func baseConflict(ctx context.Context, tx pgx.Tx, project string, base int64, ids []string, m *model) error {
 	if len(ids) == 0 {
 		return nil
 	}

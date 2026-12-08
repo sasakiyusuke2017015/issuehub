@@ -198,6 +198,56 @@ func TestNgIssueTwiceMakesOne(t *testing.T) {
 	consistent(t, s, "sample")
 }
 
+// 操作の対象が base の後に変わっていれば、今の手順や値を解釈する前に 409 (base_conflict)。
+// 古い base の ng-issue は、別の版で起票済みになった手順でも既にある起票を返さず、印の外れた手順でも 422 にしない。
+func TestOpStaleBaseConflictsBeforeReadingCurrentValues(t *testing.T) {
+	s := newStore(t)
+	importSample(t, s)
+	who, _ := writerOf(t, s, "sample")
+	if _, err := s.Op(ctx, "sample", "P-0001", "step", meta(who), OpInput{Row: "検証 1", No: 2, Mark: "ng", Note: "落ちる"}); err != nil {
+		t.Fatal(err)
+	}
+	p, _ := s.GetProject(ctx, "sample")
+	stale := p.Version
+	stamp := func(in OpInput) OpInput {
+		in.Base, in.BaseGeneration = &stale, p.Generation
+		return in
+	}
+	conflict := func(name string, id, op string, in OpInput) {
+		t.Helper()
+		v := version(t, s, "sample")
+		_, err := s.Op(ctx, "sample", id, op, meta(who), stamp(in))
+		if e := storeError(t, err); e.Code != "base_conflict" {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if version(t, s, "sample") != v {
+			t.Fatalf("%s: 版が変わった", name)
+		}
+	}
+	// 別の版で不具合の印が外れた手順
+	if _, err := s.Op(ctx, "sample", "P-0001", "step", meta(who), OpInput{Row: "検証 1", No: 2, Mark: "open"}); err != nil {
+		t.Fatal(err)
+	}
+	conflict("印の外れた手順", "P-0001", "ng-issue", OpInput{Row: "検証 1", No: 2, Title: str("落ちる")})
+	// 別の版で起票済みになった手順
+	if _, err := s.Op(ctx, "sample", "P-0001", "step", meta(who), OpInput{Row: "検証 1", No: 2, Mark: "ng", Note: "落ちる"}); err != nil {
+		t.Fatal(err)
+	}
+	p, _ = s.GetProject(ctx, "sample")
+	stale = p.Version
+	if _, err := s.Op(ctx, "sample", "P-0001", "ng-issue", meta(who), OpInput{Row: "検証 1", No: 2, Title: str("落ちる")}); err != nil {
+		t.Fatal(err)
+	}
+	conflict("起票済みの手順", "P-0001", "ng-issue", OpInput{Row: "検証 1", No: 2, Title: str("落ちる")})
+	// ほかの操作も同じ: 別の版で やらない を戻した起票 (I-0002) への、古い base の戻し
+	p, _ = s.GetProject(ctx, "sample")
+	stale = p.Version
+	if _, err := s.Op(ctx, "sample", "I-0002", "wontdo", meta(who), OpInput{Undo: true}); err != nil {
+		t.Fatal(err)
+	}
+	conflict("戻した やらない", "I-0002", "wontdo", OpInput{Undo: true})
+}
+
 func TestOpRacingFreeze(t *testing.T) {
 	s := newStore(t)
 	importSample(t, s)

@@ -63,7 +63,7 @@ func wantKind(r *modelRec, kinds ...string) error {
 func (s *Store) Op(ctx context.Context, project, id, op string, meta WriteMeta, in OpInput) (WriteResult, error) {
 	owner := meta.Who.Name
 	var reuse *WriteResult
-	w := writeOp{meta: meta, opID: in.OpID, base: in.Base, baseGeneration: in.BaseGeneration, message: op + " " + id}
+	w := writeOp{meta: meta, opID: in.OpID, base: in.Base, baseGeneration: in.BaseGeneration, message: op + " " + id, targets: []string{id}}
 	w.build = func(m *model) ([]Change, map[string]string, error) {
 		r := m.recs[id]
 		if r == nil || !validRecordID(id) {
