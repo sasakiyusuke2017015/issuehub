@@ -49,6 +49,7 @@ var routes = []route{
 	{"POST", "/api/v1/projects/{project}/changesets", (*server).submitChangeset},
 	{"POST", "/api/v1/projects/{project}/issues", (*server).createIssue},
 	{"POST", "/api/v1/projects/{project}/notes", (*server).createNote},
+	{"POST", "/api/v1/projects/{project}/records/{id}/ops/{op}", (*server).recordOp},
 	{"GET", "/api/v1/projects/{project}/export", (*server).export},
 }
 

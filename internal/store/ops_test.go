@@ -1,0 +1,256 @@
+package store
+
+import (
+	"context"
+	"strings"
+	"testing"
+)
+
+// changedLines は before と after で違う行 (行数が同じときだけ比べる)。
+func changedLines(t *testing.T, before, after string) []string {
+	t.Helper()
+	b, a := strings.Split(before, "\n"), strings.Split(after, "\n")
+	if len(b) != len(a) {
+		t.Fatalf("行数が変わった: %d → %d\n%s", len(b), len(a), after)
+	}
+	out := []string{}
+	for i := range b {
+		if b[i] != a[i] {
+			out = append(out, a[i])
+		}
+	}
+	return out
+}
+
+func TestOpsChangeOnlyTheLine(t *testing.T) {
+	s := newStore(t)
+	importSample(t, s)
+	who, _ := writerOf(t, s, "sample")
+	for _, c := range []struct {
+		id, op string
+		in     OpInput
+		want   []string
+	}{
+		{"P-0001", "row", OpInput{Row: "PR 1", State: "実装中", Ref: str("#12")}, []string{"| ステータス | 🟡 実装中 |", "| PR | PR 1 | 試しの実装 | 実装中 | #12 |"}},
+		{"P-0001", "due", OpInput{Row: "検証 1", Due: "2027-01-15"}, []string{"| 検証 | 検証 1 | 手元で確かめる | 未 | sasaki・2027-01-15 |"}},
+		{"P-0001", "priority", OpInput{Priority: str("P1")}, []string{"| 優先度 | P1 |"}},
+		{"V", "due", OpInput{Row: "V-001", Due: "2027-02-01"}, []string{"| V-001 | 共有の検証 | sasaki | 2027-02-01 | 未 |  |"}},
+		{"I-0001", "priority", OpInput{Priority: str("P0")}, []string{"| 優先度 | P0 |"}},
+	} {
+		before := body(t, s, "sample", c.id)
+		if _, err := s.Op(ctx, "sample", c.id, c.op, meta(who), c.in); err != nil {
+			t.Fatalf("%s %s: %v", c.id, c.op, err)
+		}
+		got := changedLines(t, before, body(t, s, "sample", c.id))
+		// 変わるのは指定の行と、それから導く生成物 (ステータス) だけ。指定の行は sync と同じ形で書き直す
+		if strings.Join(got, "\n") != strings.Join(c.want, "\n") {
+			t.Errorf("%s %s: 変わった行\n%s", c.id, c.op, strings.Join(got, "\n"))
+		}
+	}
+	consistent(t, s, "sample")
+}
+
+func TestOpStepsAndSkip(t *testing.T) {
+	s := newStore(t)
+	importSample(t, s)
+	who, _ := writerOf(t, s, "sample")
+	before := body(t, s, "sample", "P-0001")
+	if _, err := s.Op(ctx, "sample", "P-0001", "step", meta(who), OpInput{Row: "検証 1", No: 2, Mark: "ng", Note: "409 が出る"}); err != nil {
+		t.Fatal(err)
+	}
+	got := changedLines(t, before, body(t, s, "sample", "P-0001"))
+	if len(got) != 1 || !strings.HasPrefix(got[0], "- [!] 保存する → 保存した行が済みになる — ") || !strings.HasSuffix(got[0], " test/w · 409 が出る") {
+		t.Fatalf("step: %q", got)
+	}
+	// 理由の無い skip は 422 で、何も変えない
+	v := version(t, s, "sample")
+	if _, err := s.Op(ctx, "sample", "P-0001", "skip", meta(who), OpInput{Row: "検証 1"}); storeError(t, err).Status != 422 {
+		t.Fatalf("理由の無い skip: %v", err)
+	}
+	if version(t, s, "sample") != v {
+		t.Fatal("版が増えた")
+	}
+	// 済みの検証に不具合の手順が残る保存は検査で 422 (手順の記録の形を壊す保存)
+	if _, err := s.Op(ctx, "sample", "P-0001", "row", meta(who), OpInput{Row: "検証 1", State: "済み", Ref: str("2026-12-08 sasaki")}); storeError(t, err).Code != "check_failed" {
+		t.Fatalf("不具合の残る済み: %v", err)
+	}
+	before = body(t, s, "sample", "P-0001")
+	if _, err := s.Op(ctx, "sample", "P-0001", "skip", meta(who), OpInput{Row: "検証 1", Reason: "手元で見られない"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := changedLines(t, before, body(t, s, "sample", "P-0001")); strings.Join(got, "\n") != "| 検証 | 検証 1 | 手元で確かめる | スキップ | 手元で見られない |" {
+		t.Fatalf("skip: %q", got)
+	}
+	consistent(t, s, "sample")
+}
+
+func TestOpErrors(t *testing.T) {
+	s := newStore(t)
+	importSample(t, s)
+	who, _ := writerOf(t, s, "sample")
+	for _, c := range []struct {
+		id, op string
+		in     OpInput
+		status int
+	}{
+		{"P-0001", "row", OpInput{Row: "PR 1", State: "やりかけ"}, 422},
+		{"P-0001", "row", OpInput{Row: "PR 9", State: "実装中"}, 404},
+		{"P-0001", "step", OpInput{Row: "検証 1", No: 9, Mark: "ok"}, 404},
+		{"P-0001", "step", OpInput{Row: "検証 1", No: 2, Mark: "ng"}, 422},
+		{"P-0001", "decide", OpInput{Issue: "論点 1", Choice: "a", Reason: "r"}, 404},
+		{"P-0001", "priority", OpInput{Priority: str("P9")}, 422},
+		{"P-0001", "wontdo", OpInput{Reason: "r"}, 422},
+		{"I-0001", "wontdo", OpInput{}, 422},
+		{"P-0009", "row", OpInput{Row: "PR 1", State: "実装中"}, 404},
+		{"P-0001", "nothing", OpInput{}, 404},
+	} {
+		_, err := s.Op(ctx, "sample", c.id, c.op, meta(who), c.in)
+		if e := storeError(t, err); e.Status != c.status {
+			t.Errorf("%s %s %+v: %v", c.id, c.op, c.in, err)
+		}
+	}
+	if v := version(t, s, "sample"); v != 1 {
+		t.Fatalf("版が増えた: %d", v)
+	}
+}
+
+func TestOpBase(t *testing.T) {
+	s := newStore(t)
+	importSample(t, s)
+	who, _ := writerOf(t, s, "sample")
+	p, _ := s.GetProject(ctx, "sample")
+	base := p.Version
+	if _, err := s.Op(ctx, "sample", "P-0001", "priority", meta(who), OpInput{Priority: str("P1")}); err != nil {
+		t.Fatal(err)
+	}
+	// base の後に対象が変わっていれば 409、変わっていない別の記録は通る
+	if _, err := s.Op(ctx, "sample", "P-0001", "priority", meta(who), OpInput{Base: &base, BaseGeneration: p.Generation, Priority: str("P0")}); storeError(t, err).Status != 409 {
+		t.Fatalf("変わった後の base: %v", err)
+	}
+	if _, err := s.Op(ctx, "sample", "I-0001", "priority", meta(who), OpInput{Base: &base, BaseGeneration: p.Generation, Priority: str("P0")}); err != nil {
+		t.Fatalf("変わっていない記録: %v", err)
+	}
+}
+
+func TestOpWithdrawAndWontdo(t *testing.T) {
+	s := newStore(t)
+	importSample(t, s)
+	who, _ := writerOf(t, s, "sample")
+	if _, err := s.Op(ctx, "sample", "P-0001", "withdraw", meta(who), OpInput{}); err != nil {
+		t.Fatal(err)
+	}
+	if b := body(t, s, "sample", "P-0001"); !strings.Contains(b, "| ステータス | ❌ 撤回 |") {
+		t.Fatalf("撤回:\n%s", b)
+	}
+	if _, err := s.Op(ctx, "sample", "P-0001", "withdraw", meta(who), OpInput{Undo: true}); err != nil {
+		t.Fatal(err)
+	}
+	if b := body(t, s, "sample", "P-0001"); !strings.Contains(b, "| ステータス | ⚪ 実装待ち |") {
+		t.Fatalf("撤回の取り消し:\n%s", b)
+	}
+	before := body(t, s, "sample", "P-0001")
+	if _, err := s.Op(ctx, "sample", "P-0001", "log-decision", meta(who), OpInput{Decision: "試しを続ける", Reason: "まだ要る"}); err != nil {
+		t.Fatal(err)
+	}
+	if after := body(t, s, "sample", "P-0001"); after != strings.Replace(before, "| 2026-12-01 | 作った | 試し |\n", "| 2026-12-01 | 作った | 試し |\n| "+today()+" | 試しを続ける | まだ要る |\n", 1) {
+		t.Fatalf("判断ログ:\n%s", after)
+	}
+	if _, err := s.Op(ctx, "sample", "I-0002", "wontdo", meta(who), OpInput{Undo: true}); err != nil {
+		t.Fatalf("やらない の取り消し: %v", err)
+	}
+	if _, err := s.Op(ctx, "sample", "I-0002", "wontdo", meta(who), OpInput{Reason: "要らない"}); err != nil {
+		t.Fatal(err)
+	}
+	if b := body(t, s, "sample", "I-0002"); !strings.Contains(b, "| 状態 | やらない |") || !strings.HasSuffix(strings.TrimRight(b, "\n"), "やらない理由: 要らない") {
+		t.Fatalf("やらない:\n%s", b)
+	}
+	consistent(t, s, "sample")
+}
+
+func TestNgIssueTwiceMakesOne(t *testing.T) {
+	s := newStore(t)
+	importSample(t, s)
+	who, _ := writerOf(t, s, "sample")
+	if _, err := s.Op(ctx, "sample", "P-0001", "step", meta(who), OpInput{Row: "検証 1", No: 2, Mark: "ng", Note: "I-0002 と同じに見える"}); err != nil {
+		t.Fatal(err)
+	}
+	// 備考の中のほかの ID (I-0002) は見ずに作る
+	first, err := s.Op(ctx, "sample", "P-0001", "ng-issue", meta(who), OpInput{Row: "検証 1", No: 2, Title: str("保存できない")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := first.Created["issue"]
+	if id != "I-0003" || !strings.Contains(strings.Join(first.Records, ","), "F-0003") {
+		t.Fatalf("初回: %+v", first)
+	}
+	if b := body(t, s, "sample", "P-0001"); !strings.Contains(b, " · I-0002 と同じに見える 起票 I-0003") {
+		t.Fatalf("手順の印:\n%s", b)
+	}
+	issue := body(t, s, "sample", id)
+	if !strings.Contains(issue, "# I-0003: 保存できない") || !strings.Contains(issue, "| 派生元 | P-0001 |") {
+		t.Fatalf("起票:\n%s", issue)
+	}
+	v := version(t, s, "sample")
+	again, err := s.Op(ctx, "sample", "P-0001", "ng-issue", meta(who), OpInput{Row: "検証 1", No: 2, Title: str("保存できない")})
+	if err != nil || again.Created["issue"] != id || version(t, s, "sample") != v {
+		t.Fatalf("2 回目: %+v %v", again, err)
+	}
+	consistent(t, s, "sample")
+}
+
+func TestOpRacingFreeze(t *testing.T) {
+	s := newStore(t)
+	importSample(t, s)
+	who, _ := writerOf(t, s, "sample")
+	reached, release := make(chan struct{}), make(chan struct{})
+	afterFrozenCheck = func(string) { close(reached); <-release }
+	defer func() { afterFrozenCheck = nil }()
+	done := make(chan error)
+	go func() {
+		_, err := s.Op(ctx, "sample", "P-0001", "priority", meta(who), OpInput{Priority: str("P1")})
+		done <- err
+	}()
+	<-reached
+	afterFrozenCheck = nil
+	frozen := make(chan int64)
+	go func() {
+		v, _, err := s.FreezeProject(context.Background(), "sample")
+		if err != nil {
+			t.Error(err)
+		}
+		frozen <- v
+	}()
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	v := <-frozen
+	if _, err := s.Op(ctx, "sample", "P-0001", "priority", meta(who), OpInput{Priority: str("P0")}); storeError(t, err).Status != 423 {
+		t.Fatalf("凍結の後: %v", err)
+	}
+	if now := version(t, s, "sample"); now != v {
+		t.Fatalf("freeze の返した版 %d の後に版が増えた: %d", v, now)
+	}
+}
+
+func TestOpIDOnOtherRecordIsReused(t *testing.T) {
+	s := newStore(t)
+	importSample(t, s)
+	who, _ := writerOf(t, s, "sample")
+	m := meta(who)
+	m.Fingerprint = strings.Repeat("c", 64)
+	op := "0b7d1c2e-3f4a-4b5c-8d6e-7f8091a2b3c4"
+	if _, err := s.Op(ctx, "sample", "P-0001", "priority", m, OpInput{OpID: op, Priority: str("P1")}); err != nil {
+		t.Fatal(err)
+	}
+	// 指紋はパス (対象の ID) を含むので、別の記録への同じ opId は指紋が違う
+	other := m
+	other.Fingerprint = strings.Repeat("d", 64)
+	before := body(t, s, "sample", "I-0001")
+	if _, err := s.Op(ctx, "sample", "I-0001", "priority", other, OpInput{OpID: op, Priority: str("P1")}); storeError(t, err).Code != "op_id_reused" {
+		t.Fatalf("別の記録: %v", err)
+	}
+	if body(t, s, "sample", "I-0001") != before {
+		t.Fatal("2 件目の記録が変わった")
+	}
+}

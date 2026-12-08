@@ -54,6 +54,7 @@ func TestWritesMatchOpenAPI(t *testing.T) {
 	issueBody, _ := json.Marshal(apiIssue)
 	changes := `{"changes":[{"op":"create","kind":"issue","key":"a","slug":"api","body":` + string(issueBody) + `}]}`
 	const cs = "/api/v1/projects/{project}/changesets"
+	const ops = "/api/v1/projects/{project}/records/{id}/ops/{op}"
 	for _, c := range []writeCall{
 		{"token なし", "/api/v1/projects/sample/changesets", cs, "", changes, 401, "unauthorized"},
 		{"知らない token", "/api/v1/projects/sample/changesets", cs, "ih_nothing", changes, 401, "unauthorized"},
@@ -68,6 +69,10 @@ func TestWritesMatchOpenAPI(t *testing.T) {
 		{"起票", "/api/v1/projects/sample/issues", "/api/v1/projects/{project}/issues", w, `{"title":"題名だけの起票"}`, 201, ""},
 		{"メモ", "/api/v1/projects/sample/notes", "/api/v1/projects/{project}/notes", w, `{"body":"# メモ\n\n../shots/N-0001/a.png"}`, 201, ""},
 		{"images 付きのメモ", "/api/v1/projects/sample/notes", "/api/v1/projects/{project}/notes", w, `{"body":"# メモ","images":{"x/a.png":"k"}}`, 400, "bad_request"},
+		{"操作の口", "/api/v1/projects/sample/records/P-0001/ops/priority", ops, w, `{"priority":"P1"}`, 201, ""},
+		{"操作の口の語彙の外", "/api/v1/projects/sample/records/P-0001/ops/priority", ops, w, `{"priority":"P9"}`, 422, "invalid"},
+		{"操作の口の行が無い", "/api/v1/projects/sample/records/P-0001/ops/row", ops, w, `{"row":"PR 9","state":"実装中"}`, 404, "not_found"},
+		{"知らない操作", "/api/v1/projects/sample/records/P-0001/ops/nothing", ops, w, `{}`, 404, "not_found"},
 		{"添付付きのメモ", "/api/v1/projects/sample/notes", "/api/v1/projects/{project}/notes", w, `{"body":"# メモ","attachments":[{"name":"a.txt"}]}`, 400, "bad_request"},
 	} {
 		t.Run(c.name, func(t *testing.T) {

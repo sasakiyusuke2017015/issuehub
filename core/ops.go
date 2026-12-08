@@ -1,0 +1,421 @@
+package core
+
+import (
+	"fmt"
+	"regexp"
+	"strings"
+)
+
+// 操作の口 (細かい項目を 1 行ずつ変える) の文書の書き換え。仕様: issueflow の board-edits.mjs。
+// どれも指定の行・セルだけを書き換え、ほかの行の書き方 (空白・並び) を変えない。
+
+// NotFoundError は書き換える行・手順・論点が無い (API は 404)。
+type NotFoundError struct{ What string }
+
+func (e *NotFoundError) Error() string { return e.What + " が無い" }
+
+// OpError は値が語彙の外・形が違う (API は 422)。
+type OpError struct{ Msg string }
+
+func (e *OpError) Error() string { return e.Msg }
+
+const (
+	planStateCol   = 3
+	planRefCol     = 4
+	ledgerDueCol   = 3
+	ledgerStateCol = 4
+	ledgerRecCol   = 5
+)
+
+var (
+	priorityRe   = regexp.MustCompile(`^(P[0-3])?$`)
+	dueDateRe    = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
+	unsafeCellRe = regexp.MustCompile("[|\x00-\x1f\x7f\u0085  ]")
+)
+
+func cellValue(value, label string) (string, error) {
+	v := jsTrim(value)
+	if unsafeCellRe.MatchString(v) {
+		return "", &OpError{label + "に | と改行は使えない"}
+	}
+	return v, nil
+}
+
+func tableCell(text, heading string, idColumn int, id string, column int, value string) (string, error) {
+	next, err := setTableCell(text, heading, idColumn, id, column, value)
+	if err != nil {
+		if strings.HasPrefix(err.Error(), "行が見つからない") || strings.HasPrefix(err.Error(), "見出しが無い") {
+			return "", &NotFoundError{What: "行 " + id}
+		}
+		return "", &OpError{err.Error()}
+	}
+	return next, nil
+}
+
+// progressRow は進捗表の行 (種類と今の値)。無ければ nil。
+func progressRow(text, rowID string) *ProgressRow {
+	for _, r := range ParsePlan(text, "").Progress {
+		if r.ID == rowID {
+			row := r
+			return &row
+		}
+	}
+	return nil
+}
+
+// SetRow は進捗表の行 (Plan) か台帳の行 (ledger) の状態と参照 (台帳は実施記録) を書く。ref が nil なら参照を変えない。
+func SetRow(kind Kind, text, rowID, state string, ref *string) (string, error) {
+	state, err := cellValue(state, "状態")
+	if err != nil {
+		return "", err
+	}
+	if kind == KindLedger {
+		if !contains(checkStates, state) {
+			return "", &OpError{"台帳の状態は " + strings.Join(checkStates, " / ") + " のどれか: " + state}
+		}
+		next, err := tableCell(text, "", 0, rowID, ledgerStateCol, state)
+		if err != nil || ref == nil {
+			return next, err
+		}
+		v, err := cellValue(*ref, "実施記録")
+		if err != nil {
+			return "", err
+		}
+		return tableCell(next, "", 0, rowID, ledgerRecCol, v)
+	}
+	row := progressRow(text, rowID)
+	if row == nil {
+		return "", &NotFoundError{What: "進捗表の行 " + rowID}
+	}
+	allowed := codeStates
+	switch row.Kind {
+	case "検証":
+		allowed = checkStates
+	case "計画":
+		allowed = planStates
+	}
+	if !contains(allowed, state) {
+		return "", &OpError{row.Kind + " の行の状態は " + strings.Join(allowed, " / ") + " のどれか: " + state}
+	}
+	next, err := tableCell(text, "## 進捗", 1, rowID, planStateCol, state)
+	if err != nil || ref == nil {
+		return next, err
+	}
+	v, err := cellValue(*ref, "参照")
+	if err != nil {
+		return "", err
+	}
+	return tableCell(next, "## 進捗", 1, rowID, planRefCol, v)
+}
+
+// SkipRow は検証の行を `スキップ` にして理由を書く (理由は要る)。
+func SkipRow(kind Kind, text, rowID, reason string) (string, error) {
+	if jsTrim(reason) == "" {
+		return "", &OpError{"スキップには理由が要る"}
+	}
+	if kind != KindLedger {
+		if row := progressRow(text, rowID); row == nil {
+			return "", &NotFoundError{What: "進捗表の行 " + rowID}
+		} else if row.Kind != "検証" {
+			return "", &OpError{rowID + " は検証の行でない"}
+		}
+	}
+	return SetRow(kind, text, rowID, "スキップ", &reason)
+}
+
+// SetDue は検証の行の期限を書く。Plan は参照の `担当・期限` の期限だけを変え (担当は残す)、台帳は `期限 / トリガー` を書く。
+func SetDue(kind Kind, text, rowID, due string) (string, error) {
+	if !dueDateRe.MatchString(due) {
+		return "", &OpError{"期限は YYYY-MM-DD: " + due}
+	}
+	if kind == KindLedger {
+		return tableCell(text, "", 0, rowID, ledgerDueCol, due)
+	}
+	row := progressRow(text, rowID)
+	if row == nil {
+		return "", &NotFoundError{What: "進捗表の行 " + rowID}
+	}
+	if row.Kind != "検証" {
+		return "", &OpError{rowID + " は検証の行でない"}
+	}
+	owner, _, ok := strings.Cut(row.Ref, "・")
+	if !ok || jsTrim(owner) == "" {
+		return "", &OpError{rowID + " の参照に担当が無い (`担当・期限` の形にしてから期限を書く)"}
+	}
+	return tableCell(text, "## 進捗", 1, rowID, planRefCol, jsTrim(owner)+"・"+due)
+}
+
+// stepAt は検証の節の手順 (no は 1 から) と、その行の添字。
+func stepAt(text, heading, section string, no int) (*Step, error) {
+	for _, s := range parseStepSections(text, heading) {
+		if s.ID != section {
+			continue
+		}
+		if no < 1 || no > len(s.Steps) {
+			return nil, &NotFoundError{What: fmt.Sprintf("%s の手順 %d", section, no)}
+		}
+		return s.Steps[no-1], nil
+	}
+	return nil, &NotFoundError{What: "検証の節 " + section}
+}
+
+// StepHeading は手順を持つ節の見出し (Plan は `## 検証`、台帳は `## 手順`)。
+func StepHeading(kind Kind) string {
+	if kind == KindLedger {
+		return "## 手順"
+	}
+	return "## 検証"
+}
+
+func stepMarkBox(mark string) string {
+	switch mark {
+	case "ok":
+		return "x"
+	case "ng":
+		return "!"
+	}
+	return " "
+}
+
+// SetStep は手順を OK (ok)・不具合 (ng)・未 (open) にする。OK と不具合には記録 (日付・担当・備考) を付ける。不具合は備考が要る。
+func SetStep(kind Kind, text, section string, no int, mark, date, owner, note string) (string, error) {
+	st, err := stepAt(text, StepHeading(kind), section, no)
+	if err != nil {
+		return "", err
+	}
+	note = jsTrim(lineBreak.ReplaceAllString(note, " "))
+	if strings.Contains(note, " — ") {
+		return "", &OpError{"備考に「 — 」は使えない"}
+	}
+	switch mark {
+	case "ok", "open":
+	case "ng":
+		if note == "" {
+			return "", &OpError{"不具合には備考 (何が起きたか) が要る"}
+		}
+	default:
+		return "", &OpError{"手順の印は ok・ng・open のどれか: " + mark}
+	}
+	if strings.ContainsFunc(owner, isJSSpace) || owner == "" {
+		return "", &OpError{"担当は空白を含まない 1 語: " + owner}
+	}
+	line := "- [" + stepMarkBox(mark) + "] " + st.Body
+	if mark != "open" {
+		line += " — " + date + " " + owner
+		if note != "" {
+			line += " · " + note
+		}
+	}
+	eol, lines := splitLines(text)
+	lines[st.Line] = line
+	return strings.Join(lines, eol), nil
+}
+
+// SetAllStepsOK は節の未の手順をすべて OK にする。
+func SetAllStepsOK(kind Kind, text, section, date, owner string) (string, error) {
+	for _, s := range parseStepSections(text, StepHeading(kind)) {
+		if s.ID != section {
+			continue
+		}
+		next := text
+		for i, st := range s.Steps {
+			if st.Mark != "open" {
+				continue
+			}
+			var err error
+			if next, err = SetStep(kind, next, section, i+1, "ok", date, owner, ""); err != nil {
+				return "", err
+			}
+		}
+		return next, nil
+	}
+	return "", &NotFoundError{What: "検証の節 " + section}
+}
+
+// StepNote は手順の不具合の備考 (無ければ空)。
+func StepNote(kind Kind, text, section string, no int) (mark, note string, err error) {
+	st, err := stepAt(text, StepHeading(kind), section, no)
+	if err != nil {
+		return "", "", err
+	}
+	if st.Record != nil && st.Record.Note != nil {
+		note = *st.Record.Note
+	}
+	return st.Mark, note, nil
+}
+
+// ConfirmPR はフローの確認待ちの `#<PR>` の行 (行が空) を確認済みにする (`<日付> <誰が>確認[ · 備考]`)。
+func ConfirmPR(text, pr, date, owner, note string) (string, error) {
+	c := ParseFlow(text, "")
+	at := -1
+	for i, e := range c.PlanMap {
+		if e.Kind == "pr" && e.Target == pr && jsTrim(e.RowsRaw) == "" {
+			at = i
+			break
+		}
+	}
+	if at < 0 {
+		return "", &NotFoundError{What: "確認待ちの " + pr + " の行"}
+	}
+	if c.Migration != nil {
+		return "", &OpError{"移行で閉じたフローは確認しない"}
+	}
+	note, err := cellValue(note, "備考")
+	if err != nil {
+		return "", err
+	}
+	record := date + " " + owner + "確認"
+	if note != "" {
+		record += " · " + note
+	}
+	return mapTableRows(text, planMapHeading, func(cells []string, i int) []string {
+		if i != at {
+			return nil
+		}
+		out := append([]string{}, cells...)
+		for len(out) < 4 {
+			out = append(out, "")
+		}
+		out[2] = record
+		return out
+	}), nil
+}
+
+// Decide は論点の決定と理由を書き、判断ログに 1 行足す。
+func Decide(text, issue, choice, reason, date string) (string, error) {
+	var current *Decision
+	for _, d := range ParsePlan(text, "").Decisions {
+		if d.ID == issue {
+			dd := d
+			current = &dd
+		}
+	}
+	if current == nil {
+		return "", &NotFoundError{What: "論点 " + issue}
+	}
+	choice, err := cellValue(choice, "決定")
+	if err != nil {
+		return "", err
+	}
+	if reason, err = cellValue(reason, "理由"); err != nil {
+		return "", err
+	}
+	if !isDecisionValue(*current, choice) {
+		return "", &OpError{"決定は選択肢の記号か「その他: <1 行>」: " + choice}
+	}
+	next, err := tableCell(text, "## 論点", 0, issue, 3, choice)
+	if err != nil {
+		return "", err
+	}
+	if next, err = tableCell(next, "## 論点", 0, issue, 4, reason); err != nil {
+		return "", err
+	}
+	r := reason
+	if r == "" {
+		r = "—"
+	}
+	return appendDecisionLog(next, "| "+date+" | "+issue+": "+choice+" | "+r+" |")
+}
+
+// LogDecision は判断ログに今日の日付で 1 行足す。
+func LogDecision(text, date, decision, reason string) (string, error) {
+	decision, err := cellValue(decision, "判断")
+	if err != nil {
+		return "", err
+	}
+	if reason, err = cellValue(reason, "理由"); err != nil {
+		return "", err
+	}
+	if decision == "" {
+		return "", &OpError{"判断が空"}
+	}
+	return appendDecisionLog(text, "| "+date+" | "+decision+" | "+reason+" |")
+}
+
+func appendDecisionLog(text, line string) (string, error) {
+	eol, lines := splitLines(text)
+	t := firstSectionTable(lines, "## 判断ログ")
+	if t == nil {
+		return "", &NotFoundError{What: "## 判断ログ の表"}
+	}
+	return strings.Join(insertLines(lines, t.end+1, line), eol), nil
+}
+
+// SetPriority は Plan・起票の優先度を書く (空は行を消す)。
+func SetPriority(text, priority string) (string, error) {
+	if !priorityRe.MatchString(priority) {
+		return "", &OpError{"優先度は空か P0〜P3: " + priority}
+	}
+	next, err := setHeaderField(text, "優先度", priority)
+	if err != nil {
+		return "", &OpError{err.Error()}
+	}
+	return next, nil
+}
+
+// SetIssueTitle は起票の H1 (課題の 1 行) を書き換える。
+func SetIssueTitle(text, id, title string) (string, error) {
+	title = oneLine(title)
+	if title == "" {
+		return "", &OpError{"題名が空"}
+	}
+	eol, lines := splitLines(text)
+	for i, l := range lines {
+		if strings.HasPrefix(l, "# ") {
+			lines[i] = "# " + id + ": " + title
+			return strings.Join(lines, eol), nil
+		}
+	}
+	return "", &OpError{"見出し (# " + id + ": <課題>) が無い"}
+}
+
+// AppendNote は本文の末尾に 1 行足す (やらない の理由など)。
+func AppendNote(text, line string) string {
+	eol, _ := splitLines(text)
+	trimmed := strings.TrimRight(text, "\r\n")
+	return trimmed + eol + eol + line + eol
+}
+
+// SetIssueBody は起票の本文 (`## 系譜` の表より後ろ) を書き換える。
+func SetIssueBody(text, body string) (string, error) {
+	eol, lines := splitLines(text)
+	sec := lineageSectionOf(lines)
+	if sec == nil {
+		return "", &OpError{"## 系譜 が無い"}
+	}
+	end := sec.start + 1
+	if sec.tableStart >= 0 {
+		end = sec.tableEnd
+	}
+	out := append([]string{}, lines[:end]...)
+	body = strings.Trim(strings.ReplaceAll(body, "\r\n", "\n"), "\n")
+	if body != "" {
+		out = append(out, "")
+		out = append(out, strings.Split(body, "\n")...)
+	}
+	return strings.Join(out, eol) + eol, nil
+}
+
+var issueMarkRe = regexp.MustCompile(`起票 (I-\d{4,})$`)
+
+// IssueMarkOf は不具合の備考の末尾の `起票 <ID>` の印 (無ければ空)。
+func IssueMarkOf(note string) string {
+	if m := issueMarkRe.FindStringSubmatch(jsTrim(note)); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
+// MarkStepIssue は不具合の手順の備考の末尾に `起票 <ID>` の印を足す (記録の日付と担当はそのまま)。
+func MarkStepIssue(kind Kind, text, section string, no int, issueID string) (string, error) {
+	st, err := stepAt(text, StepHeading(kind), section, no)
+	if err != nil {
+		return "", err
+	}
+	if st.Mark != "ng" || st.Record == nil || st.Record.Note == nil {
+		return "", &OpError{fmt.Sprintf("%s の手順 %d は不具合でない", section, no)}
+	}
+	eol, lines := splitLines(text)
+	lines[st.Line] = "- [!] " + st.Body + " — " + st.Record.Date + " " + st.Record.Owner + " · " + *st.Record.Note + " 起票 " + issueID
+	return strings.Join(lines, eol), nil
+}

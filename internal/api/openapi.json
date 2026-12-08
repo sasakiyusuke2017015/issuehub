@@ -211,6 +211,36 @@
         }
       }
     },
+    "/api/v1/projects/{project}/records/{id}/ops/{op}": {
+      "post": {
+        "operationId": "recordOp",
+        "summary": "操作の口: 記録の今の改訂の指定の行だけを変えて 1 つの版にする (値が語彙の外なら 422、行・手順・論点が無ければ 404)",
+        "security": [{ "bearer": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/project" },
+          { "$ref": "#/components/parameters/id" },
+          { "name": "op", "in": "path", "required": true, "schema": { "type": "string", "enum": ["row", "step", "steps", "confirm", "decide", "log-decision", "withdraw", "wontdo", "priority", "issue-update", "ng-issue", "skip", "due"] } },
+          { "$ref": "#/components/parameters/dryRun" }
+        ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/OpInput" } } } },
+        "responses": {
+          "201": { "description": "入れた (ng-issue で手順に起票の印が既にあれば、作らずにその ID と今の版を返す)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/WriteResult" } } } },
+          "200": { "description": "dryRun の結果 (入れていない)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/WriteResult" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" },
+          "423": { "$ref": "#/components/responses/Error" },
+          "429": { "$ref": "#/components/responses/Error" },
+          "500": { "$ref": "#/components/responses/Error" },
+          "503": { "$ref": "#/components/responses/Error" },
+          "405": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
     "/api/v1/projects/{project}/export": {
       "get": {
         "operationId": "exportProject",
@@ -413,6 +443,32 @@
         "properties": {
           "opId": { "type": "string", "format": "uuid" },
           "body": { "type": "string", "description": "題名は最初の # の行 (無ければ最初の行)。本文は検査しない" }
+        }
+      },
+      "OpInput": {
+        "type": "object",
+        "description": "操作ごとに使う欄が違う。row: row・state・ref / step: row・no・mark・note / steps: row / skip: row・reason / due: row・due / confirm: pr・note / decide: issue・choice・reason / log-decision: decision・reason / withdraw: undo / wontdo: reason か undo / priority: priority / issue-update: title・body・images / ng-issue: row・no・title",
+        "properties": {
+          "opId": { "type": "string", "format": "uuid" },
+          "base": { "type": "integer", "description": "付けたときは、対象の記録が base の後に変わっていれば 409" },
+          "baseGeneration": { "$ref": "#/components/schemas/Generation" },
+          "row": { "type": "string", "description": "進捗表・台帳の行 ID、検証の ID (台帳は V-NNN)" },
+          "state": { "type": "string" },
+          "ref": { "type": "string", "description": "参照 (台帳は実施記録)。省くと変えない" },
+          "no": { "type": "integer", "minimum": 1, "description": "手順の番号" },
+          "mark": { "type": "string", "enum": ["ok", "ng", "open"] },
+          "note": { "type": "string" },
+          "pr": { "type": "string", "description": "#<番号>" },
+          "issue": { "type": "string", "description": "論点の ID (論点 1)" },
+          "choice": { "type": "string" },
+          "reason": { "type": "string" },
+          "decision": { "type": "string" },
+          "undo": { "type": "boolean" },
+          "priority": { "type": "string", "enum": ["", "P0", "P1", "P2", "P3"] },
+          "title": { "type": "string" },
+          "body": { "type": "string", "description": "issue-update: 系譜の表より後ろの本文" },
+          "images": { "$ref": "#/components/schemas/Images" },
+          "due": { "type": "string", "format": "date" }
         }
       },
       "WriteResult": {

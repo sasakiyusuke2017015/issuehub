@@ -111,6 +111,7 @@ type modelRec struct {
 func (r *modelRec) core(text string) core.Record { return coreRecord(r.id, r.kind, r.slug, text) }
 
 type model struct {
+	forge      string
 	generation string
 	version    int64
 	recs       map[string]*modelRec
@@ -122,7 +123,7 @@ func (s *Store) loadModel(ctx context.Context, q Querier, p projectRow) (*model,
 	s.mu.Lock()
 	m := s.models[p.ID]
 	s.mu.Unlock()
-	if m != nil && m.generation == p.Generation && m.version == p.Version {
+	if m != nil && m.generation == p.Generation && m.version == p.Version && m.forge == p.Forge {
 		return m, nil
 	}
 	rows, err := q.Query(ctx, `SELECT r.id, r.kind, r.slug, r.current_revision, r.human_state, r.review_open, r.history_floor, v.body, d.body
@@ -133,7 +134,7 @@ func (s *Store) loadModel(ctx context.Context, q Querier, p projectRow) (*model,
 		return nil, err
 	}
 	defer rows.Close()
-	m = &model{generation: p.Generation, version: p.Version, recs: map[string]*modelRec{}}
+	m = &model{forge: p.Forge, generation: p.Generation, version: p.Version, recs: map[string]*modelRec{}}
 	for rows.Next() {
 		r := &modelRec{}
 		var human string
@@ -890,7 +891,7 @@ func (w *writer) commit() (WriteResult, *model, error) {
 		project, version, w.op.meta.Who.Name, w.op.meta.Channel, message, res.Records); err != nil {
 		return WriteResult{}, nil, err
 	}
-	next := &model{generation: w.p.Generation, version: version, recs: maps.Clone(w.m.recs)}
+	next := &model{forge: w.p.Forge, generation: w.p.Generation, version: version, recs: maps.Clone(w.m.recs)}
 	for _, id := range w.order {
 		pd := w.pend[id]
 		rec := pd.rec

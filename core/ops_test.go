@@ -1,0 +1,79 @@
+package core
+
+import (
+	"errors"
+	"strings"
+	"testing"
+)
+
+const opsPlan = "# Plan: x\n\n| 項目 | 値 |\n|---|---|\n| ステータス | 🟡 実装中 |\n| 優先度 | P2 |\n\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n\n" +
+	"## 論点\n\n| ID | 問い | 選択肢 | 決定 | 理由 |\n|---|---|---|---|---|\n| 論点 1 | どうする | a. 右 b. 左 |  |  |\n\n" +
+	"## 検証\n\n### 検証 1\n\n- [ ] 開く → 出る\n-  [ ] 字下げの違う行\n- [ ] 押す → 変わる\n\n" +
+	"## 判断ログ\n\n| 日付 | 判断 | 理由 |\n|---|---|---|\n| 2026-12-01 | 作った | 試し |\n\n" +
+	"## 進捗\n\n| 種類 | ID | 内容 | 状態 | 参照 |\n|---|---|---|---|---|\n| PR | PR 1 | 実装 | 実装中 | — |\n|  検証 | 検証 1 | 確かめる | 未 | sasaki・2026-12-31 |\n"
+
+func TestOpsChangeOnlyTheirLine(t *testing.T) {
+	changed := func(a, b string) []string {
+		al, bl := strings.Split(a, "\n"), strings.Split(b, "\n")
+		out := []string{}
+		for i := range max(len(al), len(bl)) {
+			if i >= len(al) || i >= len(bl) || al[i] != bl[i] {
+				if i < len(bl) {
+					out = append(out, bl[i])
+				}
+			}
+		}
+		return out
+	}
+	ref := "#12"
+	next, err := SetRow(KindPlan, opsPlan, "PR 1", "マージ待ち", &ref)
+	if err != nil || strings.Join(changed(opsPlan, next), "\n") != "| PR | PR 1 | 実装 | マージ待ち | #12 |" {
+		t.Fatalf("row: %v %q", err, changed(opsPlan, next))
+	}
+	if _, err := SetRow(KindPlan, opsPlan, "PR 1", "完了", nil); !errors.As(err, new(*OpError)) {
+		t.Fatalf("語彙の外: %v", err)
+	}
+	if _, err := SetRow(KindPlan, opsPlan, "PR 9", "マージ待ち", nil); !errors.As(err, new(*NotFoundError)) {
+		t.Fatalf("無い行: %v", err)
+	}
+	next, err = SetStep(KindPlan, opsPlan, "検証 1", 2, "ng", "2026-12-08", "sasaki/cli", "409 が出る")
+	if err != nil || strings.Join(changed(opsPlan, next), "\n") != "- [!] 押す → 変わる — 2026-12-08 sasaki/cli · 409 が出る" {
+		t.Fatalf("step: %v %q", err, changed(opsPlan, next))
+	}
+	if _, err := SetStep(KindPlan, opsPlan, "検証 1", 1, "ng", "2026-12-08", "a", ""); !errors.As(err, new(*OpError)) {
+		t.Fatalf("備考の無い不具合: %v", err)
+	}
+	if _, err := SetStep(KindPlan, opsPlan, "検証 1", 9, "ok", "2026-12-08", "a", ""); !errors.As(err, new(*NotFoundError)) {
+		t.Fatalf("無い手順: %v", err)
+	}
+	all, err := SetAllStepsOK(KindPlan, opsPlan, "検証 1", "2026-12-08", "a")
+	if err != nil || strings.Count(all, "- [x]") != 2 {
+		t.Fatalf("steps: %v\n%s", err, all)
+	}
+	next, err = Decide(opsPlan, "論点 1", "a", "右がよい", "2026-12-08")
+	if err != nil || !strings.Contains(next, "| 論点 1 | どうする | a. 右 b. 左 | a | 右がよい |") || !strings.Contains(next, "| 2026-12-08 | 論点 1: a | 右がよい |") {
+		t.Fatalf("decide: %v\n%s", err, next)
+	}
+	if _, err := Decide(opsPlan, "論点 1", "z", "", "2026-12-08"); !errors.As(err, new(*OpError)) {
+		t.Fatalf("選択肢の外: %v", err)
+	}
+	next, err = SetDue(KindPlan, opsPlan, "検証 1", "2027-01-31")
+	if err != nil || strings.Join(changed(opsPlan, next), "\n") != "| 検証 | 検証 1 | 確かめる | 未 | sasaki・2027-01-31 |" {
+		t.Fatalf("due: %v %q", err, changed(opsPlan, next))
+	}
+	if _, err := SkipRow(KindPlan, opsPlan, "検証 1", " "); !errors.As(err, new(*OpError)) {
+		t.Fatalf("理由の無い skip: %v", err)
+	}
+	next, err = SetPriority(opsPlan, "P1")
+	if err != nil || strings.Join(changed(opsPlan, next), "\n") != "| 優先度 | P1 |" {
+		t.Fatalf("priority: %v %q", err, changed(opsPlan, next))
+	}
+	flow := NewFlowText("F-0001", "x", "", "", "I-0001") + "\n## 実施の対応\n\n| 条件 | 対象 | 行 | 役割 |\n|---|---|---|---|\n| c1 | #12 |  | 検証 |\n"
+	next, err = ConfirmPR(flow, "#12", "2026-12-08", "sasaki", "")
+	if err != nil || !strings.Contains(next, "| c1 | #12 | 2026-12-08 sasaki確認 | 検証 |") {
+		t.Fatalf("confirm: %v\n%s", err, next)
+	}
+	if _, err := ConfirmPR(next, "#12", "2026-12-08", "sasaki", ""); !errors.As(err, new(*NotFoundError)) {
+		t.Fatalf("確認済みの行: %v", err)
+	}
+}

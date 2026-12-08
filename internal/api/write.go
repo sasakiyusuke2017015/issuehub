@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -166,6 +167,27 @@ func (s *server) createNote(w http.ResponseWriter, req *http.Request) error {
 		return err
 	}
 	res, err := s.store.CreateNote(req.Context(), req.PathValue("project"), meta, in)
+	if err != nil {
+		return err
+	}
+	writeResult(w, res)
+	return nil
+}
+
+func (s *server) recordOp(w http.ResponseWriter, req *http.Request) error {
+	meta, body, err := s.readWrite(req)
+	if err != nil {
+		return err
+	}
+	op := req.PathValue("op")
+	if !slices.Contains(store.Ops, op) {
+		return &store.Error{Status: 404, Code: "not_found", Message: "操作が無い: " + op}
+	}
+	var in store.OpInput
+	if err := decodeStrict(body, &in); err != nil {
+		return err
+	}
+	res, err := s.store.Op(req.Context(), req.PathValue("project"), req.PathValue("id"), op, meta, in)
 	if err != nil {
 		return err
 	}
