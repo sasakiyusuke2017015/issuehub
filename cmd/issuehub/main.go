@@ -27,6 +27,14 @@ const usage = `使い方:
     issuehub projects import <project> <git のディレクトリ> <sha> [--forge gitea|github --repo <owner>/<name>]
     issuehub projects export <project> <ディレクトリ> [--legacy]
     issuehub projects parity <project> <clone> <sha>
+    issuehub projects freeze <id>      書き込みを止める (コミットした時点の版を出す)
+    issuehub projects unfreeze <id>
+    issuehub projects drop <id> --confirm <id>
+                                       プロジェクトの全部を消す (凍結中は消さない)
+    issuehub tokens create --project <id> --scope read|write --name <人>/<エージェント> [--expires <日数>]
+                                       値を標準出力に 1 回だけ出す
+    issuehub tokens revoke --project <id> <名前>
+    issuehub tokens list --project <id> [--json]
 
   開発用 (DB を使わない):
     issuehub dev parity <clone> <sha>  リポジトリの clone の 1 つの commit の記録を中核で導き、commit 済みの生成物との違いを出す
@@ -51,23 +59,29 @@ type env struct {
 type command func(e env, args []string) error
 
 var commands = map[string]command{
-	"serve":           cmdServe,
-	"migrate":         cmdMigrate,
-	"version":         cmdVersion,
-	"records list":    cmdRecordsList(""),
-	"plans list":      cmdRecordsList("plan"),
-	"reviews list":    cmdRecordsList("review"),
-	"issues list":     cmdRecordsList("issue"),
-	"audits list":     cmdRecordsList("audit"),
-	"flows list":      cmdRecordsList("flow"),
-	"records get":     cmdRecordsGet,
-	"changesets list": cmdChangesetsList,
-	"projects create": cmdProjectsCreate,
-	"projects import": cmdProjectsImport,
-	"projects export": cmdProjectsExport,
-	"projects parity": cmdProjectsParity,
-	"dev parity":      cmdDevParity,
-	"dev readmodel":   cmdDevReadmodel,
+	"serve":             cmdServe,
+	"migrate":           cmdMigrate,
+	"version":           cmdVersion,
+	"records list":      cmdRecordsList(""),
+	"plans list":        cmdRecordsList("plan"),
+	"reviews list":      cmdRecordsList("review"),
+	"issues list":       cmdRecordsList("issue"),
+	"audits list":       cmdRecordsList("audit"),
+	"flows list":        cmdRecordsList("flow"),
+	"records get":       cmdRecordsGet,
+	"changesets list":   cmdChangesetsList,
+	"projects create":   cmdProjectsCreate,
+	"projects import":   cmdProjectsImport,
+	"projects export":   cmdProjectsExport,
+	"projects parity":   cmdProjectsParity,
+	"projects freeze":   cmdProjectsFreeze,
+	"projects unfreeze": cmdProjectsUnfreeze,
+	"projects drop":     cmdProjectsDrop,
+	"tokens create":     cmdTokensCreate,
+	"tokens revoke":     cmdTokensRevoke,
+	"tokens list":       cmdTokensList,
+	"dev parity":        cmdDevParity,
+	"dev readmodel":     cmdDevReadmodel,
 }
 
 func main() {

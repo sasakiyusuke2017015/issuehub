@@ -168,10 +168,11 @@
         "required": ["version"],
         "properties": { "version": { "type": "string" } }
       },
+      "Generation": { "type": "string", "format": "uuid", "description": "プロジェクトの世代 (作るたびに振る)。版は世代と組で指す" },
       "Kind": { "type": "string", "enum": ["plan", "review", "issue", "audit", "flow", "ledger"] },
       "Project": {
         "type": "object",
-        "required": ["id", "name", "forge", "repo", "baseBranch", "version", "frozen"],
+        "required": ["id", "name", "forge", "repo", "baseBranch", "version", "generation", "frozen"],
         "properties": {
           "id": { "type": "string" },
           "name": { "type": "string" },
@@ -179,6 +180,7 @@
           "repo": { "type": ["string", "null"] },
           "baseBranch": { "type": "string" },
           "version": { "type": "integer", "description": "記録の版の番号" },
+          "generation": { "$ref": "#/components/schemas/Generation" },
           "frozen": { "type": "boolean" }
         }
       },
@@ -220,11 +222,12 @@
       },
       "RecordPage": {
         "type": "object",
-        "required": ["items", "total", "nextCursor"],
+        "required": ["items", "total", "nextCursor", "generation"],
         "properties": {
           "items": { "type": "array", "items": { "$ref": "#/components/schemas/RecordMeta" } },
           "total": { "type": "integer" },
-          "nextCursor": { "type": ["string", "null"] }
+          "nextCursor": { "type": ["string", "null"], "description": "世代を含む。世代が違えば 400" },
+          "generation": { "$ref": "#/components/schemas/Generation" }
         }
       },
       "RecordDoc": {
@@ -232,9 +235,10 @@
           { "$ref": "#/components/schemas/RecordMeta" },
           {
             "type": "object",
-            "required": ["version", "at", "rendered", "body"],
+            "required": ["version", "generation", "at", "rendered", "body"],
             "properties": {
               "version": { "type": "integer", "description": "読んだときのプロジェクトの版の番号" },
+              "generation": { "$ref": "#/components/schemas/Generation" },
               "at": { "type": "integer", "description": "返した改訂の番号" },
               "rendered": { "type": "boolean", "description": "body に生成物を差し込んであるか" },
               "body": { "type": "string" }
@@ -256,11 +260,12 @@
       },
       "RevisionPage": {
         "type": "object",
-        "required": ["items", "total", "nextCursor"],
+        "required": ["items", "total", "nextCursor", "generation"],
         "properties": {
           "items": { "type": "array", "items": { "$ref": "#/components/schemas/Revision" } },
           "total": { "type": "integer" },
-          "nextCursor": { "type": ["string", "null"] }
+          "nextCursor": { "type": ["string", "null"], "description": "世代を含む。世代が違えば 400" },
+          "generation": { "$ref": "#/components/schemas/Generation" }
         }
       },
       "Changeset": {
@@ -277,11 +282,12 @@
       },
       "ChangesetPage": {
         "type": "object",
-        "required": ["items", "total", "nextCursor"],
+        "required": ["items", "total", "nextCursor", "generation"],
         "properties": {
           "items": { "type": "array", "items": { "$ref": "#/components/schemas/Changeset" } },
           "total": { "type": "integer" },
-          "nextCursor": { "type": ["string", "null"] }
+          "nextCursor": { "type": ["string", "null"], "description": "世代を含む。世代が違えば 400" },
+          "generation": { "$ref": "#/components/schemas/Generation" }
         }
       }
     }

@@ -156,12 +156,13 @@ func (s *Store) CreateProject(ctx context.Context, spec ProjectSpec) error {
 // projectRow はプロジェクトの行。
 type projectRow struct {
 	ProjectSpec
-	Version int64
-	Frozen  bool
+	Version    int64
+	Frozen     bool
+	Generation string
 }
 
 func loadProject(ctx context.Context, q Querier, id string, lock bool) (projectRow, error) {
-	sql := `SELECT id, name, coalesce(forge, ''), coalesce(repo, ''), base_branch, outputs_name, review_target_since, version, frozen
+	sql := `SELECT id, name, coalesce(forge, ''), coalesce(repo, ''), base_branch, outputs_name, review_target_since, version, frozen, generation::text
 		FROM projects WHERE id = $1`
 	if lock {
 		sql += " FOR UPDATE"
@@ -171,7 +172,7 @@ func loadProject(ctx context.Context, q Querier, id string, lock bool) (projectR
 		// 形の違う ID (UTF-8 でないバイト・NUL を含む) を DB に渡すと 500 になるので、ここで無いことにする
 		return p, notFound("プロジェクトが無い: %q", id)
 	}
-	err := q.QueryRow(ctx, sql, id).Scan(&p.ID, &p.Name, &p.Forge, &p.Repo, &p.BaseBranch, &p.OutputsName, &p.ReviewTargetSince, &p.Version, &p.Frozen)
+	err := q.QueryRow(ctx, sql, id).Scan(&p.ID, &p.Name, &p.Forge, &p.Repo, &p.BaseBranch, &p.OutputsName, &p.ReviewTargetSince, &p.Version, &p.Frozen, &p.Generation)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return p, notFound("プロジェクトが無い: %s", id)
 	}

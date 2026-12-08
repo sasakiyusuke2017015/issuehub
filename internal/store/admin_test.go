@@ -1,0 +1,198 @@
+package store
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestTokenLifecycle(t *testing.T) {
+	s := newStore(t)
+	if err := s.CreateProject(ctx, ProjectSpec{ID: "p"}); err != nil {
+		t.Fatal(err)
+	}
+	value, err := s.CreateToken(ctx, "p", "sasaki/cli", "write", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(value, tokenPrefix) || len(value) < 40 {
+		t.Fatalf("token の形が違う (長さ %d)", len(value))
+	}
+	// DB には値を持たない
+	var n int
+	if err := s.Pool.QueryRow(ctx, "SELECT count(*) FROM api_tokens WHERE hash = $1 OR name = $1", value).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("DB に値がある: %d %v", n, err)
+	}
+	var dump string
+	if err := s.Pool.QueryRow(ctx, "SELECT string_agg(t::text, ' ') FROM api_tokens t").Scan(&dump); err != nil || strings.Contains(dump, value) {
+		t.Fatalf("DB の行に値がある")
+	}
+	who, err := s.Authenticate(ctx, value)
+	if err != nil || who.Name != "sasaki/cli" || who.Project != "p" || who.Scope != "write" {
+		t.Fatalf("認証: %+v %v", who, err)
+	}
+	list, err := s.ListTokens(ctx, "p")
+	if err != nil || len(list) != 1 || list[0].LastUsedAt == nil {
+		t.Fatalf("最後に使った時刻が無い: %+v %v", list, err)
+	}
+	// 同じ名前はプロジェクトの中で 1 つ。別のプロジェクトなら同じ名前でよい
+	if _, err := s.CreateToken(ctx, "p", "sasaki/cli", "read", 0); storeError(t, err).Status != 409 {
+		t.Fatalf("同じ名前が通った: %v", err)
+	}
+	if err := s.CreateProject(ctx, ProjectSpec{ID: "q"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateToken(ctx, "q", "sasaki/cli", "read", 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateToken(ctx, "p", "名前だけ", "read", 0); storeError(t, err).Status != 422 {
+		t.Fatalf("形の違う名前が通った: %v", err)
+	}
+	if _, err := s.CreateToken(ctx, "p", "a/b", "admin", 0); storeError(t, err).Status != 422 {
+		t.Fatalf("語彙の外の権限が通った: %v", err)
+	}
+	if err := s.RevokeToken(ctx, "p", "sasaki/cli"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Authenticate(ctx, value); storeError(t, err).Status != 401 {
+		t.Fatalf("取り消した token が通った: %v", err)
+	}
+	if err := s.RevokeToken(ctx, "p", "sasaki/cli"); storeError(t, err).Status != 404 {
+		t.Fatalf("2 回目の取り消し: %v", err)
+	}
+	// 取り消した後は同じ名前で作り直せる
+	if _, err := s.CreateToken(ctx, "p", "sasaki/cli", "read", 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Authenticate(ctx, "ih_nothing"); storeError(t, err).Status != 401 {
+		t.Fatalf("知らない token が通った: %v", err)
+	}
+}
+
+func TestExpiredTokenIs401(t *testing.T) {
+	s := newStore(t)
+	if err := s.CreateProject(ctx, ProjectSpec{ID: "p"}); err != nil {
+		t.Fatal(err)
+	}
+	value, err := s.CreateToken(ctx, "p", "a/b", "write", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Authenticate(ctx, value); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Pool.Exec(ctx, "UPDATE api_tokens SET expires_at = now() - interval '1 second'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Authenticate(ctx, value); storeError(t, err).Status != 401 {
+		t.Fatalf("期限切れが通った: %v", err)
+	}
+}
+
+func TestFreezeUnfreeze(t *testing.T) {
+	s := newStore(t)
+	importSample(t, s)
+	v, already, err := s.FreezeProject(ctx, "sample")
+	if err != nil || already || v != 1 {
+		t.Fatalf("凍結: %d %v %v", v, already, err)
+	}
+	if _, already, err := s.FreezeProject(ctx, "sample"); err != nil || !already {
+		t.Fatalf("2 回目の凍結: %v %v", already, err)
+	}
+	changed, err := s.UnfreezeProject(ctx, "sample")
+	if err != nil || !changed {
+		t.Fatalf("凍結を外す: %v %v", changed, err)
+	}
+	changed, err = s.UnfreezeProject(ctx, "sample")
+	if err != nil || changed {
+		t.Fatalf("凍結していないプロジェクトへの unfreeze: %v %v", changed, err)
+	}
+	if _, _, err := s.FreezeProject(ctx, "none"); !IsNotFound(err) {
+		t.Fatalf("無いプロジェクト: %v", err)
+	}
+}
+
+func TestDropRemovesEverythingAndGivesNewGeneration(t *testing.T) {
+	s := newStore(t)
+	in, _ := importSample(t, s)
+	value, err := s.CreateToken(ctx, "sample", "a/b", "write", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := s.GetProject(ctx, "sample")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Pool.Exec(ctx, "INSERT INTO op_results (project, op_id, fingerprint, result) VALUES ('sample', gen_random_uuid(), repeat('a', 64), '{}')"); err != nil {
+		t.Fatal(err)
+	}
+	// 確かめの ID が違えば何も消さない
+	if err := s.DropProject(ctx, "sample", "sampel"); storeError(t, err).Status != 422 {
+		t.Fatalf("違う ID の drop: %v", err)
+	}
+	// 凍結中は消さない
+	if _, _, err := s.FreezeProject(ctx, "sample"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DropProject(ctx, "sample", "sample"); storeError(t, err).Status != 423 {
+		t.Fatalf("凍結中の drop: %v", err)
+	}
+	if _, err := s.GetProject(ctx, "sample"); err != nil {
+		t.Fatalf("消えた: %v", err)
+	}
+	if _, err := s.UnfreezeProject(ctx, "sample"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DropProject(ctx, "sample", "sample"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.GetProject(ctx, "sample"); !IsNotFound(err) {
+		t.Fatalf("drop の後に読めた: %v", err)
+	}
+	for _, table := range append([]string{"number_counters", "changesets", "records", "record_revisions", "api_tokens", "op_results", "user_grants"}, derivedTables...) {
+		var n int
+		if err := s.Pool.QueryRow(ctx, "SELECT count(*) FROM "+table+" WHERE project = 'sample'").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n != 0 {
+			t.Errorf("%s に %d 行残る", table, n)
+		}
+	}
+	if _, err := s.Authenticate(ctx, value); storeError(t, err).Status != 401 {
+		t.Fatalf("消す前の token が通った: %v", err)
+	}
+	// 同じ ID へ取り込み直せて、世代が新しくなる
+	_, _, sha := sample(t)
+	if _, err := s.Import(ctx, ProjectSpec{ID: "sample"}, in, sha); err != nil {
+		t.Fatal(err)
+	}
+	after, err := s.GetProject(ctx, "sample")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Generation == before.Generation || after.Version != 1 {
+		t.Fatalf("世代 %s → %s・版 %d", before.Generation, after.Generation, after.Version)
+	}
+}
+
+func TestCursorOfOtherGenerationIs400(t *testing.T) {
+	s := newStore(t)
+	in, _ := importSample(t, s)
+	first, err := s.ListRecords(ctx, "sample", "", Page{Limit: 2})
+	if err != nil || first.NextCursor == nil || first.Generation == "" {
+		t.Fatalf("1 ページ目: %+v %v", first, err)
+	}
+	if err := s.DropProject(ctx, "sample", "sample"); err != nil {
+		t.Fatal(err)
+	}
+	_, _, sha := sample(t)
+	if _, err := s.Import(ctx, ProjectSpec{ID: "sample"}, in, sha); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ListRecords(ctx, "sample", "", Page{Limit: 2, Cursor: *first.NextCursor}); storeError(t, err).Status != 400 {
+		t.Fatalf("前の世代の cursor: %v", err)
+	}
+	cs, err := s.ListChangesets(ctx, "sample", Page{Limit: 1})
+	if err != nil || cs.Generation == first.Generation {
+		t.Fatalf("版の一覧の世代: %+v %v", cs, err)
+	}
+}
