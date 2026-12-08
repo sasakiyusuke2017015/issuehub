@@ -1,12 +1,17 @@
 package db
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"fmt"
+	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -105,14 +110,14 @@ func TestDumpKeepsEarlierBackupOfTheSameSecond(t *testing.T) {
 	}
 	opts := MigrateOptions{DatabaseURL: "postgres://unused", BackupDir: backup, Now: func() time.Time { return at }}
 	opts.PgDump = "false"
-	if _, err := dumpBefore(context.Background(), opts); err == nil {
+	if _, err := dumpBefore(context.Background(), opts, testServer); err == nil {
 		t.Fatal("dump に失敗しても err にならない")
 	}
 	if got, err := os.ReadFile(filepath.Join(earlier, "db.dump")); err != nil || string(got) != "前の dump" {
 		t.Fatalf("前の dump を失った: %q %v", got, err)
 	}
 	opts.PgDump = "true"
-	dir, err := dumpBefore(context.Background(), opts)
+	dir, err := dumpBefore(context.Background(), opts, testServer)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,6 +129,9 @@ func TestDumpKeepsEarlierBackupOfTheSameSecond(t *testing.T) {
 		t.Fatalf("置き場の中 = %v", entries)
 	}
 }
+
+// testServer は偽の pg_dump に渡す、migration が繋いだことにするサーバ。
+var testServer = connectedServer{Host: "h", HostAddr: "10.0.0.1", Port: 5432}
 
 func envOf(t *dumpTarget, name string) (string, bool) {
 	for _, kv := range t.Env {
@@ -149,7 +157,7 @@ func TestDumpTargetKeepsSecretsOutOfDSN(t *testing.T) {
 		// host の名前に service の語があっても service の項目ではない
 		{"postgres://u:p@db.service.consul/db", "postgres://u@db.service.consul/db", "p"},
 	} {
-		got, err := dumpTargetOf(c.in, environ)
+		got, err := dumpTargetOf(c.in, environ, testServer)
 		if err != nil || !strings.HasPrefix(got.DSN, c.dsn) {
 			t.Errorf("%s = %s %v", c.in, got.DSN, err)
 			continue
@@ -169,10 +177,10 @@ func TestDumpTargetKeepsSecretsOutOfDSN(t *testing.T) {
 		if v, _ := envOf(&got, "PATH"); v != "/bin" {
 			t.Errorf("%s: PATH を落とした", c.in)
 		}
-		// migration (pgx) が元の指定で読む接続先と、dump に渡す指定で読む接続先が同じ
+		// dump に渡す指定は、migration が繋いだサーバと、pgx が元の指定で読む DB・利用者を指す
 		want, err1 := pgconn.ParseConfig(c.in)
 		have, err2 := pgconn.ParseConfig(got.DSN)
-		if err1 != nil || err2 != nil || want.Host != have.Host || want.Port != have.Port || want.Database != have.Database || want.User != have.User {
+		if err1 != nil || err2 != nil || have.Host != testServer.Host || have.Port != testServer.Port || want.Database != have.Database || want.User != have.User {
 			t.Errorf("%s: 接続先が変わる %v %v", c.in, err1, err2)
 		}
 	}
@@ -192,32 +200,32 @@ func TestDumpTargetKeepsSecretsOutOfDSN(t *testing.T) {
 		"postgres://u:p%20@h/db",
 		"postgres://u:p@h/db#x",
 	} {
-		if _, err := dumpTargetOf(in, nil); err == nil {
+		if _, err := dumpTargetOf(in, nil, testServer); err == nil {
 			t.Errorf("%q を止めない", in)
 		}
 	}
-	if _, err := dumpTargetOf("postgres://u:p@h/db", []string{"PGSERVICE=s"}); err == nil {
+	if _, err := dumpTargetOf("postgres://u:p@h/db", []string{"PGSERVICE=s"}, testServer); err == nil {
 		t.Error("PGSERVICE があるのにパスワードを PGPASSWORD で渡した")
 	}
-	// 接続先は pgx が元の指定から読んだ値を末尾に足して固定する (libpq は同じキーの後の値を使う)
+	// 接続先は、繋いだサーバと pgx が元の指定から読んだ DB・利用者を末尾に足して固定する (libpq は同じキーの後の値を使う)
 	for in, suffix := range map[string]string{
-		"postgres://u@h/first?dbname=first&dbname=last": "&host=h&hostaddr=&port=5432&dbname=%s&user=u",
-		"host=h user=u dbname=a dbname=last":            " host='h' hostaddr='' port='5432' dbname='%s' user='u'",
+		"postgres://u@h/first?dbname=first&dbname=last": "&host=h&hostaddr=10.0.0.1&port=5432&dbname=%s&user=u&target_session_attrs=any",
+		"host=h user=u dbname=a dbname=last":            " host='h' hostaddr='10.0.0.1' port='5432' dbname='%s' user='u' target_session_attrs='any'",
 	} {
 		cfg, err := pgconn.ParseConfig(in)
 		if err != nil {
 			t.Fatal(err)
 		}
-		got, err := dumpTargetOf(in, nil)
+		got, err := dumpTargetOf(in, nil, testServer)
 		if want := fmt.Sprintf(suffix, cfg.Database); err != nil || !strings.HasSuffix(got.DSN, want) {
 			t.Errorf("%s: 接続先を固定しない: %s (want 末尾 %s) %v", in, got.DSN, want, err)
 		}
 	}
-	if got, err := dumpTargetOf(`host=h user=u dbname='it\'s \\x'`, nil); err != nil || !strings.HasSuffix(got.DSN, ` dbname='it\'s \\x' user='u'`) {
+	if got, err := dumpTargetOf(`host=h user=u dbname='it\'s \\x'`, nil, testServer); err != nil || !strings.HasSuffix(got.DSN, ` dbname='it\'s \\x' user='u' target_session_attrs='any'`) {
 		t.Errorf("キーワードの形の値を逃がさない: %s %v", got.DSN, err)
 	}
 	// userinfo のパスワードに生の ? があっても、dump の指定にパスワードを残さない (止めるか、切り取る)
-	if got, err := dumpTargetOf("postgres://u:p?w@h/db", nil); err == nil && strings.Contains(got.DSN, "p?w") {
+	if got, err := dumpTargetOf("postgres://u:p?w@h/db", nil, testServer); err == nil && strings.Contains(got.DSN, "p?w") {
 		t.Errorf("パスワードが dump の指定に残る: %s", got.DSN)
 	}
 }
@@ -240,7 +248,7 @@ func TestDumpKeepsPasswordOutOfArgs(t *testing.T) {
 		"postgres://u:secret1@h/db",
 		"postgresql://u:secret1@h:5432/db?sslmode=disable",
 	} {
-		out, err := dumpBefore(context.Background(), MigrateOptions{DatabaseURL: dsn, BackupDir: filepath.Join(dir, "b"), PgDump: fake, Now: time.Now})
+		out, err := dumpBefore(context.Background(), MigrateOptions{DatabaseURL: dsn, BackupDir: filepath.Join(dir, "b"), PgDump: fake, Now: time.Now}, testServer)
 		if err != nil {
 			t.Fatalf("%s: %v", dsn, err)
 		}
@@ -264,12 +272,12 @@ func TestDumpKeepsPasswordOutOfArgs(t *testing.T) {
 		}
 	}
 	for _, dsn := range []string{"host=h password=secret1", "postgres://u@h/db?password=secret1", "host=h sslpassword=secret1", "postgres://u:secret1@h/db?service=s"} {
-		if _, err := dumpBefore(context.Background(), MigrateOptions{DatabaseURL: dsn, BackupDir: filepath.Join(dir, "c"), PgDump: fake, Now: time.Now}); err == nil {
+		if _, err := dumpBefore(context.Background(), MigrateOptions{DatabaseURL: dsn, BackupDir: filepath.Join(dir, "c"), PgDump: fake, Now: time.Now}, testServer); err == nil {
 			t.Fatalf("%s: パスワードが効かない・引数に出る指定で pg_dump を起動した", dsn)
 		}
 	}
 	t.Setenv("PGSERVICE", "s")
-	if _, err := dumpBefore(context.Background(), MigrateOptions{DatabaseURL: "postgres://u:secret1@h/db", BackupDir: filepath.Join(dir, "c"), PgDump: fake, Now: time.Now}); err == nil {
+	if _, err := dumpBefore(context.Background(), MigrateOptions{DatabaseURL: "postgres://u:secret1@h/db", BackupDir: filepath.Join(dir, "c"), PgDump: fake, Now: time.Now}, testServer); err == nil {
 		t.Fatal("PGSERVICE があるのにパスワードを PGPASSWORD で渡した")
 	}
 	if entries, _ := os.ReadDir(filepath.Join(dir, "c")); len(entries) > 0 {
@@ -363,6 +371,172 @@ func TestMigrateDumpsTheDatabaseItMigrates(t *testing.T) {
 		}
 		if !strings.Contains(string(out), "dbname: "+migrated+"\n") {
 			t.Errorf("%s: migration を当てた %s ではない DB を dump した:\n%s", name, migrated, out)
+		}
+	}
+}
+
+// rewritingProxy は、起動時の DB 名を database に書き換えて backend へ中継する (同じ DB 名で中身の違う 2 台の代わり)。
+func rewritingProxy(t *testing.T, backend, database string) int {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			client, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go relayRewritten(client, backend, database)
+		}
+	}()
+	return ln.Addr().(*net.TCPAddr).Port
+}
+
+func relayRewritten(client net.Conn, backend, database string) {
+	defer client.Close()
+	for {
+		head := make([]byte, 8)
+		if _, err := io.ReadFull(client, head); err != nil {
+			return
+		}
+		size := int(binary.BigEndian.Uint32(head[:4]))
+		body := make([]byte, size-8)
+		if _, err := io.ReadFull(client, body); err != nil {
+			return
+		}
+		switch binary.BigEndian.Uint32(head[4:]) {
+		case 80877103, 80877104: // SSLRequest・GSSENCRequest は断る
+			client.Write([]byte("N"))
+			continue
+		case 80877102: // CancelRequest はそのまま渡す
+			if server, err := net.Dial("tcp", backend); err == nil {
+				server.Write(append(head, body...))
+				server.Close()
+			}
+			return
+		}
+		fields := strings.Split(strings.TrimRight(string(body), "\x00"), "\x00")
+		var msg bytes.Buffer
+		msg.Write(head[4:])
+		for i := 0; i+1 < len(fields); i += 2 {
+			if fields[i] == "database" {
+				fields[i+1] = database
+			}
+			msg.WriteString(fields[i] + "\x00" + fields[i+1] + "\x00")
+		}
+		msg.WriteByte(0)
+		server, err := net.Dial("tcp", backend)
+		if err != nil {
+			return
+		}
+		defer server.Close()
+		length := make([]byte, 4)
+		binary.BigEndian.PutUint32(length, uint32(msg.Len()+4))
+		server.Write(append(length, msg.Bytes()...))
+		go io.Copy(server, client)
+		io.Copy(client, server)
+		return
+	}
+}
+
+// dump は migration のセッションが実際に繋いだサーバを指す。host を 2 つ並べ、service の節に target_session_attrs を
+// any・read-write の順で書くと、pgx は後 (read-write) で 2 台目、libpq は前 (any) で 1 台目を選ぶ。
+func TestMigrateDumpsTheServerItMigrates(t *testing.T) {
+	admin := dbtest.URL(t) // DB が無ければここで飛ばす
+	restore, err := exec.LookPath("pg_restore")
+	if err != nil {
+		t.Skip("pg_restore が無い")
+	}
+	cfg, err := pgconn.ParseConfig(admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend := net.JoinHostPort(cfg.Host, strconv.Itoa(int(cfg.Port)))
+	readOnly, writable := dbtest.URL(t), dbtest.URL(t)
+	nameOf := func(u string) string { c, _ := pgconn.ParseConfig(u); return c.Database }
+	// 中身を区別する印の表を置いてから、1 台目を既定で読み取り専用にする
+	for u, table := range map[string]string{readOnly: "marker_read_only", writable: "marker_writable"} {
+		conn, err := pgx.Connect(context.Background(), u)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := conn.Exec(context.Background(), "CREATE TABLE "+table+" (x int)"); err != nil {
+			t.Fatal(err)
+		}
+		conn.Close(context.Background())
+	}
+	conn, err := pgx.Connect(context.Background(), admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(context.Background(), "ALTER DATABASE "+nameOf(readOnly)+" SET default_transaction_read_only = on"); err != nil {
+		t.Fatal(err)
+	}
+	conn.Close(context.Background())
+	first, second := rewritingProxy(t, backend, nameOf(readOnly)), rewritingProxy(t, backend, nameOf(writable))
+	file := filepath.Join(t.TempDir(), "pg_service.conf")
+	body := fmt.Sprintf("[s]\nhost=127.0.0.1,127.0.0.1\nport=%d,%d\nuser=%s\ndbname=db\nsslmode=disable\ntarget_session_attrs=any\ntarget_session_attrs=read-write\n", first, second, cfg.User)
+	if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PGSERVICEFILE", file)
+	t.Setenv("PGSERVICE", "")
+	t.Setenv("PGPASSWORD", cfg.Password)
+	res, err := Migrate(context.Background(), MigrateOptions{DatabaseURL: "service=s", BackupDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !tableExists(t, writable, "schema_migrations") {
+		t.Fatal("migration が書ける側の DB に当たっていない")
+	}
+	out, err := exec.Command(restore, "--list", filepath.Join(res.Backup, "db.dump")).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	// pg_dump は見出しの DB 名に頼んだ名前 (中継の前の db) を書くので、中身の印で見分ける
+	if !strings.Contains(string(out), "TABLE public marker_writable ") || strings.Contains(string(out), "marker_read_only") {
+		t.Errorf("migration を当てたサーバではない側を dump した:\n%s", out)
+	}
+}
+
+func TestServerOfAddr(t *testing.T) {
+	cfg := func(dsn string) pgconn.Config {
+		c, err := pgconn.ParseConfig(dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return *c
+	}
+	tcp := func(ip string, port int) net.Addr { return &net.TCPAddr{IP: net.ParseIP(ip), Port: port} }
+	for _, c := range []struct {
+		name       string
+		addr       net.Addr
+		serverName string
+		dsn        string
+		want       connectedServer
+	}{
+		{"unix ソケット", &net.UnixAddr{Name: "/run/postgresql/.s.PGSQL.5433", Net: "unix"}, "", "host=/run/postgresql port=5433", connectedServer{Host: "/run/postgresql", Port: 5433}},
+		{"host が 1 つ", tcp("10.0.0.1", 5432), "", "postgres://u@db.example/x", connectedServer{Host: "db.example", HostAddr: "10.0.0.1", Port: 5432}},
+		{"TLS はサーバ名", tcp("10.0.0.2", 5432), "b.example", "postgres://u@a.example,b.example/x", connectedServer{Host: "b.example", HostAddr: "10.0.0.2", Port: 5432}},
+		{"port で決まる", tcp("127.0.0.1", 6002), "", "host=a.example,127.0.0.1 port=6001,6002", connectedServer{Host: "127.0.0.1", HostAddr: "127.0.0.1", Port: 6002}},
+		{"IP で決まる", tcp("127.0.0.2", 5432), "", "host=127.0.0.1,127.0.0.2", connectedServer{Host: "127.0.0.2", HostAddr: "127.0.0.2", Port: 5432}},
+	} {
+		got, err := serverOfAddr(c.addr, c.serverName, cfg(c.dsn))
+		if err != nil || got != c.want {
+			t.Errorf("%s: %+v %v", c.name, got, err)
+		}
+	}
+	// どの host か決まらないものは止める
+	for name, addr := range map[string]net.Addr{
+		"候補に無い port": tcp("127.0.0.1", 7000),
+		"候補に無い IP":   tcp("10.9.9.9", 5432),
+		"読めないソケット名":  &net.UnixAddr{Name: "/run/x", Net: "unix"},
+	} {
+		if got, err := serverOfAddr(addr, "", cfg("host=127.0.0.1,127.0.0.2")); err == nil {
+			t.Errorf("%s: 止めない %+v", name, got)
 		}
 	}
 }

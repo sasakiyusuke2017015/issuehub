@@ -3,10 +3,12 @@ package db
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"net/url"
 	"os"
 	"os/exec"
@@ -128,7 +130,11 @@ func Migrate(ctx context.Context, opts MigrateOptions) (MigrateResult, error) {
 		fmt.Fprintln(opts.Log, "migrate: 未適用の migration は無い")
 		return MigrateResult{}, nil
 	}
-	backup, err := dumpBefore(ctx, opts)
+	server, err := connectedServerOf(conn.PgConn(), conn.Config().Config)
+	if err != nil {
+		return MigrateResult{}, fmt.Errorf("適用の前の dump の接続先が決まらないので適用しない: %w", err)
+	}
+	backup, err := dumpBefore(ctx, opts, server)
 	if err != nil {
 		return MigrateResult{}, fmt.Errorf("適用の前の dump が取れないので適用しない: %w", err)
 	}
@@ -166,7 +172,94 @@ func appliedVersions(ctx context.Context, conn *pgx.Conn) (map[string]bool, erro
 	return out, nil
 }
 
-func dumpBefore(ctx context.Context, opts MigrateOptions) (string, error) {
+// connectedServer は migration のセッションが実際に繋いだサーバ。pg_dump はここにだけ繋ぐ。
+type connectedServer struct {
+	Host     string // TLS の検証と .pgpass に使う名前 (unix ソケットはディレクトリ)
+	HostAddr string // TCP の IP (unix ソケットは空)
+	Port     uint16
+}
+
+// connectedServerOf は、接続 (pc) の相手のアドレスから繋いだサーバを決める。
+// pgx は候補 (host の並び・fallback) のどれに繋いだかを外に出さないので、ソケットの相手から決める。
+func connectedServerOf(pc *pgconn.PgConn, cfg pgconn.Config) (connectedServer, error) {
+	nc := pc.Conn()
+	serverName := ""
+	if tc, ok := nc.(*tls.Conn); ok {
+		serverName = tc.ConnectionState().ServerName
+	}
+	return serverOfAddr(nc.RemoteAddr(), serverName, cfg)
+}
+
+// serverOfAddr は、相手のアドレス (addr) と TLS のサーバ名 (serverName。TLS でなければ空) から繋いだサーバを決める。
+func serverOfAddr(addr net.Addr, serverName string, cfg pgconn.Config) (connectedServer, error) {
+	switch a := addr.(type) {
+	case *net.UnixAddr:
+		dir, file := filepath.Split(a.Name)
+		raw, ok := strings.CutPrefix(file, ".s.PGSQL.")
+		port, err := strconv.ParseUint(raw, 10, 16)
+		if !ok || err != nil || dir == "" {
+			return connectedServer{}, fmt.Errorf("unix ソケットの名前が読めない: %s", a.Name)
+		}
+		return connectedServer{Host: filepath.Clean(dir), Port: uint16(port)}, nil
+	case *net.TCPAddr:
+		server := connectedServer{HostAddr: a.IP.String(), Port: uint16(a.Port)}
+		if serverName != "" {
+			server.Host = serverName
+			return server, nil
+		}
+		names := map[string]bool{}
+		for _, h := range candidateHosts(cfg, server.Port) {
+			names[h] = true
+		}
+		if len(names) > 1 {
+			for h := range names {
+				if !resolvesTo(h, a.IP) {
+					delete(names, h)
+				}
+			}
+		}
+		if len(names) != 1 {
+			return connectedServer{}, fmt.Errorf("繋いだ %s が接続の指定の host のどれか 1 つに決まらない", addr)
+		}
+		for h := range names {
+			server.Host = h
+		}
+		return server, nil
+	}
+	return connectedServer{}, fmt.Errorf("繋いだ先のアドレスが読めない: %v", addr)
+}
+
+// candidateHosts は接続の指定の host (fallback を含む) のうち、port が同じもの。
+func candidateHosts(cfg pgconn.Config, port uint16) []string {
+	hosts := []string{}
+	if cfg.Port == port {
+		hosts = append(hosts, cfg.Host)
+	}
+	for _, f := range cfg.Fallbacks {
+		if f.Port == port {
+			hosts = append(hosts, f.Host)
+		}
+	}
+	return hosts
+}
+
+func resolvesTo(host string, ip net.IP) bool {
+	if lit := net.ParseIP(host); lit != nil {
+		return lit.Equal(ip)
+	}
+	addrs, err := net.LookupHost(host)
+	if err != nil {
+		return false
+	}
+	for _, s := range addrs {
+		if net.ParseIP(s).Equal(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+func dumpBefore(ctx context.Context, opts MigrateOptions, server connectedServer) (string, error) {
 	dir, err := newBackupDir(opts.BackupDir, "pre-migrate-"+opts.Now().UTC().Format("20060102-150405"))
 	if err != nil {
 		return "", err
@@ -176,7 +269,7 @@ func dumpBefore(ctx context.Context, opts MigrateOptions) (string, error) {
 		pgDump = "pg_dump"
 	}
 	file := filepath.Join(dir, "db.dump")
-	target, err := dumpTargetOf(opts.DatabaseURL, os.Environ())
+	target, err := dumpTargetOf(opts.DatabaseURL, os.Environ(), server)
 	if err != nil {
 		os.RemoveAll(dir)
 		return "", err
@@ -214,9 +307,10 @@ var errSecretInDSN = errors.New("接続の指定のパスワードは URL の us
 // dumpTargetOf は migration の接続の指定 (dsn) と環境 (environ) から、pg_dump に渡す指定と環境変数を作る。
 // 指定の中のパスワードは URL の userinfo だけを受け付け、その部分だけを元の文字列から切り取る (組み直すと符号化が変わる)。
 // 切り取った後に password の語が残る指定 (query・キーワードの形・sslpassword など) は、引数に出うるので止める。
-// 接続先 (host・port・DB・利用者) は、migration と同じく pgx が元の指定から読んだ値を指定の末尾に足して固定する。
-// libpq は後に書いた値を使うので、service・同じキーの重複などで pgx と libpq の読み方が違っても、dump は migration と同じ DB を指す。
-func dumpTargetOf(dsn string, environ []string) (dumpTarget, error) {
+// 接続先は、migration のセッションが実際に繋いだサーバと、pgx が元の指定から読んだ DB・利用者を指定の末尾に足して固定する。
+// libpq は後に書いた値を使うので、service・同じキーの重複・候補の選び方 (target_session_attrs) で pgx と libpq の読み方が違っても、
+// dump は migration と同じサーバの同じ DB を指す。
+func dumpTargetOf(dsn string, environ []string, server connectedServer) (dumpTarget, error) {
 	stripped, password, err := cutUserinfoPassword(dsn)
 	if err != nil {
 		return dumpTarget{}, err
@@ -254,7 +348,7 @@ func dumpTargetOf(dsn string, environ []string) (dumpTarget, error) {
 		}
 		env = append(env, "PGPASSWORD="+password)
 	}
-	pinned, err := pinServer(dsn, stripped)
+	pinned, err := pinServer(dsn, stripped, server)
 	if err != nil {
 		return dumpTarget{}, err
 	}
@@ -287,33 +381,20 @@ func isURL(dsn string) bool {
 	return strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://")
 }
 
-// pinServer は、pgx が元の指定 (dsn) から読む接続先を、pg_dump に渡す指定 (stripped) の末尾に足す。
-// hostaddr は空にする (libpq だけが読み、host より先に使う)。
-func pinServer(dsn, stripped string) (string, error) {
+// pinServer は、migration が繋いだサーバ (server) と、pgx が元の指定 (dsn) から読む DB・利用者を、
+// pg_dump に渡す指定 (stripped) の末尾に足す。host は 1 つにし、target_session_attrs は any にして libpq に選び直させない。
+func pinServer(dsn, stripped string, server connectedServer) (string, error) {
 	cfg, err := pgconn.ParseConfig(dsn)
 	if err != nil {
 		return "", errors.New("接続の指定が読めない")
 	}
-	hosts, ports := []string{}, []string{}
-	seen := map[string]bool{}
-	add := func(host string, port uint16) {
-		key := fmt.Sprintf("%s\x00%d", host, port)
-		if !seen[key] {
-			seen[key] = true
-			hosts = append(hosts, host)
-			ports = append(ports, strconv.Itoa(int(port)))
-		}
+	if strings.Contains(server.Host, ",") || server.Host == "" {
+		return "", fmt.Errorf("繋いだ先の host を pg_dump に渡せない: %q", server.Host)
 	}
-	add(cfg.Host, cfg.Port)
-	for _, f := range cfg.Fallbacks {
-		add(f.Host, f.Port)
+	pins := [][2]string{
+		{"host", server.Host}, {"hostaddr", server.HostAddr}, {"port", strconv.Itoa(int(server.Port))},
+		{"dbname", cfg.Database}, {"user", cfg.User}, {"target_session_attrs", "any"},
 	}
-	for _, h := range hosts {
-		if strings.Contains(h, ",") {
-			return "", errors.New("接続先の host に , がある")
-		}
-	}
-	pins := [][2]string{{"host", strings.Join(hosts, ",")}, {"hostaddr", ""}, {"port", strings.Join(ports, ",")}, {"dbname", cfg.Database}, {"user", cfg.User}}
 	var b strings.Builder
 	b.WriteString(stripped)
 	if isURL(stripped) {
