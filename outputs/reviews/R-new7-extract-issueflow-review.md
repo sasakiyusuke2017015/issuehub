@@ -86,7 +86,7 @@ NEEDS WORK
 
 | 指摘 | 対応 |
 |---|---|
-| B1 | 扱いを決めている（人の判断待ち） |
+| B1 | PR 6 を子 Plan P-new-issuehub-deploy-backup に切り出し、その論点 1 にした（人の判断） |
 | B2 | `issueflow line F-0001 --json` の c1 の `implRows` が P-0001 の `統合` の PR 7・PR 8 と、P-new-issuehub-cutover の PR 7・PR 8 の 4 行であることを確かめた。P-0001 の「当て方」に、`統合` の行は子 Plan のコード行がすべて終端になるまで `done: false` に出るので、PR 8 の前の F-0001 の c1 では子の PR 8 と親の PR 7・PR 8 が未完了に出て、未完了の実作業は子の PR 8 だけ（F-0732 は P-0440 の PR 8）と書いた。P-new-issuehub-cutover の検証 3b の最後の行の期待を F-0732 と F-0001 で分けて書き、片付けに、子の PR 8 が終端になると P-0001 の `統合` の行も `done: true` になることを確かめると書いた |
 | N1 | P-0001 の「画像の参照」の段落の後半を、検査の対象の記録に限る形に直した（メモは本文を検査せず、`notes` の口と `add_note` の `images` は 400）。PR 3b の自動テストに、`submit_changeset` の通常の保存と `dryRun` の 2 種類の 422 と、`add_note` の本文の保存と `images` を付けたときの 400 を足した |
 

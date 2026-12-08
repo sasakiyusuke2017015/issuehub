@@ -7,7 +7,7 @@
 | ステータス | 🟡 実装中 |
 | 作成日時 | 2026-12-05 02:25 JST |
 | 担当 | Claude Code + 笹木さん |
-| ブランチ | issuehub のリポジトリの作業ブランチ（PR 1〜PR 6。PR 4 は P-new-issuehub-storage-search）・ai_edu の作業ブランチ（PR 7・PR 8 は P-new-issuehub-cutover） |
+| ブランチ | issuehub のリポジトリの作業ブランチ（PR 1〜PR 6。PR 4 は P-new-issuehub-storage-search、PR 6 は P-new-issuehub-deploy-backup）・ai_edu の作業ブランチ（PR 7・PR 8 は P-new-issuehub-cutover） |
 | 優先度 | P2 |
 | 関連 PR | #1 · #2 · #3 · #4 · #5 |
 
@@ -18,6 +18,7 @@
 | 派生先 | I-0002 | 生成 |
 | 分岐先 | P-new-issuehub-cutover | 生成 · PR 7 |
 | 分岐先 | P-new-issuehub-cutover | 生成 · PR 8 |
+| 分岐先 | P-new-issuehub-deploy-backup | 生成 · PR 6 |
 | 分岐先 | P-new-issuehub-storage-search | 生成 · PR 4 |
 | レビュー | R-0001 | 生成 |
 | レビュー | R-0002 | 生成 |
@@ -424,15 +425,10 @@ PostgreSQL がデッドロックとして書き込みを落としたときは、
 - `issuehub projects export <project> <ディレクトリ> [--legacy]` が、今の版の記録を issueflow の書式のファイル（生成物を差し込んだもの・ファイル名 `<ID>-<slug>.md`・置き場は `outputs/<種類>/`）に書き出す。
   取り込んだ commit の `outputs/` の記録（5 種類の置き場の番号付きのファイルと検証台帳）は、取り込んだ直後に書き出したものと改行の違いを除いて同じになる。取り込まないファイル（`outputs/README.md`・置き場の `_template.md`・`outputs/audits/` の下の記録でないファイル）は書き出しに出ない（検証 1a）。
   `--legacy` は切り替えを戻すときの形（「ai_edu の切り替え」の「戻し方」）で、記録を `<ディレクトリ>/outputs/`、メモを別の `<ディレクトリ>/notes/` に書き出す（メモはリポジトリに入れない）
-- 同じ書き出しを、API の `GET /api/v1/projects/<id>/export` が tar.gz で返す（「バックアップと復元」の写し）。中身は、記録とメモの Markdown（生成物を差し込んだもの）・記録の今の改訂が参照する画像（`outputs/shots/`）・依頼中の Review が対象版に指す記録の改訂の本文（今の改訂と違うときだけ。`revisions/<ID>@<改訂>.md`）とその改訂が参照する画像（`revisions/shots/<ID>@<改訂>/<名前>`）・`manifest.json`（プロジェクトの設定（名前・forge・リポジトリ・基準ブランチ・記録の置き場の名前・`対象版` を求める Review の作成日の下限）・世代・版の番号・種類ごとの次の番号・記録ごとの ID と slug と今の改訂の番号と人が書く状態と依頼中の印と画像の名前ごとのキー・`revisions/` に入れた改訂の一覧と改訂ごとの画像の名前ごとのキー・各ファイルの SHA-256）。メモの添付の中身は含めない（名前と SHA-256 だけを manifest に書く）
-- **写しからの復元**は、git からの取り込みとは別のコマンド `issuehub projects restore-snapshot <project> <tar.gz>`（コンテナの中）。入力の検査は git の木と旧 issueflow ではなく manifest で行う:
-  1. manifest と各ファイルの SHA-256 を照らし、写しの各パスが決まった置き場（記録の置き場・`notes/`・`outputs/shots/<ID>/`・`revisions/`）の中に収まり、画像の名前が「書き込み」の名前の形に合い、大文字小文字だけが違う名前が同じ置き場に無いことを確かめる（外れれば何も入れずに止まる）。同じ ID のプロジェクトが既にあれば（空でも）何も入れずに止まる。プロジェクトは manifest のプロジェクトの設定（名前・forge・リポジトリ・基準ブランチ・記録の置き場の名前・`対象版` を求める Review の作成日の下限）で作り、新しい世代を振る
-  2. 記録ごとに、manifest の今の改訂の番号を持つ改訂を入れる（番号は元のまま）。manifest の `revisions/` の一覧にある改訂（依頼中の Review の対象版）も同じ番号で入れる。それ以外の前の改訂は「写しから復元・履歴なし」の印で持たない（依頼中の Review は、写しから戻した後も `review-kit` で対象の本文を取り出して判定を入れられる）。人が書く状態・依頼中の印・slug・種類ごとの次の番号・版の番号も manifest のとおりにする（復元の版は manifest の版 + 1）
+- 同じ書き出しの API（`GET /api/v1/projects/<id>/export` の tar.gz と `manifest.json`）と写しからの復元（`issuehub projects restore-snapshot`）は [P-new-issuehub-deploy-backup](P-new-issuehub-deploy-backup.md#取り込みと書き出し) に移した（PR 6）。写しからの復元の 3（履歴なしの上限）は PR 3 が作るので、ここに残す:
   3. 記録ごとに「履歴なしの上限」（復元した今の改訂の番号 - 1）を持つ。上限は後の更新で変わらない。改訂を読むときは先に実体を探し、実体があれば（今の改訂と 2 で入れた改訂）実在する改訂と同じに読む。
      実体が無く上限以下の改訂だけが「履歴なし」で、本文の読み出し（`get --at`・API）は 410（`code` は `revision_unavailable`）を返し、`review-kit` はその改訂を一式に入れずに `kit.json` に「履歴なし」と書く（今の本文を過去の改訂の代わりに渡さない）。上限を超える無い改訂は今までどおり 422 / 404。
      Review の `対象版` の検査: 写しから戻した Review が指す履歴なしの改訂は、その Review の対象版を変えない更新（判定を入れるなど）では通す。対象版は作った後に変えられない（「Review の対象版」の固定）。新しく作る依頼（`reviews new`・`create_record`）は本文がある改訂だけを受け、履歴なしの改訂を指せば 422（`code` は `revision_unavailable`）。本文を渡せない依頼を待ちに載せないため
-  4. 記録の画像（`outputs/shots/` と `revisions/shots/`）を storage に置き（キーは SHA-256。manifest の `files` と照らす。置く前の回収の行・接頭辞の advisory lock・最初の PUT の前の照らし直しは [P-new-issuehub-storage-search](P-new-issuehub-storage-search.md#画像の口) の「置き始めた中身の回収」の決まりを当てる）、`storage_keys` の行と、2 で入れた改訂ごとの画像の対応（manifest の名前ごとのキー）を `revision_images` に入れる。メモの添付は、中身の無い添付として行だけ入れる（配る口は 410 を返す。メモの検査はゆるいので書き込みは止まらない）
-  5. 入れた後に、導出した表を作り、manifest の記録ごとの生成物（書き出しに差し込まれていた値）と同じことを確かめる。違えば入れたものを戻す
 
 ### コマンドとエージェントの使い方
 
@@ -519,23 +515,7 @@ storage（バケットとキー・置く中身と大きさ・受けるときの�
 
 ### バックアップと復元
 
-守るものは DB と storage の中身（記録・改訂・メモ・添付）。image や CI の成果物はコードから作り直せるので、守る対象にしない。
-
-- **置き場はホストのディレクトリ**（`ISSUEHUB_BACKUP_DIR` を `/backup` に bind mount。既定値を持たない。未設定なら起動しない）。compose の `down -v` で消えない
-- `issuehub backups create` が、DB の dump（`pg_dump` の custom 形式。1 つの snapshot なので、書き込みを止めない）と、dump が参照する storage のキーの中身を `/backup/<日時>/` に書き、最後に `manifest.json`（版の番号・記録の数・dump と各キーの SHA-256）を置く。
-  `manifest.json` の無いディレクトリは途中で止まったものとして扱う。storage のキーは上書きしないので、dump の後に増えたキーは入らなくてよい
-- 1 日 1 回（既定 03:30 JST）自動で流し、14 日分を残す。最後に成功した時刻と失敗の理由を `/api/v1/projects` が返す
-- **別の場所の写し（論点 12 = c）**: 写しはサーバから送らず、開発 PC が取りに行く。
-  `GET /api/v1/projects/<id>/export`（「取り込みと書き出し」）が今の版の書き出しを tar.gz で返し、開発 PC はそれを `%USERPROFILE%\issuehub-snapshots\<project>\<日時>\` に展開して `manifest.json` と照らし、14 日分を残す（展開の前に、各パスが展開先の中に収まることと、大文字小文字だけが違う画像の名前が同じ置き場に無いこと（「書き込み」の同じファイルに解決される名前）を確かめ、外れれば展開しない）。
-  取りに来たことは `snapshot_pulls` に残り（`?client=<PC の名前>`）、プロジェクトごとの最後に取られた時刻と取った PC の数を `/api/v1/projects` が返す。
-  ai_edu では、セッションの開始のフックがその日の最初の起動で 1 回だけ取る（PR 7）。
-  **ai_edu の切り替え（検証 3a）は、検証 2a の後に 1 台以上の PC が stg から取れてから行う**
-- 写しから戻せるのは、記録とメモの最新の文書・依頼中の Review が指す改訂の本文・依頼中の印・記録の画像・番号と版の続き（それ以外の改訂の履歴とメモの添付の中身は戻らない。それらを戻すのは同じサーバの中のバックアップ）。写しからの復元は `issuehub projects restore-snapshot`（「取り込みと書き出し」）で、サーバの DB・storage・バックアップが無くても行える（検証 1d の最後の 3 行）
-- **復元**はサーバを起動しない 1 回だけのコマンド: `docker compose down` → DB と storage の volume を作り直す → `docker compose up -d postgres storage` → `docker compose run --rm --no-deps issuehub issuehub backups restore /backup/<日時>`
-  （manifest と中身を照らす → DB に issuehub の表が無くバケットが空であることを確かめる → 「書き戻しを始めた」と出して `pg_restore` を流し、終わったら「DB を戻した（記録 N 件）」と出す → storage の中身を戻し、1 つ戻すごとに「storage を戻している（i / M）」と出す → 導出した表と `derived` を作り直して、dump に入っていた `derived` と同じことを確かめる → 「復元済み」の印を書く）→ `docker compose up -d`。
-  `--no-deps` は、`run` が依存先の `migrate` を先に流して空の DB に表を作り、復元が最初の確かめで止まるのを避けるため。Garage の layout・バケット・鍵は、`issuehub serve` と `backups restore` が始めに Garage の admin API で用意する（あれば何もしない。初期化のための別のサービスは置かない）。
-  復元は始める前に `/backup/restore-failed` の印を書き、終わったら消す。途中で止まると印が残り、`migrate` とサーバはその印があると理由を出して止まる（`migrate` は途中まで戻した DB に migration を当てない）。
-  検証用に `backups restore --pause-after-db` を持つ: 「DB を戻した」の後、storage を戻す前に「続けるには Enter」と出して待つ（途中まで戻った状態を、止める時刻の運に頼らずに作る。検証 1d）
+バックアップと復元（守るもの・置き場・`backups create`・毎日の実行・別の場所の写し・写しから戻せる範囲・復元）は [P-new-issuehub-deploy-backup](P-new-issuehub-deploy-backup.md#バックアップと復元) に移した（PR 6）。
 
 ### ai_edu の切り替え
 
@@ -543,18 +523,13 @@ ai_edu の切り替え（変えるもの（PR 7）・戻すための PR・切り
 
 ### image と置き場
 
-- issuehub の image は、画面をビルドしてから Go のバイナリ（サーバ用と、配る 3 つの OS 用）を作る多段の Dockerfile で（実行の段は `pg_dump` と shell の道具（`sh`・`rm`）を持つ image にし、distroless にしない。検証と止める経路の手順が `docker compose exec issuehub rm -rf ...` を使う）、開発 PC で焼いて、Gitea の Registry（`sasaki_yusuke/issuehub:<版>`）に push する。stg サーバでは pull して起動する（stg サーバでは build しない）
-- stg サーバでは、ai_edu とは別の compose のプロジェクト（`issuehub`）として立てる。ai_edu の compose・env・network・DB・storage は変えない。コンテナごとにメモリの上限を付ける
-- **stg サーバでは、はじめは埋め込みのサービスを起動しない**（メモリが 3.5GB）。検証 2a の値を見て、動かすかを人が決める
-- 入口の TLS は、PR 6（stg に立てる）の前に決めて判断ログに書く（ブラウザのログインと token が平文で流れないようにする。決まるまで stg には `trial` だけを置く）。TLS を終える前置きの本文の上限（添付の 20MB を超える値）と時間切れの値も同じ判断ログに書く
-- compose・`.env` の例・起動と停止・バックアップと復元・書き出しの写しの取り方・token と MCP の設定・Gitea の OAuth2 と webhook の登録・GitHub の OAuth App と読むだけの token・`down -v` で消える範囲は、issuehub のリポジトリの README に書く
-- issuehub のリポジトリ自身の記録は、issuehub が動くまでこのリポジトリの `outputs/` で持ち、PR 6 の後に issuehub の `issuehub` プロジェクトへ取り込んで持つ（「記録の持ち方（この Plan）」）
+image と置き場（多段の Dockerfile と Registry・stg の compose・stg で埋め込みを起動しない・入口の TLS・README・このリポジトリの記録の取り込み）は [P-new-issuehub-deploy-backup](P-new-issuehub-deploy-backup.md#image-と置き場) に移した（PR 6）。
 
 ### 記録の持ち方（この Plan）
 
 - この Plan と起票・フロー・Review は、issuehub のリポジトリ（GitHub）の記録。2026-12-07 に ai_edu の記録から番号を振り直して移した（ai_edu の P-0440 → P-0001・F-0732 → F-0001。対応は冒頭の注記）。issuehub が動くまでは、このリポジトリの `outputs/` を issueflow で持ち、PR 6 の後に issuehub の `issuehub` プロジェクト（forge `github`）へ取り込む
 - **ID はプロジェクトの中でだけ一意**。この Plan の本文の ID は、断りが無ければ ai_edu の記録の番号（巻き取る記録の P-0247 など）。この Plan 自身と起票・フローは「issuehub の P-0001」と書く。検証で `ai-edu-copy`・`ai-edu`（ai_edu の記録）の記録を指すときは ai_edu の番号を使う（ai_edu の P-0001 は別の Plan）
-- **ai_edu 側の受け皿**: ai_edu の P-0440 とそのフロー F-0732 は、ai_edu の記録として残す。P-0440 は設計と手順を issuehub の P-0001 とその子 Plan（PR 4 と検証 1h は P-new-issuehub-storage-search、PR 7・PR 8 と検証 1f・1g・3a・3b は P-new-issuehub-cutover）に任せ、進捗表にそれらと同じ ID の行（PR 1〜PR 8・検証 1a〜3b）を持つ。issuehub のリポジトリの PR の行（PR 1〜PR 6）の `参照` は `PR なし（issuehub のリポジトリの PR #<番号>）`、ai_edu の PR（PR 7・PR 8）は ai_edu の `#<番号>`。F-0732 が巻き取った ai_edu の起票を持ち、完了条件ごとに P-0440 の決まった行だけを結ぶ（「巻き取る記録」の「当て方」の表。issuehub の F-0001 も同じ表で P-0001 と子 Plan の行を結ぶ）。P-0440 の検証の行は、P-0001 か子 Plan の同じ ID の節の手順を済ませた後に棚で `済み` にし、備考に `issuehub の P-0001 の手順で確認`（子 Plan の節なら子 Plan の ID）と書く。issuehub の P-0001 か子 Plan の同じ行も同じ日に `済み` にする
+- **ai_edu 側の受け皿**: ai_edu の P-0440 とそのフロー F-0732 は、ai_edu の記録として残す。P-0440 は設計と手順を issuehub の P-0001 とその子 Plan（PR 4 と検証 1h は P-new-issuehub-storage-search、PR 6 と検証 1d・2a・2b は P-new-issuehub-deploy-backup、PR 7・PR 8 と検証 1f・1g・3a・3b は P-new-issuehub-cutover）に任せ、進捗表にそれらと同じ ID の行（PR 1〜PR 8・検証 1a〜3b）を持つ。issuehub のリポジトリの PR の行（PR 1〜PR 6）の `参照` は `PR なし（issuehub のリポジトリの PR #<番号>）`、ai_edu の PR（PR 7・PR 8）は ai_edu の `#<番号>`。F-0732 が巻き取った ai_edu の起票を持ち、完了条件ごとに P-0440 の決まった行だけを結ぶ（「巻き取る記録」の「当て方」の表。issuehub の F-0001 も同じ表で P-0001 と子 Plan の行を結ぶ）。P-0440 の検証の行は、P-0001 か子 Plan の同じ ID の節の手順を済ませた後に棚で `済み` にし、備考に `issuehub の P-0001 の手順で確認`（子 Plan の節なら子 Plan の ID）と書く。issuehub の P-0001 か子 Plan の同じ行も同じ日に `済み` にする
 - **進捗表の `参照`**: このリポジトリの記録の `#<番号>` は issuehub のリポジトリ（GitHub）の PR だけを指す。PR 1〜PR 6（PR 3b を含む）は `#<番号>`。ai_edu の PR（P-new-issuehub-cutover の PR 7・PR 8）は `PR なし（ai_edu の Gitea の PR #<番号>）` と書き、照合の対象から外す（ai_edu の P-0440 の進捗表には ai_edu の `#<番号>` で書く）
 
 ## 実装計画
@@ -596,8 +571,7 @@ ai_edu の切り替え（変えるもの（PR 7）・戻すための PR・切り
    - **ログイン**（論点 17）: 偽の Gitea と偽の GitHub の OAuth で、設定した forge のボタンだけが出る・どちらでログインしても版の「書いた人」が `<forge>#<ユーザー ID> <ユーザー名>` になる・同じユーザー名でも forge が違えば別の人で、`grant` していない側は保存できない・Gitea で始めたログインの `state` を `/auth/callback/github` に送る・`state` を変える・使った `state` をもう一度送る、のどれも 400 でログインしない・`grant` の後に偽の forge で本人を改名してログインし直すと、権限が残り、表示が新しい名前になる・旧い名前を別の ID のアカウントに付けてログインすると、保存できない
    - **検索とリンク**（P-0302 検証 1）: 固定の記録で、全文検索に表記ゆれ（全角と半角・カナ）・1 文字の打ち間違い・離れた 2 語・リンク先の文字にだけ当たる語を入れて結果を開く → どれも当たった区画が画面の先頭に来る。版の違う `sec`・範囲外の `sec`・区画 0・同名の見出し・Setext と引用と生の HTML の h2 を含む記録では、記録の先頭に退避して強調しない。ページ内検索で `ｶﾞ`・強調とリンクをまたぐ語・語の変更・空・0 件・Enter と Shift+Enter の循環 → `<mark>` がずれず、語を消すと残らない。見出しへのリンク（同じ記録・ほかの記録・同名の見出し）と、相対リンク・`#見出し`・`other.md#見出し`・外部の https・リポジトリの外・存在しない記録・本文中の ID を、左クリック・中クリック・Ctrl+クリック・Enter で開く → 同じ記録の中は節へ、ほかの記録はそのページへ、外部は新しいタブへ、存在しないものは「見つからない」の表示へ移る。ハッシュの URL の直接・戻る と 進む・再読み込み・存在しない key・0 件 → 同じ表示に戻る。IME の変換を確定する Enter では検索しない
    - **線の一覧**（I-0266・I-0267）: 起票 50 本・Plan 200 本の固定の記録で線の一覧を開く → 最初の表示が 1 秒以内で、どの線を開いても `line` の API と同じ記録が並ぶ
-7. **PR 6**: Dockerfile（多段。画面のビルド → Go のビルド）・compose・`.env` の例・README・コマンドのバイナリを配る口（`/download/`）・バックアップと復元・書き出しの API・写しからの復元を作り（PR 2 の書き出しの manifest に、プロジェクトの設定・世代・依頼中の印・`revisions/` の一覧・記録と改訂ごとの画像の名前ごとのキー・メモと添付の名前と SHA-256 を足し、写しに `revisions/shots/` を足す。`project` は ID の文字列のまま残し、設定は別のキーに入れる。最上位のキーは `project`・`settings`・`generation`・`version`・`nextNumbers`・`records`・`revisions`・`notes`・`attachments`・`files` で、書き出しの時刻は持たない。通常の書き出しもメモを `notes/` に置く）、開発 PC で検証 1a〜1e と 1h を行う。image を Registry に push し、stg サーバに立てる（検証 2a・2b）。
-   自動テスト: `backups restore` と `restore-snapshot` の後は、戻したプロジェクトの世代が変わり、前の世代の `base` を付けた書き込みは 409（`generation_mismatch`）・同じ ID のプロジェクトが既にある（空でも）と `restore-snapshot` は何も入れずに止まる・`restore-snapshot` で番号と版と人の値が manifest の続きになり、forge・リポジトリ・基準ブランチ・記録の置き場の名前・`対象版` を求める Review の作成日の下限が写しを取る前と同じになり、依頼中の Review の対象版が戻る（実際に写しから戻す通しのテスト）・同じ通しのテストで、画像を付けた起票と、画像を差し替える前の改訂を対象版にした依頼中の Review を写しに取って戻すと、起票の画像が `GET .../images/<key>` で読め、その Review の `review-kit` が差し替える前の画像を出す・`outputs/shots/` の下に `..` を含むパス・置き場の外を指すパス・ASCII でない名前（`café.png`）・予約名（`COM¹.png`・`con.png`）・大文字小文字だけが違う 2 つの名前を入れた写し（manifest の SHA-256 は合わせる）の `restore-snapshot` は、何も入れずに止まる・`backups restore --pause-after-db` が「DB を戻した」の後に待ち、そこでプロセスを止めると `/backup/restore-failed` が残って `migrate` が migration を当てずに止まる
+7. **PR 6**: [P-new-issuehub-deploy-backup](P-new-issuehub-deploy-backup.md#実装計画) に移した（Dockerfile・compose・README・コマンドのバイナリを配る口・バックアップと復元・書き出しの API・写しからの復元・image の push・stg に立てる・検証 1d・2a・2b）
 8. **PR 7**: [P-new-issuehub-cutover](P-new-issuehub-cutover.md#実装計画) に移した（ai_edu の PR 7 と戻すための PR のブランチ・検証 1f・1g・3a・3b）
 9. **PR 8**: [P-new-issuehub-cutover](P-new-issuehub-cutover.md#実装計画) に移した（ai_edu の片付け）
 
@@ -609,7 +583,8 @@ ai_edu の切り替え（変えるもの（PR 7）・戻すための PR・切り
 「巻き取る記録」で元の Plan の検証をスキップにした行は、どの手順で同じことを確かめるかを「巻き取る記録」の 4 に書いた。
 開発 PC の PowerShell では、各検証の始めに `[Console]::OutputEncoding = [Text.Encoding]::UTF8` を流す（`curl.exe` の UTF-8 の出力を崩さない）。JSON の fixture を書き換えるときは `[IO.File]::WriteAllText(<パス>, <JSON>, (New-Object Text.UTF8Encoding $false))` で BOM なしに書く（サーバと `records push` は先頭の BOM を取り除いてから読む）。
 行う順は 1a → 1b → 1e → 1c → 1d → 1h（PR 6 の後）→ 2a → 2b → 1f → 1g（PR 7 と戻すための PR のブランチを作った後・PR 7 のマージの前）→ 3a → 3b。各検証は、使うプロジェクトと token を前提に書く。
-検証 1h は [P-new-issuehub-storage-search](P-new-issuehub-storage-search.md#検証-1h) に、検証 1f・1g・3a・3b は [P-new-issuehub-cutover](P-new-issuehub-cutover.md#検証) に移した。
+検証 1d・2a・2b は [P-new-issuehub-deploy-backup](P-new-issuehub-deploy-backup.md#検証) に、検証 1h は [P-new-issuehub-storage-search](P-new-issuehub-storage-search.md#検証-1h) に、検証 1f・1g・3a・3b は [P-new-issuehub-cutover](P-new-issuehub-cutover.md#検証) に移した。
+検証 1a・1b・1c・1e は、PR 6（P-new-issuehub-deploy-backup）で作る開発 PC 用の compose と README の手順で行う。
 
 ### 検証 1a
 
@@ -723,29 +698,6 @@ ai_edu の切り替え（変えるもの（PR 7）・戻すための PR・切り
 - [ ] 確認待ちの起票の題名を「棚の確認用の起票（編集）」に変えて保存する → `issuehub records get trial <確認待ちの起票>` の題名が変わり、人が書く状態は変わらない
 - [ ] 棚の Plan の `検証 3` を理由「棚の確認」でスキップにして保存する → `issuehub records get trial <棚の Plan>` の `検証 3` が `スキップ（棚の確認）`。理由を空にした保存はできない（1c の最後に行う。31 行目は `検証 3` を `未` の行として使う）
 
-### 検証 1d
-
-開発 PC のターミナル（PowerShell）で行う。検証 1c の後、同じ compose が起動している状態から始める。使うプロジェクトは `trial` と `ai-edu-copy`。
-
-- バックアップの置き場は `.env` の `ISSUEHUB_BACKUP_DIR`（開発 PC では `C:/issuehub-backup`）。README の手順で空のディレクトリを作ってある
-- 検証 1b の `$W`・`$R` を使う（`verify/r` は下で取り消す）。`$env:ISSUEHUB_TOKEN = $W`
-
-- [ ] `docker compose exec issuehub issuehub tokens revoke --project trial verify/r` を流す → 出力に取り消した名前が出る
-- [ ] `docker compose exec issuehub issuehub projects export trial /tmp/before` の後に `docker compose cp issuehub:/tmp/before C:/issuehub-before` を流す → `C:/issuehub-before/outputs` に `trial` の記録がある
-- [ ] `docker compose exec issuehub issuehub backups create` を流す → 出力に `/backup/<日時>` が出て、`C:/issuehub-backup/<日時>/manifest.json` がある
-- [ ] `curl.exe -s http://localhost:6020/api/v1/projects/trial` と `curl.exe -s http://localhost:6020/api/v1/projects/ai-edu-copy` の出力を控える → 版の番号と種類ごとの次の番号が出ている
-- [ ] `docker compose down -v` の後、`docker compose up -d postgres storage` を流し、`docker compose run --rm --no-deps issuehub issuehub backups restore /backup/<日時>` を流す → 出力の最後の行が「復元済み」
-- [ ] `docker compose up -d` を流して前提の上限まで待ち、4 行目と同じ 2 つを引いて `generation` を控える → `generation` のほかは 4 行目で控えた出力と同じで、`generation` は 2 つとも 4 行目の値と違う（復元で新しい世代になる）。続けて、`issue.json` に 4 行目で控えた `trial` の版と世代を `"base"` と `"baseGeneration"` として足した本文を、`$W` を付けて `trial` の書き込みの URL へ送る → 最後の行が `409` で、`code` が `generation_mismatch`
-- [ ] 2 行目と同じ書き出しを `C:/issuehub-after` に取り、`git diff --no-index --stat C:/issuehub-before/outputs C:/issuehub-after/outputs` を流す → 何も出ない。続けて `$a = Get-Content -Raw -Encoding UTF8 C:/issuehub-before/manifest.json | ConvertFrom-Json` と `$b = Get-Content -Raw -Encoding UTF8 C:/issuehub-after/manifest.json | ConvertFrom-Json` を読み（BOM の無い UTF-8 を PowerShell 5.1 の既定の ANSI で読まない）、`Compare-Object -CaseSensitive ($a | Select-Object * -ExcludeProperty generation | ConvertTo-Json -Depth 9) ($b | Select-Object * -ExcludeProperty generation | ConvertTo-Json -Depth 9)` を流す → 何も出ず、`$a.generation` と `$b.generation` がどちらも空でなく、違う（記録は同じで、世代だけが変わる）
-- [ ] `issue.json` を `-H "Authorization: Bearer $R"` を付けて `trial` の書き込みの URL へ送る → 最後の行が `401`
-- [ ] `issuehub issues new trial after-restore` を流す → ID が、4 行目で控えた `trial` の起票の次の番号
-- [ ] `curl.exe -s -o C:/issuehub-pull.tar.gz "http://localhost:6020/api/v1/projects/trial/export?client=verify-pc"` を流して展開し、`manifest.json` の各ファイルの SHA-256 を `Get-FileHash` で照らす → すべて合い、`curl.exe -s http://localhost:6020/api/v1/projects/trial` の写しの最後の時刻が今で、取った PC の数が 1
-- [ ] 復元の途中で止めた状態を作る: `docker compose down -v` → `docker compose up -d postgres storage` → `docker compose run --rm --no-deps issuehub issuehub backups restore /backup/<日時> --pause-after-db` を流し、出力に「DB を戻した（記録 N 件）」（N は 1 以上）と「続けるには Enter」が出て「復元済み」が出ていないこと（DB は戻り、storage と導出した表はまだ = 途中まで戻った状態）を見てから `Ctrl+C` で止める → `docker compose run --rm --no-deps issuehub test -f /backup/restore-failed; echo "exit $LASTEXITCODE"` が `exit 0`（印が残っている）→ `docker compose up -d issuehub` の後の `docker compose ps -a` で migrate が失敗で終わり issuehub が起動しておらず、`docker compose logs migrate issuehub` に「復元に失敗」とあり、migrate のログに migration を当てた行が無い
-- [ ] **写しだけから戻す**: `Rename-Item C:/issuehub-backup C:/issuehub-backup-aside` で同じサーバのバックアップを隠し、`New-Item -ItemType Directory C:/issuehub-backup` で空にする。`docker compose down -v` → `docker compose up -d` で前提の上限まで待ち、`docker compose cp C:/issuehub-pull.tar.gz issuehub:/tmp/pull.tar.gz` → `docker compose exec issuehub issuehub projects restore-snapshot trial /tmp/pull.tar.gz` を流す → 出力の最後の行が「復元済み」で、`curl.exe -s http://localhost:6020/api/v1/projects/trial` の種類ごとの次の番号が、展開した `manifest.json` の値と同じで、forge・リポジトリ・基準ブランチが写しを取る前（`gitea`・`sasaki_yusuke/issuehub-trial`・`main`）と同じ
-- [ ] `$W2 = docker compose exec -T issuehub issuehub tokens create --project trial --scope write --name verify/w2` を作って `$env:ISSUEHUB_TOKEN = $W2` にし、先に `issuehub turn list trial --json` を流して、検証 1c の前提で作った棚の Plan の下書き（写しを取った時点で依頼中）がレビュー待ちに出ていることを見る。続けて `issuehub reviews kit trial <その下書き> --dir C:/issuehub-kit` を流す → `C:/issuehub-kit` に棚の Plan の改訂 1 の本文があり（今の改訂は 1c の保存で進んでいる）、`kit.json` に「履歴なし」が無い。先に `C:/issuehub-kit` の下書きの `対象版` だけを `<棚の Plan>@2` に書き換えて `issuehub records push C:/issuehub-kit -m "対象版を変える"` を流す → 422（`code` は `target_fixed`）で、`issuehub records get trial <その下書き>` の対象版が `@1` のまま、`turn --json` のレビュー待ちに残っている。`対象版` を `@1` に戻し、`## 判定` を APPROVE で埋めて `issuehub records push C:/issuehub-kit -m "復元後の判定"` で送る → 同じ下書きの ID に判定が入り、棚の Plan の今の改訂の番号と本文が push の前と同じで、`turn --json` のレビュー待ちから消える。`C:/issuehub-kit` は消す（写しの印と対象の改訂から戻り、同じ依頼を再開できた。取り込んだ判定の無い Review が待ちに出ないことは検証 1g の 11 行目）。
-  続けて `issuehub records get trial <棚の Plan> --json` の今の改訂が 3 以上であることを見て（1c の保存で進んでいる）、`issuehub records get trial <棚の Plan> --at 2` と `issuehub reviews new trial --target <棚の Plan>@2 --kind review` を流す → どちらも `code` が `revision_unavailable`（`get` は 410、`reviews new` は 422。改訂 2 は写しに無い）。`issuehub issues new trial after-snapshot` を流す → 起票の ID が manifest の次の番号。`issuehub records get trial N-0001` でメモの本文が読める
-- [ ] `Remove-Item -Recurse C:/issuehub-backup` の後に `Rename-Item C:/issuehub-backup-aside C:/issuehub-backup` で戻し、5 行目の手順で `/backup/<日時>` から復元し直して起動し、`$env:ISSUEHUB_TOKEN = $W` に戻す（`verify/w2` は写しから戻した DB にだけあり、ここで消える） → `curl.exe -s http://localhost:6020/api/v1/projects/ai-edu-copy` が `generation` のほかは 4 行目で控えた出力と同じで、`generation` は 4 行目の値とも 6 行目で控えた値とも違い（復元し直すたびに新しい世代になる）、`issuehub records list trial --json` が通る
-
 ### 検証 1e
 
 開発 PC のターミナル（PowerShell）で行う。検証 1b の後、同じ compose が起動している状態から始める。MCP と、Gitea の webhook と、Gitea と GitHub の PR の照会を確かめる。使うプロジェクトは `trial`（Gitea）と `trial-gh`（GitHub）、token は `$W`。
@@ -770,46 +722,6 @@ GitHub は、プロジェクト `trial-gh` を `docker compose exec issuehub iss
 - [ ] `fixtures/write/suspect.json`（`作成日時` が `2000-01-01 00:00 JST` の Plan 2 本を持つ起票とフロー。両 Plan の計画行は `承認`。「参照あり」は `PR 1` が `実装中` で参照が `#1`、節 `### PR 1` を置かない。「重なり」は `PR 1` が `未着手` で参照が空、節 `### PR 1` が試しのリポジトリの PR #2 の変えたファイル 3 つ（`trial/a.md`・`trial/b.md`・`trial/c.md`）をコードの書式で挙げる）を `$W` を付けて `trial` の書き込みの URL へ送り（`201`）、`docker compose exec issuehub issuehub prs sync trial` の後に `issuehub audit list trial --json` と `issuehub backlog list trial --json` を流す → どちらにも「済んでいる疑い」として、「参照あり」の `PR 1`（参照の #1 がマージ済み）と、「重なり」の `PR 1`（#2 と重なったファイル 3 つ）が出る（必要な期間が 2000 年まで広がるので、前の照会でどこまで取っていても #2 を取る）
 - [ ] `issuehub records row trial <「重なり」の ID> "PR 1" --state マージ済み --ref "#2"` を流し、2 つの一覧をもう一度流す → 「重なり」の行が消え、「参照あり」の行は残る
 
-### 検証 2a
-
-stg サーバのターミナル（SSH・Linux）で行う。作業場所は issuehub の compose を置いたディレクトリ（README に書いた場所）。ai_edu の compose には操作しない。コンテナの名前は `issuehub`・`issuehub-postgres`・`issuehub-storage`。
-埋め込みのサービスは起動しない。health は 10 秒おきに見て、3 分たっても `healthy` にならなければ不具合にする。
-**3 つのコンテナのメモリの上限と、ai_edu の stg のために残す空き（MB）を判断ログへ書くまで、この検証は始めない。入口の TLS を判断ログへ書くまでも始めない。**
-起動から最後の行までの間に、ai_edu の stg のコンテナの再起動の回数が増えた・health が `healthy` でなくなった・`free -m` の `available` が残す空きを下回った、のどれかが起きたら、その場で `docker compose down` を流して中止し、不具合にする。
-ai_edu の clone を README の場所に作り、`/import/ai_edu` に読み取りだけで bind mount してある。`S=$(git -C <clone> rev-parse origin/develop)` で sha を変数に入れ、`git -C <clone> checkout --detach "$S"` にしておく。
-token は、コマンドが標準出力に出す値をそのままシェルの変数に入れる。**変数の中身を表示しない・記録やチャットに貼らない**。
-
-- [ ] 起動の前に `docker inspect -f '{{.Name}} {{.RestartCount}}' $(docker ps -q --filter name=ai-edu-stg)` と `free -m` の出力を控える → `available` が、3 つの上限の合計に残す空きを足した値より多い
-- [ ] `docker compose pull` の後に `docker compose up -d` を流し、前提の上限まで待つ → `docker inspect -f '{{.State.Health.Status}} {{.RestartCount}}' issuehub issuehub-postgres issuehub-storage` が 3 行とも `healthy 0`
-- [ ] `docker compose exec issuehub issuehub projects import ai-edu-rehearsal /import/ai_edu "$S"` を流し、かかった時間を控える → 出力の種類ごとの件数が、clone の `$S` の番号付きの記録の数と同じで、検証台帳が 1 件。数は種類ごとに `git -C <clone> ls-tree --name-only "$S" outputs/<置き場>/ | grep -cE '/[PRIAF]-[0-9]{4}-[^/]*\.md$'` で取る（`<置き場>` は `plans`・`reviews`・`issues`・`audits`・`flows`）
-- [ ] `docker compose exec issuehub issuehub projects parity ai-edu-rehearsal /import/ai_edu "$S"; echo "exit $?"` を流す → 最後の行が `exit 0` で、その前の行が「違い 0 件」
-- [ ] `for i in 1 2 3; do curl -s -o /tmp/rb-board.json -w "%{http_code} %{time_total}\n" http://localhost:6020/p/ai-edu-rehearsal/api/board.json; grep -c '"stages":\[' /tmp/rb-board.json; done` を流し、続けて同じ版の応答を圧縮なしと圧縮ありで 1 回ずつ取る: `curl -s -o /tmp/rb-board.raw -w "%{size_download}\n" http://localhost:6020/p/ai-edu-rehearsal/api/board.json` と `curl -s -H "Accept-Encoding: gzip" -D /tmp/rb-board.h -o /tmp/rb-board.gz -w "%{size_download}\n" http://localhost:6020/p/ai-edu-rehearsal/api/board.json` と `gunzip -c /tmp/rb-board.gz | cmp - /tmp/rb-board.raw` を流す → 状態と時間の行が 3 つとも `200` で始まり、2 つ目と 3 つ目の時間が 0.3 以下で、`grep` の数が 3 回とも 1（`200` でない行・0 の数が 1 つでもあれば不具合）。`/tmp/rb-board.h` に `Content-Encoding: gzip` があり、圧縮ありの `size_download` が圧縮なしの 3 分の 1 以下で、`cmp` が何も出さない（展開すると同じ応答）。2 つの大きさを判断ログに書けている
-- [ ] `for i in $(seq 20); do curl -s -o /tmp/rb-search.json -w "%{http_code} %{time_total}\n" "http://localhost:6020/p/ai-edu-rehearsal/api/search?q=issueflow"; grep -o '"total":[0-9]*' /tmp/rb-search.json; done` を流し、時間を小さい順に並べて 19 番目（p95）を取る → 20 回とも `200` で `total` が 1 以上で、p95 が 0.3 以下。`nproc`・`lscpu` の `Model name`・繰り返しの回数 20・`docker stats --no-stream issuehub` のメモリを判断ログに書けている
-- [ ] `curl -s -G --data-urlencode "q=全文のあいまい検索" http://localhost:6020/p/ai-edu-rehearsal/api/search` を引き、続けて `curl -s -w "\n%{http_code}\n" "http://localhost:6020/p/ai-edu-rehearsal/api/doc?key=P-0302"` を引く → 検索の結果に `P-0302`（題名に「全文のあいまい検索」を含む）があり、`doc` の最後の行が `200` で、本文の H1 が `git -C <clone> show "$S":outputs/plans/P-0302-board-doc-pages.md` の 1 行目と同じ（Plan の H1 は ID を持たないので、題名で照らす）
-- [ ] 取り込みの 10 分後に `docker inspect -f '{{.State.OOMKilled}} {{.RestartCount}}' issuehub issuehub-postgres issuehub-storage` と `free -m` を流す → 3 行とも `false 0` で、`available` の値を判断ログに書けている
-- [ ] 同じときに 1 行目と同じ `docker inspect` を流す → 1 行目で控えた再起動の回数と同じ
-- [ ] `W=$(docker compose exec -T issuehub issuehub tokens create --project ai-edu-rehearsal --scope write --name stg/verify)` を流し、`time` を付けて起票を 1 件作る（`curl -s -w "\n%{http_code}\n" -X POST -H "Authorization: Bearer $W" -H "Content-Type: application/json" -d '{"title":"stg の確認用の起票"}' http://localhost:6020/api/v1/projects/ai-edu-rehearsal/issues`） → 最後の行が `201` で、`real` が 3 秒以内
-- [ ] `docker compose exec issuehub issuehub backups create` を流す → 出力に `/backup/<日時>` が出て、バックアップの置き場に `manifest.json` がある
-- [ ] 開発 PC で `curl.exe -s -o C:/issuehub-pull-stg.tar.gz "<入口の URL>/api/v1/projects/ai-edu-rehearsal/export?client=<自分の PC の名前>"` を流して展開し、`manifest.json` と照らす → すべて合う
-- [ ] `docker compose exec issuehub issuehub tokens revoke --project ai-edu-rehearsal stg/verify` を流し、`docker compose exec issuehub issuehub projects drop ai-edu-rehearsal --confirm ai-edu-rehearsal` を流す → `curl -s http://localhost:6020/api/v1/projects` に `ai-edu-rehearsal` が無い
-- [ ] `docker compose stop issuehub` を流し、README に書いた ai_edu の stg の web と Storybook の入口を `curl -s -o /dev/null -w "%{http_code}\n"` で引く → どちらも `200`。`docker compose start issuehub` を流して前提の上限まで待つ → issuehub が `healthy` で、ai_edu の 2 つも `200` のまま
-
-### 検証 2b
-
-開発 PC のブラウザで行う。検証 2a を終えて起動したままの、stg サーバの issuehub の入口を開く。
-**入口の URL は、入口の TLS が決まった後に、この前提へ山括弧で書く。書くまでこの検証は始めない。**
-stg の issuehub を Gitea の OAuth2 のアプリとして登録し（リダイレクト先は入口の `/auth/callback/gitea`）、stg サーバで `docker compose exec issuehub issuehub projects create trial --forge gitea --repo sasaki_yusuke/issuehub-trial --base-branch main` と `docker compose exec issuehub issuehub users grant gitea:<自分の Gitea のユーザー名> trial` を流しておく。
-起票に付ける画像は、issuehub のリポジトリの `fixtures/board/2mb-1.png`〜`2mb-5.png`（どれも 2MB ちょうど）。ai_edu の stg の web と Storybook の URL は README に書いてある。
-
-- [ ] 入口を開く → プロジェクトの一覧が出て、`trial` があり、`ai-edu-rehearsal` が無い
-- [ ] ブラウザの開発者ツールの Network のパネルで、入口の要求の URL を見る → `https://` で始まる
-- [ ] ログインする → Gitea のログインの画面を経て棚に戻り、自分の Gitea のユーザー名が出る。開発者ツールの Application のパネルでセッションの cookie を見る → `HttpOnly` と `Secure` が付いている
-- [ ] `trial` の棚で題名だけの起票を 1 件作る → 「保存しました」と出て、作った起票の ID が出る
-- [ ] 開発 PC で `curl.exe -s -o NUL -w "%{http_code} %{redirect_url}" http://<入口のホスト>/` を流す → `301` で、行き先が `https://` の入口
-- [ ] `trial` の棚で題名「上限の確認」の起票に `2mb-1.png`〜`2mb-5.png` の 5 枚を付けて保存する → 413 にもタイムアウトにもならずに起票の ID が出て、その起票のページに 5 枚が表示される
-- [ ] 6 行目の起票（題名「上限の確認」）のページの URL（`<入口>/p/trial/#/doc/<その ID>`）を新しいタブに直接入れて開く → そのページが開く
-- [ ] `trial` の棚の検索の欄に「上限の確」と打って Enter を押し、検索の結果の「上限の確認」を押す → 6 行目の起票のページが開き、題名が「上限の確認」で、5 枚の画像が表示される。ブラウザの戻るで検索の結果に戻る → 同じ語と結果が出ている
-
 ## リスク
 
 | リスク | 影響 | 対応 |
@@ -819,8 +731,6 @@ stg の issuehub を Gitea の OAuth2 のアプリとして登録し（リダイ
 | コマンドのバイナリがサーバと違う版のまま使われる | Low | バイナリは入口の `/download/` からサーバと同じ版を配り、`issuehub version` が違いを知らせる。API は `/api/v1/` の中で壊す変更をしない |
 | 人が書く状態（`❌ 撤回`・`やらない`）を生成物として捨て、閉じた記録が開く | High | 人が書く状態を記録の列に分けて持ち、生成物の取り除きの対象から外す。取り込み・書き出し・操作の口の自動テストと検証 1a・1b で確かめる |
 | issuehub が止まると、記録を書けない | High | Gitea と同じサーバで動かし、止める作業は Gitea の保守と同じ扱い。読むのは写しで足りる。止まっている間の作業はチャットに残し、再開してから記録にする（README に書く） |
-| DB か storage を失うと、全プロジェクトの記録が消える | High | 1 日 1 回のバックアップ（同じサーバ）と、開発 PC が毎日取る書き出しの写し。写しが取れるまで ai_edu を切り替えない。復元はサーバを動かさずに 1 回だけ流し、導出が戻す前と同じことを確かめる。検証 1d で確かめる |
-| 開発 PC が写しを取らず、写しが古くなる | Medium | 最後に取られた時刻と取った PC の数を `/api/v1/projects` が返し、棚の入口に出す。セッションの開始のフックで自動で取る |
 | 1 回の書き込みの検査が、記録の数に比例して遅くなる | Medium | 変えた記録とつながる記録だけを読み直し、全体の規則は導出した表で見る。メモリのモデルを版ごとに進める。4,000 本で 3 秒以内を検証 1b・2a で確かめる |
 | 同時の書き込みで番号が重なる・後の書き込みが前の変更を消す | High | 番号は `projects` の行のロックの中で 1 文で振り、一意の制約が最後に止める。同じ記録の変更は `base` で 409。自動テスト（並べて 20 回）と検証 1b で確かめる |
 | 生成物を手で変えた文書が入る | Medium | 書き込みで生成物を取り除き、`base` の版で導出した値と違えば 422。検証 1b で確かめる |
@@ -832,9 +742,8 @@ stg の issuehub を Gitea の OAuth2 のアプリとして登録し（リダイ
 | 記録の本文が社外に送られる | High | 埋め込みは自前のサービスにだけ送る。外部の API を呼ぶ処理を作らない |
 | メモに扱いに注意が要る内容が入る | Medium | 読みは社内 LAN から認証なし（論点 2）なので、個人の情報や秘密の値を入れないことを README に書く |
 | migration が途中で失敗して DB が壊れる | Medium | 適用の前に dump を取り、取れなければ適用しない。advisory lock で 1 つずつ流す。戻すのは dump からの復元 |
-| stg サーバのメモリ（3.5GB）が足りず、ai_edu の stg のサービスが落ちる | Medium | コンテナに上限を付け、検証 2a で起動の前後を見る。足りなければ issuehub の compose だけを `down` する。埋め込みは、はじめ起動しない |
 
-画像と添付のリスクは [P-new-issuehub-storage-search](P-new-issuehub-storage-search.md#リスク) に、切り替えのリスク（途中の書き込み・戻したくなる・開いている PR・Codex のレビュー）は [P-new-issuehub-cutover](P-new-issuehub-cutover.md#リスク) に移した。
+画像と添付のリスクは [P-new-issuehub-storage-search](P-new-issuehub-storage-search.md#リスク) に、切り替えのリスク（途中の書き込み・戻したくなる・開いている PR・Codex のレビュー）は [P-new-issuehub-cutover](P-new-issuehub-cutover.md#リスク) に、バックアップと stg のリスク（DB か storage を失う・写しが古くなる・stg サーバのメモリ）は [P-new-issuehub-deploy-backup](P-new-issuehub-deploy-backup.md#リスク) に移した。
 
 ## 論点
 
@@ -859,7 +768,7 @@ stg の issuehub を Gitea の OAuth2 のアプリとして登録し（リダイ
 | 論点 17 | ログインと PR の状態を取る forge | a. Gitea だけ b. プロジェクトごとに Gitea か GitHub を選ぶ（ログインはどちらでもできる） c. GitHub に寄せる（ai_edu の PR の状態だけ Gitea） | b | 2026-12-07 笹木さん。issuehub のリポジトリを GitHub に置き、この後のプロジェクトも GitHub に置きうる。ai_edu は Gitea のまま。GitHub は webhook を受けず照会だけ（issuehub に外からの受け口を作らない。笹木さん） |
 | 論点 18 | issuehub のサーバとコマンドを何で書くか | a. Node（issueflow の中核を写して使える） b. Go（1 つのバイナリで配れる。中核は書き直す） | b | 2026-12-07 笹木さん。Gitea のように、入れやすく長く動かせる独立したサービスにする。1 つのバイナリで配れ、実行時に Node が要らず、サーバとコマンドを同じ言語で持てる。中核を写せなくなる分は、照合のテストと parity で確かめる。性能とメモリの差は実測していない（検証 2a の値で見る） |
 
-- 未決の論点は無い。入口の TLS は PR 6 の前に決めて判断ログに書く（「image と置き場」）
+- 未決の論点は無い。入口の TLS は PR 6 の前に決める（[P-new-issuehub-deploy-backup](P-new-issuehub-deploy-backup.md#image-と置き場) の「image と置き場」）
 
 ## 巻き取る記録
 
@@ -1008,7 +917,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 - ai_edu の P-0440 を受け皿の形（P-0001 と同じ ID の行。「記録の持ち方（この Plan）」）に書き直す。
 - F-0732 の `## 起票の対応` の起票ごとに、担当（笹木さん）が条件を確かめて `確認`（`YYYY-MM-DD 笹木`）を書く。`仮:` の条件を残さない。issuehub の F-0001 の I-0001 の行も同じ日に確かめて書く
 - ai_edu の F-0732（P-0440 のフロー）の `## 完了条件` を、仮の `c1` から次の 4 つに書き直し、`## 実施の対応` を条件ごとに下の表の P-0440 の行と、F-0732 が引き継いだ P-0439 の検証 1（`c2`・役割 `検証`）だけで書く（`行` が `—` の対応を残さない。1 行 1 つの行 ID・実装の行は役割 `実装`、検証の行は役割 `検証`）。
-  issuehub の F-0001 の `## 実施の対応` も、同じ表を P-0001 の行で書く。実装の行は子 Plan に切り出した PR 4・PR 7・PR 8 も P-0001 の `統合` の行で結び（`分岐元` で子 Plan の行に辿る。`統合` の行は、子 Plan のコード行がすべて終端になるまで `implRows` で `done: false` に出るので、切り替えの後・PR 8 の前の F-0001 の c1 では、子 Plan の PR 8 に加えて P-0001 の `統合` の PR 7・PR 8 の行も未完了に出る。未完了の実作業は子 Plan の PR 8 だけで、F-0732 では P-0440 の PR 8 の行がそれに当たる）、子 Plan に移した検証は子 Plan の行を直接指す（検証 1h は P-new-issuehub-storage-search、検証 1f・1g・3a・3b は P-new-issuehub-cutover）（P-0439 は ai_edu の記録なので F-0001 には載せない）
+  issuehub の F-0001 の `## 実施の対応` も、同じ表を P-0001 の行で書く。実装の行は子 Plan に切り出した PR 4・PR 6・PR 7・PR 8 も P-0001 の `統合` の行で結び（`分岐元` で子 Plan の行に辿る。`統合` の行は、子 Plan のコード行がすべて終端になるまで `implRows` で `done: false` に出るので、切り替えの後・PR 8 の前の F-0001 の c1 では、子 Plan の PR 8 に加えて P-0001 の `統合` の PR 7・PR 8 の行も未完了に出る。未完了の実作業は子 Plan の PR 8 だけで、F-0732 では P-0440 の PR 8 の行がそれに当たる）、子 Plan に移した検証は子 Plan の行を直接指す（検証 1h は P-new-issuehub-storage-search、検証 1d・2a・2b は P-new-issuehub-deploy-backup、検証 1f・1g・3a・3b は P-new-issuehub-cutover）（P-0439 は ai_edu の記録なので F-0001 には載せない）
 
   | 条件 | 内容 | 実装の行 | 検証の行 |
   |---|---|---|---|
@@ -1179,6 +1088,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 2026-12-08 | メモの添付は `POST .../notes` が同じ要求で中身を受ける（人の判断）。PR 3 は本文だけを受け、添付の受け取りは PR 4 で足す | PR 4 の前に添付の付いた要求は、何も入れずに 400（`bad_request`）で断る。新しい `code` は作らず、PR 2 の読む口が受ける形でない要求に返している `bad_request`（`internal/api/api.go` の `badRequest`）を `code` の一覧に載せた。要求の形と、`add_note` などほかの口で受けるかは P-new-issuehub-storage-search の論点 2・3 |
 | 2026-12-08 | 計画レビュー v44（Codex・NEEDS WORK）の B1・B2 と N1 を反映した（見送りなし）。B1: 書き込みの 7 を「確かめ」と「入れる」に分け、`dryRun` は 7 の確かめまで通す（`invalid_image_ref` と `image_missing` が `dryRun` と通常の保存で同じ）。B2: メモの本文は画像の参照の検査の対象にしない（人の判断）。画像の参照は検査の対象の記録だけの決まりで、メモは添付で画像を持つ。N1: 切り替えの子 Plan の検証 3b の記入先を、ai_edu の P-0440 と子 Plan の行にした | Review（R-new6-extract-issueflow-review）。`dryRun` がほかに 7 でしか分からない失敗をどう扱うかは変えていない（今回は画像のキーの確かめだけを `dryRun` に通した） |
 | 2026-12-08 | 計画レビュー v45（Codex・NEEDS WORK）の B2 と N1 を反映した。B1 は扱いを決めてから。B2: 「当て方」と切り替えの子 Plan の検証 3b・片付けに、F-0001 では子 Plan の PR 8 が終端になるまで P-0001 の `統合` の PR 7・PR 8 の行も `done: false` に出て、未完了の実作業は子 Plan の PR 8 だけと書いた（`issueflow line F-0001 --json` の c1 の `implRows` で確かめた）。N1: 「画像の参照」の段落の後半を検査の対象の記録に限り、PR 3b の自動テストに `submit_changeset` の 2 種類の 422 と `add_note` の保存と 400 を足した | Review（R-new7-extract-issueflow-review） |
+| 2026-12-08 | PR 6（デプロイ・バックアップと復元）を子 Plan に切り出した。計画レビュー v45 の B1 は子 Plan の論点にした。理由: B1 は PR 6 と PR 4 の境界の設計で、PR 3 の着手を止めないため（人の判断） | 子 Plan は P-new-issuehub-deploy-backup（PR 6・検証 1d・2a・2b。B1 はその論点 1。P-new-issuehub-storage-search の論点 4 から同じ問いを指す）。本文は移すだけで、決めた中身は変えていない。写しからの復元の 3（履歴なしの上限）は PR 3 が作るので、P-0001 の「取り込みと書き出し」に残した |
 
 ## 進捗
 
@@ -1194,13 +1104,10 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | PR | PR 3b | MCP・Gitea の webhook・PR の状態の表・Gitea と GitHub の定期の照会（issuehub のリポジトリ） | 未着手 | — · 人の確認: Gitea に webhook を足す |
 | PR | PR 4 | storage と添付・全文検索・埋め込み・ベクトル検索（issuehub のリポジトリ） | 統合 | P-new-issuehub-storage-search |
 | PR | PR 5 | 棚の画面（SPA。今の棚の画面を移す）と API・保存・forge の OAuth のログイン・自動の更新（issuehub のリポジトリ） | 未着手 | — · 人の確認: Gitea に OAuth2 のアプリ、GitHub に OAuth App を登録する |
-| PR | PR 6 | Dockerfile・compose・migrate・README・コマンドのバイナリを配る口・バックアップと復元・書き出しの写し・image の push・stg に立てる（issuehub のリポジトリ） | 未着手 | — · 人の確認: stg サーバ（共有環境）に新しい compose を立てる |
+| PR | PR 6 | Dockerfile・compose・migrate・README・コマンドのバイナリを配る口・バックアップと復元・書き出しの写し・image の push・stg に立てる（issuehub のリポジトリ） | 統合 | P-new-issuehub-deploy-backup |
 | PR | PR 7 | ai_edu の切り替え（ai_edu の PR。ai_edu の P-0440 の行と同じ）（outputs/ を消す・規約・コマンド・フック・スクリプト・MCP の設定・CI・branch protection・stg の棚を止める）と、戻すための PR のブランチ | 統合 | P-new-issuehub-cutover |
 | PR | PR 8 | ai_edu の片付け（ai_edu の PR。ai_edu の P-0440 の行と同じ）（packages/issueflow・publish・stg の棚の compose と image） | 統合 | P-new-issuehub-cutover |
 | 検証 | 検証 1a | 開発 PC で、ai_edu の記録の取り込み・一致の検査・書き出しを確かめる（PR 6 の compose ができた後） | 未 | 笹木さん・2026-12-26 |
 | 検証 | 検証 1b | 開発 PC で、書き込みの認証・番号・検査・409・メモ・Review の対象版・速さを確かめる（検証 1a の後） | 未 | 笹木さん・2026-12-26 |
 | 検証 | 検証 1c | 開発 PC のブラウザで、棚の画面とログインと保存を確かめる（検証 1e の後） | 未 | 笹木さん・2026-12-26 |
-| 検証 | 検証 1d | 開発 PC で、バックアップと復元と、写しだけからの復元を確かめる（検証 1c の後） | 未 | 笹木さん・2026-12-26 |
 | 検証 | 検証 1e | 開発 PC で、MCP と Gitea の webhook と、Gitea と GitHub の PR の照会を確かめる（検証 1b の後） | 未 | 笹木さん・2026-12-26 |
-| 検証 | 検証 2a | stg サーバで、起動・メモリ・取り込みの予行・速さ・バックアップを確かめる（PR 6 の後） | 未 | 笹木さん・2027-01-08 |
-| 検証 | 検証 2b | stg の入口をブラウザで開き、TLS とログインと保存を確かめる（検証 2a の後） | 未 | 笹木さん・2027-01-08 |

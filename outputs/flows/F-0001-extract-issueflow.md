@@ -24,8 +24,8 @@ ai_edu の F-0732 は、P-0440（ここの P-0001）に巻き取った ai_edu �
 | ID | 条件 | 備考 |
 |---|---|---|
 | c1 | ai_edu の記録が issuehub の DB だけにあり、番号をサーバが振る（P-new-issuehub-cutover の PR 7・PR 8 と検証 1f・1g・3a・3b） | |
-| c2 | 記録の中核が P-0001 の「巻き取る記録」の 1 の「中核」の要件を満たす（P-0001 の PR 1〜PR 3b と検証 1a・1b・1d・1e、P-new-issuehub-storage-search の PR 4 と検証 1h） | |
-| c3 | 棚の画面が P-0001 の「巻き取る記録」の 1 の「画面」の要件を満たす（P-0001 の PR 5・PR 6 と検証 1c・2a・2b） | |
+| c2 | 記録の中核が P-0001 の「巻き取る記録」の 1 の「中核」の要件を満たす（P-0001 の PR 1〜PR 3b と検証 1a・1b・1e、P-new-issuehub-storage-search の PR 4 と検証 1h、P-new-issuehub-deploy-backup の検証 1d） | |
+| c3 | 棚の画面が P-0001 の「巻き取る記録」の 1 の「画面」の要件を満たす（P-0001 の PR 5 と検証 1c、P-new-issuehub-deploy-backup の PR 6 と検証 2a・2b） | |
 | c4 | `issuehub backlog` が P-0001 の「巻き取る記録」の 1 の「一覧」の要件を満たす（P-0001 の PR 3・PR 3b と検証 1b・1e） | |
 
 ## 起票の対応
@@ -55,11 +55,11 @@ ai_edu の F-0732 は、P-0440（ここの P-0001）に巻き取った ai_edu �
 | c1 | P-new-issuehub-cutover | 検証 3b | 検証 |
 | c2 | P-0001 | 検証 1a | 検証 |
 | c2 | P-0001 | 検証 1b | 検証 |
-| c2 | P-0001 | 検証 1d | 検証 |
+| c2 | P-new-issuehub-deploy-backup | 検証 1d | 検証 |
 | c2 | P-0001 | 検証 1e | 検証 |
 | c2 | P-new-issuehub-storage-search | 検証 1h | 検証 |
 | c3 | P-0001 | 検証 1c | 検証 |
-| c3 | P-0001 | 検証 2a | 検証 |
-| c3 | P-0001 | 検証 2b | 検証 |
+| c3 | P-new-issuehub-deploy-backup | 検証 2a | 検証 |
+| c3 | P-new-issuehub-deploy-backup | 検証 2b | 検証 |
 | c4 | P-0001 | 検証 1b | 検証 |
 | c4 | P-0001 | 検証 1e | 検証 |

@@ -24,11 +24,11 @@ P-0001 の PR 7（ai_edu の切り替えと、戻すための PR のブランチ
 ## スコープ
 
 - 対象: ai_edu の切り替え（変えるもの・戻すための PR・切り替えの順・途中で止めるとき・開いている PR とブランチ・戻し方・片付け）・PR 7 の成果物とスクリプトのテスト・PR 8・検証 1f・1g・3a・3b・切り替えのリスク
-- 対象外: issuehub のリポジトリの PR 1〜PR 6（P-0001。PR 4 は [P-new-issuehub-storage-search](P-new-issuehub-storage-search.md)）・巻き取る記録とその当て方（P-0001 の「巻き取る記録」）
+- 対象外: issuehub のリポジトリの PR 1〜PR 6（P-0001。PR 4 は [P-new-issuehub-storage-search](P-new-issuehub-storage-search.md)、PR 6 は [P-new-issuehub-deploy-backup](P-new-issuehub-deploy-backup.md)）・巻き取る記録とその当て方（P-0001 の「巻き取る記録」）
 
 ## 現状コンテキスト
 
-- 親は [P-0001](P-0001-extract-issueflow.md)。構成・書き込み・操作の口・コマンド・取り込みと書き出し・バックアップと復元・image と置き場・記録の持ち方（この Plan）・巻き取る記録・検証 1a〜1e・2a・2b・論点は P-0001 にあり、検証 1h は [P-new-issuehub-storage-search](P-new-issuehub-storage-search.md) にある。この Plan の本文が「巻き取る記録」「当て方」「記録の持ち方（この Plan）」などの節や、検証 1a〜1e・1h・2a・2b、PR 1〜PR 6 を指すときは、それらの記録のものを指す
+- 親は [P-0001](P-0001-extract-issueflow.md)。構成・書き込み・操作の口・コマンド・取り込みと書き出し・記録の持ち方（この Plan）・巻き取る記録・検証 1a・1b・1c・1e・論点は P-0001 にあり、検証 1h は [P-new-issuehub-storage-search](P-new-issuehub-storage-search.md) に、書き出しの API と写しからの復元・バックアップと復元・image と置き場・検証 1d・2a・2b は [P-new-issuehub-deploy-backup](P-new-issuehub-deploy-backup.md) にある。この Plan の本文が「巻き取る記録」「当て方」「記録の持ち方（この Plan）」「バックアップと復元」などの節や、検証 1a〜1e・1h・2a・2b、PR 1〜PR 6 を指すときは、それらの記録のものを指す
 - 下の「設計」「実装計画」「検証」「リスク」の本文は、P-0001 の同じ名前の節から移した（P-0001 の判断ログの 2026-12-08 の切り出しの行）
 
 ## 設計
