@@ -110,3 +110,20 @@ Plan の 295〜296・340 行（作る記録どうしを参照するときに置�
 - [ ] push の取り出し直しの書き込みの失敗と、控えを書く前に落ちる経路は、コードを追って確かめた（実行で起こしていない）
 
 APPROVE
+
+## 対応
+
+取り込んだ側（Claude Code）が書く。N27〜N32 はすべて直した（起票なし）。
+
+| 指摘 | 対応 |
+|---|---|
+| N27 | 直した。生成物を取り除く・差し込む関数（`blankHeaderValue`・`fillHeaderValue`・`replaceLineageRows`・`appendTableRows`・`SetTitle`）も `lineDoc` に通し、core に本文の改行を 1 つにそろえて継ぐ所は無くなった（`splitLines` と `insertLines` は使われなくなったので消し、読むだけの所は `splitLineBreaks` にした）。系譜の表の行を差し替えるときは、前から同じ位置の行の改行を継ぎ、増えた行・減った行は `insert`・`remove` と同じ決まり（`lineDoc.replace`）。改行がそろった入力では今と同じ出力になる（issueflow の出力と同じく、足す行は直前の行と同じ改行。parity の試験・ai_edu の記録の試験・fixture の照合が通ったまま）。試験 store の TestUpdateKeepsMixedLineEndings（Plan・起票・フローに、前半 CRLF・後半 LF の本文で全文の更新を送ると、送ったとおりの改行で保存されて返る）。OpenAPI の説明は変えていない（改行もそろえないので、「送った文字のまま保存する」のとおり） |
+| N28 | 直した。`ng-issue` の作る起票も起票の口と同じく、題名とヘッダを `head` で番号を振った後に書き、置き換えに通さない。置き換えるのは本文だけ。OpenAPI の操作の説明に書いた。試験 store の TestNgIssueKeepsTitle（題名「{{id}} が壊れる」「{{new:zz}} が壊れる」がそのまま入り、422 にならず、本文の {{id}} は起票の ID になる） |
+| N29 | 直した。`records push` は、送った更新の本文のコードの外に {{id}}・{{new:…}} があれば、記録ごとに「<ID> (<パス>) の <語> は置き換えていない (置き換えるのは作る記録だけで、更新は送った文字のまま保存する)」を 1 行出す（dry-run でも出す）。前の改訂からある語かは見分けない（見分けると、消した語の新旧の推定に戻るため）。地の文に語を書いた記録を送るたびに 1 行出るが、記録ごとに 1 行で語の種類をまとめるので、うるさすぎないと判断した。API の応答は変えていない（OpenAPI の説明に更新は置き換えないと書いてある）。試験 cmd の TestPushKeepsPlaceholdersInProse |
+| N30 | 直した。取り出し直し（本文と改訂の GET・手元の読み直し・置き換え・控えの書き込み）のどこで止まっても、誤りの文を「送った分は版 N に入ったが、取り出し直しの途中で止まった (控えは送る前のまま。records checkout で取り出し直す)」にする（作り直しの検出は今までの文のまま）。控えを途中で書く作りにはしていない。試験 cmd の TestPushTellsCheckoutWhenTakeBackStops（送った後の改訂の一覧の GET を 500 にすると、送った版と records checkout を案内し、控えは変わらない） |
+| N31 | 直した。TestPlaceholdersInProseAreKept の説明の 2 か所を、更新は新しく足した語も置き換えず送った文字のまま保存する、に直した |
+| N32 | 直した。TestLargeUpdateIsLinear は、同じ試験の中で 1 MiB の更新と 5 MiB 弱の更新を計り、5 MiB が 1 MiB の 12 倍（2 秒より短ければ 2 秒）を超えたら落とす（行の組み合わせを比べると 25 倍になる）。手元では通常 6.7 秒、-race で 15.7 秒の試験の中で通る |
+
+直したコードは 51c71ed868c6fa478d404d23c3b1581adb5757a6（試験を除くコードは +88 −61。`splitLines`・`insertLines` を消した）。
+
+検査: `go build ./...`・`go vet ./...`・`gofmt -l .`（出力なし）。`go test -count=1 ./...`（`ISSUEHUB_TEST_DATABASE_URL` と `ISSUEHUB_AIEDU_CLONE`・`ISSUEHUB_AIEDU_SHA`・`ISSUEHUB_ISSUEFLOW_BIN` を付けた）は全 package が ok（store 348 秒・cmd 189 秒・db 70 秒・api 42 秒・core 8 秒・parity 8 秒）。ai_edu の記録の 2 件（TestBacklogMatchesIssueflowOnAIEdu・TestIssueCreateWithin3sOnAIEdu）は PASS。飛んだのは子プロセス用の入口 TestServeSigtermChild だけ。`-race -count=1` は `./core` 全体、`./internal/store` の置き換え・改行・操作・ng-issue・並行・凍結・大きな更新・画像の試験、`./cmd/issuehub` の `TestPush|TestKit|TestWorkdirLock|TestCheckout|TestWriteCommands` が ok。
