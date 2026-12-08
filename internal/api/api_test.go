@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -65,6 +66,46 @@ type schema struct {
 	AdditionalProperties *schema            `json:"additionalProperties"`
 	Minimum              *float64           `json:"minimum"`
 	Maximum              *float64           `json:"maximum"`
+}
+
+// エラーの code の一覧 (OpenAPI の Error.code の説明) は、API が返しうる code をすべて挙げる。
+// コンテナの中のコマンドだけが返す code (取り込み・プロジェクトと token の作成・drop) は API に出ないので数えない。
+func TestErrorCodesAreListed(t *testing.T) {
+	var raw struct {
+		Components struct {
+			Schemas map[string]struct {
+				Properties map[string]struct {
+					Description string `json:"description"`
+				} `json:"properties"`
+			} `json:"schemas"`
+		} `json:"components"`
+	}
+	if err := json.Unmarshal(OpenAPI(), &raw); err != nil {
+		t.Fatal(err)
+	}
+	listed := map[string]bool{}
+	for _, w := range regexp.MustCompile(`[a-z_]+`).FindAllString(raw.Components.Schemas["Error"].Properties["code"].Description, -1) {
+		listed[w] = true
+	}
+	adminOnly := map[string]bool{"exists": true, "parity": true, "not_empty": true, "settings_mismatch": true, "confirm_mismatch": true}
+	codeRe := regexp.MustCompile(`Code: +"([a-z_]+)"|invalid\("([a-z_]+)"`)
+	files, _ := filepath.Glob(filepath.Join("..", "store", "*.go"))
+	here, _ := filepath.Glob("*.go")
+	for _, f := range append(files, here...) {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		src, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range codeRe.FindAllStringSubmatch(string(src), -1) {
+			code := m[1] + m[2]
+			if !adminOnly[code] && !listed[code] {
+				t.Errorf("%s の code %s が OpenAPI の一覧に無い", f, code)
+			}
+		}
+	}
 }
 
 func loadSpec(t *testing.T) spec {
