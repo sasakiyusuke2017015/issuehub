@@ -129,10 +129,11 @@ func (s *Store) Authenticate(ctx context.Context, value string) (Principal, erro
 
 // recheck は、ロックを取ったトランザクションの中で、token が今もこのプロジェクト (今の世代) に書けるかを確かめ直す。
 // drop で消えた token・取り消した token・期限の切れた token は 401、別のプロジェクトの token と read は 403。
+// 期限はロックを取った後の時刻 (clock_timestamp) で見る。now() はトランザクションの始まりの時刻で、ロックを待つ間に過ぎた期限を見逃す。
 func (p Principal) recheck(ctx context.Context, q Querier, project string) error {
 	var owner, scope string
 	err := q.QueryRow(ctx, `SELECT project, scope FROM api_tokens
-		WHERE id = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())`, p.TokenID).Scan(&owner, &scope)
+		WHERE id = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > clock_timestamp())`, p.TokenID).Scan(&owner, &scope)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return unauthorized("token が無いか、取り消されたか、期限が切れている")
 	}

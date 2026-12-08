@@ -285,7 +285,7 @@ func (s *Store) writeTx(ctx context.Context, tx pgx.Tx, project string, op write
 		var fp string
 		var raw []byte
 		err := tx.QueryRow(ctx, `SELECT fingerprint, result FROM op_results WHERE project = $1 AND op_id = $2
-			AND created_at > now() - make_interval(days => $3)`, project, op.opID, opResultDays).Scan(&fp, &raw)
+			AND created_at > clock_timestamp() - make_interval(days => $3)`, project, op.opID, opResultDays).Scan(&fp, &raw)
 		switch {
 		case err == nil && fp != op.meta.Fingerprint:
 			return WriteResult{}, nil, &Error{Status: 409, Code: "op_id_reused", Message: "opId が別の要求に使われている: " + op.opID}
@@ -975,7 +975,7 @@ func (w *writer) commit() (WriteResult, *model, error) {
 		if err != nil {
 			return WriteResult{}, nil, err
 		}
-		if _, err := tx.Exec(ctx, "DELETE FROM op_results WHERE created_at <= now() - make_interval(days => $1)", opResultDays); err != nil {
+		if _, err := tx.Exec(ctx, "DELETE FROM op_results WHERE created_at <= clock_timestamp() - make_interval(days => $1)", opResultDays); err != nil {
 			return WriteResult{}, nil, err
 		}
 		if _, err := tx.Exec(ctx, "INSERT INTO op_results (project, op_id, fingerprint, result) VALUES ($1, $2, $3, $4)",

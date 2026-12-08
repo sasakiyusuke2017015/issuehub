@@ -492,6 +492,83 @@ func TestRevokeWhileWaitingBeforeLockWithStoredOpID(t *testing.T) {
 	}
 }
 
+// プロジェクトの行のロックを待っている間に token の期限が過ぎると、ロックを取った後の確かめ直しで 401
+// (トランザクションの始まりの時刻で判定しない)。通常の変更も、保存済みの opId の送り直しも同じ。
+func TestTokenExpiringWhileWaitingForLockIs401(t *testing.T) {
+	s := newStore(t)
+	importSample(t, s)
+	who, _ := writerOf(t, s, "sample")
+	m := meta(who)
+	m.Fingerprint = strings.Repeat("e", 64)
+	in := OpInput{OpID: "5a7c9e1b-3d5f-4a8c-9e0b-2d4f6a8c0e1b", Priority: str("P1")}
+	if _, err := s.Op(ctx, "sample", "P-0001", "priority", m, in); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name  string
+		write func() error
+	}{
+		{"通常の変更", func() error {
+			_, err := s.Submit(ctx, "sample", meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: "note", Body: str("# メモ\n")}}})
+			return err
+		}},
+		{"保存済みの opId の送り直し", func() error {
+			_, err := s.Op(ctx, "sample", "P-0001", "priority", m, in)
+			return err
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if _, err := s.Pool.Exec(ctx, "UPDATE api_tokens SET expires_at = NULL WHERE id = $1", who.TokenID); err != nil {
+				t.Fatal(err)
+			}
+			before := version(t, s, "sample")
+			holder, err := s.Pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer holder.Rollback(ctx)
+			if _, err := holder.Exec(ctx, "SELECT 1 FROM projects WHERE id = 'sample' FOR UPDATE"); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() { done <- c.write() }()
+			waitForLockWait(t, s)
+			if _, err := s.Pool.Exec(ctx, "UPDATE api_tokens SET expires_at = clock_timestamp() + interval '200 milliseconds' WHERE id = $1", who.TokenID); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(500 * time.Millisecond)
+			if err := holder.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-done; storeError(t, err).Status != 401 {
+				t.Fatalf("待っている間に期限の過ぎた token: %v", err)
+			}
+			if v := version(t, s, "sample"); v != before {
+				t.Fatalf("版が変わった: %d (前 %d)", v, before)
+			}
+		})
+	}
+}
+
+// waitForLockWait は、ほかの接続がロックで待ち始めるまで待つ。
+func waitForLockWait(t *testing.T, s *Store) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		var n int
+		if err := s.Pool.QueryRow(ctx, "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n > 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("書き込みがロックで待たない")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
 func TestFreezeRacingWriteDoesNotAdvanceAfterFreeze(t *testing.T) {
 	s := newStore(t)
 	importSample(t, s)
