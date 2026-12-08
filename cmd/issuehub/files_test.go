@@ -142,6 +142,45 @@ func TestCheckoutStatusPush(t *testing.T) {
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }
 
+// 控えは記録ごとに取り出した版を持つ。追加の checkout と一部の記録の push は、残した記録の版を進めないので、
+// その間に別の所で変わった記録を古い本文で送ると 409。
+func TestPushUsesEachRecordsTakenVersion(t *testing.T) {
+	client, _, _ := clientFixture(t)
+	plan := func(dir string) string { return filepath.Join(dir, "plans", "P-0001-sample.md") }
+	issue := func(dir string) string { return filepath.Join(dir, "issues", "I-0001-sample.md") }
+
+	t.Run("追加の checkout", func(t *testing.T) {
+		dir := t.TempDir()
+		mustRun(t, client, "records", "checkout", "sample", "P-0001", "--dir", dir)
+		mustRun(t, client, "records", "priority", "sample", "P-0001", "P1")
+		mustRun(t, client, "records", "checkout", "sample", "I-0001", "--dir", dir)
+		writeFile(t, plan(dir), strings.Replace(readFile(t, plan(dir)), "試しの Plan。", "試しの Plan。古い本文で書いた。", 1))
+		v := projectVersion(t, client)
+		if r := runWith(client, "records", "push", dir, "-m", "古い本文"); r.code == 0 || !strings.Contains(r.stderr, "409") {
+			t.Fatalf("追加の checkout の後の古い本文の push = %+v", r)
+		}
+		if projectVersion(t, client) != v {
+			t.Fatal("古い本文の push で版が進んだ")
+		}
+	})
+
+	t.Run("一部の記録の push", func(t *testing.T) {
+		dir := t.TempDir()
+		mustRun(t, client, "records", "checkout", "sample", "P-0001", "I-0001", "--dir", dir)
+		mustRun(t, client, "records", "priority", "sample", "I-0001", "P1")
+		writeFile(t, plan(dir), strings.Replace(readFile(t, plan(dir)), "試しの Plan。", "試しの Plan。先に送る。", 1))
+		mustRun(t, client, "records", "push", dir, "-m", "Plan だけ送る")
+		writeFile(t, issue(dir), readFile(t, issue(dir))+"\n古い本文で書いた。\n")
+		v := projectVersion(t, client)
+		if r := runWith(client, "records", "push", dir, "-m", "古い本文"); r.code == 0 || !strings.Contains(r.stderr, "409") {
+			t.Fatalf("一部の push の後の古い本文の push = %+v", r)
+		}
+		if projectVersion(t, client) != v {
+			t.Fatal("古い本文の push で版が進んだ")
+		}
+	})
+}
+
 // review-kit: 対象の指定の改訂と関係する記録と kit.json を出す。一式から push すると下書きの Review だけが入り、
 // 対象の今の改訂は変わらない。下書きでないファイルを変えた push は何も送らない。
 func TestReviewKitAndPush(t *testing.T) {

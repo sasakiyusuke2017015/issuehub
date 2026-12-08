@@ -25,12 +25,13 @@ const (
 	kitFile   = "kit.json"
 )
 
-// fileRecord は取り出した記録 1 件の控え。
+// fileRecord は取り出した記録 1 件の控え。Version はその本文を取り出したプロジェクトの版 (push の base になる)。
 type fileRecord struct {
 	ID          string `json:"id"`
 	Kind        string `json:"kind"`
 	Slug        string `json:"slug"`
 	Revision    int    `json:"revision"`
+	Version     int64  `json:"version"`
 	Path        string `json:"path"`
 	SHA256      string `json:"sha256,omitempty"`
 	Role        string `json:"role,omitempty"`
@@ -38,6 +39,7 @@ type fileRecord struct {
 }
 
 // fileState は state.json (checkout) と kit.json (reviews kit) の形。Draft があれば一式。
+// Version は控えの記録のうち最も新しく取り出した版 (表示用。push の base は記録ごとの Version から決める)。
 type fileState struct {
 	Project    string       `json:"project"`
 	Generation string       `json:"generation"`
@@ -176,7 +178,7 @@ func cmdRecordsCheckout(e env, args []string) error {
 	}
 	st := fileState{Project: project, Generation: docs[0].Generation, Version: docs[0].Version, TakenAt: time.Now().UTC(), Records: []fileRecord{}}
 	if old, kit, err := loadState(*dir); err == nil && !kit && old.Project == project && old.Generation == st.Generation {
-		// 前に取り出した記録の控えを残す (同じ記録は今の版で置き換える)
+		// 前に取り出した記録の控えを、取り出した版のまま残す (同じ記録は今の版で置き換える)
 		for _, r := range old.Records {
 			if !slices.Contains(ids, r.ID) {
 				st.Records = append(st.Records, r)
@@ -189,7 +191,7 @@ func cmdRecordsCheckout(e env, args []string) error {
 		if err := writeFileIn(*dir, path, []byte(d.Body)); err != nil {
 			return err
 		}
-		st.Records = append(st.Records, fileRecord{ID: d.ID, Kind: d.Kind, Slug: d.Slug, Revision: d.Revision, Path: path, SHA256: sha256Of([]byte(d.Body))})
+		st.Records = append(st.Records, fileRecord{ID: d.ID, Kind: d.Kind, Slug: d.Slug, Revision: d.Revision, Version: d.Version, Path: path, SHA256: sha256Of([]byte(d.Body))})
 		fmt.Fprintln(e.stdout, path)
 	}
 	return saveState(*dir, stateFile, st)
@@ -287,7 +289,12 @@ func cmdRecordsPush(e env, args []string) error {
 		fmt.Fprintln(e.stderr, "変わったファイルが無い (何も送っていない)")
 		return nil
 	}
-	in := store.ChangesetInput{Base: &st.Version, BaseGeneration: st.Generation, Message: *message, Changes: []store.Change{}}
+	// base は送る記録を取り出した版のうち最も古いもの (どの本文にも、取り出した後の変更を競合として見せる)
+	baseVersion := changed[0].Version
+	for _, r := range changed {
+		baseVersion = min(baseVersion, r.Version)
+	}
+	in := store.ChangesetInput{Base: &baseVersion, BaseGeneration: st.Generation, Message: *message, Changes: []store.Change{}}
 	bodies := map[string]string{}
 	for _, r := range changed {
 		p, _ := safeJoin(dir, r.Path)
@@ -353,9 +360,10 @@ func cmdRecordsPush(e env, args []string) error {
 		if err := writeFileIn(dir, r.Path, []byte(doc.Body)); err != nil {
 			return err
 		}
-		st.Records[i].Revision, st.Records[i].SHA256 = doc.Revision, sha256Of([]byte(doc.Body))
+		st.Records[i].Revision, st.Records[i].Version, st.Records[i].SHA256 = doc.Revision, doc.Version, sha256Of([]byte(doc.Body))
+		st.Version = max(st.Version, doc.Version)
 	}
-	st.Version = res.Version
+	// 送らなかった記録は、取り出した版のまま残す
 	return saveState(dir, stateFile, st)
 }
 
@@ -443,7 +451,7 @@ func cmdReviewsKit(e env, args []string) error {
 		}
 	}
 	for _, r := range kit.Records {
-		st.Records = append(st.Records, fileRecord{ID: r.ID, Kind: r.Kind, Slug: r.Slug, Revision: r.Revision, Path: r.Path, SHA256: r.SHA256, Role: r.Role, Unavailable: r.Unavailable})
+		st.Records = append(st.Records, fileRecord{ID: r.ID, Kind: r.Kind, Slug: r.Slug, Revision: r.Revision, Version: kit.Version, Path: r.Path, SHA256: r.SHA256, Role: r.Role, Unavailable: r.Unavailable})
 		if r.Unavailable {
 			fmt.Fprintf(e.stdout, "%s  %s@%d は履歴なし (一式に入れていない)\n", r.Role, r.ID, r.Revision)
 			continue
