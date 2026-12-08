@@ -6,77 +6,16 @@ import (
 	"testing"
 )
 
-// KeepLineEndings は改行が混ざった本文で、書き換えていない行の改行を元に戻す。
-func TestKeepLineEndings(t *testing.T) {
-	prev := "a\r\nb\nc\r\nd\n"
-	for _, c := range []struct{ name, next, want string }{
-		{"1 行を変えた", "a\r\nB\r\nc\r\nd\r\n", "a\r\nB\nc\r\nd\n"},
-		{"行を足した", "a\r\nb\r\nx\r\nc\r\nd\r\n", "a\r\nb\nx\r\nc\r\nd\n"},
-		{"行を消した", "a\r\nc\r\nd\r\n", "a\r\nc\r\nd\n"},
-		{"末尾に足した", "a\r\nb\r\nc\r\nd\r\n\r\ne\r\n", "a\r\nb\nc\r\nd\n\r\ne\r\n"},
+// 置き換えは語のある行の中だけを変え、ほかの行と改行 (混ざっていても・末尾に無くても) は元のバイト列のまま。
+func TestReplacePlaceholdersKeepsLineEndings(t *testing.T) {
+	resolve := func(tok string) (string, bool) { return "I-0005", tok == "id" }
+	for _, c := range []struct{ text, want string }{
+		{"# {{id}}: x\r\na\nb {{id}}\r\nc", "# I-0005: x\r\na\nb I-0005\r\nc"},
+		{"a\n{{id}}\r\n", "a\nI-0005\r\n"},
+		{"語なし\r\nb\n", "語なし\r\nb\n"},
 	} {
-		if got := KeepLineEndings(prev, c.next); got != c.want {
-			t.Errorf("%s: %q, want %q", c.name, got, c.want)
-		}
-	}
-	if got := KeepLineEndings("a\r\nb\r\n", "a\r\nB\r\n"); got != "a\r\nB\r\n" {
-		t.Errorf("そろった改行: %q", got)
-	}
-}
-
-// 全文の更新の置き換えは、前の本文に既にある語を残し、新しく足された語だけを置き換える。
-func TestReplaceAddedPlaceholdersKeepsOldTokens(t *testing.T) {
-	resolve := func(tok string) (string, bool) {
-		if tok == "id" {
-			return "P-0001", true
-		}
-		return "", false
-	}
-	prev := "# x\r\n\r\n地の文の {{id}} と {{new:k}}。\r\n\nほかの行\n"
-	for _, c := range []struct{ name, text, want, unresolved string }{
-		{"同じ本文", prev, prev, ""},
-		{"前に足した語", "足した {{id}}\r\n" + prev, "足した P-0001\r\n" + prev, ""},
-		{"語のある行を直した", strings.Replace(prev, "地の文の", "直した地の文の", 1), strings.Replace(prev, "地の文の", "直した地の文の", 1), ""},
-		{"足した解決できない語", prev + "{{new:z}}\n", prev + "{{new:z}}\n", "{{new:z}}"},
-		{"同じ語を 2 つ目として足した", prev + "もう 1 つの {{id}}\n", prev + "もう 1 つの P-0001\n", ""},
-		{"コードの中は見ない", prev + "`{{new:z}}`\n", prev + "`{{new:z}}`\n", ""},
-	} {
-		got, unresolved := ReplaceAddedPlaceholders(c.text, prev, resolve)
-		if got != c.want || strings.Join(unresolved, ",") != c.unresolved {
-			t.Errorf("%s: %q %v, want %q %q", c.name, got, unresolved, c.want, c.unresolved)
-		}
-	}
-}
-
-// 新しく足した語の判定は、前の改訂との行の差分 (並びを保つ) の塊ごと。塊の中では、消えた行と似た行 (語を除いた先頭と末尾が同じ) の
-// 語を前からある語として残し、残りは塊の先頭から消えた行の語の数だけ残す (区別できない形は置き換えない側に倒す)。
-func TestReplaceAddedPlaceholdersByHunk(t *testing.T) {
-	resolve := func(tok string) (string, bool) {
-		if tok == "id" {
-			return "P-0001", true
-		}
-		return "", false
-	}
-	prev := "# x\n\n前の段落。\n\n作るときは {{id}} と書く。\n\nほかの行\n"
-	edit := func(old, next string) string { return strings.Replace(prev, old, next, 1) }
-	for _, c := range []struct{ name, text, want string }{
-		{"同じ本文", prev, prev},
-		// 前からある語の行を直し、その前に同じ語を足した: 直した行の語を残し、足した語を置き換える
-		{"直した行の前のすぐ前に足した", edit("作るときは {{id}} と書く。", "画像 {{id}} の行\n作るときは H1 に {{id}} と書く。"), edit("作るときは {{id}} と書く。", "画像 P-0001 の行\n作るときは H1 に {{id}} と書く。")},
-		{"直した行の前の別の所に足した", strings.Replace(edit("作るときは {{id}} と書く。", "作るときは H1 に {{id}} と書く。"), "前の段落。", "前の段落。足した {{id}}。", 1), strings.Replace(edit("作るときは {{id}} と書く。", "作るときは H1 に {{id}} と書く。"), "前の段落。", "前の段落。足した P-0001。", 1)},
-		{"直した行の後に足した", edit("作るときは {{id}} と書く。", "作るときは H1 に {{id}} と書く。\n画像 {{id}} の行"), edit("作るときは {{id}} と書く。", "作るときは H1 に {{id}} と書く。\n画像 P-0001 の行")},
-		// 前からある語の行を消し、同じ語の行を別の所に足した: 足した語を置き換える
-		{"消して別の所に足した", strings.Replace(edit("作るときは {{id}} と書く。\n\n", ""), "前の段落。", "画像 {{id}} の行\n\n前の段落。", 1), strings.Replace(edit("作るときは {{id}} と書く。\n\n", ""), "前の段落。", "画像 P-0001 の行\n\n前の段落。", 1)},
-		// 同じ所で、似ていない行に書き換えた: 区別できないので置き換えない (起票に書いた形)
-		{"消して同じ所に足した", edit("作るときは {{id}} と書く。", "画像 {{id}} の行"), edit("作るときは {{id}} と書く。", "画像 {{id}} の行")},
-		// 同じ行を写して増やした: 写しは新しく足した行なので置き換える
-		{"同じ行を写した", edit("作るときは {{id}} と書く。", "作るときは {{id}} と書く。\n作るときは {{id}} と書く。"), edit("作るときは {{id}} と書く。", "作るときは {{id}} と書く。\n作るときは P-0001 と書く。")},
-		// 行を動かしただけなら残す
-		{"行を動かした", "# x\n\n作るときは {{id}} と書く。\n\n前の段落。\n\nほかの行\n", "# x\n\n作るときは {{id}} と書く。\n\n前の段落。\n\nほかの行\n"},
-	} {
-		got, unresolved := ReplaceAddedPlaceholders(c.text, prev, resolve)
-		if got != c.want || len(unresolved) != 0 {
-			t.Errorf("%s:\n got %q %v\nwant %q", c.name, got, unresolved, c.want)
+		if got, unresolved := ReplacePlaceholders(c.text, resolve); got != c.want || len(unresolved) != 0 {
+			t.Errorf("%q: %q %v, want %q", c.text, got, unresolved, c.want)
 		}
 	}
 }

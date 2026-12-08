@@ -322,6 +322,61 @@ func TestPlaceholdersInCodeStay(t *testing.T) {
 	}
 }
 
+// 置き換えるのは作る記録だけ。更新は、同じ変更で宣言した key と同じ名前の {{new:…}} も含めて、送った文字のまま保存する。
+func TestUpdateKeepsPlaceholders(t *testing.T) {
+	s := newStore(t)
+	importSample(t, s)
+	who, _ := writerOf(t, s, "sample")
+	p, err := s.GetRecord(ctx, "sample", "I-0001", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated := p.Body + "\n更新の {{id}} と {{new:a}} と {{new:zz}}\n"
+	res, err := s.Submit(ctx, "sample", meta(who), ChangesetInput{Base: &p.Version, BaseGeneration: p.Generation, Changes: []Change{
+		{Op: "create", Kind: "issue", Key: "a", Slug: "a", Body: str(newIssue + "\n作る {{id}} と {{new:a}}\n")},
+		{Op: "update", ID: "I-0001", Body: &updated},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := body(t, s, "sample", "I-0001"); b != updated {
+		t.Fatalf("更新の本文が変わった:\n%s", b)
+	}
+	id := res.Created["a"]
+	if b := body(t, s, "sample", id); !strings.HasPrefix(b, "# "+id+": ") || !strings.Contains(b, "作る "+id+" と "+id+"\n") {
+		t.Fatalf("作る記録の置き換え:\n%s", b)
+	}
+	consistent(t, s, "sample")
+}
+
+// 大きな本文の更新は置き換えを通らず、行数に比例する時間で済む (行の組み合わせを比べない)。
+func TestLargeUpdateIsLinear(t *testing.T) {
+	s := newStore(t)
+	importSample(t, s)
+	who, _ := writerOf(t, s, "sample")
+	p, err := s.GetRecord(ctx, "sample", "I-0001", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	b.WriteString(p.Body)
+	for i := 0; b.Len() < 5<<20-64; i++ {
+		fmt.Fprintf(&b, "\n行 %d の {{id}} と {{new:k%d}}", i, i)
+	}
+	big := b.String() + "\n"
+	start := time.Now()
+	if _, err := s.Submit(ctx, "sample", meta(who), ChangesetInput{Base: &p.Version, BaseGeneration: p.Generation,
+		Changes: []Change{{Op: "update", ID: "I-0001", Body: &big}}}); err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(start); d > 20*time.Second {
+		t.Fatalf("5 MiB の更新に %v かかった", d)
+	}
+	if body(t, s, "sample", "I-0001") != big {
+		t.Fatal("大きな本文の更新が変わった")
+	}
+}
+
 func TestImages(t *testing.T) {
 	s := newStore(t)
 	importSample(t, s)

@@ -206,9 +206,9 @@ func SetStep(kind Kind, text, section string, no int, mark, date, owner, note st
 			line += " · " + note
 		}
 	}
-	eol, lines := splitLines(text)
-	lines[st.Line] = line
-	return strings.Join(lines, eol), nil
+	d := newLineDoc(text)
+	d.lines[st.Line] = line
+	return d.String(), nil
 }
 
 // SetAllStepsOK は節の未の手順をすべて OK にする。
@@ -332,12 +332,13 @@ func LogDecision(text, date, decision, reason string) (string, error) {
 }
 
 func appendDecisionLog(text, line string) (string, error) {
-	eol, lines := splitLines(text)
-	t := firstSectionTable(lines, "## 判断ログ")
+	d := newLineDoc(text)
+	t := firstSectionTable(d.lines, "## 判断ログ")
 	if t == nil {
 		return "", &NotFoundError{What: "## 判断ログ の表"}
 	}
-	return strings.Join(insertLines(lines, t.end+1, line), eol), nil
+	d.insert(t.end+1, line)
+	return d.String(), nil
 }
 
 // SetPriority は Plan・起票の優先度を書く (空は行を消す)。
@@ -358,41 +359,42 @@ func SetIssueTitle(text, id, title string) (string, error) {
 	if title == "" {
 		return "", &OpError{"題名が空"}
 	}
-	eol, lines := splitLines(text)
-	for i, l := range lines {
+	d := newLineDoc(text)
+	for i, l := range d.lines {
 		if strings.HasPrefix(l, "# ") {
-			lines[i] = "# " + id + ": " + title
-			return strings.Join(lines, eol), nil
+			d.lines[i] = "# " + id + ": " + title
+			return d.String(), nil
 		}
 	}
 	return "", &OpError{"見出し (# " + id + ": <課題>) が無い"}
 }
 
-// AppendIssueNote は起票の本文の末尾に空行と 1 行を足す (やらない の理由など)。今の本文は変えない。
+// AppendIssueNote は起票の本文の末尾に空行と 1 行を足す (やらない の理由など)。今の本文の行と改行は変えない
+// (末尾に改行が無い本文は、足した後も末尾に改行が無い。RemoveLastIssueNote で外すと元のバイト列に戻る)。
 // 足した行が起票の本文のコードフェンスの外に来ない (`## 系譜` が無い・末尾のフェンスが閉じていない) ときは、
 // RemoveLastIssueNote で外せないので誤り。
 func AppendIssueNote(text, line string) (string, error) {
-	eol, _ := splitLines(text)
-	next := text
-	if next != "" && !strings.HasSuffix(next, eol) {
-		next += eol
+	d := newLineDoc(text)
+	at := len(d.lines)
+	if d.lines[at-1] == "" {
+		// 末尾の改行の後ろの空の行の前に足す
+		at--
 	}
-	next += eol + line + eol
-	_, lines := splitLines(next)
-	at := len(lines) - 2
-	if body := issueBodyStart(lines); body < 0 || at < body {
+	d.insert(at, "", line)
+	if body := issueBodyStart(d.lines); body < 0 || at+1 < body {
 		return "", &OpError{"## 系譜 が無いので本文に書けない"}
 	}
-	if fencedLineIndexes(lines)[at] {
+	if fencedLineIndexes(d.lines)[at+1] {
 		return "", &OpError{"本文の末尾のコードフェンスが閉じていない (閉じてから書く)"}
 	}
-	return next, nil
+	return d.String(), nil
 }
 
 // RemoveLastIssueNote は起票の本文 (`## 系譜` の表より後ろ) のコードフェンスの外で prefix で始まる最後の行と、
 // その直前の空行だけを外す。ほかの行と改行は変えない。無ければ text のまま。
 func RemoveLastIssueNote(text, prefix string) string {
-	eol, lines := splitLines(text)
+	d := newLineDoc(text)
+	lines := d.lines
 	body := issueBodyStart(lines)
 	if body < 0 {
 		return text
@@ -411,8 +413,8 @@ func RemoveLastIssueNote(text, prefix string) string {
 	if at-1 >= body && lines[at-1] == "" {
 		from = at - 1
 	}
-	out := append(append([]string{}, lines[:from]...), lines[at+1:]...)
-	return strings.Join(out, eol)
+	d.remove(from, at+1)
+	return d.String()
 }
 
 // issueBodyStart は起票の本文 (`## 系譜` の表より後ろ。表が無ければ見出しの次) の最初の行の添字。見出しが無ければ -1。
@@ -427,20 +429,30 @@ func issueBodyStart(lines []string) int {
 	return sec.start + 1
 }
 
-// SetIssueBody は起票の本文 (`## 系譜` の表より後ろ) を書き換える。
+// SetIssueBody は起票の本文 (`## 系譜` の表より後ろ) を書き換える。前の行と改行は変えない。本文の行は直前の行の改行で継ぎ、
+// 末尾に改行があるかは元の本文に合わせる。
 func SetIssueBody(text, body string) (string, error) {
-	eol, lines := splitLines(text)
-	end := issueBodyStart(lines)
+	d := newLineDoc(text)
+	end := issueBodyStart(d.lines)
 	if end < 0 {
 		return "", &OpError{"## 系譜 が無い"}
 	}
-	out := append([]string{}, lines[:end]...)
-	body = strings.Trim(strings.ReplaceAll(body, "\r\n", "\n"), "\n")
-	if body != "" {
-		out = append(out, "")
-		out = append(out, strings.Split(body, "\n")...)
+	tail := !strings.HasSuffix(text, "\n")
+	lines, ends := d.lines[:end:end], d.ends[:end:end]
+	if ends[end-1] == "" {
+		ends[end-1] = d.firstEnd()
 	}
-	return strings.Join(out, eol) + eol, nil
+	eol := ends[end-1]
+	if body = strings.Trim(strings.ReplaceAll(body, "\r\n", "\n"), "\n"); body != "" {
+		for _, l := range append([]string{""}, strings.Split(body, "\n")...) {
+			lines, ends = append(lines, l), append(ends, eol)
+		}
+	}
+	if tail {
+		ends[len(ends)-1] = ""
+	}
+	d.lines, d.ends = lines, ends
+	return d.String(), nil
 }
 
 var issueMarkRe = regexp.MustCompile(`起票 (I-\d{4,})$`)
@@ -462,7 +474,7 @@ func MarkStepIssue(kind Kind, text, section string, no int, issueID string) (str
 	if st.Mark != "ng" || st.Record == nil || st.Record.Note == nil {
 		return "", &OpError{fmt.Sprintf("%s の手順 %d は不具合でない", section, no)}
 	}
-	eol, lines := splitLines(text)
-	lines[st.Line] = "- [!] " + st.Body + " — " + st.Record.Date + " " + st.Record.Owner + " · " + *st.Record.Note + " 起票 " + issueID
-	return strings.Join(lines, eol), nil
+	d := newLineDoc(text)
+	d.lines[st.Line] = "- [!] " + st.Body + " — " + st.Record.Date + " " + st.Record.Owner + " · " + *st.Record.Note + " 起票 " + issueID
+	return d.String(), nil
 }

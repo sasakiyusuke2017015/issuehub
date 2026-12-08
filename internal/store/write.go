@@ -39,8 +39,6 @@ type Change struct {
 	Body *string `json:"body,omitempty"`
 	// open は reviews new で作った依頼中の Review (API の要求からは付かない)
 	open bool
-	// raw は本文の {{id}}・{{new:<key>}} を置き換えない (操作の口が組み立てた全文。API の要求からは付かない)
-	raw bool
 	// after は番号を振った後に本文を組み立てる (key → 作った ID を受ける。操作の口の ng-issue の印。API の要求からは付かない)
 	after func(created map[string]string) (string, error)
 	// head は作る記録の本文の前に置く文字を、振った ID から組み立てる (置き換えに通さない。起票の口の H1 とヘッダで、
@@ -449,9 +447,8 @@ func (w *writer) imageTarget(target string) (string, bool) {
 	return resolved, len(unresolved) == 0
 }
 
-// placeholders は送られた本文の {{id}}・{{new:<key>}} を置き換える。作成は全部を、全文の更新は前の改訂 (のコードの外) に
-// 無く新しく足された語だけを置き換え、前の改訂から残る語は置き換えず解決できない語にも数えない ({{id}} は記録の ID、
-// {{new:<key>}} は同じ要求で作る記録)。メモの本文と操作の口が組み立てた全文は置き換えない。
+// placeholders は作る記録の本文の {{id}}・{{new:<key>}} を置き換える ({{id}} は記録の ID、{{new:<key>}} は同じ要求で作る記録。
+// Plan の「番号」)。更新する記録の本文は置き換えず、送られた文字をそのまま持つ (解決できない語にも数えない)。メモの本文も置き換えない。
 func (w *writer) placeholders(c Change, kind string, prev *modelRec) (string, error) {
 	switch {
 	case c.after != nil:
@@ -460,14 +457,10 @@ func (w *writer) placeholders(c Change, kind string, prev *modelRec) (string, er
 			return "", opError(err)
 		}
 		return text, nil
-	case c.raw || kind == "note":
+	case prev != nil || kind == "note":
 		return *c.Body, nil
 	}
-	before := ""
-	if prev != nil {
-		before = prev.stored
-	}
-	text, unresolved := core.ReplaceAddedPlaceholders(*c.Body, before, func(tok string) (string, bool) {
+	text, unresolved := core.ReplacePlaceholders(*c.Body, func(tok string) (string, bool) {
 		if tok == "id" {
 			return c.ID, c.ID != ledgerID
 		}

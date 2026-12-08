@@ -78,7 +78,8 @@ func headingAt(lines []string, heading string) int {
 
 // mapTableRows は見出しの節の表の本文の行に fn を当てる (fn が nil を返せば変えない)。
 func mapTableRows(text, heading string, fn func(cells []string, i int) []string) string {
-	eol, lines := splitLines(text)
+	d := newLineDoc(text)
+	lines := d.lines
 	t := firstSectionTable(lines, heading)
 	if t == nil {
 		return text
@@ -88,7 +89,7 @@ func mapTableRows(text, heading string, fn func(cells []string, i int) []string)
 			lines[i] = tableRowOf(next)
 		}
 	}
-	return strings.Join(lines, eol)
+	return d.String()
 }
 
 // appendTableRows は見出しの節の表の末尾に行を足す。表が無ければ見出しの直後に、見出しも無ければ before の見出しの前

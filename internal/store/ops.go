@@ -158,9 +158,8 @@ func (s *Store) Op(ctx context.Context, project, id, op string, meta WriteMeta, 
 				if err == nil && in.Body != nil {
 					next, err = core.SetIssueBody(next, *in.Body)
 				}
-				for k, v := range in.Images {
-					images[strings.Replace(k, "{{id}}/", id+"/", 1)] = v
-				}
+				// 更新する記録の本文は置き換えないので、images も起票の ID で書く ({{...}} は作る記録だけを指す)
+				maps.Copy(images, in.Images)
 			}
 		case "ng-issue":
 			if err = wantKind(r, "plan", "ledger"); err != nil {
@@ -203,8 +202,7 @@ func (s *Store) Op(ctx context.Context, project, id, op string, meta WriteMeta, 
 			if next, err = core.MarkStepIssue(kind, text, in.Row, in.No, "{{new:issue}}"); err == nil {
 				row, no := in.Row, in.No
 				after = func(created map[string]string) (string, error) {
-					marked, err := core.MarkStepIssue(kind, text, row, no, created["issue"])
-					return core.KeepLineEndings(text, marked), err
+					return core.MarkStepIssue(kind, text, row, no, created["issue"])
 				}
 			}
 		default:
@@ -213,11 +211,7 @@ func (s *Store) Op(ctx context.Context, project, id, op string, meta WriteMeta, 
 		if err != nil {
 			return nil, nil, opError(err)
 		}
-		// 改行が混ざった本文でも、触らない行の改行を変えない
-		next = core.KeepLineEndings(text, next)
-		// 操作の口が組み立てた全文は {{id}}・{{new:<key>}} を置き換えない (指定の行の外を変えない)。
-		// issue-update は送られた本文で全文を書くので、全文の更新と同じく新しく足された語だけを置き換える
-		changes := append(extra, Change{Op: "update", ID: id, Body: &next, raw: op != "issue-update", after: after})
+		changes := append(extra, Change{Op: "update", ID: id, Body: &next, after: after})
 		return changes, images, nil
 	}
 	res, err := s.write(ctx, project, w)

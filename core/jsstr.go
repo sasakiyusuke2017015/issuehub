@@ -2,6 +2,7 @@ package core
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -74,47 +75,74 @@ func splitLineEnds(text string) (lines, ends []string) {
 	}
 }
 
-// KeepLineEndings は、改行が混ざった prev を書き換えた next (改行を 1 つにそろえて継いだもの) の行のうち、prev と先頭から・
-// 末尾から同じ行と、書き換えた所が同じ行数ならその行にも、prev のその行の改行を付け直す (触らない行の改行を変えない)。
-// prev の改行がそろっていれば next のまま。
-func KeepLineEndings(prev, next string) string {
-	pl, pe := splitLineEnds(prev)
-	mixed := false
-	for _, e := range pe {
-		if e != "" && e != pe[0] {
-			mixed = true
-			break
+// lineDoc は本文を、行の中身 (lines。splitLines と同じ分け方) と行ごとの改行 (ends。最後の行は空) に分けて持つ。
+// 書き換える関数は lines を変え、行を足すのは insert、消すのは remove で行う。触らない行の中身と改行は、元のバイト列のまま継ぐ。
+type lineDoc struct {
+	lines, ends []string
+}
+
+func newLineDoc(text string) *lineDoc {
+	lines, ends := splitLineEnds(text)
+	return &lineDoc{lines, ends}
+}
+
+func (d *lineDoc) String() string {
+	var b strings.Builder
+	for i, l := range d.lines {
+		b.WriteString(l)
+		b.WriteString(d.ends[i])
+	}
+	return b.String()
+}
+
+// firstEnd は本文で最初に出てくる改行 (無ければ `\n`)。
+func (d *lineDoc) firstEnd() string {
+	for _, e := range d.ends {
+		if e != "" {
+			return e
 		}
 	}
-	if !mixed {
-		return next
+	return "\n"
+}
+
+// insert は at の前に行を足す。足す行の改行は直前の行の改行にそろえる。直前の行が改行の無い最後の行なら、その行に本文で
+// 最初に出てくる改行を付け、足した最後の行を改行なしにする (末尾に改行が無い本文は、足した後も末尾に改行が無い)。
+// 先頭に足すときは、次の行の改行にそろえる。
+func (d *lineDoc) insert(at int, add ...string) {
+	if len(add) == 0 {
+		return
 	}
-	nl, ne := splitLineEnds(next)
-	i := 0
-	// 最後の行 (改行の後ろ) どうしは末尾から対にする
-	for i < len(pl)-1 && i < len(nl)-1 && pl[i] == nl[i] {
-		ne[i] = pe[i]
-		i++
+	end, tail := "", false
+	switch {
+	case at > 0 && d.ends[at-1] == "":
+		end, tail = d.firstEnd(), true
+		d.ends[at-1] = end
+	case at > 0:
+		end = d.ends[at-1]
+	case d.ends[0] != "":
+		end = d.ends[0]
+	default:
+		end = d.firstEnd()
 	}
-	a, b := len(pl)-1, len(nl)-1
-	for a >= i && b >= i && pl[a] == nl[b] {
-		ne[b] = pe[a]
-		a, b = a-1, b-1
+	ends := make([]string, len(add))
+	for i := range ends {
+		ends[i] = end
 	}
-	if a-i == b-i {
-		for k := 0; i+k <= b; k++ {
-			if pe[i+k] != "" {
-				ne[i+k] = pe[i+k]
-			}
-		}
+	if tail {
+		ends[len(ends)-1] = ""
 	}
-	ne[len(ne)-1] = ""
-	var out strings.Builder
-	for k, l := range nl {
-		out.WriteString(l)
-		out.WriteString(ne[k])
+	d.lines = slices.Concat(d.lines[:at], add, d.lines[at:])
+	d.ends = slices.Concat(d.ends[:at], ends, d.ends[at:])
+}
+
+// remove は from から to の前までの行を消す。最後の行まで消すときは、残った最後の行が消した最後の行の改行 (空) を継ぐ
+// (insert で末尾に足した行を消すと元のバイト列に戻る)。
+func (d *lineDoc) remove(from, to int) {
+	if to == len(d.lines) && from > 0 {
+		d.ends[from-1] = d.ends[to-1]
 	}
-	return out.String()
+	d.lines = slices.Concat(d.lines[:from], d.lines[to:])
+	d.ends = slices.Concat(d.ends[:from], d.ends[to:])
 }
 
 // splitLineBreaks は JavaScript の text.split(/\r?\n/)。

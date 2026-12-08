@@ -899,6 +899,110 @@ func TestPushDoesNotTakeBackFromOtherGeneration(t *testing.T) {
 	}
 }
 
+// 送った後、本文を読んでから改訂の一覧を読むまでに作り直されたら、何も書かない (控えも変えない)。
+func TestPushStopsWhenRecreatedBeforeRevisions(t *testing.T) {
+	client, vars, _ := clientFixture(t)
+	dir := t.TempDir()
+	mustRun(t, client, "records", "checkout", "sample", "P-0001", "--dir", dir)
+	plan := filepath.Join(dir, "plans", "P-0001-sample.md")
+	edited := strings.Replace(readFile(t, plan), "試しの Plan。", "試しの Plan。送る。", 1)
+	writeFile(t, plan, edited)
+	statePath := filepath.Join(dir, filepath.FromSlash(stateFile))
+	state := readFile(t, statePath)
+	target, err := url.Parse(client["ISSUEHUB_URL"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	pushed, recreated := false, false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method == "POST" && strings.HasSuffix(req.URL.Path, "/changesets") {
+			pushed = true
+		} else if pushed && req.Method == "GET" && req.URL.Path == "/api/v1/projects/sample/records/P-0001/revisions" {
+			pushed, recreated = false, true
+			if r := runWith(vars, "projects", "drop", "sample", "--confirm", "sample"); r.code != 0 {
+				t.Errorf("drop = %+v", r)
+			}
+			repo, sha := gitRepo(t, filepath.Join("..", "..", "internal", "store", "testdata"))
+			if r := runWith(vars, "projects", "import", "sample", repo, sha); r.code != 0 {
+				t.Errorf("import = %+v", r)
+			}
+		}
+		proxy.ServeHTTP(w, req)
+	}))
+	defer srv.Close()
+	via := map[string]string{"ISSUEHUB_URL": srv.URL, "ISSUEHUB_TOKEN": client["ISSUEHUB_TOKEN"]}
+	if r := runWith(via, "records", "push", dir, "-m", "送る"); !recreated || r.code == 0 || !strings.Contains(r.stderr, "作り直された") {
+		t.Fatalf("改訂の一覧の前に作り直された push = %+v", r)
+	}
+	if readFile(t, plan) != edited || readFile(t, statePath) != state {
+		t.Fatal("ほかの世代の本文か版を置き場に書いた")
+	}
+}
+
+// 複数の記録を送ったとき、取り出し直しは全部の記録を読み終えてから、ファイルごとに置き換える直前に手元を比べる。
+// 後の記録を読んでいる間に先の記録のファイルを書き換えても、そのファイルは上書きしない。控えは記録ごとに同じ改訂の組。
+func TestPushComparesEachFileJustBeforeWriting(t *testing.T) {
+	client, _, _ := clientFixture(t)
+	dir := t.TempDir()
+	mustRun(t, client, "records", "checkout", "sample", "P-0001", "I-0001", "--dir", dir)
+	files := map[string]string{
+		"P-0001": filepath.Join(dir, "plans", "P-0001-sample.md"),
+		"I-0001": filepath.Join(dir, "issues", "I-0001-sample.md"),
+	}
+	sent := map[string]string{}
+	for id, f := range files {
+		sent[id] = readFile(t, f) + "\n送る " + id + "。\n"
+		writeFile(t, f, sent[id])
+	}
+	version := projectVersion(t, client) + 1
+	target, err := url.Parse(client["ISSUEHUB_URL"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	pushed := false
+	first, late := "", ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method == "POST" && strings.HasSuffix(req.URL.Path, "/changesets") {
+			pushed = true
+		} else if id := strings.TrimPrefix(req.URL.Path, "/api/v1/projects/sample/records/"); pushed && req.Method == "GET" && files[id] != "" {
+			if first == "" {
+				first = id
+			} else if late == "" {
+				late = sent[first] + "後から書いた。\n"
+				writeFile(t, files[first], late)
+			}
+		}
+		proxy.ServeHTTP(w, req)
+	}))
+	defer srv.Close()
+	via := map[string]string{"ISSUEHUB_URL": srv.URL, "ISSUEHUB_TOKEN": client["ISSUEHUB_TOKEN"]}
+	r := runWith(via, "records", "push", dir, "-m", "送る")
+	if r.code != 0 || late == "" || !strings.Contains(r.stderr, first+" (") || !strings.Contains(r.stderr, "取り出し直していない") {
+		t.Fatalf("後の記録を読む間に書き換えた push = %+v", r)
+	}
+	var st fileState
+	if err := json.Unmarshal([]byte(readFile(t, filepath.Join(dir, filepath.FromSlash(stateFile)))), &st); err != nil {
+		t.Fatal(err)
+	}
+	for _, rec := range st.Records {
+		server := mustRun(t, client, "records", "get", "sample", rec.ID).stdout
+		if rec.Version != version || rec.Revision != 2 {
+			t.Fatalf("%s の控えの版 %d・改訂 %d (送った版 %d・改訂 2)", rec.ID, rec.Version, rec.Revision, version)
+		}
+		if rec.ID == first {
+			if readFile(t, files[first]) != late || rec.SHA256 != sha256Of([]byte(sent[first])) {
+				t.Fatalf("%s: 書き換えたファイルを上書きしたか、控えが送った本文の組でない", first)
+			}
+			continue
+		}
+		if got := readFile(t, files[rec.ID]); got != server || rec.SHA256 != sha256Of([]byte(server)) {
+			t.Fatalf("%s を取り出し直していない:\n%s", rec.ID, got)
+		}
+	}
+}
+
 // 送った後に手元のファイルが書き換えられていたら、取り出し直しで上書きせずに案内を出し、次の push でその変更を送る。
 func TestPushDoesNotOverwriteFileEditedAfterSend(t *testing.T) {
 	client, _, _ := clientFixture(t)

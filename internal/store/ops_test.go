@@ -330,15 +330,17 @@ func TestPlaceholdersInProseAreKept(t *testing.T) {
 	if b := body(t, s, "sample", "P-0001"); b != current {
 		t.Fatalf("同じ本文の送り直しで変わった:\n%s\n--- want\n%s", b, current)
 	}
-	added := strings.Replace(current, "試しの Plan。\n", "試しの Plan。\n\n足した行の {{id}}。\n", 1)
-	if _, err := update(added); err != nil {
-		t.Fatal(err)
-	}
-	if b := keeps("P-0001", planProse, "全文の更新"); b != strings.Replace(added, "足した行の {{id}}。", "足した行の P-0001。", 1) {
-		t.Fatalf("足した語だけを置き換えていない:\n%s", b)
-	}
-	if _, err := update(strings.Replace(added, "足した行の {{id}}。", "足した行の {{new:zz}}。", 1)); storeError(t, err).Status != 422 {
-		t.Fatalf("足した解決できない語: %v", err)
+	// 更新は置き換えない: 足した {{id}} も解決できない {{new:…}} も、送った文字のまま保存する
+	for _, added := range []string{
+		strings.Replace(current, "試しの Plan。\n", "試しの Plan。\n\n足した行の {{id}}。\n", 1),
+		strings.Replace(current, "試しの Plan。\n", "試しの Plan。\n\n足した行の {{new:zz}}。\n", 1),
+	} {
+		if _, err := update(added); err != nil {
+			t.Fatal(err)
+		}
+		if b := keeps("P-0001", planProse, "全文の更新"); b != added {
+			t.Fatalf("更新の本文が変わった:\n%s", b)
+		}
 	}
 	// メモの本文は置き換えない
 	note := "# API のメモ\n\n同じ変更の中で作る記録は {{new:<key>}} で指し、作る記録の H1 は {{id}} と書く。\n"
@@ -593,7 +595,9 @@ func TestOpImagesAreChecked(t *testing.T) {
 			{"step", "P-0001", "step", OpInput{Row: "検証 1", No: 1, Mark: "ok", Images: img("P-0001")}, "invalid_image_ref"},
 			{"skip", "P-0001", "skip", OpInput{Row: "検証 1", Reason: "r", Images: img("P-0001")}, "invalid_image_ref"},
 			{"wontdo", "I-0001", "wontdo", OpInput{Reason: "r", Images: img("I-0001")}, "invalid_image_ref"},
-			{"issue-update の対応", "I-0001", "issue-update", OpInput{Images: img("{{id}}")}, "image_missing"},
+			{"issue-update の対応", "I-0001", "issue-update", OpInput{Images: img("I-0001")}, "image_missing"},
+			// 更新は置き換えないので、{{id}} は作る記録の語で、更新する記録を指さない
+			{"issue-update の {{id}}", "I-0001", "issue-update", OpInput{Images: img("{{id}}")}, "invalid_image_ref"},
 			{"issue-update の別の記録", "I-0001", "issue-update", OpInput{Images: img("P-0001")}, "invalid_image_ref"},
 			{"起票済みの ng-issue", "P-0001", "ng-issue", OpInput{Row: "検証 1", No: 2, Title: str("白くなる"), Images: img("{{id}}")}, "invalid_image_ref"},
 			// 欄があれば空のオブジェクトでも断る (欄の有無で決める)
@@ -710,8 +714,8 @@ func TestOpIssueUpdate(t *testing.T) {
 	// 画像の参照を付けた本文は、キーの行がまだ無いので 422 で、版も本文も変わらない
 	v := version(t, s, "sample")
 	_, err := s.Op(ctx, "sample", "I-0001", "issue-update", meta(who), OpInput{
-		Body:   str("画面の写し: ![写し](../shots/{{id}}/image-1.png)\n"),
-		Images: map[string]string{"{{id}}/image-1.png": strings.Repeat("a", 64)},
+		Body:   str("画面の写し: ![写し](../shots/I-0001/image-1.png)\n"),
+		Images: map[string]string{"I-0001/image-1.png": strings.Repeat("a", 64)},
 	})
 	if e := storeError(t, err); e.Status != 422 || e.Code != "image_missing" {
 		t.Fatalf("images 付きの本文: %v", err)

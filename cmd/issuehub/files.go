@@ -470,17 +470,16 @@ func cmdRecordsPush(e env, args []string) error {
 		}
 		return nil
 	}
-	// 送った記録を、入った版の本文で取り出し直す (サーバが生成物を差し込み直す)。
-	// 送った後に作り直されていたら、ほかの世代の本文と版を控えの世代と組にして書かない
-	// 控えの本文と版はいつも同じ改訂の組にする: 取り出し直した本文はその読み出しの版と、送った本文は送った変更のまとまりの版と。
-	// 決めるのを全部先に済ませてから書く (途中で止まったときに置き場の一部だけを書き換えない)
-	type takeBack struct {
-		write    bool
-		body     string
-		revision int
-		version  int64
+	// 送った記録を、入った版の本文で取り出し直す (サーバが生成物を差し込み直す)。流れは 1 本:
+	// (1) 送った記録の今の本文と、送った版の改訂を全部そろえる。どの応答も送った結果の世代でなければ、何も書かずに止まる
+	// (2) ファイルを 1 つずつ、置き換える直前に読み直して送った本文と比べ、同じなら取り出した本文で置き換え、違えば残す
+	// (3) 控えを最後に 1 回書く。控えの本文と版はいつも同じ改訂の組にする (置き換えた記録は取り出した本文・その版・その改訂、
+	// 残した記録は送った本文・送った版・その改訂。取り出した版は送った後に別の人が変えた後の版でありうるので、送った本文とは組にしない)
+	type fetched struct {
+		doc  store.RecordDoc
+		sent int
 	}
-	plans := map[string]takeBack{}
+	got := map[string]fetched{}
 	for _, r := range st.Records {
 		if _, ok := bodies[r.ID]; !ok {
 			continue
@@ -489,51 +488,53 @@ func cmdRecordsPush(e env, args []string) error {
 		if err := getJSON(projectPath(base, st.Project, "records", r.ID), &doc); err != nil {
 			return err
 		}
-		if doc.Generation != st.Generation {
-			return fmt.Errorf("送った後にプロジェクトが作り直された (送った変更は前の世代に入った。置き場は書き換えていない。records checkout で取り出し直す)")
+		if doc.Generation != res.Generation {
+			return errRecreatedAfterPush
+		}
+		sent, err := revisionAt(base, st.Project, r.ID, res.Version, res.Generation)
+		if err != nil {
+			return err
+		}
+		got[r.ID] = fetched{doc, sent}
+	}
+	for i, r := range st.Records {
+		f, ok := got[r.ID]
+		if !ok {
+			continue
 		}
 		now, err := readFileIn(root, r.Path)
 		if err != nil {
 			return err
 		}
+		body, revision, version := f.doc.Body, f.doc.Revision, f.doc.Version
 		if string(now) == bodies[r.ID] {
-			plans[r.ID] = takeBack{write: true, body: doc.Body, revision: doc.Revision, version: doc.Version}
-			continue
-		}
-		// 送った後に手元のファイルが書き換えられていたら上書きしない。取り出し直した doc の版は、送った後に別の人が変えた後の版で
-		// ありうるので、送った本文とは組にせず、それを入れた変更のまとまりの版 (res.Version) と組にする (次の push がその変更を競合として受ける)
-		rev, err := revisionAt(base, st.Project, r.ID, res.Version)
-		if err != nil {
-			return err
-		}
-		plans[r.ID] = takeBack{body: bodies[r.ID], revision: rev, version: res.Version}
-	}
-	for i, r := range st.Records {
-		p, ok := plans[r.ID]
-		if !ok {
-			continue
-		}
-		if p.write {
-			if err := writeFileIn(root, r.Path, []byte(p.body)); err != nil {
+			if err := writeFileIn(root, r.Path, []byte(body)); err != nil {
 				return err
 			}
 		} else {
-			fmt.Fprintf(e.stderr, "%s (%s) は送った後に書き換えられていたので取り出し直していない (送った分は版 %d に入った。今の変更は次の records push で送る。サーバの本文は records get で見る)\n", r.ID, r.Path, p.version)
+			body, revision, version = bodies[r.ID], f.sent, res.Version
+			fmt.Fprintf(e.stderr, "%s (%s) は送った後に書き換えられていたので取り出し直していない (送った分は版 %d に入った。今の変更は次の records push で送る。サーバの本文は records get で見る)\n", r.ID, r.Path, version)
 		}
-		st.Records[i].Revision, st.Records[i].Version, st.Records[i].SHA256 = p.revision, p.version, sha256Of([]byte(p.body))
-		st.Version = max(st.Version, p.version)
+		st.Records[i].Revision, st.Records[i].Version, st.Records[i].SHA256 = revision, version, sha256Of([]byte(body))
+		st.Version = max(st.Version, version)
 	}
 	// 送らなかった記録は、取り出した版のまま残す
 	return saveState(root, stateFile, st)
 }
 
-// revisionAt は記録の改訂のうち、版 version で入ったものの番号を返す (改訂の一覧は新しい順)。
-func revisionAt(base, project, id string, version int64) (int, error) {
+var errRecreatedAfterPush = errors.New("送った後にプロジェクトが作り直された (送った変更は前の世代に入った。置き場は書き換えていない。records checkout で取り出し直す)")
+
+// revisionAt は記録の改訂のうち、版 version で入ったものの番号を返す (改訂の一覧は新しい順)。どのページも世代 generation で
+// 読めなければ止まる。
+func revisionAt(base, project, id string, version int64, generation string) (int, error) {
 	u := projectPath(base, project, "records", id, "revisions") + "?limit=100"
 	for {
 		var list store.Paged[store.Revision]
 		if err := getJSON(u, &list); err != nil {
 			return 0, err
+		}
+		if list.Generation != generation {
+			return 0, errRecreatedAfterPush
 		}
 		for _, r := range list.Items {
 			if r.Version == version {
@@ -642,7 +643,6 @@ func planRowChange(base string, st fileState, draft string) (*store.Change, stri
 	if err != nil {
 		return nil, fmt.Sprintf("計画行は変えていない: %s の %s を %s にできない: %v (判定は記録した)", target, row, state, err), nil
 	}
-	next = core.KeepLineEndings(plan.Body, next)
 	return &store.Change{Op: "update", ID: target, Body: &next}, fmt.Sprintf("%s の計画行 %s を %s にした (%s)", target, row, state, verdict), nil
 }
 

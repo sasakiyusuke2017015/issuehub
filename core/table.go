@@ -184,7 +184,8 @@ func escCell(s string) string {
 // setTableCell は表の 1 行の 1 セルだけを書き換える。行は idColumn の列の値で探す。
 // heading が空なら本文全体の表から探す。見つからない・列が足りないときはエラー。
 func setTableCell(text, heading string, idColumn int, id string, column int, value string) (string, error) {
-	eol, lines := splitLines(text)
+	d := newLineDoc(text)
+	lines := d.lines
 	fenced := fencedLineIndexes(lines)
 	start := -1
 	if heading != "" {
@@ -239,7 +240,7 @@ func setTableCell(text, heading string, idColumn int, id string, column int, val
 		esc[i] = escCell(c)
 	}
 	lines[found] = "| " + strings.Join(esc, " | ") + " |"
-	return strings.Join(lines, eol), nil
+	return d.String(), nil
 }
 
 func cellAt(cells []string, i int) string {
@@ -276,7 +277,8 @@ var errNoHeaderTable = errors.New("ヘッダ表が無い")
 
 // setHeaderField はヘッダ表の項目を書く (無ければ `ステータス` 行の直後に挿入)。値が空なら行ごと消す。
 func setHeaderField(text, key, value string) (string, error) {
-	eol, lines := splitLines(text)
+	d := newLineDoc(text)
+	lines := d.lines
 	first, last, _ := headerBounds(lines)
 	if first < 0 {
 		return "", errNoHeaderTable
@@ -292,8 +294,8 @@ func setHeaderField(text, key, value string) (string, error) {
 		if idx < 0 {
 			return text, nil
 		}
-		lines = append(lines[:idx], lines[idx+1:]...)
-		return strings.Join(lines, eol), nil
+		d.remove(idx, idx+1)
+		return d.String(), nil
 	}
 	line := "| " + key + " | " + escCell(value) + " |"
 	if idx >= 0 {
@@ -301,7 +303,7 @@ func setHeaderField(text, key, value string) (string, error) {
 			return text, nil
 		}
 		lines[idx] = line
-		return strings.Join(lines, eol), nil
+		return d.String(), nil
 	}
 	at := -1
 	for i := first; i <= last; i++ {
@@ -314,12 +316,14 @@ func setHeaderField(text, key, value string) (string, error) {
 	if at >= 0 {
 		pos = at + 1
 	}
-	return strings.Join(insertLines(lines, pos, line), eol), nil
+	d.insert(pos, line)
+	return d.String(), nil
 }
 
 // writeHeaderStatus は Plan ヘッダの `ステータス` 行を書く (無ければ `作成日時` の直前に挿入)。
 func writeHeaderStatus(text, status string) string {
-	eol, lines := splitLines(text)
+	d := newLineDoc(text)
+	lines := d.lines
 	line := "| ステータス | " + status + " |"
 	first, last, _ := headerBounds(lines)
 	idx := -1
@@ -336,7 +340,7 @@ func writeHeaderStatus(text, status string) string {
 			return text
 		}
 		lines[idx] = line
-		return strings.Join(lines, eol)
+		return d.String()
 	}
 	at := -1
 	if first >= 0 {
@@ -348,11 +352,13 @@ func writeHeaderStatus(text, status string) string {
 		}
 	}
 	if at >= 0 {
-		return strings.Join(insertLines(lines, at, line), eol)
+		d.insert(at, line)
+		return d.String()
 	}
 	// 古い Plan: ヘッダ表に 作成日時 が無い → 表の区切り行の直後。ヘッダ表が無い → H1 の直後に表を新設
 	if first >= 0 && first+1 <= last && isSeparatorRow(lines[first+1]) {
-		return strings.Join(insertLines(lines, first+2, line), eol)
+		d.insert(first+2, line)
+		return d.String()
 	}
 	h1 := -1
 	for i, l := range lines {
@@ -364,7 +370,8 @@ func writeHeaderStatus(text, status string) string {
 	if h1 < 0 {
 		return text
 	}
-	return strings.Join(insertLines(lines, h1+1, "", "| 項目 | 値 |", "|---|---|", line), eol)
+	d.insert(h1+1, "", "| 項目 | 値 |", "|---|---|", line)
+	return d.String()
 }
 
 func insertLines(lines []string, at int, add ...string) []string {
