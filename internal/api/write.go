@@ -22,8 +22,47 @@ const (
 	rateWindow = time.Minute
 	// maxBodyBytes は要求の JSON の読み取りの上限。本文の合計の上限は読んだ本文で照らす (store.MaxChangeBytes) ので、
 	// ここは上限いっぱいの本文が JSON のエスケープで最も膨らんだ形 (1 バイトが < の 6 バイト) と、外側の欄の分を収める
-	maxBodyBytes = 6*store.MaxChangeBytes + 1<<20
+	maxBodyBytes = 6*store.MaxChangeBytes + maxFieldBytes
+	// maxFieldBytes は本文 (body) でない欄 (message・images・題名・欄の名前など) の、読んだ値の合計の上限
+	maxFieldBytes = 1 << 20
 )
+
+// fieldBytes は要求の JSON のうち、本文 (body の文字列) でない欄の名前と値の、読んだ後の大きさの合計。読めない JSON は 0 (形の誤りは decodeStrict が返す)。
+func fieldBytes(raw []byte) int {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	if dec.Decode(&v) != nil {
+		return 0
+	}
+	var size func(v any) int
+	size = func(v any) int {
+		switch x := v.(type) {
+		case string:
+			return len(x)
+		case json.Number:
+			return len(x)
+		case []any:
+			n := 0
+			for _, e := range x {
+				n += size(e)
+			}
+			return n
+		case map[string]any:
+			n := 0
+			for k, e := range x {
+				n += len(k)
+				if _, isText := e.(string); k == "body" && isText {
+					continue
+				}
+				n += size(e)
+			}
+			return n
+		}
+		return 0
+	}
+	return size(v)
+}
 
 // limiter は token ごとの回数の上限 (1 分の窓)。
 type limiter struct {
@@ -90,6 +129,9 @@ func (s *server) readWrite(req *http.Request) (store.WriteMeta, []byte, error) {
 	}
 	if len(body) > maxBodyBytes {
 		return store.WriteMeta{}, nil, &store.Error{Status: 413, Code: "too_large", Message: "要求が大きすぎる"}
+	}
+	if fieldBytes(body) > maxFieldBytes {
+		return store.WriteMeta{}, nil, &store.Error{Status: 413, Code: "too_large", Message: "本文でない欄 (message・images・題名など) の合計が 1MiB を超える"}
 	}
 	dryKey := "0"
 	if dry {

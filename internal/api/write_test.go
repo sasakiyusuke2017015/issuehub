@@ -160,6 +160,45 @@ func TestBodyLimitCountsDecodedText(t *testing.T) {
 	}
 }
 
+// 本文でない欄 (message・images・題名など) は、読んだ値の合計を 1MiB で照らし、超えたら 413。
+func TestNonBodyFieldsLimit(t *testing.T) {
+	srv, st, _ := newServerFull(t)
+	ctx := context.Background()
+	w, err := st.CreateToken(ctx, "sample", "test/w", "write", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	post := func(path string, in any) (int, string) {
+		t.Helper()
+		raw, _ := json.Marshal(in)
+		req, _ := http.NewRequest("POST", srv.URL+path, bytes.NewReader(raw))
+		req.Header.Set("Authorization", "Bearer "+w)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		got, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(got)
+	}
+	note := []map[string]string{{"op": "create", "kind": "note", "body": "# メモ"}}
+	for _, c := range []struct {
+		name   string
+		path   string
+		in     any
+		status int
+	}{
+		{"message が上限より少し小さい", "/api/v1/projects/sample/changesets", map[string]any{"message": strings.Repeat("あ", (1<<20-4096)/3), "changes": note}, 201},
+		{"message が上限を超える", "/api/v1/projects/sample/changesets", map[string]any{"message": strings.Repeat("a", 1<<20+1), "changes": note}, 413},
+		{"images のキーが上限を超える", "/api/v1/projects/sample/changesets", map[string]any{"changes": note, "images": map[string]string{"N-0001/" + strings.Repeat("a", 1<<20) + ".png": "k"}}, 413},
+		{"題名が上限を超える", "/api/v1/projects/sample/issues", map[string]any{"title": strings.Repeat("a", 1<<20+1)}, 413},
+	} {
+		if status, body := post(c.path, c.in); status != c.status {
+			t.Fatalf("%s: %d %.200s", c.name, status, body)
+		}
+	}
+}
+
 func TestRateLimit(t *testing.T) {
 	l := &limiter{windows: map[int64]*window{}, now: time.Now}
 	start := time.Now()
