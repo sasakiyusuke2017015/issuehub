@@ -172,11 +172,13 @@ func appliedVersions(ctx context.Context, conn *pgx.Conn) (map[string]bool, erro
 	return out, nil
 }
 
-// connectedServer は migration のセッションが実際に繋いだサーバ。pg_dump はここにだけ繋ぐ。
+// connectedServer は migration のセッションが実際に繋いだサーバと DB・利用者。pg_dump はここにだけ繋ぐ。
 type connectedServer struct {
 	Host     string // TLS の検証と .pgpass に使う名前 (unix ソケットはディレクトリ)
 	HostAddr string // TCP の IP (unix ソケットは空)
 	Port     uint16
+	Database string
+	User     string
 }
 
 // connectedServerOf は、接続 (pc) の相手のアドレスから繋いだサーバを決める。
@@ -187,7 +189,13 @@ func connectedServerOf(pc *pgconn.PgConn, cfg pgconn.Config) (connectedServer, e
 	if tc, ok := nc.(*tls.Conn); ok {
 		serverName = tc.ConnectionState().ServerName
 	}
-	return serverOfAddr(nc.RemoteAddr(), serverName, cfg)
+	server, err := serverOfAddr(nc.RemoteAddr(), serverName, cfg)
+	if err != nil {
+		return connectedServer{}, err
+	}
+	// DB・利用者は、接続した時に pgx が読んだ値を使う (接続の指定を読み直すと、待つ間に service の節が変わっていれば別の DB になる)
+	server.Database, server.User = cfg.Database, cfg.User
+	return server, nil
 }
 
 // serverOfAddr は、相手のアドレス (addr) と TLS のサーバ名 (serverName。TLS でなければ空) から繋いだサーバを決める。
@@ -307,7 +315,7 @@ var errSecretInDSN = errors.New("接続の指定のパスワードは URL の us
 // dumpTargetOf は migration の接続の指定 (dsn) と環境 (environ) から、pg_dump に渡す指定と環境変数を作る。
 // 指定の中のパスワードは URL の userinfo だけを受け付け、その部分だけを元の文字列から切り取る (組み直すと符号化が変わる)。
 // 切り取った後に password の語が残る指定 (query・キーワードの形・sslpassword など) は、引数に出うるので止める。
-// 接続先は、migration のセッションが実際に繋いだサーバと、pgx が元の指定から読んだ DB・利用者を指定の末尾に足して固定する。
+// 接続先は、migration のセッションが実際に繋いだサーバと、そのセッションの DB・利用者を指定の末尾に足して固定する。
 // libpq は後に書いた値を使うので、service・同じキーの重複・候補の選び方 (target_session_attrs) で pgx と libpq の読み方が違っても、
 // dump は migration と同じサーバの同じ DB を指す。
 func dumpTargetOf(dsn string, environ []string, server connectedServer) (dumpTarget, error) {
@@ -348,7 +356,7 @@ func dumpTargetOf(dsn string, environ []string, server connectedServer) (dumpTar
 		}
 		env = append(env, "PGPASSWORD="+password)
 	}
-	pinned, err := pinServer(dsn, stripped, server)
+	pinned, err := pinServer(stripped, server)
 	if err != nil {
 		return dumpTarget{}, err
 	}
@@ -381,20 +389,41 @@ func isURL(dsn string) bool {
 	return strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://")
 }
 
-// pinServer は、migration が繋いだサーバ (server) と、pgx が元の指定 (dsn) から読む DB・利用者を、
-// pg_dump に渡す指定 (stripped) の末尾に足す。host は 1 つにし、target_session_attrs は any にして libpq に選び直させない。
-func pinServer(dsn, stripped string, server connectedServer) (string, error) {
-	cfg, err := pgconn.ParseConfig(dsn)
-	if err != nil {
-		return "", errors.New("接続の指定が読めない")
-	}
+// pinServer は、migration が繋いだサーバと DB・利用者 (server) を、pg_dump に渡す指定 (stripped) の末尾に足す。
+// host は 1 つにし、target_session_attrs は any にして libpq に選び直させない。
+func pinServer(stripped string, server connectedServer) (string, error) {
 	if strings.Contains(server.Host, ",") || server.Host == "" {
 		return "", fmt.Errorf("繋いだ先の host を pg_dump に渡せない: %q", server.Host)
 	}
 	pins := [][2]string{
 		{"host", server.Host}, {"hostaddr", server.HostAddr}, {"port", strconv.Itoa(int(server.Port))},
-		{"dbname", cfg.Database}, {"user", cfg.User}, {"target_session_attrs", "any"},
+		{"dbname", server.Database}, {"user", server.User}, {"target_session_attrs", "any"},
 	}
+	pinned, err := appendPins(stripped, pins)
+	if err != nil {
+		return "", err
+	}
+	// 元の指定の末尾が足した項目を呑み込む形 (値の無い `key=`・末尾の `\`) だと、固定が効かない。
+	// 足した後の指定は pgx と libpq が同じに読むので、pgx で読み直して固定した値になっているかを確かめる
+	cfg, err := pgconn.ParseConfig(pinned)
+	if err != nil || cfg.Host != server.Host || cfg.Port != server.Port ||
+		cfg.RuntimeParams["hostaddr"] != server.HostAddr || cfg.Database != server.Database || cfg.User != server.User ||
+		cfg.ValidateConnect != nil {
+		return "", errPinIgnored
+	}
+	// fallback は sslmode の試し方 (TLS あり・なし) の分だけで、どれも同じ host・port を指す
+	for _, fb := range cfg.Fallbacks {
+		if fb.Host != server.Host || fb.Port != server.Port {
+			return "", errPinIgnored
+		}
+	}
+	return pinned, nil
+}
+
+var errPinIgnored = errors.New("接続の指定の末尾に足した接続先が効かない (値の無い項目か、末尾の \\ で終わる指定は使えない)")
+
+// appendPins は指定 (stripped) の末尾に項目 (pins) を足す。libpq は同じキーの後の値を使う。
+func appendPins(stripped string, pins [][2]string) (string, error) {
 	var b strings.Builder
 	b.WriteString(stripped)
 	if isURL(stripped) {

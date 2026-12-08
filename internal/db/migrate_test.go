@@ -130,8 +130,8 @@ func TestDumpKeepsEarlierBackupOfTheSameSecond(t *testing.T) {
 	}
 }
 
-// testServer は偽の pg_dump に渡す、migration が繋いだことにするサーバ。
-var testServer = connectedServer{Host: "h", HostAddr: "10.0.0.1", Port: 5432}
+// testServer は偽の pg_dump に渡す、migration が繋いだことにするサーバと DB・利用者。
+var testServer = connectedServer{Host: "h", HostAddr: "10.0.0.1", Port: 5432, Database: "db", User: "u"}
 
 func envOf(t *dumpTarget, name string) (string, bool) {
 	for _, kv := range t.Env {
@@ -177,11 +177,10 @@ func TestDumpTargetKeepsSecretsOutOfDSN(t *testing.T) {
 		if v, _ := envOf(&got, "PATH"); v != "/bin" {
 			t.Errorf("%s: PATH を落とした", c.in)
 		}
-		// dump に渡す指定は、migration が繋いだサーバと、pgx が元の指定で読む DB・利用者を指す
-		want, err1 := pgconn.ParseConfig(c.in)
-		have, err2 := pgconn.ParseConfig(got.DSN)
-		if err1 != nil || err2 != nil || have.Host != testServer.Host || have.Port != testServer.Port || want.Database != have.Database || want.User != have.User {
-			t.Errorf("%s: 接続先が変わる %v %v", c.in, err1, err2)
+		// dump に渡す指定は、migration が繋いだサーバと、そのセッションの DB・利用者を指す
+		have, err := pgconn.ParseConfig(got.DSN)
+		if err != nil || have.Host != testServer.Host || have.Port != testServer.Port || have.Database != testServer.Database || have.User != testServer.User {
+			t.Errorf("%s: 接続先が変わる %v", c.in, err)
 		}
 	}
 	// パスワードを userinfo の外に書いた指定は、引数に出うるので止める
@@ -207,22 +206,35 @@ func TestDumpTargetKeepsSecretsOutOfDSN(t *testing.T) {
 	if _, err := dumpTargetOf("postgres://u:p@h/db", []string{"PGSERVICE=s"}, testServer); err == nil {
 		t.Error("PGSERVICE があるのにパスワードを PGPASSWORD で渡した")
 	}
-	// 接続先は、繋いだサーバと pgx が元の指定から読んだ DB・利用者を末尾に足して固定する (libpq は同じキーの後の値を使う)
+	// 接続先は、繋いだサーバとそのセッションの DB・利用者を末尾に足して固定する (libpq は同じキーの後の値を使う)。
+	// 元の指定の DB は使わない (接続の後に service の節が変わっても、繋いだ DB を dump する)
 	for in, suffix := range map[string]string{
-		"postgres://u@h/first?dbname=first&dbname=last": "&host=h&hostaddr=10.0.0.1&port=5432&dbname=%s&user=u&target_session_attrs=any",
-		"host=h user=u dbname=a dbname=last":            " host='h' hostaddr='10.0.0.1' port='5432' dbname='%s' user='u' target_session_attrs='any'",
+		"postgres://u@h/first?dbname=first&dbname=last": "&host=h&hostaddr=10.0.0.1&port=5432&dbname=db&user=u&target_session_attrs=any",
+		"host=h user=u dbname=a dbname=last":            " host='h' hostaddr='10.0.0.1' port='5432' dbname='db' user='u' target_session_attrs='any'",
 	} {
-		cfg, err := pgconn.ParseConfig(in)
-		if err != nil {
-			t.Fatal(err)
-		}
 		got, err := dumpTargetOf(in, nil, testServer)
-		if want := fmt.Sprintf(suffix, cfg.Database); err != nil || !strings.HasSuffix(got.DSN, want) {
-			t.Errorf("%s: 接続先を固定しない: %s (want 末尾 %s) %v", in, got.DSN, want, err)
+		if err != nil || !strings.HasSuffix(got.DSN, suffix) {
+			t.Errorf("%s: 接続先を固定しない: %s (want 末尾 %s) %v", in, got.DSN, suffix, err)
 		}
 	}
-	if got, err := dumpTargetOf(`host=h user=u dbname='it\'s \\x'`, nil, testServer); err != nil || !strings.HasSuffix(got.DSN, ` dbname='it\'s \\x' user='u' target_session_attrs='any'`) {
+	quoted := testServer
+	quoted.Database = `it's \x`
+	if got, err := dumpTargetOf("host=h user=u", nil, quoted); err != nil || !strings.HasSuffix(got.DSN, ` dbname='it\'s \\x' user='u' target_session_attrs='any'`) {
 		t.Errorf("キーワードの形の値を逃がさない: %s %v", got.DSN, err)
+	}
+	// 元の指定の末尾が、足した項目を値として呑み込む形なら止める (libpq は `\ ` を空白の文字に、`key= host=...` の host=... を key の値に読む)
+	socket := connectedServer{Host: "/run/pg2", Port: 5432, Database: "db", User: "u"}
+	for _, in := range []string{
+		`host=/run/pg1,/run/pg2 port=5432 user=u dbname=db target_session_attrs=read-write application_name=example\`,
+		"host=/run/pg1,/run/pg2 port=5432 user=u dbname=db application_name=",
+		"host=/run/pg1,/run/pg2 port=5432 user=u dbname=db application_name=  ",
+	} {
+		if got, err := dumpTargetOf(in, nil, socket); err == nil {
+			t.Errorf("%q: 固定が効かない指定を止めない: %s", in, got.DSN)
+		}
+	}
+	if got, err := dumpTargetOf("host=/run/pg1,/run/pg2 port=5432 user=u dbname=db", nil, socket); err != nil || !strings.HasSuffix(got.DSN, " host='/run/pg2' hostaddr='' port='5432' dbname='db' user='u' target_session_attrs='any'") {
+		t.Errorf("unix ソケットに固定しない: %s %v", got.DSN, err)
 	}
 	// userinfo のパスワードに生の ? があっても、dump の指定にパスワードを残さない (止めるか、切り取る)
 	if got, err := dumpTargetOf("postgres://u:p?w@h/db", nil, testServer); err == nil && strings.Contains(got.DSN, "p?w") {
@@ -499,6 +511,100 @@ func TestMigrateDumpsTheServerItMigrates(t *testing.T) {
 	// pg_dump は見出しの DB 名に頼んだ名前 (中継の前の db) を書くので、中身の印で見分ける
 	if !strings.Contains(string(out), "TABLE public marker_writable ") || strings.Contains(string(out), "marker_read_only") {
 		t.Errorf("migration を当てたサーバではない側を dump した:\n%s", out)
+	}
+}
+
+// dump は migration のセッションが繋いだ DB を指す。advisory lock を待つ間に service の節の DB が変わっても、
+// 接続の指定を読み直して新しい DB を dump しない。
+func TestMigrateDumpsTheDatabaseItConnectedTo(t *testing.T) {
+	admin := dbtest.URL(t) // DB が無ければここで飛ばす
+	restore, err := exec.LookPath("pg_restore")
+	if err != nil {
+		t.Skip("pg_restore が無い")
+	}
+	cfg, err := pgconn.ParseConfig(admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	connected, renamed := dbtest.URL(t), dbtest.URL(t)
+	nameOf := func(u string) string { c, _ := pgconn.ParseConfig(u); return c.Database }
+	for u, table := range map[string]string{connected: "marker_connected", renamed: "marker_renamed"} {
+		conn, err := pgx.Connect(ctx, u)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := conn.Exec(ctx, "CREATE TABLE "+table+" (x int)"); err != nil {
+			t.Fatal(err)
+		}
+		conn.Close(ctx)
+	}
+	file := filepath.Join(t.TempDir(), "pg_service.conf")
+	writeService := func(dbname string) {
+		body := fmt.Sprintf("[s]\nhost=%s\nport=%d\nuser=%s\ndbname=%s\nsslmode=disable\n", cfg.Host, cfg.Port, cfg.User, dbname)
+		if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeService(nameOf(connected))
+	t.Setenv("PGSERVICEFILE", file)
+	t.Setenv("PGSERVICE", "")
+	t.Setenv("PGPASSWORD", cfg.Password)
+
+	// advisory lock は DB ごとなので、migration が繋ぐ DB で先に取って待たせる
+	holder, err := pgx.Connect(ctx, connected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Close(ctx)
+	if _, err := holder.Exec(ctx, "SELECT pg_advisory_lock($1)", migrateLockKey); err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		res MigrateResult
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		res, err := Migrate(ctx, MigrateOptions{DatabaseURL: "service=s", BackupDir: t.TempDir()})
+		done <- result{res, err}
+	}()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		var waiting int
+		if err := holder.QueryRow(ctx, "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted").Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting > 0 {
+			break
+		}
+		select {
+		case r := <-done:
+			t.Fatalf("migration が advisory lock を待たずに終わった: %v", r.err)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("migration が advisory lock を待たない")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	writeService(nameOf(renamed))
+	if _, err := holder.Exec(ctx, "SELECT pg_advisory_unlock($1)", migrateLockKey); err != nil {
+		t.Fatal(err)
+	}
+	r := <-done
+	if r.err != nil {
+		t.Fatal(r.err)
+	}
+	if !tableExists(t, connected, "schema_migrations") || tableExists(t, renamed, "schema_migrations") {
+		t.Fatal("migration が接続した DB に当たっていない")
+	}
+	out, err := exec.Command(restore, "--list", filepath.Join(r.res.Backup, "db.dump")).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if !strings.Contains(string(out), "TABLE public marker_connected ") || strings.Contains(string(out), "marker_renamed") {
+		t.Errorf("migration を当てた DB ではない側を dump した:\n%s", out)
 	}
 }
 
