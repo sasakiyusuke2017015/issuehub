@@ -17,6 +17,8 @@
 | 関係 | 相手 | 備考 |
 |---|---|---|
 | 対象 | P-0001 | PR 3（実装計画の 3 と PR 3 の自動テスト）。比較元は origin/main（a681e186）。コードの差分は 89bbfd62..85c8392f（それより前は記録だけ） |
+| 派生先 | I-new-api-resource-list-read-paths | 生成 |
+| 派生先 | I-new-reshape-revision-base-conflict | 生成 |
 
 ## 依頼
 
@@ -175,3 +177,26 @@ Plan は 1 つの版を求めていない（「計画行の状態を判定に合
 - [ ] N3 の資源の一覧を、次に Plan を直すときに足す
 
 NEEDS WORK
+
+## 対応
+
+取り込む側（Claude Code）の対応。直した版は 7ee7d068d16ae2e1904701f5e30545222eb6e2bc。見送りは N1 と N3 で、起票 I-new-reshape-revision-base-conflict と I-new-api-resource-list-read-paths にした。B1 の 4 つの試験では不具合は出ず、コードは変えていない。
+
+- B1 の 1（3543261）: [sigterm_test.go](../../cmd/issuehub/sigterm_test.go) の `TestServeSigterm` は、子のプロセスで `serve` を動かし、`projects` の行を `FOR UPDATE` で握って起票をロックで待たせ（`pg_stat_activity` の `wait_event_type = 'Lock'` で確かめる）、子に SIGTERM を送る。止まり始めた後の新しい起票が 503（`shutting_down`）、握った行を放すと待っていた起票が 201 で入り、終了コード 0。止まった後の DB は版が 1 つだけ進み、その版の変更のまとまりの記録が応答と同じフローと起票の 2 つで、改訂も 2 つ（半端な版が無い）
+- B1 の 2（3543261）: [ops_test.go](../../internal/store/ops_test.go) の `TestOpIssueUpdate`。題名だけは H1 だけが変わる。本文だけは `## 系譜` の最後の行と `やらない` の状態を残して本文を置き換える。`images` 付きは 422（`image_missing`）で版も本文も変わらない
+- B1 の 3（3543261）: [write_test.go](../../internal/store/write_test.go) の `TestWriteWaitingBeforeLockAfterDropAndImportIs401` を、作成と操作の口の 2 つの subtest にした。操作の口も 401 で、取り込み直した記録（P-0001 の優先度）は変わらない
+- B1 の 4（3543261）: 同じファイルの `TestRevokeWhileWaitingBeforeLockWithStoredOpID`。保存済みの `opId` の送り直しをロックの前で待たせ、その間に token を取り消すと 401 で、保存済みの結果を返さない
+- N1: 見送り。起票 I-new-reshape-revision-base-conflict。直すには改訂の印（migration）と版の比べ方の両方に手が入り、起きるのは取り込んだ記録ごとに 1 回だけで、安全な側に倒れるため
+- N2（7ee7d06）: [files.go](../../cmd/issuehub/files.go) の `planRowChange` が、サーバの今の Plan の本文を取り、対象版の改訂が今の改訂と同じで世代も同じときだけ、`core.SetRow` で計画行を書き換えた本文を下書きの更新と同じ変更のまとまり（`base` は `kit.json` の版）に入れる。Plan が版の後に変わっていれば 409 で両方入らない。対象版が今の改訂と違えば計画行は入れず、案内の 1 行を出す（Plan の「計画行の状態を判定に合わせて変えるのは、対象版の改訂が今の改訂と同じときだけ」のまま）
+- N3: 見送り。起票 I-new-api-resource-list-read-paths。P-0001 は APPROVE の後なので本文を変えず、次に Plan を変えるときに資源の一覧へ足す
+- N4（bf76493）: [server.go](../../cmd/issuehub/server.go) は `Warm` を listen の前に同期で流す（失敗しても警告を出して起動を続ける）
+- N5（fd2e953）: [review.go](../../core/review.go) の cache の鍵を ID と名前の組にし、本文が変われば置き換える（1 つの Review につき最後に読んだ本文 1 つだけ）。上限 2 万件を超える新しい鍵が来たら捨てる。[reviewcache_test.go](../../core/reviewcache_test.go) が置き換えを固定する
+- N6（d8d5075）: `users` の鍵を `(forge, user_id)`（forge は `gitea` / `github`、ユーザー ID は正の整数、ログイン名はただの欄）にし、`user_grants` も `(project, forge, user_id)` を鍵にして `users` を指す。Plan は PR 3 で表を作り PR 5 のログインで使う分担なので、表は残して Plan の主体の形に合わせた。0002 は未マージの PR 3 の migration なので、作り直す migration は足さずに 0002 を直した。drop の試験が 2 つの表の行も消えることを見る
+- N7（2126a72）: `modelRec.historyFloor` の欄と SELECT の列を消した
+- N8（7ee7d06）: `records push` は一式を送る前に、`kit.json` の `draft` の記録をサーバから取り、同じ世代でその記録が Review でなければ何も送らずに止まる。`draft` を Plan の ID に書き換えた `kit.json` で Plan を送れないことを [files_test.go](../../cmd/issuehub/files_test.go) が固定する
+- N9（ff578f3）: [write.go](../../cmd/issuehub/write.go) の `postJSON` は、`opId` の無い要求に UUID v4 を 1 つ付け、接続の誤りと 503 のときは同じ `opId` で 3 回まで送り直す。応答の前に接続を切る中継で、起票が 1 件だけできることを `TestWriteRetriesWithSameOpID` が固定する
+
+起票の I-0007（F-0010）と I-0009（F-0007）と I-new-retry-test-head-advanced（F-new-retry-test-head-advanced）は、PR で直したものとして、フローの `## 実施の対応` に `#5` の行（条件 c1・`仮: PR 修正`）を足した。確認はマージの後に付けるので、まだ解決済みにしない。I-new-retry-test-head-advanced の試験は `TestOpIDRetries`（作成と操作の口の両方で、先頭の版を進めてから世代を変える）。
+
+検査（7ee7d068 で）: `go build ./...`・`go vet ./...`・`gofmt -l` が緑。`go test -count=1 ./...`（DB あり・ai_edu の取り込みと issueflow の照合を含む）が全部緑（cmd/issuehub 36s・core 8s・internal/api 20s・internal/db 44s・internal/parity 8s・internal/store 313s）。
+`TestBacklogMatchesIssueflowOnAIEdu` は飛ばずに通った。取り込んだ ai_edu の記録で 1 件の起票は、温めた後が 1.73・1.50・1.82 秒（温め 3.10 秒）、温めない場合の 1 件目は 3.56 秒（serve は受け付ける前に温める）。
