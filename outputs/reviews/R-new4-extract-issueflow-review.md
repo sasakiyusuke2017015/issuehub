@@ -51,3 +51,16 @@ v30 APPROVE（5335cef3）からの Plan の差分と、それが触る節（取�
 - `pnpm issueflow check --draft` は緑
 
 NEEDS WORK
+
+## 対応
+
+取り込む側（Claude Code）の対応。すべて反映した（見送りなし）。
+
+- B1: 実装計画の PR 3 に、プロジェクトの管理のコマンド（`projects create`・`freeze`・`unfreeze`・`drop`）を作ると書いた。`drop` は、プロジェクトの行と記録・改訂・版・番号・導出の表・メモ・token・付けた権限をすべて物理的に消し、同じ ID を空に戻す。PR 3 の自動テストに「`drop` の後に `GET /api/v1/projects/<id>` が 404・同じ ID への `import` が通る・消す前の token は 401」を足した
+- B2: 検証 1f の (A) の 3 行目のファイル名を `outputs/issues/I-new-rb-check.md` にした
+- N1: 検証 1a の 4・5 行目は `(Invoke-RestMethod <URL>).body -split "`n" | Select-Object -First 8` で `body` を取り出して見る
+- N2: 検証 1a の前提に、始める前に `C:/issuehub-export` とコンテナの `/tmp/export` を消すと足し、比較を `--name-status` にした
+- N3: 検証 1a の前提で `$S` の 40 桁を控え、検証 1f で `$S = "<控えた 40 桁>"` と入れ直す（検証 2a は stg で自分の `$S` を入れる）
+- N4: 切り替えの 3 の片付けの前に、`docker compose exec issuehub ps -ef` でコンテナの中の `issuehub projects import` が残っていないことを確かめ、残っていれば終わるまで待つ
+- N5: ヘッダの `関連 PR` を `#1 · #2 · #3 · #4` にし、判断ログの v31〜v33 の行に理由の欄を足した
+- N6: 検証 1a の 1 行目を `docker compose ps -a` にした
