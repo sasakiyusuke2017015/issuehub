@@ -85,6 +85,17 @@ func TestWriteCommands(t *testing.T) {
 	if i := get("I-0005"); !strings.HasPrefix(i, "# I-0005: 気づき") || !strings.Contains(i, "メモ N-0001 から起こした") {
 		t.Fatalf("I-0005:\n%s", i)
 	}
+	// メモの文字はそのまま持ち込む: 題名の {{new:<key>}}・{{id}} は置き換えず、422 にもしない (メモの本文を置き換えない決めと同じ)
+	if r := ok("notes", "add", "sample", "# 書き方 {{new:key}} と {{id}}\n\n本文"); r.stdout != "N-0002\n" {
+		t.Fatalf("notes add = %+v", r)
+	}
+	if r := ok("notes", "promote", "sample", "N-0002"); r.stdout != "I-0006\n" {
+		t.Fatalf("題名に語のあるメモの notes promote = %+v", r)
+	}
+	if i := get("I-0006"); !strings.HasPrefix(i, "# I-0006: 書き方 {{new:key}} と {{id}}\n") {
+		t.Fatalf("I-0006:\n%s", i)
+	}
+	ok("notes", "rm", "sample", "N-0002")
 	ok("notes", "rm", "sample", "N-0001")
 	if r := runWith(client, "records", "get", "sample", "N-0001"); r.code != 2 {
 		t.Fatalf("消したメモ = %+v", r)

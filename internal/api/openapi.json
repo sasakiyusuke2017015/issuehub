@@ -547,8 +547,8 @@
         "properties": {
           "opId": { "type": "string", "format": "uuid" },
           "slug": { "type": "string", "description": "省くと題名から作る (英字の語が無ければ issue)" },
-          "title": { "type": "string" },
-          "body": { "type": "string" },
+          "title": { "type": "string", "description": "H1 の起票の ID の後ろにそのまま書く ({{id}}・{{new:<key>}} を置き換えない)" },
+          "body": { "type": "string", "description": "作る記録の本文と同じく {{id}}・{{new:issue}} を置き換える" },
           "priority": { "type": "string", "enum": ["", "P0", "P1", "P2", "P3"] },
           "images": { "$ref": "#/components/schemas/Images" }
         }

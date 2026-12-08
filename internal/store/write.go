@@ -43,6 +43,9 @@ type Change struct {
 	raw bool
 	// after は番号を振った後に本文を組み立てる (key → 作った ID を受ける。操作の口の ng-issue の印。API の要求からは付かない)
 	after func(created map[string]string) (string, error)
+	// head は作る記録の本文の前に置く文字を、振った ID から組み立てる (置き換えに通さない。起票の口の H1 とヘッダで、
+	// 人が書いた題名をそのまま持つ。API の要求からは付かない)
+	head func(id string) string
 }
 
 // ChangesetInput は変更のまとまりの要求。Images は `<ID か {{...}}>/<名前>` → storage のキー。
@@ -473,6 +476,9 @@ func (w *writer) placeholders(c Change, kind string, prev *modelRec) (string, er
 	})
 	if len(unresolved) > 0 {
 		return "", invalid("invalid", c.ID+": 解決できない置き換えがある", unresolved)
+	}
+	if c.head != nil {
+		text = c.head(c.ID) + text
 	}
 	return text, nil
 }

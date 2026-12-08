@@ -98,43 +98,199 @@ func ReplacePlaceholders(text string, resolve func(token string) (string, bool))
 	return ReplaceAddedPlaceholders(text, "", resolve)
 }
 
+type placeholderAt struct {
+	line, start, end int
+	token            string
+}
+
+// addedPlaceholders は、本文 lines のコードの外の語のうち、前の本文 old に無く新しく足したものを出てくる順に返す (old が空なら全部)。
+//
+//   - 前の本文との行の差分 (並びを保つ最長の共通部分。空行は目印にしない) で変わらない行の語は残す
+//   - 前の本文で消えた行と同じ中身の行 (行を動かした) の語は残す
+//   - 変わった塊の中では、消えた行ごとに、語を除いた先頭と末尾が最も長く同じ新しい行を対にし、その行の語を消えた行の語の数だけ残す。
+//     残りは、塊の中で使われなかった消えた行の語の数だけ、塊の先頭から残す (似た行で区別できない形は置き換えない側に倒す)
+func addedPlaceholders(old, lines []string) []placeholderAt {
+	all := []placeholderAt{}
+	eachPlaceholder(lines, func(i, start, end int, token string) {
+		all = append(all, placeholderAt{i, start, end, token})
+	})
+	if len(old) == 0 {
+		return all
+	}
+	oldTokens := map[int][]string{}
+	eachPlaceholder(old, func(i, _, _ int, token string) { oldTokens[i] = append(oldTokens[i], token) })
+	newTokens := map[int][]int{}
+	for k, o := range all {
+		newTokens[o.line] = append(newTokens[o.line], k)
+	}
+	kept := make([]bool, len(all))
+	oldUsed := make([]bool, len(old))
+	newUsed := make([]bool, len(lines))
+	keepLine := func(j int) {
+		newUsed[j] = true
+		for _, k := range newTokens[j] {
+			kept[k] = true
+		}
+	}
+	// 変わらない行
+	anchors := commonLines(old, lines)
+	for _, a := range anchors {
+		oldUsed[a[0]] = true
+		keepLine(a[1])
+	}
+	// 動かした行
+	moved := map[string][]int{}
+	for i, l := range old {
+		if !oldUsed[i] {
+			moved[l] = append(moved[l], i)
+		}
+	}
+	for j, l := range lines {
+		if newUsed[j] || strings.TrimSpace(l) == "" {
+			continue
+		}
+		if is := moved[l]; len(is) > 0 {
+			oldUsed[is[0]] = true
+			moved[l] = is[1:]
+			keepLine(j)
+		}
+	}
+	// 変わった塊: 目印の行どうしの間 (末尾は番兵)
+	anchors = append(anchors, [2]int{len(old), len(lines)})
+	oi, nj := 0, 0
+	for _, a := range anchors {
+		pool := map[string]int{}
+		var newLines []int
+		for j := nj; j < a[1]; j++ {
+			if !newUsed[j] {
+				newLines = append(newLines, j)
+			}
+		}
+		paired := map[int]bool{}
+		for i := oi; i < a[0]; i++ {
+			if oldUsed[i] || len(oldTokens[i]) == 0 {
+				continue
+			}
+			budget := map[string]int{}
+			for _, tok := range oldTokens[i] {
+				budget[tok]++
+			}
+			best, bestScore := -1, 0
+			for _, j := range newLines {
+				if score := lineLikeness(old[i], lines[j]); !paired[j] && score > bestScore {
+					best, bestScore = j, score
+				}
+			}
+			if best >= 0 {
+				paired[best] = true
+				for _, k := range newTokens[best] {
+					if budget[all[k].token] > 0 {
+						budget[all[k].token]--
+						kept[k] = true
+					}
+				}
+			}
+			for tok, n := range budget {
+				pool[tok] += n
+			}
+		}
+		for _, j := range newLines {
+			for _, k := range newTokens[j] {
+				if !kept[k] && pool[all[k].token] > 0 {
+					pool[all[k].token]--
+					kept[k] = true
+				}
+			}
+		}
+		oi, nj = a[0]+1, a[1]+1
+	}
+	out := []placeholderAt{}
+	for k, o := range all {
+		if !kept[k] {
+			out = append(out, o)
+		}
+	}
+	return out
+}
+
+// commonLines は old と lines の、並びを保つ最長の共通の行の組 (old の添字, lines の添字) を返す。空白だけの行は組にしない。
+// 先頭と末尾の同じ行を除いた間が大きすぎる (行の数の積が 1<<20 を超える) ときは、間を 1 つの塊として組を作らない。
+func commonLines(old, lines []string) [][2]int {
+	out := [][2]int{}
+	blank := func(s string) bool { return strings.TrimSpace(s) == "" }
+	lo := 0
+	for lo < len(old) && lo < len(lines) && old[lo] == lines[lo] {
+		if !blank(old[lo]) {
+			out = append(out, [2]int{lo, lo})
+		}
+		lo++
+	}
+	hiO, hiN := len(old), len(lines)
+	for hiO > lo && hiN > lo && old[hiO-1] == lines[hiN-1] {
+		hiO--
+		hiN--
+	}
+	n, m := hiO-lo, hiN-lo
+	if n > 0 && m > 0 && n*m <= 1<<20 {
+		// dp[i][j] は old[lo+i:hiO] と lines[lo+j:hiN] の最長の共通の行の数
+		dp := make([][]int32, n+1)
+		for i := range dp {
+			dp[i] = make([]int32, m+1)
+		}
+		for i := n - 1; i >= 0; i-- {
+			for j := m - 1; j >= 0; j-- {
+				switch {
+				case old[lo+i] == lines[lo+j] && !blank(old[lo+i]):
+					dp[i][j] = dp[i+1][j+1] + 1
+				case dp[i+1][j] >= dp[i][j+1]:
+					dp[i][j] = dp[i+1][j]
+				default:
+					dp[i][j] = dp[i][j+1]
+				}
+			}
+		}
+		for i, j := 0, 0; i < n && j < m; {
+			switch {
+			case old[lo+i] == lines[lo+j] && !blank(old[lo+i]):
+				out = append(out, [2]int{lo + i, lo + j})
+				i++
+				j++
+			case dp[i+1][j] >= dp[i][j+1]:
+				i++
+			default:
+				j++
+			}
+		}
+	}
+	for k := 0; hiO+k < len(old); k++ {
+		if !blank(old[hiO+k]) {
+			out = append(out, [2]int{hiO + k, hiN + k})
+		}
+	}
+	return out
+}
+
+// lineLikeness は 2 つの行の、語を除いた先頭と末尾の同じ文字の数 (重ならない範囲で)。
+func lineLikeness(a, b string) int {
+	ra, rb := []rune(placeholderTokenRe.ReplaceAllString(a, "")), []rune(placeholderTokenRe.ReplaceAllString(b, ""))
+	p := 0
+	for p < len(ra) && p < len(rb) && ra[p] == rb[p] {
+		p++
+	}
+	s := 0
+	for s < len(ra)-p && s < len(rb)-p && ra[len(ra)-1-s] == rb[len(rb)-1-s] {
+		s++
+	}
+	return p + s
+}
+
 // ReplaceAddedPlaceholders は ReplacePlaceholders と同じだが、前の本文 prev (のコードの外) に既にある語は置き換えず、
-// 解決できない語にも数えない。前の本文と同じ行 (行の多重集合で対にする) の語はそのまま残し、対にならなかった行の語は、
-// 前の本文の対にならなかった行にあった同じ語の数だけ (先に出てくるものから) 残す。前の本文をそのまま送り直せば 1 バイトも変わらない。
+// 解決できない語にも数えない。前からある語の見分け方は addedPlaceholders。前の本文をそのまま送り直せば 1 バイトも変わらない。
 func ReplaceAddedPlaceholders(text, prev string, resolve func(token string) (string, bool)) (string, []string) {
 	eol, lines := splitLines(text)
-	same := map[int]bool{}
-	keep := map[string]int{}
+	var old []string
 	if prev != "" {
-		_, old := splitLines(prev)
-		count := map[string]int{}
-		for _, l := range lines {
-			count[l]++
-		}
-		oldSame := map[int]bool{}
-		for i, l := range old {
-			if count[l] > 0 {
-				count[l]--
-				oldSame[i] = true
-			}
-		}
-		eachPlaceholder(old, func(i, _, _ int, token string) {
-			if !oldSame[i] {
-				keep[token]++
-			}
-		})
-		count = map[string]int{}
-		for i, l := range old {
-			if oldSame[i] {
-				count[l]++
-			}
-		}
-		for i, l := range lines {
-			if count[l] > 0 {
-				count[l]--
-				same[i] = true
-			}
-		}
+		_, old = splitLines(prev)
 	}
 	unresolved := []string{}
 	type edit struct {
@@ -142,21 +298,14 @@ func ReplaceAddedPlaceholders(text, prev string, resolve func(token string) (str
 		value      string
 	}
 	edits := map[int][]edit{}
-	eachPlaceholder(lines, func(i, start, end int, token string) {
-		if same[i] {
-			return
-		}
-		if keep[token] > 0 {
-			keep[token]--
-			return
-		}
-		value, ok := resolve(token)
+	for _, o := range addedPlaceholders(old, lines) {
+		value, ok := resolve(o.token)
 		if !ok {
-			unresolved = append(unresolved, "{{"+token+"}}")
-			return
+			unresolved = append(unresolved, "{{"+o.token+"}}")
+			continue
 		}
-		edits[i] = append(edits[i], edit{start, end, value})
-	})
+		edits[o.line] = append(edits[o.line], edit{o.start, o.end, value})
+	}
 	for i, es := range edits {
 		var b strings.Builder
 		last := 0

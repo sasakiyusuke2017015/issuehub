@@ -24,9 +24,12 @@ func (s *Store) CreateIssue(ctx context.Context, project string, meta WriteMeta,
 	if title == "" {
 		return WriteResult{}, invalid("invalid", "題名が空", nil)
 	}
-	text := core.NewIssueText("{{id}}", title, in.Priority, createdAt(), "")
+	// 題名は人が書いたまま持つ (メモの題名から起こすときも、メモの文字を置き換えない)。置き換えるのは本文だけ (作る記録の決まり)
+	at := createdAt()
+	head := func(id string) string { return core.NewIssueText(id, title, in.Priority, at, "") }
+	text := ""
 	if b := strings.TrimSpace(in.Body); b != "" {
-		text += "\n" + b + "\n"
+		text = "\n" + b + "\n"
 	}
 	slug := in.Slug
 	if slug == "" {
@@ -38,7 +41,7 @@ func (s *Store) CreateIssue(ctx context.Context, project string, meta WriteMeta,
 		images[strings.Replace(k, "{{id}}/", "{{new:issue}}/", 1)] = v
 	}
 	return s.Submit(ctx, project, meta, ChangesetInput{OpID: in.OpID, Message: "起票 " + title, Images: images,
-		Changes: []Change{{Op: "create", Kind: "issue", Key: "issue", Slug: slug, Body: &text}}})
+		Changes: []Change{{Op: "create", Kind: "issue", Key: "issue", Slug: slug, Body: &text, head: head}}})
 }
 
 // NoteInput はメモ (本文だけ。添付は PR 4 から)。
