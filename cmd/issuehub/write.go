@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"slices"
@@ -20,7 +21,8 @@ import (
 // 書き込みのコマンド: 操作の口・起票・記録の作成・メモ。ISSUEHUB_URL のサーバへ ISSUEHUB_TOKEN で送る。
 
 // postJSON は書き込みの口へ JSON を送り、応答の WriteResult を返す。要求に opId が無ければ 1 つ作って付け、
-// 応答の前に接続が切れたときと 503 (deadlock・shutting_down) のときは同じ opId で送り直す (同じ書き込みを二重に入れない)。
+// 応答の前に接続が切れたとき・成功の応答の本文が途中で切れたときと 503 (deadlock・shutting_down) のときは
+// 同じ opId で送り直す (同じ書き込みを二重に入れない)。
 func postJSON(e env, url string, in any) (store.WriteResult, error) {
 	var res store.WriteResult
 	token, err := required(e, "ISSUEHUB_TOKEN")
@@ -110,7 +112,15 @@ func postOnce(url, token string, body []byte) (store.WriteResult, bool, error) {
 		}
 		return res, r.StatusCode == 503, fmt.Errorf("%s: %s", url, r.Status)
 	}
-	return res, false, json.NewDecoder(r.Body).Decode(&res)
+	// 成功の状態の後に本文が途中で切れたら、入ったかが分からないので同じ opId で送り直す (保存済みの結果が返る)
+	raw, err := io.ReadAll(r.Body)
+	if err != nil {
+		return res, true, fmt.Errorf("書き込みの応答が途中で切れた: %v", err)
+	}
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return res, true, fmt.Errorf("書き込みの応答が読めない: %v", err)
+	}
+	return res, false, nil
 }
 
 // printWrite は書き込みの結果を出す (作った記録の ID を 1 行ずつ・版)。

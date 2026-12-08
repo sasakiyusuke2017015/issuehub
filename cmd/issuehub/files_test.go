@@ -642,3 +642,51 @@ func TestWriteRetriesWithSameOpID(t *testing.T) {
 		t.Fatalf("起票が 2 件できた:\n%s", list)
 	}
 }
+
+// 成功の状態を受けた後に応答の本文が途中で切れたときも、同じ opId で送り直して保存済みの結果を受け取る。
+func TestWriteRetriesWhenSuccessBodyIsCut(t *testing.T) {
+	client, _, _ := clientFixture(t)
+	target, err := url.Parse(client["ISSUEHUB_URL"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	ids := []string{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method != "POST" {
+			proxy.ServeHTTP(w, req)
+			return
+		}
+		raw, _ := io.ReadAll(req.Body)
+		var in struct {
+			OpID string `json:"opId"`
+		}
+		json.Unmarshal(raw, &in)
+		ids = append(ids, in.OpID)
+		req.Body = io.NopCloser(bytes.NewReader(raw))
+		if len(ids) == 1 {
+			// 書き込みは入れ、成功の状態と本文の頭だけを返して切る
+			rec := httptest.NewRecorder()
+			proxy.ServeHTTP(rec, req)
+			body := rec.Body.Bytes()
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+			w.WriteHeader(rec.Code)
+			w.Write(body[:len(body)/2])
+			return
+		}
+		proxy.ServeHTTP(w, req)
+	}))
+	defer srv.Close()
+	prev := postRetryWait
+	postRetryWait = 0
+	defer func() { postRetryWait = prev }()
+	via := map[string]string{"ISSUEHUB_URL": srv.URL, "ISSUEHUB_TOKEN": client["ISSUEHUB_TOKEN"]}
+	r := mustRun(t, via, "issues", "new", "sample", "cut", "--title", "途中で切れた起票")
+	if r.stdout != "I-0003\n" || len(ids) != 2 || ids[0] == "" || ids[0] != ids[1] {
+		t.Fatalf("送り直し = %+v (opId %v)", r, ids)
+	}
+	if list := mustRun(t, client, "issues", "list", "sample").stdout; strings.Contains(list, "I-0004") {
+		t.Fatalf("起票が 2 件できた:\n%s", list)
+	}
+}
