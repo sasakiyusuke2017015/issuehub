@@ -69,25 +69,25 @@
 | レビュー | R-0051 | 生成 |
 | レビュー | R-0052 | 生成 |
 | レビュー | R-0053 | 生成 |
-| レビュー | R-new-extract-issueflow-review | 生成 |
-| レビュー | R-new10-extract-issueflow-review | 生成 |
-| レビュー | R-new11-extract-issueflow-review | 生成 |
-| レビュー | R-new12-extract-issueflow-review | 生成 |
-| レビュー | R-new13-extract-issueflow-review | 生成 |
-| レビュー | R-new14-extract-issueflow-review | 生成 |
-| レビュー | R-new15-extract-issueflow-review | 生成 |
-| レビュー | R-new16-extract-issueflow-review | 生成 |
-| レビュー | R-new17-extract-issueflow-review | 生成 |
-| レビュー | R-new18-extract-issueflow-review | 生成 |
-| レビュー | R-new19-extract-issueflow-review | 生成 |
-| レビュー | R-new2-extract-issueflow-review | 生成 |
-| レビュー | R-new3-extract-issueflow-review | 生成 |
-| レビュー | R-new4-extract-issueflow-review | 生成 |
-| レビュー | R-new5-extract-issueflow-review | 生成 |
-| レビュー | R-new6-extract-issueflow-review | 生成 |
-| レビュー | R-new7-extract-issueflow-review | 生成 |
-| レビュー | R-new8-extract-issueflow-review | 生成 |
-| レビュー | R-new9-extract-issueflow-review | 生成 |
+| レビュー | R-0054 | 生成 |
+| レビュー | R-0055 | 生成 |
+| レビュー | R-0056 | 生成 |
+| レビュー | R-0057 | 生成 |
+| レビュー | R-0058 | 生成 |
+| レビュー | R-0059 | 生成 |
+| レビュー | R-0060 | 生成 |
+| レビュー | R-0061 | 生成 |
+| レビュー | R-0062 | 生成 |
+| レビュー | R-0063 | 生成 |
+| レビュー | R-0064 | 生成 |
+| レビュー | R-0065 | 生成 |
+| レビュー | R-0066 | 生成 |
+| レビュー | R-0067 | 生成 |
+| レビュー | R-0068 | 生成 |
+| レビュー | R-0069 | 生成 |
+| レビュー | R-0070 | 生成 |
+| レビュー | R-0071 | 生成 |
+| レビュー | R-0072 | 生成 |
 | 回収 | I-0001 | 生成 · F-0001 |
 
 ## 目的

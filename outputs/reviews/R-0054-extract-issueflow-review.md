@@ -24,7 +24,7 @@
 - 手順と観点は .claude/commands/issue-plan-review.md に従ってください（ai_edu から写したルールです。ai_edu の構成（pnpm verify・apps/web・Gitea・develop など）を指す箇所は、このリポジトリ（GitHub・基準のブランチ main）に読み替えてください）
 - 対象: outputs/plans/P-0001-extract-issueflow.md
 - 前回の計画レビューは outputs/reviews/R-0031-extract-issueflow-review.md（Codex の v30・APPROVE・対象版 5335cef32485bf8c2271d71a645b54ebb4a74ead）です。その後、PR 1（#2・#3）と PR 2（#4）を実装してマージし、判断ログに実装で決めたことを足しました。今回の取り直しのきっかけは、検証 1a の手順を PR 2 の実装に合わせて直したことです（4・5 行目の URL を設計の「API の決まり」の /api/v1/projects/<project>/records/<ID> にし、見るのを応答の body にした。7 行目の書き出しとの比較で出るファイルを、clone にだけある記録でないファイルにした）。前回の APPROVE からの Plan の差分は git diff 5335cef32485bf8c2271d71a645b54ebb4a74ead HEAD -- outputs/plans/P-0001-extract-issueflow.md で見られます。この差分（検証 1a の直しと、判断ログの 2026-12-08 の PR 1・PR 2 の行）が、設計と残りの PR（PR 3 以降）と検証の手順に食い違いを作っていないかを確かめてください。PR 2 の実装は main にあります（internal/・cmd/issuehub・migrations/）
-- 保存先: outputs/reviews/R-new-extract-issueflow-review.md（この依頼文を書いた下書きです。`## 依頼` は残し、判定と指摘を同じファイルに書いてください。仮の名前のまま、番号は振らないでください）
+- 保存先: outputs/reviews/R-0054-extract-issueflow-review.md（この依頼文を書いた下書きです。`## 依頼` は残し、判定と指摘を同じファイルに書いてください。仮の名前のまま、番号は振らないでください）
 - 対象版: fab1801000861eed9a278c356880b48ab813b7e3
 - 同じ対象・同じ対象版・同じ種類で、レビュアー欄が Codex の判定付き Review が既にあれば、レビューし直さずに「済み · <既存 Review のパス> · <verdict>」と返し、保存先にも同じ判定を書いてください（判定の表を同じ値で埋め、指摘の欄に「既存 Review <ID> を再利用」、末尾の verdict も同じ値）。レビュアー欄が別の製品（Claude Code など）の Review は、同じ対象版でも済みにせずレビューしてください
 - Review はこの保存先のファイルに判定を書いて完了です（「済み」も同じ）。チャットへの返答だけでは完了になりません。最後に保存先に判定があることを確かめてください

@@ -23,8 +23,8 @@
 - 作業ディレクトリは issuehub のリポジトリで、レビュー対象のブランチ feature/extract-issueflow-pr3 をチェックアウトしています
 - 手順と観点は .claude/commands/issue-plan-review.md に従ってください（ai_edu から写したルールです。ai_edu の構成（pnpm verify・apps/web・Gitea・develop など）を指す箇所は、このリポジトリ（GitHub・基準のブランチ main）に読み替えてください）
 - 対象: outputs/plans/P-0001-extract-issueflow.md
-- 前回のレビューは outputs/reviews/R-new9-extract-issueflow-review.md（Codex の v36・NEEDS WORK・対象版 c7c379cba733fa28e51e0ca36f4cf650a38e33ea）です。その指摘（B1）への対応が十分か、対応で新しい穴ができていないかを確かめてください。取り込む側の対応は同じファイルの末尾の「対応」の節と、Plan の判断ログの計画レビュー v36 の行にあります。前回の対象版からの差分は git diff c7c379cba733fa28e51e0ca36f4cf650a38e33ea 18e3dd18bb26bb5318e8ebf6c27790cf955e698b -- outputs/plans で見られます。PR 2 の実装は main にあります（internal/・cmd/issuehub・migrations/）。ai_edu の記録はこのリポジトリの隣の ../ai_edu にあります（読むだけ）
-- 保存先: outputs/reviews/R-new10-extract-issueflow-review.md（この依頼文を書いた下書きです。`## 依頼` は残し、判定と指摘を同じファイルに書いてください。仮の名前のまま、番号は振らないでください）
+- 前回のレビューは outputs/reviews/R-0062-extract-issueflow-review.md（Codex の v36・NEEDS WORK・対象版 c7c379cba733fa28e51e0ca36f4cf650a38e33ea）です。その指摘（B1）への対応が十分か、対応で新しい穴ができていないかを確かめてください。取り込む側の対応は同じファイルの末尾の「対応」の節と、Plan の判断ログの計画レビュー v36 の行にあります。前回の対象版からの差分は git diff c7c379cba733fa28e51e0ca36f4cf650a38e33ea 18e3dd18bb26bb5318e8ebf6c27790cf955e698b -- outputs/plans で見られます。PR 2 の実装は main にあります（internal/・cmd/issuehub・migrations/）。ai_edu の記録はこのリポジトリの隣の ../ai_edu にあります（読むだけ）
+- 保存先: outputs/reviews/R-0063-extract-issueflow-review.md（この依頼文を書いた下書きです。`## 依頼` は残し、判定と指摘を同じファイルに書いてください。仮の名前のまま、番号は振らないでください）
 - 対象版: 18e3dd18bb26bb5318e8ebf6c27790cf955e698b
 - 同じ対象・同じ対象版・同じ種類で、レビュアー欄が Codex の判定付き Review が既にあれば、レビューし直さずに「済み · <既存 Review のパス> · <verdict>」と返し、保存先にも同じ判定を書いてください（判定の表を同じ値で埋め、指摘の欄に「既存 Review <ID> を再利用」、末尾の verdict も同じ値）。レビュアー欄が別の製品（Claude Code など）の Review は、同じ対象版でも済みにせずレビューしてください
 - Review はこの保存先のファイルに判定を書いて完了です（「済み」も同じ）。チャットへの返答だけでは完了になりません。最後に保存先に判定があることを確かめてください
@@ -68,7 +68,7 @@
 
 ## 前回の指摘への対応
 
-- v36 の B1 が指摘した PR 3 の自動テストの依存は解消した。PR 3 は記録だけで決まる backlog の区分を比べ、マージ状態を使う試験は `pr_states` が入る PR 3b に移った。要件表と P-0362 検証 4 の P-0001 側の当て先も PR 3b になっている。取得条件と完了条件に残った問題は今回の B1・B4 に記載した。[前回の対応](R-new9-extract-issueflow-review.md#対応)・[判断ログ v36](../plans/P-0001-extract-issueflow.md#L1280)
+- v36 の B1 が指摘した PR 3 の自動テストの依存は解消した。PR 3 は記録だけで決まる backlog の区分を比べ、マージ状態を使う試験は `pr_states` が入る PR 3b に移った。要件表と P-0362 検証 4 の P-0001 側の当て先も PR 3b になっている。取得条件と完了条件に残った問題は今回の B1・B4 に記載した。[前回の対応](R-0062-extract-issueflow-review.md#対応)・[判断ログ v36](../plans/P-0001-extract-issueflow.md#L1280)
 
 ## 妥当性レビュー
 

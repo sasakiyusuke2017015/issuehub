@@ -23,8 +23,8 @@
 - 作業ディレクトリは issuehub のリポジトリで、レビュー対象のブランチ feature/extract-issueflow-pr3 をチェックアウトしています
 - 手順と観点は .claude/commands/issue-plan-review.md に従ってください（ai_edu から写したルールです。ai_edu の構成（pnpm verify・apps/web・Gitea・develop など）を指す箇所は、このリポジトリ（GitHub・基準のブランチ main）に読み替えてください）
 - 対象: outputs/plans/P-0001-extract-issueflow.md
-- 前回のレビューは outputs/reviews/R-new7-extract-issueflow-review.md（Codex の v34・NEEDS WORK・対象版 1b1a6d81ba4534b2d92c606d75e90aeb42a37dde）です。その指摘（B1〜B4）への対応が十分か、対応で新しい穴ができていないかを確かめてください。取り込む側の対応は同じファイルの末尾の「対応」の節と、Plan の判断ログの計画レビュー v34 の行にあります。前回の対象版からの差分は git diff 1b1a6d81ba4534b2d92c606d75e90aeb42a37dde 8162a0e5515d08d0bc8b6ac0c759a3da6175ae08 -- outputs/plans で見られます。PR 2 の実装は main にあります（internal/・cmd/issuehub・migrations/）。ai_edu の記録はこのリポジトリの隣の ../ai_edu にあります（読むだけ）
-- 保存先: outputs/reviews/R-new8-extract-issueflow-review.md（この依頼文を書いた下書きです。`## 依頼` は残し、判定と指摘を同じファイルに書いてください。仮の名前のまま、番号は振らないでください）
+- 前回のレビューは outputs/reviews/R-0060-extract-issueflow-review.md（Codex の v34・NEEDS WORK・対象版 1b1a6d81ba4534b2d92c606d75e90aeb42a37dde）です。その指摘（B1〜B4）への対応が十分か、対応で新しい穴ができていないかを確かめてください。取り込む側の対応は同じファイルの末尾の「対応」の節と、Plan の判断ログの計画レビュー v34 の行にあります。前回の対象版からの差分は git diff 1b1a6d81ba4534b2d92c606d75e90aeb42a37dde 8162a0e5515d08d0bc8b6ac0c759a3da6175ae08 -- outputs/plans で見られます。PR 2 の実装は main にあります（internal/・cmd/issuehub・migrations/）。ai_edu の記録はこのリポジトリの隣の ../ai_edu にあります（読むだけ）
+- 保存先: outputs/reviews/R-0061-extract-issueflow-review.md（この依頼文を書いた下書きです。`## 依頼` は残し、判定と指摘を同じファイルに書いてください。仮の名前のまま、番号は振らないでください）
 - 対象版: 8162a0e5515d08d0bc8b6ac0c759a3da6175ae08
 - 同じ対象・同じ対象版・同じ種類で、レビュアー欄が Codex の判定付き Review が既にあれば、レビューし直さずに「済み · <既存 Review のパス> · <verdict>」と返し、保存先にも同じ判定を書いてください（判定の表を同じ値で埋め、指摘の欄に「既存 Review <ID> を再利用」、末尾の verdict も同じ値）。レビュアー欄が別の製品（Claude Code など）の Review は、同じ対象版でも済みにせずレビューしてください
 - Review はこの保存先のファイルに判定を書いて完了です（「済み」も同じ）。チャットへの返答だけでは完了になりません。最後に保存先に判定があることを確かめてください

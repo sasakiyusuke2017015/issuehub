@@ -23,8 +23,8 @@
 - 作業ディレクトリは issuehub のリポジトリで、レビュー対象のブランチ feature/extract-issueflow-pr3 をチェックアウトしています
 - 手順と観点は .claude/commands/issue-plan-review.md に従ってください（ai_edu から写したルールです。ai_edu の構成（pnpm verify・apps/web・Gitea・develop など）を指す箇所は、このリポジトリ（GitHub・基準のブランチ main）に読み替えてください）
 - 対象: outputs/plans/P-0001-extract-issueflow.md（フローは outputs/flows/F-0001-extract-issueflow.md）
-- 前回のレビューは outputs/reviews/R-new12-extract-issueflow-review.md（Codex の v39・NEEDS WORK・対象版 f0ad64e2d3bc69f7c3ff5d966c458fe5e00f799b）です。その指摘（B1・N1・N2）への対応が十分か、対応で新しい穴ができていないかを確かめてください。取り込む側の対応は同じファイルの末尾の「対応」の節と、Plan の判断ログの計画レビュー v39 の行にあります。その後に Claude Code の途中のレビューを 4 回（R-new13〜R-new16）挟んで直しました（各 Review の末尾の「対応」と判断ログの途中の計画レビュー 4〜7 回目の行）。前回の対象版からの差分は git diff f0ad64e2d3bc69f7c3ff5d966c458fe5e00f799b 458c5ba09aa58983bbbded6a19aa896564533f88 -- outputs で見られます。PR 2 の実装は main にあります（internal/・cmd/issuehub・migrations/）。ai_edu の記録はこのリポジトリの隣の ../ai_edu にあります（読むだけ）
-- 保存先: outputs/reviews/R-new17-extract-issueflow-review.md（この依頼文を書いた下書きです。`## 依頼` は残し、判定と指摘を同じファイルに書いてください。仮の名前のまま、番号は振らないでください）
+- 前回のレビューは outputs/reviews/R-0065-extract-issueflow-review.md（Codex の v39・NEEDS WORK・対象版 f0ad64e2d3bc69f7c3ff5d966c458fe5e00f799b）です。その指摘（B1・N1・N2）への対応が十分か、対応で新しい穴ができていないかを確かめてください。取り込む側の対応は同じファイルの末尾の「対応」の節と、Plan の判断ログの計画レビュー v39 の行にあります。その後に Claude Code の途中のレビューを 4 回（R-new13〜R-new16）挟んで直しました（各 Review の末尾の「対応」と判断ログの途中の計画レビュー 4〜7 回目の行）。前回の対象版からの差分は git diff f0ad64e2d3bc69f7c3ff5d966c458fe5e00f799b 458c5ba09aa58983bbbded6a19aa896564533f88 -- outputs で見られます。PR 2 の実装は main にあります（internal/・cmd/issuehub・migrations/）。ai_edu の記録はこのリポジトリの隣の ../ai_edu にあります（読むだけ）
+- 保存先: outputs/reviews/R-0070-extract-issueflow-review.md（この依頼文を書いた下書きです。`## 依頼` は残し、判定と指摘を同じファイルに書いてください。仮の名前のまま、番号は振らないでください）
 - 対象版: 458c5ba09aa58983bbbded6a19aa896564533f88
 - 同じ対象・同じ対象版・同じ種類で、レビュアー欄が Codex の判定付き Review が既にあれば、レビューし直さずに「済み · <既存 Review のパス> · <verdict>」と返し、保存先にも同じ判定を書いてください（判定の表を同じ値で埋め、指摘の欄に「既存 Review <ID> を再利用」、末尾の verdict も同じ値）。レビュアー欄が別の製品（Claude Code など）の Review は、同じ対象版でも済みにせずレビューしてください
 - Review はこの保存先のファイルに判定を書いて完了です（「済み」も同じ）。チャットへの返答だけでは完了になりません。最後に保存先に判定があることを確かめてください
