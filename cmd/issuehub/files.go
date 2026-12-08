@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -101,9 +102,44 @@ func saveState(root *os.Root, rel string, st fileState) error {
 	return writeFileIn(root, rel, append(raw, '\n'))
 }
 
-// loadState は置き場の控えを読む (kit.json があれば一式、無ければ state.json)。
+// exists は置き場の中の rel があるか (symlink は辿らずに、名前があるかだけを見る)。
+func exists(root *os.Root, rel string) (bool, error) {
+	_, err := root.Lstat(filepath.FromSlash(rel))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// emptyWorkdir は置き場に何も無いか。
+func emptyWorkdir(root *os.Root) (bool, error) {
+	f, err := root.Open(".")
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	names, err := f.Readdirnames(1)
+	if errors.Is(err, io.EOF) {
+		return true, nil
+	}
+	return len(names) == 0, err
+}
+
+// loadState は置き場の控えを読む (kit.json なら一式、state.json なら取り出した記録)。
+// 両方がある置き場は読まない (一式の本文を checkout の控えの変更として送らない)。
 func loadState(root *os.Root) (fileState, bool, error) {
 	var st fileState
+	kitThere, err := exists(root, kitFile)
+	if err != nil {
+		return st, false, err
+	}
+	stateThere, err := exists(root, stateFile)
+	if err != nil {
+		return st, false, err
+	}
+	if kitThere && stateThere {
+		return st, false, fmt.Errorf("%s に %s と %s の両方がある (一式と取り出した記録の置き場を混ぜない。どちらかの置き場を作り直す)", root.Name(), kitFile, stateFile)
+	}
 	for _, c := range []struct {
 		rel string
 		kit bool
@@ -197,6 +233,12 @@ func cmdRecordsCheckout(e env, args []string) error {
 		return err
 	}
 	defer root.Close()
+	if kitThere, err := exists(root, kitFile); err != nil || kitThere {
+		if err != nil {
+			return err
+		}
+		return fmt.Errorf("%s は一式の置き場 (%s がある)。取り出す記録は別の置き場に書く", *dir, kitFile)
+	}
 	st := fileState{Project: project, Generation: docs[0].Generation, Version: docs[0].Version, TakenAt: time.Now().UTC(), Records: []fileRecord{}}
 	if old, kit, err := loadState(root); err == nil && !kit && old.Project == project && old.Generation == st.Generation {
 		// 前に取り出した記録の控えを、取り出した版のまま残す (同じ記録は今の版で置き換える)
@@ -485,6 +527,13 @@ func cmdReviewsKit(e env, args []string) error {
 		return err
 	}
 	defer root.Close()
+	// 一式は空か無い置き場にだけ書く (取り出した記録や手元の直しを、一式の古い改訂の本文で上書きしない)
+	if empty, err := emptyWorkdir(root); err != nil || !empty {
+		if err != nil {
+			return err
+		}
+		return fmt.Errorf("一式は空か無い置き場にだけ書く: %s に何かある (何も書いていない)", *dir)
+	}
 	for _, r := range kit.Records {
 		st.Records = append(st.Records, fileRecord{ID: r.ID, Kind: r.Kind, Slug: r.Slug, Revision: r.Revision, Version: kit.Version, Path: r.Path, SHA256: r.SHA256, Role: r.Role, Unavailable: r.Unavailable})
 		if r.Unavailable {

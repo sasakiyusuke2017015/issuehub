@@ -530,6 +530,68 @@ func TestKitAfterDropIsConflict(t *testing.T) {
 	}
 }
 
+// checkout の置き場と一式の置き場は混ぜない。review-kit は空か無い置き場にだけ書き、checkout は kit.json のある置き場に書かず、
+// kit.json と state.json の両方がある置き場は読まない (一式の古い改訂の本文が checkout の控えの変更として送られない)。
+func TestCheckoutAndKitDoNotShareWorkdir(t *testing.T) {
+	client, _, _ := clientFixture(t)
+	editPlan(t, client, func(body string) string {
+		return strings.Replace(body, "試しの Plan。", "試しの Plan。改訂 2 で足した。", 1)
+	})
+	dir := t.TempDir()
+	mustRun(t, client, "records", "checkout", "sample", "P-0001", "--dir", dir)
+	plan := filepath.Join(dir, "plans", "P-0001-sample.md")
+	writeFile(t, plan, readFile(t, plan)+"\n手元の未送信の直し。\n")
+	mine := readFile(t, plan)
+	mustRun(t, client, "reviews", "new", "sample", "--target", "P-0001@1")
+	if r := runWith(client, "reviews", "kit", "sample", "R-0002", "--dir", dir); r.code == 0 || !strings.Contains(r.stderr, "空か無い置き場") {
+		t.Fatalf("checkout の置き場への review-kit = %+v", r)
+	}
+	if got := readFile(t, plan); got != mine {
+		t.Fatalf("review-kit が checkout の本文を書き換えた:\n%s", got)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "kit.json")); !os.IsNotExist(err) {
+		t.Fatalf("kit.json を書いた: %v", err)
+	}
+	// 記録のファイルだけがある置き場にも書かない
+	other := t.TempDir()
+	writeFile(t, filepath.Join(other, "memo.md"), "手元のメモ\n")
+	if r := runWith(client, "reviews", "kit", "sample", "R-0002", "--dir", other); r.code == 0 || !strings.Contains(r.stderr, "空か無い置き場") {
+		t.Fatalf("ファイルのある置き場への review-kit = %+v", r)
+	}
+
+	// 一式の置き場に checkout しない
+	kitDir := t.TempDir()
+	mustRun(t, client, "reviews", "kit", "sample", "R-0002", "--dir", kitDir)
+	kitPlan := filepath.Join(kitDir, "plans", "P-0001-sample.md")
+	old := readFile(t, kitPlan)
+	if r := runWith(client, "records", "checkout", "sample", "I-0001", "--dir", kitDir); r.code == 0 || !strings.Contains(r.stderr, "kit.json") {
+		t.Fatalf("一式の置き場への checkout = %+v", r)
+	}
+	if _, err := os.Stat(filepath.Join(kitDir, ".issuehub")); !os.IsNotExist(err) {
+		t.Fatalf("一式の置き場に控えを書いた: %v", err)
+	}
+
+	// kit.json と state.json の両方がある置き場は読まない (kit.json を消しても古い本文を checkout の控えで送らない)
+	if err := os.MkdirAll(filepath.Join(kitDir, ".issuehub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(kitDir, ".issuehub", "state.json"), readFile(t, filepath.Join(dir, ".issuehub", "state.json")))
+	for _, args := range [][]string{{"records", "status", kitDir}, {"records", "push", kitDir, "-m", "x"}} {
+		if r := runWith(client, args...); r.code == 0 || !strings.Contains(r.stderr, "kit.json と") {
+			t.Fatalf("%v = %+v", args, r)
+		}
+	}
+	if got := readFile(t, kitPlan); got != old {
+		t.Fatal("一式の本文が変わった")
+	}
+
+	// checkout の置き場は review-kit に書き換えられていないので、push は手元の直しだけを送り、改訂 2 の本文を保つ
+	mustRun(t, client, "records", "push", dir, "-m", "手元の直し")
+	if got := mustRun(t, client, "records", "get", "sample", "P-0001").stdout; !strings.Contains(got, "改訂 2 で足した。") || !strings.Contains(got, "手元の未送信の直し。") {
+		t.Fatalf("P-0001:\n%s", got)
+	}
+}
+
 // 一式の下書きをサーバで確かめられない (読み出しの失敗・同じ世代で記録が無い) ときは、何も送らずに止まる。
 func TestKitPushStopsWhenDraftUnreadable(t *testing.T) {
 	client, _, _ := clientFixture(t)

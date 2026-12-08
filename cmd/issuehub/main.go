@@ -28,10 +28,10 @@ const usage = `使い方:
     issuehub records get <project> <ID> [--at <改訂>] [--json]
     issuehub changesets list <project> [--json]
     issuehub records checkout <project> <ID>... [--dir <dir>]
-                                       記録を <dir>/<置き場>/<ID>-<slug>.md に取り出す (控えは <dir>/.issuehub/state.json)
+                                       記録を <dir>/<置き場>/<ID>-<slug>.md に取り出す (控えは <dir>/.issuehub/state.json。一式の置き場には書かない)
     issuehub records status [<dir>]    取り出した本文の SHA-256 と比べて変わったファイルを出す
     issuehub reviews kit <project> <Review の ID> --dir <dir>
-                                       ネットワークの無いレビュアーに渡す一式を取り出す (控えは <dir>/kit.json)
+                                       ネットワークの無いレビュアーに渡す一式を、空か無い <dir> に取り出す (控えは <dir>/kit.json)
 
   API に書く (ISSUEHUB_URL・ISSUEHUB_TOKEN。--json で結果を JSON で出す。操作は --base <版> --base-generation <世代> を付けられる):
     issuehub issues new <project> <slug> [--title <題名>] [--from <ファイル>]
