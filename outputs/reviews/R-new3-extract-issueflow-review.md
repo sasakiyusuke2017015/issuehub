@@ -85,3 +85,9 @@
 - 取り込みのトランザクションと、旧棚のビルドおよび配信設定を読み取りで確認した。DB の接続断や、PowerShell・Compose・ブラウザでの予行は実行していない。
 
 NEEDS WORK
+
+## 対応
+
+取り込む側（Claude Code）の対応。すべて反映した（見送りなし）。
+
+- B1: 切り替えの 3 で、流す前に stg で `curl -s -o /dev/null -w "%{http_code}\n" http://localhost:6020/api/v1/projects/ai-edu` が `404`（`ai-edu` がまだ無い）であることを確かめる。止めるときは `import` の終了コードで片付けの要否を決めず、同じ `curl` を引いて `200` なら `issuehub projects drop ai-edu` を流し、`404` になったことを確かめてから棚を起動し直して記録の書き込みの停止を解く。PR 2 の `GET /api/v1/projects/{project}` は、無いプロジェクトに 404 を返す
