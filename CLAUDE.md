@@ -7,7 +7,8 @@
 
 ## 今の状態
 
-- まだコードは無い。Plan の計画レビュー中（[P-0001](outputs/plans/P-0001-extract-issueflow.md) の進捗表）
+- コードは Go（記録の中核 `core/`・DB と API とコマンド `internal/`・`cmd/issuehub`・migration `migrations/`）。進み具合は [P-0001](outputs/plans/P-0001-extract-issueflow.md) の進捗表
+- 検査は `go build ./...`・`go vet ./...`・`go test ./...`（Go は `$HOME/sdk/go/bin`）。DB を使うテストは `ISSUEHUB_TEST_DATABASE_URL`（DB を作れる利用者の接続先）が無ければ飛ばす。手元の立て方は HANDOVER.md
 - 記録は、issuehub が動くまでこのリポジトリの [`outputs/`](outputs/README.md) に Markdown で持ち、issueflow で扱う
 - issueflow はまだこのリポジトリに無いので、ai_edu の `packages/issueflow` を手元のパスから流す:
 

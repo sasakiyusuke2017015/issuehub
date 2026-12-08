@@ -1,95 +1,139 @@
-// issuehub のコマンド。サブコマンドは「名詞 動詞」の形で並べる。
+// issuehub のコマンド。サブコマンドは「名詞 動詞」の形で並べる (例外はバイナリ自身の serve・migrate・version と、開発用の dev)。
 package main
 
 import (
-	"encoding/json"
+	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
-	"strconv"
-
-	"issuehub/core"
-	"issuehub/internal/parity"
-	"issuehub/internal/readmodel"
+	"strings"
 )
 
 const usage = `使い方:
-  issuehub dev parity <clone> <sha>   リポジトリの clone の 1 つの commit の記録を中核で導き、commit 済みの生成物との違いを出す (DB を使わない)
-  issuehub dev readmodel <clone> <sha> [<pulls.json>]
-                                      その commit の記録から線・棚・ライフラインの読み取りモデルを JSON で出す
-                                      (pulls.json は PR 番号 → {"merged": bool, "mergedAt": ISO} の PR の状態)
+  バイナリ自身:
+    issuehub serve                     サーバを動かす (ISSUEHUB_DATABASE_URL・ISSUEHUB_ADDR (既定 :6020))
+    issuehub migrate                   未適用の migration を流す (ISSUEHUB_DATABASE_URL・ISSUEHUB_BACKUP_DIR)
+    issuehub version                   自分の版と、ISSUEHUB_URL があればサーバの版を出す
+
+  API を引く (ISSUEHUB_URL):
+    issuehub records list <project> [--kind <種類>] [--json]
+    issuehub <plans|reviews|issues|audits|flows> list <project> [--json]
+    issuehub records get <project> <ID> [--at <改訂>] [--json]
+    issuehub changesets list <project> [--json]
+
+  コンテナの中でだけ (ISSUEHUB_DATABASE_URL):
+    issuehub projects create <id> [--name <名前>] [--forge gitea|github --repo <owner>/<name>] [--base-branch <名前>]
+    issuehub projects import <project> <git のディレクトリ> <sha> [--forge gitea|github --repo <owner>/<name>]
+    issuehub projects export <project> <ディレクトリ> [--legacy]
+    issuehub projects parity <project> <clone> <sha>
+
+  開発用 (DB を使わない):
+    issuehub dev parity <clone> <sha>  リポジトリの clone の 1 つの commit の記録を中核で導き、commit 済みの生成物との違いを出す
+    issuehub dev readmodel <clone> <sha> [<pulls.json>]
+                                       その commit の記録から線・棚・ライフラインの読み取りモデルを JSON で出す
+                                       (pulls.json は PR 番号 → {"merged": bool, "mergedAt": ISO} の PR の状態)
 `
 
-func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+// errUsage は使い方の誤り (終了コード 2 で使い方を出す)。
+var errUsage = errors.New("使い方が違う")
+
+// exitError は終了コードだけを返す誤り (出力は済んでいる)。違いを見つけた検査は 1、動かせなかったときは 2。
+type exitError int
+
+func (e exitError) Error() string { return fmt.Sprintf("終了コード %d", int(e)) }
+
+type env struct {
+	stdout, stderr io.Writer
+	getenv         func(string) string
 }
 
-func run(args []string, stdout, stderr io.Writer) int {
-	if len(args) >= 2 && args[0] == "dev" && args[1] == "parity" {
-		if len(args) != 4 {
-			fmt.Fprint(stderr, usage)
-			return 2
-		}
-		report, err := parity.Run(args[2], args[3])
-		if err != nil {
-			fmt.Fprintf(stderr, "issuehub dev parity: %v\n", err)
-			return 2
-		}
-		parity.Print(stdout, report)
-		if len(report.Differences) > 0 {
-			return 1
-		}
-		return 0
+type command func(e env, args []string) error
+
+var commands = map[string]command{
+	"serve":           cmdServe,
+	"migrate":         cmdMigrate,
+	"version":         cmdVersion,
+	"records list":    cmdRecordsList(""),
+	"plans list":      cmdRecordsList("plan"),
+	"reviews list":    cmdRecordsList("review"),
+	"issues list":     cmdRecordsList("issue"),
+	"audits list":     cmdRecordsList("audit"),
+	"flows list":      cmdRecordsList("flow"),
+	"records get":     cmdRecordsGet,
+	"changesets list": cmdChangesetsList,
+	"projects create": cmdProjectsCreate,
+	"projects import": cmdProjectsImport,
+	"projects export": cmdProjectsExport,
+	"projects parity": cmdProjectsParity,
+	"dev parity":      cmdDevParity,
+	"dev readmodel":   cmdDevReadmodel,
+}
+
+func main() {
+	os.Exit(run(os.Args[1:], env{os.Stdout, os.Stderr, os.Getenv}))
+}
+
+func run(args []string, e env) int {
+	var cmd command
+	var rest []string
+	if len(args) >= 2 {
+		cmd, rest = commands[args[0]+" "+args[1]], args[2:]
 	}
-	if len(args) >= 2 && args[0] == "dev" && args[1] == "readmodel" {
-		if len(args) != 4 && len(args) != 5 {
-			fmt.Fprint(stderr, usage)
-			return 2
-		}
-		if err := devReadmodel(args[2], args[3], args[4:], stdout); err != nil {
-			fmt.Fprintf(stderr, "issuehub dev readmodel: %v\n", err)
-			return 2
-		}
-		return 0
+	if cmd == nil && len(args) >= 1 {
+		cmd, rest = commands[args[0]], args[1:]
 	}
-	fmt.Fprint(stderr, usage)
+	if cmd == nil {
+		fmt.Fprint(e.stderr, usage)
+		return 2
+	}
+	err := cmd(e, rest)
+	var code exitError
+	switch {
+	case err == nil:
+		return 0
+	case errors.As(err, &code):
+		return int(code)
+	case errors.Is(err, errUsage), errors.Is(err, flag.ErrHelp):
+		fmt.Fprint(e.stderr, usage)
+		return 2
+	}
+	fmt.Fprintf(e.stderr, "issuehub %s: %v\n", commandName(args), err)
 	return 2
 }
 
-func devReadmodel(clone, commit string, pullsFile []string, stdout io.Writer) error {
-	in, _, _, err := parity.Load(clone, commit)
-	if err != nil {
-		return err
+func commandName(args []string) string {
+	if len(args) >= 2 && commands[args[0]+" "+args[1]] != nil {
+		return args[0] + " " + args[1]
 	}
-	var pulls map[int]core.Pull
-	if len(pullsFile) == 1 {
-		raw, err := os.ReadFile(pullsFile[0])
-		if err != nil {
-			return err
+	return args[0]
+}
+
+// parseArgs は flag と位置の引数を、並びによらずに分ける (`import <p> <dir> <sha> --forge gitea` の形を許す)。
+func parseArgs(fs *flag.FlagSet, args []string, positional int) ([]string, error) {
+	fs.SetOutput(io.Discard)
+	pos := []string{}
+	for {
+		if err := fs.Parse(args); err != nil {
+			return nil, fmt.Errorf("%w: %v", errUsage, err)
 		}
-		var byKey map[string]struct {
-			Merged   *bool   `json:"merged"`
-			MergedAt *string `json:"mergedAt"`
+		args = fs.Args()
+		if len(args) == 0 {
+			break
 		}
-		if err := json.Unmarshal(raw, &byKey); err != nil {
-			return fmt.Errorf("%s: %v", pullsFile[0], err)
-		}
-		pulls = map[int]core.Pull{}
-		for k, v := range byKey {
-			n, err := strconv.Atoi(k)
-			if err != nil {
-				return fmt.Errorf("%s: PR 番号でない鍵 %q", pullsFile[0], k)
-			}
-			p := core.Pull{Merged: v.Merged}
-			if v.MergedAt != nil {
-				p.MergedAt = *v.MergedAt
-			}
-			pulls[n] = p
-		}
+		pos = append(pos, args[0])
+		args = args[1:]
 	}
-	m, err := readmodel.Build(in, pulls)
-	if err != nil {
-		return err
+	if positional >= 0 && len(pos) != positional {
+		return nil, errUsage
 	}
-	return json.NewEncoder(stdout).Encode(m)
+	return pos, nil
+}
+
+func required(e env, name string) (string, error) {
+	v := strings.TrimSpace(e.getenv(name))
+	if v == "" {
+		return "", fmt.Errorf("%s が無い", name)
+	}
+	return v, nil
 }

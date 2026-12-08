@@ -9,7 +9,7 @@
 | 担当 | Claude Code + 笹木さん |
 | ブランチ | issuehub のリポジトリの作業ブランチ（PR 1〜PR 6）・ai_edu の作業ブランチ（PR 7・PR 8） |
 | 優先度 | P2 |
-| 関連 PR | #1 |
+| 関連 PR | #1 · #3 · #4 |
 
 ## 系譜
 
@@ -54,6 +54,21 @@
 | レビュー | R-0036 | 生成 |
 | レビュー | R-0037 | 生成 |
 | レビュー | R-0038 | 生成 |
+| レビュー | R-0039 | 生成 |
+| レビュー | R-0040 | 生成 |
+| レビュー | R-0041 | 生成 |
+| レビュー | R-0042 | 生成 |
+| レビュー | R-0043 | 生成 |
+| レビュー | R-0044 | 生成 |
+| レビュー | R-0045 | 生成 |
+| レビュー | R-0046 | 生成 |
+| レビュー | R-0047 | 生成 |
+| レビュー | R-0048 | 生成 |
+| レビュー | R-0049 | 生成 |
+| レビュー | R-0050 | 生成 |
+| レビュー | R-0051 | 生成 |
+| レビュー | R-0052 | 生成 |
+| レビュー | R-0053 | 生成 |
 | 回収 | I-0001 | 生成 · F-0001 |
 
 ## 目的
@@ -1213,6 +1228,26 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 2026-12-08 | PR 1 のコードレビュー v4（Codex・NEEDS WORK）の B4 を反映した（見送りなし）。行をまたぐ開くタグは、閉じる `>` が直後の字下げした続きの行にあるときだけ読み、Markdown のリンクをタグより先に消す | 対応は Review の「対応」の節 |
 | 2026-12-08 | PR 1 のコードレビュー v5（Codex・NEEDS WORK）の B6 と NICE-TO-HAVE を反映した（見送りなし）。v2〜v5 の BLOCKER がすべて I-0509 の HTML のリンクの細部だったので打ち切りを諮り、指摘どおり直して v6 を取ると決めた（笹木さん）。開くタグは引用符の外の `<` で打ち切り、行をまたぐのは元の行番号が続く字下げした行だけ。タグを Markdown のリンクより先に消す | 対応は Review の「対応」の節 |
 | 2026-12-08 | PR 1 のコードレビュー v6（Codex・NEEDS WORK）の B7 を反映した（見送りなし）。空白だけの行は空行として扱い、開くタグを越えて続けない | 対応は Review の「対応」の節 |
+| 2026-12-08 | PR 2 の生成物の持ち方: 改訂には人が書いた所だけを持つ。取り除くのは、進捗表か `統合先` から導ける Plan の `ステータス` の値（`❌ 撤回` は残す）・`統合` 行の参照・フローと起票の `状態` の値（`やらない` は残す）・`## 系譜` の生成行で、行は消さずに値だけを空にする（差し込むときに同じ位置へ戻すため）。取り除かないのは、進捗表も `統合先` も無い閉じた Plan の `✅` / `❌`（導出の入力で、導けない）と、手順のある検証行の昇格（昇格の前の `未` と参照は sync が上書きして残っていない）。差し込みは中核の Build を書き換えが無くなるまで繰り返す（前の回のステータスが次の回の「閉じた Plan」の判定に効くため。上限 8 回）。ai_edu の 243759e4 の 4,149 本と fixture の 299 の集まりで、取り除いて差し込み直すと元の文書に戻ることを確かめた | 「記録の持ち方」の「人が書いた所だけを正本にする」を、今の書式で導出が成り立つ形にした |
+| 2026-12-08 | PR 2 の migration（`0001_records.sql`）は、PR 2 が使う表（`projects`・`number_counters`・`records`・`record_revisions`・`changesets`・導出した表・`derived`）だけにする。`api_tokens`・`users` は PR 3・PR 5、`pr_states`・`webhook_deliveries` は PR 3b、`chunks`・`embeddings`・`attachments` は PR 4、`snapshot_pulls` は PR 6 の migration で、使う PR が足す。`records.review_open` も PR 3 で足す | 使わない表を先に置くと、使う PR で形を直す migration が増える |
+| 2026-12-08 | PR 2 の取り込みは画像（`outputs/shots/`）を入れない。置き場にファイルがあれば止まり、PR 4（storage）で画像と一緒に入れる。ai_edu の 243759e4 には画像が 0 枚。記録でないファイル（`_template.md`・`audits/issueflow-uiux-evidence/` の 6 本）は入れず、取り込みの出力に一覧を出す | 画像の中身の置き場（storage）が PR 4 まで無い |
+| 2026-12-08 | PR 2 の前の改訂の読み出し（`records get --at`・API の `?at=`）は、その改訂の人が書いた所を返し、生成物を差し込まない（応答の `rendered` が false）。生成物の写しは今の版の分だけを持つ | 前の版の生成物を返すには、その版の記録の集まり全体で導き直す必要がある |
+| 2026-12-08 | PR 2 の API の定義は、OpenAPI の文書（`internal/api/openapi.json`）を手で書いて埋め込み、口の一覧と定義の一致・各口の応答（誤りを含む）が定義のスキーマに合うことをテストで確かめる。Go の入力の検査と型を定義から作る道具は、入力の本文を受ける PR 3 で決める（PR 2 の入力は URL の値だけ） | 読む口だけの PR 2 では、生成の道具を入れる利点が小さい |
+| 2026-12-08 | PR 2 の取り込みの結果（開発 PC・Postgres 16）: ai_edu の 243759e4 の取り込みは 37 秒（plan 435・review 2243・issue 732・audit 36・flow 702・台帳 1）、`projects parity` は違い 0 件、`projects export --legacy` と commit の `outputs/` の違いは、記録のファイルでは 0 件（違うのは `README.md`・`_template.md` 5 本・`audits/issueflow-uiux-evidence/` の 6 本）。書き出しの tar.gz（10.7MB）は 3 秒 | 検証 1a の前の確かめ |
+| 2026-12-08 | コードレビュー v1（Codex・BLOCKED）の B1〜B6 と N1 を反映した（見送りなし）。生成物を取り除くのは、行が sync の書く形のときだけにする（空白の違う `状態` の行・`統合` の行は値ごと改訂に残す）。空のプロジェクトへの取り込みは、取り込む commit の記録の設定（基準ブランチ・置き場の名前・`reviewTargetSince`）をプロジェクトに入れる。取り込みの中の一致の検査は、DB の改訂とプロジェクトの設定から導き直して比べる。読む口と書き出しは 1 つのスナップショット（読み取り専用の `REPEATABLE READ`）で読む。プロジェクトの一覧と改訂の一覧もページ分けする。migrate の前の dump の置き場は実行ごとに排他で作る | sync は値が導いた値と同じなら行を書き換えないので、別の形の行の値を取り除くと元に戻らない。値を残しても、値が変われば sync と同じ形に書き直る。ほかは Review の指摘のとおり |
+| 2026-12-08 | コードレビュー v2（Codex・BLOCKED）の B7・B8・N3 を反映し、N2 は見送って I-0007 に起票した。記録の置き場の指定は issueflow と同じに正規化し、置き場のファイルが読めない commit は止める。取り込みの照合と `projects parity` は改行コード（CRLF と LF）の違いだけを許す（CRLF と LF の混じった記録は、生成物を取り除いて差し込むと 1 つの改行コードに揃う） | 「取り込みと書き出し」は改行の違いを除いて同じになることを求めている。N2 は版を進める操作が入る PR 3 で決める |
+| 2026-12-08 | コードレビュー v3（Codex・BLOCKED）の B7 の残件を反映した。`issueflow.config.json` の `outputsDir`・`baseBranch`・`reviewTargetSince` は、issueflow の `config.mjs` と同じに前後の空白を落とし、形を検査して読む | 取り込みは commit の記録の設定を issueflow と同じに読む必要がある |
+| 2026-12-08 | Codex の v4 の前に Claude Code のコードレビュー（NEEDS WORK）を挟み、C1・CN1〜CN3・DN1〜DN6 を反映し、DN7 は見送って I-0008 に起票した。撤回の Plan と統合先のある Plan の `統合` 行の参照は人の値として改訂に残す。`issueflow.config.json` は `config.mjs` と同じ形の検査で読む。API はクライアントが送った形の違う値を DB に渡さずに 400 か 404 にする。`pg_dump` にはパスワードを環境変数で渡す | sync はその 2 つの Plan の進捗表を検査しないので、子の無い参照が sync 済みとして通る。DN7 はメモを足す PR の範囲 |
+| 2026-12-08 | DB を使うテストは使い捨ての DB を作って流す（`ISSUEHUB_TEST_DATABASE_URL`。CI は Postgres 16 の service）。migrate の dump の検査は runner の `pg_dump`（16）を使うので、テストの DB は 16 にそろえる。image（PR 6）は DB の版（ai_edu の DB の image は 18）と同じ版の `pg_dump` を入れる | `pg_dump` は自分より新しいサーバを dump できない |
+| 2026-12-08 | コードレビュー v4（Codex・BLOCKED）の DN6・C1 の残件と CN2 の残件を反映した（見送りなし）。`統合` 行の参照は、撤回・統合先の有無で分けず、記録の集まりから切り出した子が 1 本に決まり参照がその子の ID のときだけ改訂から取り除く（2026-12-08 の Claude Code のレビューの行の「撤回の Plan と統合先のある Plan の参照は改訂に残す」を置き換える）。`pg_dump` に渡す接続の指定は、URL の query とキーワードの形の `password` も外し、読めない指定は dump の前に止める。`issueflow.config.json` の `forge` の中身も `config.mjs` と同じに検査する | sync は撤回・統合先のある Plan の `統合` 行の参照も、子が 1 本に決まれば書き戻す。子の無い・2 本以上の行の参照は sync が触らない |
+| 2026-12-08 | コードレビュー v5（Codex・BLOCKED）の DN6 と、Claude Code の 2 回目のコードレビュー（NEEDS WORK）の E1・EN1 を反映し、v5 の CN2 は I-0010 に、2 回目の EN3 は I-0009 に起票した。`pg_dump` に渡す接続の指定は組み直さず、パスワードの部分だけを元の文字列から切り取る。`sslpassword` と、service と一緒に書いたパスワードは dump の前に止める。ヘッダ表に同じ key の行が 2 行ある記録は、その値を改訂から取り除かない。DB の制約で入らない記録は取り込みの検査で 422 にする | 組み直すと符号化が変わり、migration と dump が別の DB を指しうる。`sslpassword` は環境変数で渡せず、service のパスワードは `PGPASSWORD` より先に使われる。同じ key が 2 行あると、読む側（最後の行）と sync の書く側（最初の行）が違い、どちらを空にしても戻らない |
+| 2026-12-08 | コードレビュー v6（Codex・BLOCKED）の F1〜F3 を反映した（見送りなし）。`issuehub migrate` の接続の指定に書けるパスワードは URL の userinfo だけにし、ほかの書き方（query・キーワードの形・`sslpassword`）は止める（パスワードは `PGPASSWORD` か `.pgpass` でも渡せる）。pg_dump には pgx が読む `PG` の環境変数だけを渡す。取り込みは次の番号が int4 に入らない番号を 422 にする | 接続の指定の書き方は libpq と pgx で読み方が少しずつ違い、パスワードを切り取る場所を当てにいくと漏れが続いた。受け付ける形を絞ると、漏れない形だけが通る。libpq だけが読む環境変数は migration と dump の接続先を食い違わせる |
+| 2026-12-08 | コードレビュー v7（Codex・BLOCKED）の G1・G2 と NICE-TO-HAVE の G3 を反映した（見送りなし）。pg_dump に渡す指定の末尾に、pgx が元の指定から読んだ host・port・DB・利用者を足して接続先を固定し（`hostaddr` は空にする）、値が空の `PG` の環境変数は渡さない。記録は `git archive` ではなく commit の木（`ls-tree`）と blob（`cat-file --batch`）を直接読む。service の判定は項目単位にし、前後に空白のあるパスワードと `#` のある URL は止める | pgx と libpq は service の節や同じキーの重複を違う値に読むので、書き方を絞るだけでは接続先がずれる経路が残る。migration が繋いだ値で上書きすれば、libpq は後に書いた値を使うので同じ DB を指す。`git archive` は export-ignore・export-subst の属性（`.git/info/attributes` を含む）で記録を落とし本文を書き換える |
+| 2026-12-08 | コードレビュー v8（Codex・BLOCKED）の H1 を反映した（見送りなし）。pg_dump の接続先は、pgx が指定から読んだ候補ではなく、migration のセッションが実際に繋いだサーバ（接続の相手のアドレス）に固定する。TCP は `hostaddr`・`port` と 1 つの `host`（TLS ならサーバ名、そうでなければ port と IP で候補から 1 つに決める。決まらなければ止める）、unix ソケットはそのディレクトリと port。`target_session_attrs=any` にして libpq に選び直させない | 候補の選び方（`target_session_attrs` など）も pgx と libpq で読み方が違い、候補を並べて渡すと別のサーバの同じ名前の DB を dump しうる。pgx は繋いだ候補を外に出さないので、ソケットの相手から決める |
+| 2026-12-08 | コードレビュー v9（Codex・BLOCKED）の H1 の残件と I1 を反映した（見送りなし）。dump の DB・利用者は migration のセッションが接続した時の値を使う。末尾に足した接続先は、足した後の指定を pgx で読み直して効いていることを確かめ、効かなければ dump の前に止める | 接続の指定を読み直すと、lock を待つ間に service の節が変わった時に別の DB を指す。元の指定の末尾が足した項目を値として呑み込む形（末尾の `\`・値の無い項目）は、足した後なら pgx と libpq が同じに読むので、pgx の読み直しで見つかる |
+| 2026-12-08 | Claude Code の 3 回目のレビュー（APPROVE・NICE-TO-HAVE 3 件）を受け、3 件とも直した（起票なし）。取り込みは、記録の設定に baseBranch が無ければプロジェクトの基準ブランチを残し、種類のディレクトリに記録の名前でない `.md` があれば止める。読む API は崩れた query を 400 にする | issueflow は baseBranch に既定値を持たず、名前の崩れたファイルは check の入力エラー。崩れた query を黙って捨てると、頼んだ cursor と違うページが 200 で返る |
+| 2026-12-08 | Claude Code の 4 回目のレビュー（APPROVE・NICE-TO-HAVE 4 件）の KN1・KN2・KN4 を直し、KN3 は見送って既にある起票 I-0010 で扱う。取り込みは記録の位置の symlink と、起票・フローの見出しの ID がファイル名と違う記録を止め、仮の名前には直し方を出す。`projects parity` は読めなかったファイルがあれば 1 を返す | symlink の先は commit の木の外で読めず、黙って捨てると 1 本少ないまま成功し番号も再び振る。見出しの ID の検査はファイル名のある取り込みでだけできる。KN3 は Codex の v5 の CN2 と同じ中身 |
+| 2026-12-08 | コードレビュー v10（Codex・BLOCKED）の J1 を反映した（見送りなし）。記録の位置の submodule は、symlink と同じく読めなかったファイルに出し、取り込みを止めて `projects parity` を 1 にする | issueflow は submodule の checkout の中身を読むが、issuehub は親の commit の木しか読めず、黙ってディレクトリとして扱うと記録を落としたまま成功する |
 
 ## 進捗
 
@@ -1222,7 +1257,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 計画 | 計画 v13 | 計画レビュー（DB だけを正本にし、ai_edu の記録を移す版） | 承認 | v13 APPROVE |
 | 計画 | 計画 v30 | 計画レビュー（v25 に、別の端末で決めた Go の採用・forge なしのプロジェクト・AI を内包しない・名詞 → 動詞のコマンドを足した版。v26〜v29 の指摘を反映） | 承認 | v30 APPROVE · #1 |
 | PR | PR 1 | 記録の中核（issueflow を仕様にして Go で書き直す）・照合のテスト・一致の検査（issuehub のリポジトリ） | マージ済み | v7 APPROVE · #2 · #3 |
-| PR | PR 2 | DB の migration・取り込み・書き出し・読む API・コマンドの読む口（issuehub のリポジトリ） | 未着手 | — · 人の確認: DB の migration（issuehub 専用の DB） |
+| PR | PR 2 | DB の migration・取り込み・書き出し・読む API・コマンドの読む口（issuehub のリポジトリ） | マージ待ち | v11 APPROVE · #4 · 人の確認: DB の migration（issuehub 専用の DB） |
 | PR | PR 3 | 書き込み・番号・検査・人が書く状態・版・操作の口・token・メモ・Review の対象版・review-kit・backlog（issuehub のリポジトリ） | 未着手 | — · 人の確認: 認証と書き込みの口 |
 | PR | PR 3b | MCP・Gitea の webhook・PR の状態の表・Gitea と GitHub の定期の照会（issuehub のリポジトリ） | 未着手 | — · 人の確認: Gitea に webhook を足す |
 | PR | PR 4 | storage と添付・全文検索・埋め込み・ベクトル検索（issuehub のリポジトリ） | 未着手 | — |

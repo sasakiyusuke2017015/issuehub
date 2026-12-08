@@ -1,0 +1,463 @@
+package api
+
+import (
+	"archive/tar"
+	"compress/gzip"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+	"testing"
+
+	"issuehub/internal/db"
+	"issuehub/internal/dbtest"
+	"issuehub/internal/parity"
+	"issuehub/internal/store"
+)
+
+// ── 定義 (openapi.json) を読む ──
+
+type spec struct {
+	Paths      map[string]map[string]operation `json:"paths"`
+	Components struct {
+		Parameters map[string]parameter `json:"parameters"`
+		Responses  map[string]response  `json:"responses"`
+		Schemas    map[string]*schema   `json:"schemas"`
+	} `json:"components"`
+}
+
+type operation struct {
+	Parameters []parameter          `json:"parameters"`
+	Responses  map[string]*response `json:"responses"`
+}
+
+type parameter struct {
+	Ref    string  `json:"$ref"`
+	Name   string  `json:"name"`
+	In     string  `json:"in"`
+	Schema *schema `json:"schema"`
+}
+
+type response struct {
+	Ref     string `json:"$ref"`
+	Content map[string]struct {
+		Schema *schema `json:"schema"`
+	} `json:"content"`
+}
+
+type schema struct {
+	Ref                  string             `json:"$ref"`
+	Type                 any                `json:"type"`
+	Required             []string           `json:"required"`
+	Properties           map[string]*schema `json:"properties"`
+	Items                *schema            `json:"items"`
+	AllOf                []*schema          `json:"allOf"`
+	Enum                 []any              `json:"enum"`
+	AdditionalProperties *schema            `json:"additionalProperties"`
+	Minimum              *float64           `json:"minimum"`
+	Maximum              *float64           `json:"maximum"`
+}
+
+func loadSpec(t *testing.T) spec {
+	t.Helper()
+	var s spec
+	if err := json.Unmarshal(OpenAPI(), &s); err != nil {
+		t.Fatalf("openapi.json が読めない: %v", err)
+	}
+	return s
+}
+
+func (s spec) resolve(sc *schema) *schema {
+	for sc != nil && sc.Ref != "" {
+		sc = s.Components.Schemas[strings.TrimPrefix(sc.Ref, "#/components/schemas/")]
+	}
+	return sc
+}
+
+func (s spec) param(p parameter) parameter {
+	if p.Ref != "" {
+		return s.Components.Parameters[strings.TrimPrefix(p.Ref, "#/components/parameters/")]
+	}
+	return p
+}
+
+func jsonType(v any) string {
+	switch v.(type) {
+	case nil:
+		return "null"
+	case bool:
+		return "boolean"
+	case float64:
+		if v.(float64) == float64(int64(v.(float64))) {
+			return "integer"
+		}
+		return "number"
+	case string:
+		return "string"
+	case []any:
+		return "array"
+	case map[string]any:
+		return "object"
+	}
+	return "?"
+}
+
+// validate は v が sc に合うかを見る (この定義が使う範囲: $ref・allOf・type・required・properties・items・enum・additionalProperties)。
+func (s spec) validate(sc *schema, v any, at string) []string {
+	sc = s.resolve(sc)
+	if sc == nil {
+		return []string{at + ": 定義の参照が解けない"}
+	}
+	errs := []string{}
+	for _, part := range sc.AllOf {
+		errs = append(errs, s.validate(part, v, at)...)
+	}
+	if sc.Type != nil {
+		types := []string{}
+		switch t := sc.Type.(type) {
+		case string:
+			types = append(types, t)
+		case []any:
+			for _, x := range t {
+				types = append(types, x.(string))
+			}
+		}
+		got := jsonType(v)
+		ok := slices.Contains(types, got) || (got == "integer" && slices.Contains(types, "number"))
+		if !ok {
+			return append(errs, fmt.Sprintf("%s: 型が %s (定義は %v)", at, got, types))
+		}
+	}
+	if sc.Enum != nil && !slices.ContainsFunc(sc.Enum, func(e any) bool { return e == v }) {
+		errs = append(errs, fmt.Sprintf("%s: %v は列挙 %v に無い", at, v, sc.Enum))
+	}
+	switch x := v.(type) {
+	case map[string]any:
+		for _, k := range sc.Required {
+			if _, ok := x[k]; !ok {
+				errs = append(errs, fmt.Sprintf("%s: %s が無い", at, k))
+			}
+		}
+		for k, val := range x {
+			if p, ok := sc.Properties[k]; ok {
+				errs = append(errs, s.validate(p, val, at+"."+k)...)
+			} else if sc.AdditionalProperties != nil {
+				errs = append(errs, s.validate(sc.AdditionalProperties, val, at+"."+k)...)
+			}
+		}
+	case []any:
+		if sc.Items != nil {
+			for i, item := range x {
+				errs = append(errs, s.validate(sc.Items, item, fmt.Sprintf("%s[%d]", at, i))...)
+			}
+		}
+	}
+	return errs
+}
+
+func (s spec) responseSchema(path, method string, status int) (*schema, string) {
+	op, ok := s.Paths[path][strings.ToLower(method)]
+	if !ok {
+		return nil, ""
+	}
+	r := op.Responses[fmt.Sprint(status)]
+	if r == nil {
+		return nil, ""
+	}
+	if r.Ref != "" {
+		rr := s.Components.Responses[strings.TrimPrefix(r.Ref, "#/components/responses/")]
+		r = &rr
+	}
+	for ct, c := range r.Content {
+		return c.Schema, ct
+	}
+	return nil, ""
+}
+
+// ── 口と定義が合う ──
+
+func TestRoutesMatchOpenAPI(t *testing.T) {
+	s := loadSpec(t)
+	fromSpec := []string{}
+	for p, ops := range s.Paths {
+		for m := range ops {
+			fromSpec = append(fromSpec, strings.ToUpper(m)+" "+p)
+		}
+	}
+	fromRoutes := []string{}
+	for _, r := range routes {
+		fromRoutes = append(fromRoutes, r.Method+" "+r.Pattern)
+	}
+	sort.Strings(fromSpec)
+	sort.Strings(fromRoutes)
+	if !slices.Equal(fromSpec, fromRoutes) {
+		t.Fatalf("定義と口が違う:\n定義: %v\n口:   %v", fromSpec, fromRoutes)
+	}
+	// ページ分けの上限と既定は定義と同じ
+	limit := s.Components.Parameters["limit"].Schema
+	if *limit.Maximum != maxLimit || *limit.Minimum != 1 {
+		t.Fatalf("limit の範囲が定義と違う: %v〜%v", *limit.Minimum, *limit.Maximum)
+	}
+	kind := s.resolve(&schema{Ref: "#/components/schemas/Kind"})
+	enum := []string{}
+	for _, e := range kind.Enum {
+		enum = append(enum, e.(string))
+	}
+	if !slices.Equal(enum, store.Kinds) {
+		t.Fatalf("kind の列挙が定義と違う: %v / %v", enum, store.Kinds)
+	}
+}
+
+// ── 動かして、応答が定義に合う ──
+
+func gitRepo(t *testing.T, src string) (string, string) {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS(src)); err != nil {
+		t.Fatal(err)
+	}
+	run := func(args ...string) string {
+		out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false"}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	run("init", "-q", "-b", "main")
+	run("add", "-A")
+	run("commit", "-q", "-m", "記録")
+	return dir, run("rev-parse", "HEAD")
+}
+
+func newServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	url := dbtest.URL(t)
+	ctx := context.Background()
+	if _, err := db.Migrate(ctx, db.MigrateOptions{DatabaseURL: url, BackupDir: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	repo, sha := gitRepo(t, filepath.Join("..", "store", "testdata"))
+	in, full, _, err := parity.Load(repo, sha)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Import(ctx, store.ProjectSpec{ID: "sample", Forge: "github", Repo: "owner/sample"}, in, full); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(New(st, slog.New(slog.NewTextHandler(io.Discard, nil))))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+type call struct {
+	method, path, pattern string
+	status                int
+}
+
+func TestResponsesMatchOpenAPI(t *testing.T) {
+	srv := newServer(t)
+	s := loadSpec(t)
+	calls := []call{
+		{"GET", "/api/v1/version", "/api/v1/version", 200},
+		{"GET", "/api/v1/projects", "/api/v1/projects", 200},
+		{"GET", "/api/v1/projects?limit=1", "/api/v1/projects", 200},
+		{"GET", "/api/v1/projects?limit=0", "/api/v1/projects", 400},
+		{"GET", "/api/v1/projects?cursor=%21", "/api/v1/projects", 400},
+		{"GET", "/api/v1/projects/sample", "/api/v1/projects/{project}", 200},
+		{"GET", "/api/v1/projects/nothing", "/api/v1/projects/{project}", 404},
+		{"GET", "/api/v1/projects/sample/records", "/api/v1/projects/{project}/records", 200},
+		{"GET", "/api/v1/projects/sample/records?kind=plan&limit=1", "/api/v1/projects/{project}/records", 200},
+		{"GET", "/api/v1/projects/sample/records?limit=101", "/api/v1/projects/{project}/records", 400},
+		{"GET", "/api/v1/projects/sample/records?kind=note", "/api/v1/projects/{project}/records", 400},
+		{"GET", "/api/v1/projects/sample/records/P-0001", "/api/v1/projects/{project}/records/{id}", 200},
+		{"GET", "/api/v1/projects/sample/records/V", "/api/v1/projects/{project}/records/{id}", 200},
+		{"GET", "/api/v1/projects/sample/records/P-0001?at=0", "/api/v1/projects/{project}/records/{id}", 400},
+		{"GET", "/api/v1/projects/sample/records/P-0009", "/api/v1/projects/{project}/records/{id}", 404},
+		{"GET", "/api/v1/projects/sample/records/P-0001/revisions", "/api/v1/projects/{project}/records/{id}/revisions", 200},
+		{"GET", "/api/v1/projects/sample/records/P-0001/revisions?limit=1", "/api/v1/projects/{project}/records/{id}/revisions", 200},
+		{"GET", "/api/v1/projects/sample/records/P-0001/revisions?limit=101", "/api/v1/projects/{project}/records/{id}/revisions", 400},
+		{"GET", "/api/v1/projects/sample/records/P-0001/revisions?cursor=%21", "/api/v1/projects/{project}/records/{id}/revisions", 400},
+		{"GET", "/api/v1/projects/sample/records/P-0009/revisions", "/api/v1/projects/{project}/records/{id}/revisions", 404},
+		{"GET", "/api/v1/projects/sample/changesets", "/api/v1/projects/{project}/changesets", 200},
+		{"GET", "/api/v1/projects/sample/changesets?cursor=%21", "/api/v1/projects/{project}/changesets", 400},
+		{"GET", "/api/v1/projects/nothing/export", "/api/v1/projects/{project}/export", 404},
+		// クライアントが送った形の違う値は、DB に渡さずに 400 か 404 にする
+		{"GET", "/api/v1/projects/sample/records/P-0001?at=99999999999", "/api/v1/projects/{project}/records/{id}", 400},
+		{"GET", "/api/v1/projects/sample/records?cursor=UAA5OTk5OTk5OTk5OQ", "/api/v1/projects/{project}/records", 400},
+		{"GET", "/api/v1/projects/sample/records/P-0001/revisions?cursor=OTk5OTk5OTk5OTk", "/api/v1/projects/{project}/records/{id}/revisions", 400},
+		{"GET", "/api/v1/projects?cursor=_w", "/api/v1/projects", 400},
+		// 形の崩れた query は黙って捨てずに 400 にする (捨てると 1 ページ目が 200 で返る)
+		{"GET", "/api/v1/projects?cursor=%%%", "/api/v1/projects", 400},
+		{"GET", "/api/v1/projects/sample/records?kind=%zz", "/api/v1/projects/{project}/records", 400},
+		{"GET", "/api/v1/projects/sample/records/P-0001?at=%", "/api/v1/projects/{project}/records/{id}", 400},
+		{"GET", "/api/v1/projects/%ff", "/api/v1/projects/{project}", 404},
+		{"GET", "/api/v1/projects/sample/records/%ff", "/api/v1/projects/{project}/records/{id}", 404},
+		{"GET", "/api/v1/projects/sample/records/P-0001%00", "/api/v1/projects/{project}/records/{id}", 404},
+	}
+	for _, c := range calls {
+		t.Run(c.method+" "+c.path, func(t *testing.T) {
+			req, _ := http.NewRequest(c.method, srv.URL+c.path, nil)
+			res, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer res.Body.Close()
+			if res.StatusCode != c.status {
+				body, _ := io.ReadAll(res.Body)
+				t.Fatalf("状態 = %d, want %d: %s", res.StatusCode, c.status, body)
+			}
+			sc, ct := s.responseSchema(c.pattern, c.method, c.status)
+			if sc == nil {
+				t.Fatalf("定義に %s %s の %d が無い", c.method, c.pattern, c.status)
+			}
+			if !strings.HasPrefix(res.Header.Get("Content-Type"), ct) {
+				t.Fatalf("Content-Type = %s, 定義は %s", res.Header.Get("Content-Type"), ct)
+			}
+			var v any
+			if err := json.NewDecoder(res.Body).Decode(&v); err != nil {
+				t.Fatal(err)
+			}
+			if errs := s.validate(sc, v, "応答"); len(errs) > 0 {
+				t.Fatalf("定義に合わない:\n%s", strings.Join(errs, "\n"))
+			}
+		})
+	}
+}
+
+func TestErrorsHaveOneShape(t *testing.T) {
+	srv := newServer(t)
+	s := loadSpec(t)
+	for _, c := range []struct {
+		method, path string
+		status       int
+		code         string
+	}{
+		{"GET", "/api/v1/nothing", 404, "not_found"},
+		{"POST", "/api/v1/projects", 405, "method_not_allowed"},
+		{"GET", "/api/v1/projects/nothing/records", 404, "not_found"},
+	} {
+		req, _ := http.NewRequest(c.method, srv.URL+c.path, nil)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var v map[string]any
+		json.NewDecoder(res.Body).Decode(&v)
+		res.Body.Close()
+		if res.StatusCode != c.status || v["code"] != c.code {
+			t.Fatalf("%s %s = %d %v", c.method, c.path, res.StatusCode, v)
+		}
+		if c.status == 405 && res.Header.Get("Allow") != "GET" {
+			t.Fatalf("Allow = %q", res.Header.Get("Allow"))
+		}
+		if errs := s.validate(&schema{Ref: "#/components/schemas/Error"}, any(v), "誤り"); len(errs) > 0 {
+			t.Fatalf("%s: %v", c.path, errs)
+		}
+	}
+}
+
+func TestRecordsPagesAndExport(t *testing.T) {
+	srv := newServer(t)
+	get := func(path string, v any) {
+		res, err := http.Get(srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		if res.StatusCode != 200 {
+			t.Fatalf("%s = %d", path, res.StatusCode)
+		}
+		json.NewDecoder(res.Body).Decode(v)
+	}
+	var page struct {
+		Items      []struct{ ID string }
+		Total      int
+		NextCursor *string
+	}
+	get("/api/v1/projects/sample/records?limit=5", &page)
+	if page.Total != 8 || len(page.Items) != 5 || page.NextCursor == nil {
+		t.Fatalf("1 ページ目 = %+v", page)
+	}
+	first := page.Items
+	get("/api/v1/projects/sample/records?limit=5&cursor="+*page.NextCursor, &page)
+	if len(page.Items) != 3 || page.NextCursor != nil || page.Items[0].ID == first[len(first)-1].ID {
+		t.Fatalf("2 ページ目 = %+v", page)
+	}
+	var doc struct {
+		Body     string
+		Rendered bool
+		Status   string
+	}
+	get("/api/v1/projects/sample/records/P-0001", &doc)
+	want, _ := os.ReadFile(filepath.Join("..", "store", "testdata", "outputs", "plans", "P-0001-sample.md"))
+	if doc.Body != string(want) || !doc.Rendered || doc.Status != "⚪ 実装待ち" {
+		t.Fatalf("記録 = %+v", doc)
+	}
+
+	res, err := http.Get(srv.URL + "/api/v1/projects/sample/export")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 || res.Header.Get("Content-Type") != "application/gzip" || !strings.Contains(res.Header.Get("Content-Disposition"), "sample.tar.gz") {
+		t.Fatalf("書き出し = %d %v", res.StatusCode, res.Header)
+	}
+	gz, err := gzip.NewReader(res.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := tar.NewReader(gz)
+	names := []string{}
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if h.Typeflag == tar.TypeReg {
+			names = append(names, h.Name)
+		}
+	}
+	if !slices.Contains(names, "manifest.json") || !slices.Contains(names, "outputs/plans/P-0001-sample.md") || !slices.Contains(names, "outputs/verification-ledger.md") || len(names) != 9 {
+		t.Fatalf("tar の中身 = %v", names)
+	}
+}
+
+func TestValidatorCatchesMismatches(t *testing.T) {
+	s := loadSpec(t)
+	ok := map[string]any{"id": "P-0001", "kind": "plan", "slug": "x", "title": "t", "revision": float64(1), "humanState": "", "status": "", "state": ""}
+	if errs := s.validate(&schema{Ref: "#/components/schemas/RecordMeta"}, ok, "x"); len(errs) != 0 {
+		t.Fatalf("合っている値で誤り: %v", errs)
+	}
+	for name, mutate := range map[string]func(map[string]any){
+		"必須が無い":  func(m map[string]any) { delete(m, "slug") },
+		"列挙の外":   func(m map[string]any) { m["kind"] = "note" },
+		"型が違う":   func(m map[string]any) { m["revision"] = "1" },
+		"整数でない数": func(m map[string]any) { m["revision"] = 1.5 },
+	} {
+		m := map[string]any{}
+		for k, v := range ok {
+			m[k] = v
+		}
+		mutate(m)
+		if errs := s.validate(&schema{Ref: "#/components/schemas/RecordMeta"}, m, "x"); len(errs) == 0 {
+			t.Errorf("%s を見逃した", name)
+		}
+	}
+}

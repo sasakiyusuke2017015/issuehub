@@ -35,6 +35,9 @@ func isJSSpace(r rune) bool {
 // jsTrim は String.prototype.trim。
 func jsTrim(s string) string { return strings.TrimFunc(s, isJSSpace) }
 
+// JSTrim は String.prototype.trim (記録の設定を issueflow と同じに読むため、中核の外にも出す)。
+func JSTrim(s string) string { return jsTrim(s) }
+
 // jsTrimStart は String.prototype.trimStart。
 func jsTrimStart(s string) string { return strings.TrimLeftFunc(s, isJSSpace) }
 
