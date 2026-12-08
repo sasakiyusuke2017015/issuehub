@@ -459,14 +459,26 @@ func cmdRecordsPush(e env, args []string) error {
 		}
 		return nil
 	}
-	// 送った記録を、入った版の本文で取り出し直す (サーバが生成物を差し込み直す)
-	for i, r := range st.Records {
+	// 送った記録を、入った版の本文で取り出し直す (サーバが生成物を差し込み直す)。
+	// 送った後に作り直されていたら、ほかの世代の本文と版を控えの世代と組にして書かない
+	docs := map[string]store.RecordDoc{}
+	for _, r := range st.Records {
 		if _, ok := bodies[r.ID]; !ok {
 			continue
 		}
 		var doc store.RecordDoc
 		if err := getJSON(projectPath(base, st.Project, "records", r.ID), &doc); err != nil {
 			return err
+		}
+		if doc.Generation != st.Generation {
+			return fmt.Errorf("送った後にプロジェクトが作り直された (送った変更は前の世代に入った。置き場は書き換えていない。records checkout で取り出し直す)")
+		}
+		docs[r.ID] = doc
+	}
+	for i, r := range st.Records {
+		doc, ok := docs[r.ID]
+		if !ok {
+			continue
 		}
 		if err := writeFileIn(root, r.Path, []byte(doc.Body)); err != nil {
 			return err
@@ -492,11 +504,16 @@ func checkKitDraft(base string, st fileState) (stale bool, err error) {
 		}
 		return false, nil
 	}
-	var p store.Project
-	if perr := getJSON(projectPath(base, st.Project), &p); perr == nil && p.Generation != st.Generation {
+	if otherGeneration(base, st) {
 		return true, nil
 	}
 	return false, fmt.Errorf("kit.json の下書き %s を確かめられない (何も送っていない): %v", st.Draft, err)
+}
+
+// otherGeneration は、サーバのプロジェクトの世代が控えと違うと確かめられたか (読めなければ false)。
+func otherGeneration(base string, st fileState) bool {
+	var p store.Project
+	return getJSON(projectPath(base, st.Project), &p) == nil && p.Generation != st.Generation
 }
 
 // planRowChange は一式から送る計画レビューの判定に合わせて、対象の Plan の計画行を変える更新を返す。
@@ -511,9 +528,16 @@ func planRowChange(base string, st fileState, draft string) (*store.Change, stri
 	}
 	var plan store.RecordDoc
 	if err := getJSON(projectPath(base, st.Project, "records", target), &plan); err != nil {
-		return nil, "", err
+		// 下書きを確かめた後に作り直されたと確かめられたら、計画行を組まずに下書きだけを送り、サーバの世代の 409 を受ける
+		if otherGeneration(base, st) {
+			return nil, "計画行は変えていない: プロジェクトの世代が kit.json と違う", nil
+		}
+		return nil, "", fmt.Errorf("対象の %s を読めない (何も送っていない): %v", target, err)
 	}
-	if plan.Revision != rev || plan.Generation != st.Generation {
+	if plan.Generation != st.Generation {
+		return nil, "計画行は変えていない: プロジェクトの世代が kit.json と違う", nil
+	}
+	if plan.Revision != rev {
 		return nil, fmt.Sprintf("計画行は変えていない: 対象版 %s は %s の今の改訂 %d と違う (判定は記録した)", fx.TargetVersion, target, plan.Revision), nil
 	}
 	// 画像の参照のある本文は、画像の対応を付けずに送ると書き込みの口が 422 にする (判定も入らなくなる) ので、判定だけを記録する

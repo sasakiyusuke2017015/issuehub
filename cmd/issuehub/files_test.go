@@ -683,6 +683,102 @@ func TestKitAfterRecreateWithoutTargetIsConflict(t *testing.T) {
 	}
 }
 
+// 下書きを確かめた後、対象の Plan を読む前に作り直されたら、世代違いを確かめて下書きだけを kit.json の世代で送り、409 を受ける。
+// 同じ世代のまま Plan を読めないときは、何も送らずに止まる。
+func TestKitPushWhenRecreatedBeforePlanRead(t *testing.T) {
+	client, vars, newToken := clientFixture(t)
+	mustRun(t, client, "reviews", "new", "sample", "--target", "P-0001@1")
+	dir := t.TempDir()
+	mustRun(t, client, "reviews", "kit", "sample", "R-0002", "--dir", dir)
+	matches, _ := filepath.Glob(filepath.Join(dir, "reviews", "R-0002-*.md"))
+	setVerdict(t, matches[0], "APPROVE")
+	target, err := url.Parse(client["ISSUEHUB_URL"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	mode, token := "", client["ISSUEHUB_TOKEN"]
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method == "GET" && req.URL.Path == "/api/v1/projects/sample/records/P-0001" {
+			switch mode {
+			case "fail":
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadGateway)
+				io.WriteString(w, `{"error":"失敗","code":"x"}`)
+				return
+			case "recreate":
+				mode = ""
+				if r := runWith(vars, "projects", "drop", "sample", "--confirm", "sample"); r.code != 0 {
+					t.Errorf("drop = %+v", r)
+				}
+				if r := runWith(vars, "projects", "create", "sample"); r.code != 0 {
+					t.Errorf("create = %+v", r)
+				}
+				// 作り直した後の token で送らせる (古い token の 401 でなく、世代の 409 を見る)
+				token = newToken()
+			}
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		proxy.ServeHTTP(w, req)
+	}))
+	defer srv.Close()
+	via := map[string]string{"ISSUEHUB_URL": srv.URL, "ISSUEHUB_TOKEN": token}
+
+	mode = "fail"
+	v := projectVersion(t, client)
+	if r := runWith(via, "records", "push", dir, "-m", "判定"); r.code == 0 || !strings.Contains(r.stderr, "失敗") {
+		t.Fatalf("同じ世代で Plan を読めない push = %+v", r)
+	}
+	if projectVersion(t, client) != v {
+		t.Fatal("同じ世代で Plan を読めない push で版が進んだ")
+	}
+	mode = "recreate"
+	if r := runWith(via, "records", "push", dir, "-m", "判定"); r.code == 0 || !strings.Contains(r.stderr, "409 generation_mismatch") {
+		t.Fatalf("Plan を読む前に作り直された push = %+v", r)
+	}
+}
+
+// 送った後、取り出し直す前に作り直されたら、ほかの世代の本文と版を置き場に書かない (控えも変えない)。
+func TestPushDoesNotTakeBackFromOtherGeneration(t *testing.T) {
+	client, vars, _ := clientFixture(t)
+	dir := t.TempDir()
+	mustRun(t, client, "records", "checkout", "sample", "P-0001", "--dir", dir)
+	plan := filepath.Join(dir, "plans", "P-0001-sample.md")
+	edited := strings.Replace(readFile(t, plan), "試しの Plan。", "試しの Plan。送る。", 1)
+	writeFile(t, plan, edited)
+	statePath := filepath.Join(dir, filepath.FromSlash(stateFile))
+	state := readFile(t, statePath)
+	target, err := url.Parse(client["ISSUEHUB_URL"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	pushed := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method == "POST" && strings.HasSuffix(req.URL.Path, "/changesets") {
+			pushed = true
+		} else if pushed && req.Method == "GET" && req.URL.Path == "/api/v1/projects/sample/records/P-0001" {
+			pushed = false
+			if r := runWith(vars, "projects", "drop", "sample", "--confirm", "sample"); r.code != 0 {
+				t.Errorf("drop = %+v", r)
+			}
+			repo, sha := gitRepo(t, filepath.Join("..", "..", "internal", "store", "testdata"))
+			if r := runWith(vars, "projects", "import", "sample", repo, sha); r.code != 0 {
+				t.Errorf("import = %+v", r)
+			}
+		}
+		proxy.ServeHTTP(w, req)
+	}))
+	defer srv.Close()
+	via := map[string]string{"ISSUEHUB_URL": srv.URL, "ISSUEHUB_TOKEN": client["ISSUEHUB_TOKEN"]}
+	if r := runWith(via, "records", "push", dir, "-m", "送る"); r.code == 0 || !strings.Contains(r.stderr, "作り直された") {
+		t.Fatalf("送った後に作り直された push = %+v", r)
+	}
+	if readFile(t, plan) != edited || readFile(t, statePath) != state {
+		t.Fatal("ほかの世代の本文か版を置き場に書いた")
+	}
+}
+
 // 一式の下書きをサーバで確かめられない (読み出しの失敗・同じ世代で記録が無い) ときは、何も送らずに止まる。
 func TestKitPushStopsWhenDraftUnreadable(t *testing.T) {
 	client, _, _ := clientFixture(t)
