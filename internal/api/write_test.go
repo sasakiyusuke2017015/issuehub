@@ -158,6 +158,19 @@ func TestBodyLimitCountsDecodedText(t *testing.T) {
 			t.Fatalf("%s (本文 %d バイト): %d %.200s", c.name, len(c.body), status, body)
 		}
 	}
+	// 本文 5MiB と本文でない欄 (message) が同時に 6 倍に膨らんでも、どちらも上限の中なら入る
+	note := fill(5<<20, "<")
+	raw, _ := json.Marshal(map[string]any{"message": strings.Repeat("<", 1<<20-1024), "changes": []map[string]string{{"op": "create", "kind": "note", "body": note}}})
+	req, _ := http.NewRequest("POST", srv.URL+"/api/v1/projects/sample/changesets", bytes.NewReader(raw))
+	req.Header.Set("Authorization", "Bearer "+w)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if got, _ := io.ReadAll(res.Body); res.StatusCode != 201 {
+		t.Fatalf("本文と message が同時に膨らんだ要求 (%d バイト): %d %.200s", len(raw), res.StatusCode, got)
+	}
 }
 
 // 本文でない欄 (message・images・題名など) は、読んだ値の合計を 1MiB で照らし、超えたら 413。

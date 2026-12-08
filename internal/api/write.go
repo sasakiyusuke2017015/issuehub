@@ -20,9 +20,9 @@ import (
 const (
 	rateLimit  = 600
 	rateWindow = time.Minute
-	// maxBodyBytes は要求の JSON の読み取りの上限。本文の合計の上限は読んだ本文で照らす (store.MaxChangeBytes) ので、
-	// ここは上限いっぱいの本文が JSON のエスケープで最も膨らんだ形 (1 バイトが < の 6 バイト) と、外側の欄の分を収める
-	maxBodyBytes = 6*store.MaxChangeBytes + maxFieldBytes
+	// maxBodyBytes は要求の JSON の読み取りの上限。本文の合計 (store.MaxChangeBytes) と本文でない欄の合計 (maxFieldBytes) は読んだ値で照らすので、
+	// ここは両方が上限いっぱいで JSON のエスケープで最も膨らんだ形 (1 バイトが < の 6 バイト) と、構文 (括弧・区切り・空白) の分の 1MiB を収める
+	maxBodyBytes = 6*(store.MaxChangeBytes+maxFieldBytes) + 1<<20
 	// maxFieldBytes は本文 (body) でない欄 (message・images・題名・欄の名前など) の、読んだ値の合計の上限
 	maxFieldBytes = 1 << 20
 )
