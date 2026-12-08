@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 
 	"issuehub/core"
@@ -33,7 +34,7 @@ type OpInput struct {
 	Undo           bool              `json:"undo,omitempty"`     // withdraw・wontdo
 	Priority       *string           `json:"priority,omitempty"`
 	Title          *string           `json:"title,omitempty"` // issue-update・ng-issue
-	Body           *string           `json:"body,omitempty"`  // issue-update
+	Body           *string           `json:"body,omitempty"`  // issue-update・ng-issue (起票の本文)
 	Images         map[string]string `json:"images,omitempty"`
 	Due            string            `json:"due,omitempty"`
 }
@@ -180,7 +181,14 @@ func (s *Store) Op(ctx context.Context, project, id, op string, meta WriteMeta, 
 				from = ""
 			}
 			issue := core.NewIssueText("{{id}}", title, "", createdAt(), from)
+			if in.Body != nil {
+				if issue, err = core.SetIssueBody(issue, *in.Body); err != nil {
+					break
+				}
+			}
 			extra = append(extra, Change{Op: "create", Kind: "issue", Key: "issue", Slug: core.MemoSlug(title, "issue"), Body: &issue})
+			// 本文の画像 (../shots/{{id}}/<名前>) の対応は、起票の口と同じく作る起票を指す ({{id}} か {{new:issue}})
+			maps.Copy(images, in.Images)
 			next, err = core.MarkStepIssue(kind, text, in.Row, in.No, "{{new:issue}}")
 		default:
 			return nil, nil, notFound("操作が無い: %s", op)

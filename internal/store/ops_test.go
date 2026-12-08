@@ -248,6 +248,54 @@ func TestOpStaleBaseConflictsBeforeReadingCurrentValues(t *testing.T) {
 	conflict("戻した やらない", "I-0002", "wontdo", OpInput{Undo: true})
 }
 
+// ng-issue の本文と images は、作る起票の画像として同じ検査を通る。断られたら起票・フロー・手順の印・版は変わらない
+// (通常の保存と dryRun で同じ)。
+func TestNgIssueImages(t *testing.T) {
+	s := newStore(t)
+	importSample(t, s)
+	who, _ := writerOf(t, s, "sample")
+	if _, err := s.Op(ctx, "sample", "P-0001", "step", meta(who), OpInput{Row: "検証 1", No: 2, Mark: "ng", Note: "落ちる"}); err != nil {
+		t.Fatal(err)
+	}
+	v := version(t, s, "sample")
+	plan := body(t, s, "sample", "P-0001")
+	withRef := str("画面が白くなる。\n\n![画面](../shots/{{id}}/image-1.png)\n")
+	for _, dry := range []bool{false, true} {
+		m := meta(who)
+		m.DryRun = dry
+		for _, c := range []struct {
+			name   string
+			body   *string
+			images map[string]string
+			code   string
+		}{
+			{"対応だけ", nil, map[string]string{"{{id}}/image-1.png": "k1"}, "image_missing"},
+			{"本文と対応", withRef, map[string]string{"{{id}}/image-1.png": "k1"}, "image_missing"},
+			{"{{new:issue}} の対応", withRef, map[string]string{"{{new:issue}}/image-1.png": "k1"}, "image_missing"},
+			{"対応の無い本文の参照", withRef, nil, "invalid_image_ref"},
+			{"名前の形", nil, map[string]string{"{{id}}/CON.png": "k1"}, "invalid_image_ref"},
+			{"別の記録の置き場", nil, map[string]string{"I-0001/image-1.png": "k1"}, "invalid_image_ref"},
+		} {
+			_, err := s.Op(ctx, "sample", "P-0001", "ng-issue", m, OpInput{Row: "検証 1", No: 2, Title: str("白くなる"), Body: c.body, Images: c.images})
+			if e := storeError(t, err); e.Status != 422 || e.Code != c.code {
+				t.Errorf("dryRun %v: %s: %v", dry, c.name, err)
+			}
+		}
+	}
+	if version(t, s, "sample") != v || body(t, s, "sample", "P-0001") != plan {
+		t.Fatal("断られた ng-issue で版か手順の印が変わった")
+	}
+	// 画像の無い本文は通り、起票の本文に入る
+	res, err := s.Op(ctx, "sample", "P-0001", "ng-issue", meta(who), OpInput{Row: "検証 1", No: 2, Title: str("白くなる"), Body: str("画面が白くなる。\n")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := body(t, s, "sample", res.Created["issue"]); !strings.Contains(b, "画面が白くなる。") {
+		t.Fatalf("起票:\n%s", b)
+	}
+	consistent(t, s, "sample")
+}
+
 func TestOpRacingFreeze(t *testing.T) {
 	s := newStore(t)
 	importSample(t, s)

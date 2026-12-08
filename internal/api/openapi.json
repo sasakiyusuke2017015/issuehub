@@ -563,7 +563,7 @@
       },
       "OpInput": {
         "type": "object",
-        "description": "操作ごとに使う欄が違う。row: row・state・ref / step: row・no・mark・note / steps: row / skip: row・reason / due: row・due / confirm: pr・note / decide: issue・choice・reason / log-decision: decision・reason / withdraw: undo / wontdo: reason か undo / priority: priority / issue-update: title・body・images / ng-issue: row・no・title",
+        "description": "操作ごとに使う欄が違う。row: row・state・ref / step: row・no・mark・note / steps: row / skip: row・reason / due: row・due / confirm: pr・note / decide: issue・choice・reason / log-decision: decision・reason / withdraw: undo / wontdo: reason か undo / priority: priority / issue-update: title・body・images / ng-issue: row・no・title・body・images (body と images は作る起票のもの。images の <ID か {{...}}> は {{id}} か {{new:issue}})",
         "properties": {
           "opId": { "type": "string", "format": "uuid" },
           "base": { "type": "integer", "description": "付けたときは、対象の記録が base の後に変わっていれば 409" },
@@ -582,7 +582,7 @@
           "undo": { "type": "boolean" },
           "priority": { "type": "string", "enum": ["", "P0", "P1", "P2", "P3"] },
           "title": { "type": "string" },
-          "body": { "type": "string", "description": "issue-update: 系譜の表より後ろの本文" },
+          "body": { "type": "string", "description": "issue-update・ng-issue: 起票の系譜の表より後ろの本文" },
           "images": { "$ref": "#/components/schemas/Images" },
           "due": { "type": "string", "format": "date" }
         }
