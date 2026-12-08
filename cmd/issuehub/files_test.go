@@ -326,6 +326,53 @@ func TestKitPushPlanRowWithoutPlainID(t *testing.T) {
 	}
 }
 
+// 本文に画像の参照のある Plan (## 検証 の外の地の文なら取り込める) は、画像の対応を付けて送れないので、
+// 計画行を変えずに判定だけを入れて案内する。
+func TestKitPushPlanWithShotRefSendsVerdictOnly(t *testing.T) {
+	src := t.TempDir()
+	if err := os.CopyFS(src, os.DirFS(filepath.Join("..", "..", "internal", "store", "testdata"))); err != nil {
+		t.Fatal(err)
+	}
+	planPath := filepath.Join(src, "outputs", "plans", "P-0001-sample.md")
+	body := readFile(t, planPath)
+	for _, r := range [][2]string{
+		{"| ステータス | ⚪ 実装待ち |", "| ステータス | 🔵 計画レビュー待ち |"},
+		{"| 計画 | 計画 | 計画レビュー | 承認 | v1 APPROVE |", "| 計画 | 計画 | 計画レビュー | レビュー待ち | — |"},
+		{"| 2026-12-01 | 作った | 試し |", "| 2026-12-01 | 作った | 試し。参考の画面: ../shots/P-0001/before.png |"},
+	} {
+		next := strings.Replace(body, r[0], r[1], 1)
+		if next == body {
+			t.Fatalf("fixture に %q が無い", r[0])
+		}
+		body = next
+	}
+	writeFile(t, planPath, body)
+	flowPath := filepath.Join(src, "outputs", "flows", "F-0001-sample.md")
+	writeFile(t, flowPath, strings.Replace(readFile(t, flowPath), "| 状態 | 未着手 |", "| 状態 | 対応中 |", 1))
+	client, vars, newToken := clientFixture(t)
+	mustRun(t, vars, "projects", "drop", "sample", "--confirm", "sample")
+	repo, sha := gitRepo(t, src)
+	mustRun(t, vars, "projects", "import", "sample", repo, sha)
+	client["ISSUEHUB_TOKEN"] = newToken()
+
+	id, dir, matches := currentPlanKit(t, client)
+	setVerdict(t, matches[0], "APPROVE")
+	before := mustRun(t, client, "records", "get", "sample", "P-0001").stdout
+	v := projectVersion(t, client)
+	if r := mustRun(t, client, "records", "push", dir, "-m", "判定"); !strings.Contains(r.stdout, "計画行は変えていない") || !strings.Contains(r.stdout, "画像の参照") {
+		t.Fatalf("push = %+v", r)
+	}
+	if got := mustRun(t, client, "records", "get", "sample", "P-0001").stdout; got != before {
+		t.Fatalf("P-0001 が変わった:\n%s", got)
+	}
+	if got := projectVersion(t, client); got != v+1 {
+		t.Fatalf("版 = %d, want %d", got, v+1)
+	}
+	if got := mustRun(t, client, "records", "get", "sample", id).stdout; !strings.Contains(got, "| 最終判定 | APPROVE |") {
+		t.Fatalf("%s:\n%s", id, got)
+	}
+}
+
 // 消す前に取り出した kit.json の版と世代で push すると 409 (同じ ID に取り込み直した後でも)。
 func TestKitAfterDropIsConflict(t *testing.T) {
 	client, vars, newToken := clientFixture(t)

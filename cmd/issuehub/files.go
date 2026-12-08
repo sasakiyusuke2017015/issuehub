@@ -378,6 +378,10 @@ func planRowChange(base string, st fileState, draft string) (*store.Change, stri
 	if plan.Revision != rev || plan.Generation != st.Generation {
 		return nil, fmt.Sprintf("計画行は変えていない: 対象版 %s は %s の今の改訂 %d と違う (判定は記録した)", fx.TargetVersion, target, plan.Revision), nil
 	}
+	// 画像の参照のある本文は、画像の対応を付けずに送ると書き込みの口が 422 にする (判定も入らなくなる) ので、判定だけを記録する
+	if refs := core.ShotRefs(plan.Body); len(refs) > 0 {
+		return nil, fmt.Sprintf("計画行は変えていない: %s の本文に画像の参照 (%d 個) があり、画像の対応を付けて Plan を送れない (判定は記録した)", target, len(refs)), nil
+	}
 	// 判定を写すのは 承認 でない唯一の計画行。決められなければ判定だけを記録する
 	open := core.OpenPlanRows(core.ParsePlan(plan.Body, target))
 	if len(open) != 1 {
