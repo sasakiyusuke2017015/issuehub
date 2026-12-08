@@ -27,7 +27,11 @@ func fenceMarks(lines []string) []FenceMark {
 	var openChar byte
 	openLen := 0
 	for i, line := range lines {
-		m := fenceLineRe.FindStringSubmatch(line)
+		var m []string
+		// 正規表現は遅いので、フェンスの記号で始まりうる行にだけ当てる (結果は全行に当てたときと同じ)
+		if rest := jsTrimStart(line); strings.HasPrefix(rest, "```") || strings.HasPrefix(rest, "~~~") {
+			m = fenceLineRe.FindStringSubmatch(line)
+		}
 		if openLen > 0 {
 			closes := m != nil && m[2][0] == openChar && len(m[2]) >= openLen && jsTrim(m[3]) == ""
 			if closes {

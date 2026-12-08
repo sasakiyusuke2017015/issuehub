@@ -111,7 +111,11 @@ func scanMarkdown(text string) []scannedLine {
 	fence := ""
 	inComment := false
 	for _, line := range splitLineBreaks(text) {
-		m := mdFenceRe.FindStringSubmatch(line)
+		var m []string
+		// 正規表現は遅いので、フェンスの記号で始まりうる行にだけ当てる (結果は全行に当てたときと同じ)
+		if rest := strings.TrimLeft(line, " "); strings.HasPrefix(rest, "```") || strings.HasPrefix(rest, "~~~") {
+			m = mdFenceRe.FindStringSubmatch(line)
+		}
 		switch {
 		case fence != "":
 			lines = append(lines, scannedLine{line, line, true})
