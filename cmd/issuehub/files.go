@@ -490,6 +490,18 @@ func cmdRecordsPush(e env, args []string) error {
 		if !ok {
 			continue
 		}
+		// 送った後に手元のファイルが書き換えられていたら上書きしない。控えは送った本文を入った版で取り出した形にし、
+		// 送った後の変更を次の push で送れるようにする
+		now, err := readFileIn(root, r.Path)
+		if err != nil {
+			return err
+		}
+		if string(now) != bodies[r.ID] {
+			fmt.Fprintf(e.stderr, "%s (%s) は送った後に書き換えられていたので取り出し直していない (送った分は版 %d に入った。今の変更は次の records push で送る。サーバの本文は records get で見る)\n", r.ID, r.Path, doc.Version)
+			st.Records[i].Revision, st.Records[i].Version, st.Records[i].SHA256 = doc.Revision, doc.Version, sha256Of([]byte(bodies[r.ID]))
+			st.Version = max(st.Version, doc.Version)
+			continue
+		}
 		if err := writeFileIn(root, r.Path, []byte(doc.Body)); err != nil {
 			return err
 		}

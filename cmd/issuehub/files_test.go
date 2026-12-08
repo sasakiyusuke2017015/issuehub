@@ -898,6 +898,45 @@ func TestPushDoesNotTakeBackFromOtherGeneration(t *testing.T) {
 	}
 }
 
+// 送った後に手元のファイルが書き換えられていたら、取り出し直しで上書きせずに案内を出し、次の push でその変更を送る。
+func TestPushDoesNotOverwriteFileEditedAfterSend(t *testing.T) {
+	client, _, _ := clientFixture(t)
+	dir := t.TempDir()
+	mustRun(t, client, "records", "checkout", "sample", "P-0001", "--dir", dir)
+	plan := filepath.Join(dir, "plans", "P-0001-sample.md")
+	writeFile(t, plan, strings.Replace(readFile(t, plan), "試しの Plan。", "試しの Plan。送る。", 1))
+	late := ""
+	target, err := url.Parse(client["ISSUEHUB_URL"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	pushed := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method == "POST" && strings.HasSuffix(req.URL.Path, "/changesets") {
+			pushed = true
+		} else if pushed && req.Method == "GET" && req.URL.Path == "/api/v1/projects/sample/records/P-0001" {
+			pushed = false
+			late = strings.Replace(readFile(t, plan), "送る。", "送る。後から書いた。", 1)
+			writeFile(t, plan, late)
+		}
+		proxy.ServeHTTP(w, req)
+	}))
+	defer srv.Close()
+	via := map[string]string{"ISSUEHUB_URL": srv.URL, "ISSUEHUB_TOKEN": client["ISSUEHUB_TOKEN"]}
+	r := runWith(via, "records", "push", dir, "-m", "送る")
+	if r.code != 0 || !strings.Contains(r.stderr, "取り出し直していない") {
+		t.Fatalf("送った後に書き換えた push = %+v", r)
+	}
+	if late == "" || readFile(t, plan) != late {
+		t.Fatal("送った後に書き換えたファイルを上書きした")
+	}
+	mustRun(t, client, "records", "push", dir, "-m", "後から書いた分を送る")
+	if got := mustRun(t, client, "records", "get", "sample", "P-0001").stdout; !strings.Contains(got, "送る。後から書いた。") {
+		t.Fatalf("後から書いた分がサーバに無い:\n%s", got)
+	}
+}
+
 // 一式の下書きをサーバで確かめられない (読み出しの失敗・同じ世代で記録が無い) ときは、何も送らずに止まる。
 func TestKitPushStopsWhenDraftUnreadable(t *testing.T) {
 	client, _, _ := clientFixture(t)
