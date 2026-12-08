@@ -4,7 +4,7 @@
 
 | 項目 | 値 |
 |---|---|
-| ステータス | 🟡 実装中 |
+| ステータス | 🔵 計画レビュー待ち |
 | 作成日時 | 2026-12-05 02:25 JST |
 | 担当 | Claude Code + 笹木さん |
 | ブランチ | issuehub のリポジトリの作業ブランチ（PR 1〜PR 6）・ai_edu の作業ブランチ（PR 7・PR 8） |
@@ -625,10 +625,10 @@ ai_edu の記録を `ai-edu` プロジェクトへ移し、ai_edu のリポジ�
 - [ ] `docker compose up -d` を流して前提の上限まで待つ → `docker compose ps` で issuehub・postgres・storage が `healthy` で、migrate が `exited (0)`
 - [ ] `docker compose exec issuehub issuehub projects import ai-edu-copy /import/ai_edu $S` を流し、かかった時間を控える → 出力の種類ごとの件数が、`C:/issuehub-import/ai_edu/outputs` の `plans`・`reviews`・`issues`・`audits`・`flows` のファイルの数と同じで、検証台帳が 1 件
 - [ ] `docker compose exec issuehub issuehub projects parity ai-edu-copy /import/ai_edu $S` を流す → 出力の最後の行が「違い 0 件」
-- [ ] `curl.exe -s http://localhost:6020/api/v1/records/ai-edu-copy/P-0001` を引く → 本文の 1 行目が clone の `outputs/plans/` の `P-0001-` で始まるファイル（ai_edu の P-0001）の 1 行目と同じで、ヘッダの `ステータス` も同じ
-- [ ] clone で `git grep -l "❌ 撤回" -- outputs/plans` の 1 本目と `git grep -l "| 状態 | やらない |" -- outputs/issues` の 1 本目を選び、それぞれ `curl.exe -s http://localhost:6020/api/v1/records/ai-edu-copy/<ID>` で引く → ヘッダの値が `❌ 撤回`・`やらない` のまま
+- [ ] `curl.exe -s http://localhost:6020/api/v1/projects/ai-edu-copy/records/P-0001` を引く → 応答の `body` の 1 行目が clone の `outputs/plans/` の `P-0001-` で始まるファイル（ai_edu の P-0001）の 1 行目と同じで、ヘッダの `ステータス` も同じ
+- [ ] clone で `git grep -l "❌ 撤回" -- outputs/plans` の 1 本目と `git grep -l "| 状態 | やらない |" -- outputs/issues` の 1 本目を選び、それぞれ `curl.exe -s http://localhost:6020/api/v1/projects/ai-edu-copy/records/<ID>` で引く → 応答の `body` のヘッダの値が `❌ 撤回`・`やらない` のまま
 - [ ] `curl.exe -s http://localhost:6020/api/v1/projects/ai-edu-copy` を引く → 種類ごとの次の番号が、clone の各置き場の番号の最大 + 1
-- [ ] `docker compose exec issuehub issuehub projects export ai-edu-copy /tmp/export` の後に `docker compose cp issuehub:/tmp/export C:/issuehub-export` を流し、`git diff --no-index --ignore-cr-at-eol --stat C:/issuehub-import/ai_edu/outputs C:/issuehub-export/outputs` を流す → 出力が `outputs/README.md` の 1 行だけ
+- [ ] `docker compose exec issuehub issuehub projects export ai-edu-copy /tmp/export` の後に `docker compose cp issuehub:/tmp/export C:/issuehub-export` を流し、`git diff --no-index --ignore-cr-at-eol --stat C:/issuehub-import/ai_edu/outputs C:/issuehub-export/outputs` を流す → 出力に出るファイルが、clone にだけある記録でないファイル（`outputs/README.md`・名前が `_template.md` のファイル・`outputs/audits/issueflow-uiux-evidence/` の下のファイル）だけ
 - [ ] `docker compose restart issuehub` の後に、3 行目の `parity` をもう一度流す → 出力の最後の行が「違い 0 件」
 - [ ] 2 行目で控えた取り込みの時間を、Plan の判断ログに書く → 書けている
 
@@ -1248,6 +1248,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 2026-12-08 | Claude Code の 3 回目のレビュー（APPROVE・NICE-TO-HAVE 3 件）を受け、3 件とも直した（起票なし）。取り込みは、記録の設定に baseBranch が無ければプロジェクトの基準ブランチを残し、種類のディレクトリに記録の名前でない `.md` があれば止める。読む API は崩れた query を 400 にする | issueflow は baseBranch に既定値を持たず、名前の崩れたファイルは check の入力エラー。崩れた query を黙って捨てると、頼んだ cursor と違うページが 200 で返る |
 | 2026-12-08 | Claude Code の 4 回目のレビュー（APPROVE・NICE-TO-HAVE 4 件）の KN1・KN2・KN4 を直し、KN3 は見送って既にある起票 I-0010 で扱う。取り込みは記録の位置の symlink と、起票・フローの見出しの ID がファイル名と違う記録を止め、仮の名前には直し方を出す。`projects parity` は読めなかったファイルがあれば 1 を返す | symlink の先は commit の木の外で読めず、黙って捨てると 1 本少ないまま成功し番号も再び振る。見出しの ID の検査はファイル名のある取り込みでだけできる。KN3 は Codex の v5 の CN2 と同じ中身 |
 | 2026-12-08 | コードレビュー v10（Codex・BLOCKED）の J1 を反映した（見送りなし）。記録の位置の submodule は、symlink と同じく読めなかったファイルに出し、取り込みを止めて `projects parity` を 1 にする | issueflow は submodule の checkout の中身を読むが、issuehub は親の commit の木しか読めず、黙ってディレクトリとして扱うと記録を落としたまま成功する |
+| 2026-12-08 | PR 2 は #4 でマージした（コードレビュー v11・Codex の APPROVE）。検証 1a を PR 2 の実装に合わせて直す: 4・5 行目の URL は設計の「API の決まり」の `/api/v1/projects/<project>/records/<ID>` で、見るのは応答の `body`。7 行目の書き出しとの比較で出るのは、clone にだけある記録でないファイル（`outputs/README.md`・`_template.md`・`outputs/audits/issueflow-uiux-evidence/` の下）。APPROVE の後に Plan を変えたので、計画レビューを取り直す（計画 v31） | 検証の手順が実装と違うと、手順のとおりに確かめた人が不具合と取り違える。取り込みは記録でないファイルを入れないので、書き出しに出ないのが正しい |
 
 ## 進捗
 
@@ -1256,8 +1257,9 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 計画 | 計画 | 計画レビュー（土台の版。2026-12-07 の組み直しで設計が変わった） | 承認 | v8 APPROVE · PR なし（基準ブランチへ直 push） |
 | 計画 | 計画 v13 | 計画レビュー（DB だけを正本にし、ai_edu の記録を移す版） | 承認 | v13 APPROVE |
 | 計画 | 計画 v30 | 計画レビュー（v25 に、別の端末で決めた Go の採用・forge なしのプロジェクト・AI を内包しない・名詞 → 動詞のコマンドを足した版。v26〜v29 の指摘を反映） | 承認 | v30 APPROVE · #1 |
+| 計画 | 計画 v31 | 計画レビュー（検証 1a の URL の形と、書き出しとの比較で期待する結果を、PR 2 の実装に合わせた版） | レビュー待ち | — |
 | PR | PR 1 | 記録の中核（issueflow を仕様にして Go で書き直す）・照合のテスト・一致の検査（issuehub のリポジトリ） | マージ済み | v7 APPROVE · #2 · #3 |
-| PR | PR 2 | DB の migration・取り込み・書き出し・読む API・コマンドの読む口（issuehub のリポジトリ） | マージ待ち | v11 APPROVE · #4 · 人の確認: DB の migration（issuehub 専用の DB） |
+| PR | PR 2 | DB の migration・取り込み・書き出し・読む API・コマンドの読む口（issuehub のリポジトリ） | マージ済み | v11 APPROVE · #4 · 人の確認: DB の migration（issuehub 専用の DB） |
 | PR | PR 3 | 書き込み・番号・検査・人が書く状態・版・操作の口・token・メモ・Review の対象版・review-kit・backlog（issuehub のリポジトリ） | 未着手 | — · 人の確認: 認証と書き込みの口 |
 | PR | PR 3b | MCP・Gitea の webhook・PR の状態の表・Gitea と GitHub の定期の照会（issuehub のリポジトリ） | 未着手 | — · 人の確認: Gitea に webhook を足す |
 | PR | PR 4 | storage と添付・全文検索・埋め込み・ベクトル検索（issuehub のリポジトリ） | 未着手 | — |
