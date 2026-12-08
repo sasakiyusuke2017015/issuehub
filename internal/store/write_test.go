@@ -341,6 +341,14 @@ func TestImages(t *testing.T) {
 			{ChangesetInput{Changes: []Change{{Op: "create", Kind: "issue", Key: "a", Slug: "a", Body: str(newIssue)}}, Images: map[string]string{"{{new:a}}/CON.png": "k1"}}, "invalid_image_ref"},
 			{ChangesetInput{Changes: []Change{{Op: "create", Kind: "issue", Key: "a", Slug: "a", Body: str(withRef)}}, Images: map[string]string{"{{new:a}}/shot.png": "k1", "{{new:a}}/Shot.png": "k2"}}, "invalid_image_ref"},
 			{ChangesetInput{Changes: []Change{{Op: "create", Kind: "note", Key: "n", Body: str("# メモ\n")}}, Images: map[string]string{"{{new:n}}/a.png": "k1"}}, "invalid_image_ref"},
+			// {{id}}/<名前> は、同じ変更で作る記録がちょうど 1 つならその記録を指す ({{new:<key>}} と同じ検査を通る)
+			{ChangesetInput{Changes: []Change{{Op: "create", Kind: "issue", Key: "a", Slug: "a", Body: str(withRef)}}, Images: map[string]string{"{{id}}/shot.png": "k1"}}, "image_missing"},
+			{ChangesetInput{Changes: []Change{{Op: "create", Kind: "issue", Slug: "a", Body: str(withRef)}}, Images: map[string]string{"{{id}}/shot.png": "k1"}}, "image_missing"},
+			{ChangesetInput{Changes: []Change{{Op: "create", Kind: "issue", Key: "a", Slug: "a", Body: str(newIssue)}}, Images: map[string]string{"{{id}}/CON.png": "k1"}}, "invalid_image_ref"},
+			{ChangesetInput{Changes: []Change{{Op: "create", Kind: "issue", Key: "a", Slug: "a", Body: str(withRef)}}, Images: map[string]string{"{{id}}/shot.png": "k1", "{{new:a}}/Shot.png": "k2"}}, "invalid_image_ref"},
+			// 作る記録が 2 つ以上・0 なら {{id}} の指す記録が決まらない
+			{ChangesetInput{Changes: []Change{{Op: "create", Kind: "issue", Key: "a", Slug: "a", Body: str(withRef)}, {Op: "create", Kind: "issue", Key: "b", Slug: "b", Body: str(newIssue)}}, Images: map[string]string{"{{id}}/shot.png": "k1"}}, "invalid_image_ref"},
+			{ChangesetInput{Changes: []Change{{Op: "update", ID: "I-0001", Body: str("# I-0001: 試しの課題\n\n| 項目 | 値 |\n|---|---|\n| 優先度 | P2 |\n| 作成日時 | 2026-12-01 09:00 JST |\n\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n| 派生元 | — | 試し |\n")}}, Images: map[string]string{"{{id}}/shot.png": "k1"}}, "invalid_image_ref"},
 		} {
 			_, err := s.Submit(ctx, "sample", m, c.in)
 			if e := storeError(t, err); e.Code != c.code || e.Status != 422 {

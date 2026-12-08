@@ -412,7 +412,26 @@ type writer struct {
 	pend    map[string]*pending
 	order   []string
 	created map[string]string // key → ID
-	version int64
+	// createdIDs は要求の変更で作る記録 (検証台帳を除く)。images の {{id}} を解決する
+	createdIDs []string
+	version    int64
+}
+
+// imageTarget は images のキーの <ID か {{...}}> を記録の ID にする。{{new:<key>}} はその key で作る記録、
+// {{id}} は要求の変更で作る記録がちょうど 1 つのときのその記録 (0 か 2 つ以上なら指す記録が決まらないので解決しない)。
+func (w *writer) imageTarget(target string) (string, bool) {
+	resolved, unresolved := core.ReplacePlaceholders(target, func(tok string) (string, bool) {
+		if tok == "id" {
+			if len(w.createdIDs) == 1 {
+				return w.createdIDs[0], true
+			}
+			return "", false
+		}
+		key, ok := strings.CutPrefix(tok, "new:")
+		id, found := w.created[key]
+		return id, ok && found
+	})
+	return resolved, len(unresolved) == 0
 }
 
 func (w *writer) allocate(prefix string) (string, error) {
@@ -484,6 +503,9 @@ func (w *writer) apply(changes []Change, images map[string]string) error {
 			c.ID = id
 			if c.Key != "" {
 				w.created[c.Key] = id
+			}
+			if id != ledgerID {
+				w.createdIDs = append(w.createdIDs, id)
 			}
 		case "update", "delete":
 			if !validRecordID(c.ID) || w.m.recs[c.ID] == nil {
@@ -727,12 +749,9 @@ func (w *writer) checkImages(images map[string]string) error {
 		if !ok || !core.ImageNameOK(name) {
 			return bad(fmt.Sprintf("images の名前の形が違う: %q", key))
 		}
-		resolved, unresolved := core.ReplacePlaceholders(target, func(tok string) (string, bool) {
-			id, ok := w.created[strings.TrimPrefix(tok, "new:")]
-			return id, ok && tok != "id"
-		})
+		resolved, ok := w.imageTarget(target)
 		pd := w.pend[resolved]
-		if len(unresolved) > 0 || pd == nil || pd.deleted || pd.rec.kind == "note" || !pd.touched {
+		if !ok || pd == nil || pd.deleted || pd.rec.kind == "note" || !pd.touched {
 			return bad(fmt.Sprintf("images は同じ変更で書く検査の対象の記録だけを指す: %q", key))
 		}
 		if byRecord[resolved] == nil {
@@ -853,11 +872,9 @@ func (w *writer) render(images map[string]string) error {
 	files := mappedFiles{}
 	for key := range images {
 		target, name, _ := strings.Cut(key, "/")
-		resolved, _ := core.ReplacePlaceholders(target, func(tok string) (string, bool) {
-			id, ok := w.created[strings.TrimPrefix(tok, "new:")]
-			return id, ok
-		})
-		files["shots/"+resolved+"/"+name] = true
+		if resolved, ok := w.imageTarget(target); ok {
+			files["shots/"+resolved+"/"+name] = true
+		}
 	}
 	input := w.coreSet(func(r *modelRec) string {
 		if pd, ok := w.pend[r.id]; ok && pd.touched {
