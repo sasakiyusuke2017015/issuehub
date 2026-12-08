@@ -119,3 +119,16 @@ PR 3 のコードの再レビューをしてください。
 - [x] `git diff --check` はブランチ全体と前回版からのコード差分で通過。D4 は issuehub に専用スクリプトがないため、ai_edu の読み取り専用の照合関数に issuehub の作業ツリーを渡した。自動の対象は JS・TS・SQL で、今回の Go の追加テストは差分を手で確認し、過去の仕様の不在だけを固定する指摘は見つからなかった。
 
 BLOCKED
+
+## 対応
+
+取り込んだ側（Claude Code）が書く。B10〜B14 は、指摘の壊れ方を再現する試験を先に書いて落ちることを見てから直した。
+
+| 指摘 | 対応 |
+|---|---|
+| B10 | 再現した（置き場の種別を確かめた直後で止めた reviews kit の間に、同じ空の置き場への records checkout が通った）。records checkout・reviews kit・records push は、置き場の中にロックのファイル（.issuehub.lock）を O_EXCL で作ってから種別を確かめ、本文と控えを保存し終えるまで持つ（プロセスをまたいで効き、Windows でも同じに動く）。ロックがあれば何も書かずに止まり、動いている issuehub が無ければ .issuehub.lock を消してから流し直すと案内する（落ちたプロセスのロックは人が消す）。reviews kit の空の判定はロックのファイルを数えない。status は読むだけなのでロックを取らない。試験 TestWorkdirLock（同時に使い始めると後から来た側が止まり、勝った側の本文と控えが一致する・残ったロックで checkout・push・kit が止まる） |
+| B11 | 再現した（row が対応の無い images を捨てて入った）。images を受けるのは本文を送る issue-update と ng-issue だけで、画像の検査に通す。ほかの操作の images は 422 invalid_image_ref（Plan が操作の images を決めていないので 422 に倒した）。起票済みの手順の ng-issue は、images があれば 422 invalid_image_ref（指す作る起票が無い）、無ければ既にある起票を返し、dryRun なら dryRun の結果（200）を返す。題名と本文は使わない。OpenAPI の操作の説明と応答に書いた。試験 TestOpImagesAreChecked（通常の保存と dryRun で版・手順・起票が変わらない） |
+| B12 | 再現した（本文 5 MiB と message が同時に 6 倍に膨らんだ要求が 413）。読み取りの上限を 6 × (5 MiB + 1 MiB) + 1 MiB（構文の分）にした。試験は TestBodyLimitCountsDecodedText に足した |
+| B13 | 再現した（作り直したプロジェクトに対象の Plan が無いと、計画行を組む GET の 404 で止まった）。世代が違うと分かったら計画行を組まずに、下書きの更新だけを kit.json の世代で送り、サーバの 409 generation_mismatch を受ける。試験 TestKitAfterRecreateWithoutTargetIsConflict |
+| B14 | 再現した（wontdo の後の --undo で理由の行が残った）。取り消しは、wontdo が足した形の理由の行（やらない理由: で始まる最後の行）とその前の空行を外し、ほかの本文を保つ。試験は TestOpWithdrawAndWontdo（直後の取り消し・繰り返しても積み重ならない）と core の TestRemoveLastNoteKeepsSurroundings |
+| Plan の表との照合 | 操作の表・エラーの一覧・コマンドの表を 1 行ずつ実装と試験に照らした。差は B11（操作の images）と B14（wontdo の取り消し）だけで、ほかの操作（row・step・steps・confirm・decide・log-decision・withdraw とその取り消し・priority・issue-update・ng-issue・skip・due）は表のとおり。表に取り消しがあるのは withdraw と wontdo だけで、withdraw の取り消しは人が書く状態を外して導出の値に戻る。エラーの一覧の code はすべて実装にある（upload_expired は PR 4）。コマンドの表のうち PR 3 の範囲のコマンドはすべてある |

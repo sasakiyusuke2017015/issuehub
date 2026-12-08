@@ -4,7 +4,7 @@
 
 | 項目 | 値 |
 |---|---|
-| ステータス | 🟧 コード差し戻し |
+| ステータス | 🟡 実装中 |
 | 作成日時 | 2026-12-05 02:25 JST |
 | 担当 | Claude Code + 笹木さん |
 | ブランチ | issuehub のリポジトリの作業ブランチ（PR 1〜PR 6。PR 4 は P-new-issuehub-storage-search、PR 6 は P-new-issuehub-deploy-backup）・ai_edu の作業ブランチ（PR 7・PR 8 は P-new-issuehub-cutover） |
@@ -1108,6 +1108,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 2026-12-09 | PR 3 のコードレビュー（Claude Code の 3 回目・APPROVE）の N15 を直した。本文に画像の参照のある Plan への一式の判定は、計画行を変えずに判定だけを送る。N16（Review の解析の控えを使った順で捨てる）は起票 I-new-review-cache-recent-order にした。I-new-plan-row-copy-with-images は、残りを PR 4 で画像の参照のある Plan にも計画行を写すことにした | 2 回目の N11 で書いた「PR 4 の前は画像の参照のある Plan が DB に入らない」は誤りで、## 検証 の外の参照は取り込める。同じ製品の途中の APPROVE なので、PR 3 は Codex のコードレビュー待ち。対応は Review（R-new3-extract-issueflow-code-review）の「対応」 |
 | 2026-12-09 | PR 3 の Codex のコードレビュー v1（BLOCKED）の B1〜B8 と N1〜N3 を直した（見送りなし）。B1: 控えに記録ごとの取り出した版を持ち、push は送る記録の取り出した版のうち最も古い版を base にする。B2: 置き場を os.Root で開き、外を指す symlink を辿らない。B3: ロックの後の token の期限と保存済みの結果の期限を clock_timestamp() で判定する。B4: 一式の下書きを確かめられなければ送らない。B5: images の {{id}} は、この変更で作る記録（台帳を除く）がちょうど 1 つのときその記録を指し、0 か 2 つ以上なら 422 invalid_image_ref。B6: ng-issue は作る起票の本文（任意）と images を受けて検査する。B7: 操作の口は対象の今の値を読む前に base の競合を見る。B8: 読み取りの上限を 6 × 5 MiB + 1 MiB にし、本文の合計は読んだ本文で照らす。N1: 成功の応答の本文が途中で切れたときも同じ opId で送り直す。実装レビューの末尾の、書き込みが全件で検査していて「検査の範囲」と違う点は直さず、司令塔に報告した（3 秒は 884ac323 で温めた後 1.47〜1.68 秒） | B5 の {{id}} の指す先と B6 の ng-issue の本文は Plan が決めていないので、起票の口と同じ形に倒した。state.json の記録ごとの版は Plan の「世代と版」の控えを記録ごとに持つ形。対応は Review（R-new4-extract-issueflow-code-review）の「対応」 |
 | 2026-12-09 | PR 3 のコードレビュー（Claude Code の 4 回目・NEEDS WORK）の B9 と N17 を直し、N18 を起票 I-new-write-check-files-from-stored-images にした。B9: reviews kit は空か無い置き場にだけ書き、records checkout は kit.json のある置き場に書かず、kit.json と state.json の両方がある置き場は読まない。N17: 書き込みの要求の本文でない欄の合計を 1 MiB で照らし、超えたら 413。書き込みが全件で検査していて「検査の範囲」と違う点は、人の判断（2026-12-09）で起票 I-new-write-check-scope に回し、PR 3 では今の実装のままにする | 全件の検査は範囲の検査の上位集合で、ai_edu の記録で温めた後 1.5 秒前後と 3 秒を満たす。本文でない欄の 1 MiB は Plan が決めていないので、読み取りの上限の外側の欄の見込みと同じ値にした。対応は Review（R-new5-extract-issueflow-code-review）の「対応」 |
+| 2026-12-09 | PR 3 の Codex のコードレビュー v2（BLOCKED）の B10〜B14 を直した（見送りなし）。B10: records checkout・reviews kit・records push は置き場のロック（.issuehub.lock を O_EXCL で作る）を取ってから種別を確かめて書き、残ったロックは案内を出して止まる。B11: 操作の口の images は issue-update と ng-issue だけが受けて画像の検査に通し、ほかの操作と起票済みの ng-issue の images は 422 invalid_image_ref、起票済みの ng-issue の dryRun は dryRun の結果を返す。B12: 読み取りの上限を 6 ×（5 MiB + 1 MiB）+ 1 MiB にした。B13: 世代が違う一式の push は計画行を組まずに下書きだけを送り、サーバの 409 を受ける。B14: wontdo の取り消しは足した理由の行を外す。操作の表・エラーの一覧・コマンドの表を実装と照らし、ほかの差は無かった | ロックは flock でなく O_EXCL のファイルにした（Windows でも同じに動く。落ちたプロセスのロックは人が消す）。画像を取らない操作の images の扱いは Plan が決めていないので 422 に倒した。対応は Review（R-new6-extract-issueflow-code-review）の「対応」 |
 
 ## 進捗
 
@@ -1119,7 +1120,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 計画 | 計画 v31 | 計画レビュー（検証 1a の URL の形と、書き出しとの比較で期待する結果を、PR 2 の実装に合わせた版） | 承認 | v48 APPROVE |
 | PR | PR 1 | 記録の中核（issueflow を仕様にして Go で書き直す）・照合のテスト・一致の検査（issuehub のリポジトリ） | マージ済み | v7 APPROVE · #2 · #3 |
 | PR | PR 2 | DB の migration・取り込み・書き出し・読む API・コマンドの読む口（issuehub のリポジトリ） | マージ済み | v11 APPROVE · #4 · 人の確認: DB の migration（issuehub 専用の DB） |
-| PR | PR 3 | 書き込み・番号・検査・人が書く状態・版・操作の口・token・メモ・Review の対象版・review-kit・backlog（issuehub のリポジトリ） | 差し戻し | Codex v2 BLOCKED · #5 · 人の確認: 認証と書き込みの口 |
+| PR | PR 3 | 書き込み・番号・検査・人が書く状態・版・操作の口・token・メモ・Review の対象版・review-kit・backlog（issuehub のリポジトリ） | レビュー待ち | Codex v2 BLOCKED · #5 · 人の確認: 認証と書き込みの口 |
 | PR | PR 3b | MCP・Gitea の webhook・PR の状態の表・Gitea と GitHub の定期の照会（issuehub のリポジトリ） | 未着手 | — · 人の確認: Gitea に webhook を足す |
 | PR | PR 4 | storage と添付・全文検索・埋め込み・ベクトル検索（issuehub のリポジトリ） | 統合 | P-new-issuehub-storage-search |
 | PR | PR 5 | 棚の画面（SPA。今の棚の画面を移す）と API・保存・forge の OAuth のログイン・自動の更新（issuehub のリポジトリ） | 未着手 | — · 人の確認: Gitea に OAuth2 のアプリ、GitHub に OAuth App を登録する |
