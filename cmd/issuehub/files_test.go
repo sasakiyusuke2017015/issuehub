@@ -142,6 +142,105 @@ func TestCheckoutStatusPush(t *testing.T) {
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }
 
+// 置き場の中の symlink (ディレクトリもファイルも) が置き場の外を指すとき、checkout・review-kit は外に書かず、
+// status・push は外を読まずに止まる。
+func TestWorkdirSymlinksDoNotEscape(t *testing.T) {
+	client, _, _ := clientFixture(t)
+	outside := t.TempDir()
+	victim := filepath.Join(outside, "victim.md")
+	writeFile(t, victim, "外のファイル\n")
+	symlink := func(t *testing.T, target, link string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	untouched := func(t *testing.T) {
+		t.Helper()
+		if got := readFile(t, victim); got != "外のファイル\n" {
+			t.Fatalf("置き場の外のファイルが書き換わった: %q", got)
+		}
+		if entries, _ := os.ReadDir(outside); len(entries) != 1 {
+			t.Fatalf("置き場の外に書いた: %v", entries)
+		}
+	}
+
+	t.Run("checkout のディレクトリ", func(t *testing.T) {
+		dir := t.TempDir()
+		symlink(t, outside, filepath.Join(dir, "plans"))
+		if r := runWith(client, "records", "checkout", "sample", "P-0001", "--dir", dir); r.code == 0 {
+			t.Fatalf("checkout = %+v", r)
+		}
+		untouched(t)
+	})
+	t.Run("checkout のファイル", func(t *testing.T) {
+		dir := t.TempDir()
+		symlink(t, victim, filepath.Join(dir, "plans", "P-0001-sample.md"))
+		if r := runWith(client, "records", "checkout", "sample", "P-0001", "--dir", dir); r.code == 0 {
+			t.Fatalf("checkout = %+v", r)
+		}
+		untouched(t)
+	})
+	t.Run("checkout の控え", func(t *testing.T) {
+		dir := t.TempDir()
+		symlink(t, outside, filepath.Join(dir, ".issuehub"))
+		if r := runWith(client, "records", "checkout", "sample", "P-0001", "--dir", dir); r.code == 0 {
+			t.Fatalf("checkout = %+v", r)
+		}
+		untouched(t)
+	})
+	t.Run("review-kit", func(t *testing.T) {
+		mustRun(t, client, "reviews", "new", "sample", "--target", "P-0001@1")
+		dir := t.TempDir()
+		symlink(t, outside, filepath.Join(dir, "reviews"))
+		if r := runWith(client, "reviews", "kit", "sample", "R-0002", "--dir", dir); r.code == 0 {
+			t.Fatalf("reviews kit = %+v", r)
+		}
+		dir = t.TempDir()
+		symlink(t, victim, filepath.Join(dir, "kit.json"))
+		if r := runWith(client, "reviews", "kit", "sample", "R-0002", "--dir", dir); r.code == 0 {
+			t.Fatalf("reviews kit (kit.json) = %+v", r)
+		}
+		untouched(t)
+	})
+	t.Run("status と push", func(t *testing.T) {
+		dir := t.TempDir()
+		mustRun(t, client, "records", "checkout", "sample", "P-0001", "--dir", dir)
+		plan := filepath.Join(dir, "plans", "P-0001-sample.md")
+		if err := os.Remove(plan); err != nil {
+			t.Fatal(err)
+		}
+		symlink(t, victim, plan)
+		v := projectVersion(t, client)
+		if r := runWith(client, "records", "status", dir); r.code == 0 {
+			t.Fatalf("status = %+v", r)
+		}
+		if r := runWith(client, "records", "push", dir, "-m", "外の本文"); r.code == 0 {
+			t.Fatalf("push = %+v", r)
+		}
+		if projectVersion(t, client) != v {
+			t.Fatal("置き場の外の本文を送った")
+		}
+		if got := mustRun(t, client, "records", "get", "sample", "P-0001").stdout; strings.Contains(got, "外のファイル") {
+			t.Fatalf("置き場の外の本文が入った:\n%s", got)
+		}
+		// 控えのディレクトリが外を指すときも読まない
+		state, held := t.TempDir(), t.TempDir()
+		mustRun(t, client, "records", "checkout", "sample", "P-0001", "--dir", state)
+		if err := os.Rename(filepath.Join(state, ".issuehub"), filepath.Join(held, ".issuehub")); err != nil {
+			t.Fatal(err)
+		}
+		symlink(t, filepath.Join(held, ".issuehub"), filepath.Join(state, ".issuehub"))
+		if r := runWith(client, "records", "status", state); r.code == 0 {
+			t.Fatalf("外を指す控えの status = %+v", r)
+		}
+		untouched(t)
+	})
+}
+
 // 控えは記録ごとに取り出した版を持つ。追加の checkout と一部の記録の push は、残した記録の版を進めないので、
 // その間に別の所で変わった記録を古い本文で送ると 409。
 func TestPushUsesEachRecordsTakenVersion(t *testing.T) {

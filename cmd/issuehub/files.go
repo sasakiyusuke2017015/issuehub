@@ -54,41 +54,61 @@ func sha256Of(b []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// safeJoin は dir の下の相対パスを返す。置き場の外を指すパスは誤り (書かずに止まる)。
-func safeJoin(dir, rel string) (string, error) {
-	if !filepath.IsLocal(filepath.FromSlash(rel)) {
-		return "", fmt.Errorf("置き場の外を指すパスは書かない: %q", rel)
+// openWorkdir は置き場のディレクトリを開く (create なら無ければ作る)。置き場の中の読み書きはすべてこの root からの相対で行い、
+// 置き場の外を指す symlink (ディレクトリもファイルも) を辿らない。
+func openWorkdir(dir string, create bool) (*os.Root, error) {
+	if create {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return nil, err
+		}
 	}
-	return filepath.Join(dir, filepath.FromSlash(rel)), nil
+	return os.OpenRoot(dir)
 }
 
-func writeFileIn(dir, rel string, body []byte) error {
-	p, err := safeJoin(dir, rel)
+// localPath は置き場の中の相対パス (OS の区切り) を返す。置き場の外を指すパスは誤り (書かずに止まる)。
+func localPath(rel string) (string, error) {
+	p := filepath.FromSlash(rel)
+	if !filepath.IsLocal(p) {
+		return "", fmt.Errorf("置き場の外を指すパスは書かない: %q", rel)
+	}
+	return p, nil
+}
+
+func readFileIn(root *os.Root, rel string) ([]byte, error) {
+	p, err := localPath(rel)
+	if err != nil {
+		return nil, err
+	}
+	return root.ReadFile(p)
+}
+
+func writeFileIn(root *os.Root, rel string, body []byte) error {
+	p, err := localPath(rel)
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+	if err := root.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(p, body, 0o644)
+	return root.WriteFile(p, body, 0o644)
 }
 
-func saveState(dir, rel string, st fileState) error {
+func saveState(root *os.Root, rel string, st fileState) error {
 	raw, err := json.MarshalIndent(st, "", "  ")
 	if err != nil {
 		return err
 	}
-	return writeFileIn(dir, rel, append(raw, '\n'))
+	return writeFileIn(root, rel, append(raw, '\n'))
 }
 
-// loadState は dir の控えを読む (kit.json があれば一式、無ければ state.json)。
-func loadState(dir string) (fileState, bool, error) {
+// loadState は置き場の控えを読む (kit.json があれば一式、無ければ state.json)。
+func loadState(root *os.Root) (fileState, bool, error) {
 	var st fileState
 	for _, c := range []struct {
 		rel string
 		kit bool
 	}{{kitFile, true}, {stateFile, false}} {
-		raw, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(c.rel)))
+		raw, err := readFileIn(root, c.rel)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
@@ -103,20 +123,16 @@ func loadState(dir string) (fileState, bool, error) {
 		}
 		return st, c.kit, nil
 	}
-	return st, false, fmt.Errorf("%s に取り出した記録が無い (%s も %s も無い)", dir, stateFile, kitFile)
+	return st, false, fmt.Errorf("%s に取り出した記録が無い (%s も %s も無い)", root.Name(), stateFile, kitFile)
 }
 
 // changedFiles は控えと違う記録 (消したファイルは消えたとして返す)。
-func changedFiles(dir string, st fileState) (changed []fileRecord, missing []fileRecord, err error) {
+func changedFiles(root *os.Root, st fileState) (changed []fileRecord, missing []fileRecord, err error) {
 	for _, r := range st.Records {
 		if r.Unavailable {
 			continue
 		}
-		p, err := safeJoin(dir, r.Path)
-		if err != nil {
-			return nil, nil, err
-		}
-		raw, err := os.ReadFile(p)
+		raw, err := readFileIn(root, r.Path)
 		if errors.Is(err, os.ErrNotExist) {
 			missing = append(missing, r)
 			continue
@@ -176,8 +192,13 @@ func cmdRecordsCheckout(e env, args []string) error {
 			return fmt.Errorf("読んでいる間に版が進み続けた (もう一度流す)")
 		}
 	}
+	root, err := openWorkdir(*dir, true)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
 	st := fileState{Project: project, Generation: docs[0].Generation, Version: docs[0].Version, TakenAt: time.Now().UTC(), Records: []fileRecord{}}
-	if old, kit, err := loadState(*dir); err == nil && !kit && old.Project == project && old.Generation == st.Generation {
+	if old, kit, err := loadState(root); err == nil && !kit && old.Project == project && old.Generation == st.Generation {
 		// 前に取り出した記録の控えを、取り出した版のまま残す (同じ記録は今の版で置き換える)
 		for _, r := range old.Records {
 			if !slices.Contains(ids, r.ID) {
@@ -188,13 +209,13 @@ func cmdRecordsCheckout(e env, args []string) error {
 	}
 	for _, d := range docs {
 		path := recordFilePath(d.ID, d.Slug)
-		if err := writeFileIn(*dir, path, []byte(d.Body)); err != nil {
+		if err := writeFileIn(root, path, []byte(d.Body)); err != nil {
 			return err
 		}
 		st.Records = append(st.Records, fileRecord{ID: d.ID, Kind: d.Kind, Slug: d.Slug, Revision: d.Revision, Version: d.Version, Path: path, SHA256: sha256Of([]byte(d.Body))})
 		fmt.Fprintln(e.stdout, path)
 	}
-	return saveState(*dir, stateFile, st)
+	return saveState(root, stateFile, st)
 }
 
 // recordFilePath は記録の置き場の形のパス (`plans/P-0001-<slug>.md`・台帳は `verification-ledger.md`)。
@@ -220,11 +241,16 @@ func cmdRecordsStatus(e env, args []string) error {
 	if err != nil {
 		return err
 	}
-	st, kit, err := loadState(dir)
+	root, err := openWorkdir(dir, false)
 	if err != nil {
 		return err
 	}
-	changed, missing, err := changedFiles(dir, st)
+	defer root.Close()
+	st, kit, err := loadState(root)
+	if err != nil {
+		return err
+	}
+	changed, missing, err := changedFiles(root, st)
 	if err != nil {
 		return err
 	}
@@ -258,11 +284,16 @@ func cmdRecordsPush(e env, args []string) error {
 	if *message == "" {
 		return fmt.Errorf("%w: -m <メッセージ> が要る", errUsage)
 	}
-	st, kit, err := loadState(dir)
+	root, err := openWorkdir(dir, false)
 	if err != nil {
 		return err
 	}
-	changed, missing, err := changedFiles(dir, st)
+	defer root.Close()
+	st, kit, err := loadState(root)
+	if err != nil {
+		return err
+	}
+	changed, missing, err := changedFiles(root, st)
 	if err != nil {
 		return err
 	}
@@ -297,8 +328,7 @@ func cmdRecordsPush(e env, args []string) error {
 	in := store.ChangesetInput{Base: &baseVersion, BaseGeneration: st.Generation, Message: *message, Changes: []store.Change{}}
 	bodies := map[string]string{}
 	for _, r := range changed {
-		p, _ := safeJoin(dir, r.Path)
-		raw, err := os.ReadFile(p)
+		raw, err := readFileIn(root, r.Path)
 		if err != nil {
 			return err
 		}
@@ -357,14 +387,14 @@ func cmdRecordsPush(e env, args []string) error {
 		if err := getJSON(projectPath(base, st.Project, "records", r.ID), &doc); err != nil {
 			return err
 		}
-		if err := writeFileIn(dir, r.Path, []byte(doc.Body)); err != nil {
+		if err := writeFileIn(root, r.Path, []byte(doc.Body)); err != nil {
 			return err
 		}
 		st.Records[i].Revision, st.Records[i].Version, st.Records[i].SHA256 = doc.Revision, doc.Version, sha256Of([]byte(doc.Body))
 		st.Version = max(st.Version, doc.Version)
 	}
 	// 送らなかった記録は、取り出した版のまま残す
-	return saveState(dir, stateFile, st)
+	return saveState(root, stateFile, st)
 }
 
 // checkKitDraft は一式の下書きを送ってよいかを確かめる。送ってよいのは、同じ世代で判定の無い Review と確かめられたときと、
@@ -446,20 +476,25 @@ func cmdReviewsKit(e env, args []string) error {
 	}
 	st := fileState{Project: kit.Project, Generation: kit.Generation, Version: kit.Version, Draft: kit.Draft, TakenAt: kit.TakenAt, Records: []fileRecord{}}
 	for _, r := range kit.Records {
-		if _, err := safeJoin(*dir, r.Path); err != nil {
+		if _, err := localPath(r.Path); err != nil {
 			return err
 		}
 	}
+	root, err := openWorkdir(*dir, true)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
 	for _, r := range kit.Records {
 		st.Records = append(st.Records, fileRecord{ID: r.ID, Kind: r.Kind, Slug: r.Slug, Revision: r.Revision, Version: kit.Version, Path: r.Path, SHA256: r.SHA256, Role: r.Role, Unavailable: r.Unavailable})
 		if r.Unavailable {
 			fmt.Fprintf(e.stdout, "%s  %s@%d は履歴なし (一式に入れていない)\n", r.Role, r.ID, r.Revision)
 			continue
 		}
-		if err := writeFileIn(*dir, r.Path, []byte(r.Body)); err != nil {
+		if err := writeFileIn(root, r.Path, []byte(r.Body)); err != nil {
 			return err
 		}
 		fmt.Fprintf(e.stdout, "%s  %s\n", r.Role, r.Path)
 	}
-	return saveState(*dir, kitFile, st)
+	return saveState(root, kitFile, st)
 }
