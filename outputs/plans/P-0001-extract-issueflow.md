@@ -4,7 +4,7 @@
 
 | 項目 | 値 |
 |---|---|
-| ステータス | 🟧 コード差し戻し |
+| ステータス | 🟡 実装中 |
 | 作成日時 | 2026-12-05 02:25 JST |
 | 担当 | Claude Code + 笹木さん |
 | ブランチ | issuehub のリポジトリの作業ブランチ（PR 1〜PR 6。PR 4 は P-new-issuehub-storage-search、PR 6 は P-new-issuehub-deploy-backup）・ai_edu の作業ブランチ（PR 7・PR 8 は P-new-issuehub-cutover） |
@@ -1114,6 +1114,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 2026-12-09 | PR 3 の Codex のコードレビュー v2（BLOCKED）の B10〜B14 を直した（見送りなし）。B10: records checkout・reviews kit・records push は置き場のロック（.issuehub.lock を O_EXCL で作る）を取ってから種別を確かめて書き、残ったロックは案内を出して止まる。B11: 操作の口の images は issue-update と ng-issue だけが受けて画像の検査に通し、ほかの操作と起票済みの ng-issue の images は 422 invalid_image_ref、起票済みの ng-issue の dryRun は dryRun の結果を返す。B12: 読み取りの上限を 6 ×（5 MiB + 1 MiB）+ 1 MiB にした。B13: 世代が違う一式の push は計画行を組まずに下書きだけを送り、サーバの 409 を受ける。B14: wontdo の取り消しは足した理由の行を外す。操作の表・エラーの一覧・コマンドの表を実装と照らし、ほかの差は無かった | ロックは flock でなく O_EXCL のファイルにした（Windows でも同じに動く。落ちたプロセスのロックは人が消す）。画像を取らない操作の images の扱いは Plan が決めていないので 422 に倒した。対応は Review（R-new6-extract-issueflow-code-review）の「対応」 |
 | 2026-12-09 | PR 3 の Codex のコードレビュー v3（BLOCKED）の B15〜B17 と N19 を直した（見送りなし）。B15: wontdo の取り消しは起票の本文のコードフェンスの外の理由の行とその前の空行だけを外し、ほかは変えない。付ける側も今の本文を変えずに足し、取り消しで外せない所（`## 系譜` が無い・末尾のフェンスが閉じていない）には足さずに 422 にする。B16: 起票済みの ng-issue は同じロックの下で読んだ世代と版を返す。B17: 一式の push は対象の Plan を読めなかったときも世代違いを確かめ、異世代なら下書きだけを送って 409 を受ける。N19: 操作の口の images は欄の有無で決め、受けない操作は空のオブジェクトでも 422。同じ見方で洗い、通常の push が送った後に取り出し直す記録の世代を見ていなかったのを直した（世代が違えば置き場を書かない） | 本文を書き換えるほかの操作はフェンスを除いて読むか、フェンスを見ない読む側（ヘッダ表・H1。issueflow の仕様と同じ）と同じ所を書くので、wontdo の付ける側のほかは変えていない。images の `null` は欄が無いのと同じに扱う。対応は Review（R-new7-extract-issueflow-code-review）の「対応」 |
 | 2026-12-09 | PR 3 のコードレビュー（Claude Code の 5 回目・BLOCKED）の B18・B19・N20・N21・N23・N24 を直し、N22 を I-new-unchanged-write-keeps-version に起票した。B18: 「番号」の節の置き換えは作る記録の決まりなので、操作の口は組み立てた全文を置き換えず（ng-issue の印だけ番号を振った後に書く）、全文の更新（changeset の update・records push・issue-update）は前の改訂に無く新しく足した語だけを置き換える。メモの本文は置き換えない（Plan の「メモ」と「書き込み」の節に置き換えの決まりが無いので、書いたまま保存する）。B19: 一式の置き場の `records push` は送る下書きの ID を `--draft <Review の ID>` で受け、kit.json の下書きと違う・無ければ何も送らない。コマンドの表と「Codex のレビュー」の 4 に無い引数なので、表に足すのは I-new-plan-command-table-kit-draft（Plan を次に変えるときに拾う）。N24: コマンドの表の `--reason <理由>` のとおり、理由の無い decide は 422 | 地の文の `{{id}}`・`{{new:…}}`（P-0001 の判断ログ・R-0009 など）を持つ記録を、操作と更新が書き換えないため。前の改訂と同じ本文の送り直しは 1 バイトも変えない。対応は Review（R-new8-extract-issueflow-code-review）の「対応」 |
+| 2026-12-09 | PR 3 のコードレビュー（Claude Code の 6 回目・BLOCKED）の B20 と N25 を直し、N26 を I-new-kit-version-tamper-overwrites-draft に起票した。B20: push の後に手元が変わっていたときの控えは、送った本文と送った変更のまとまりの版（とその改訂）の組にする。N25: 新しく足した語の判定は、前の改訂との行の差分の塊ごとに、消えた行と似た行の語を残す形にした。同じ所で似ていない行に書き換えた形は区別できず置き換えない側に倒す（I-new-placeholder-rewritten-line-ambiguous）。起票の口（`POST /issues`。`notes promote` が使う）の題名は置き換えずにそのまま持ち、置き換えるのは本文だけにした | 控えの本文と版はいつも同じ改訂の組にする（次の push が別の人の変更を競合として受けるため）。前からある地の文を黙って書き換えないことを、新しく足した語を置き換えることより優先する。メモの文字はメモの本文と同じく置き換えない。対応は Review（R-new9-extract-issueflow-code-review）の「対応」 |
 
 ## 進捗
 
@@ -1125,7 +1126,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 計画 | 計画 v31 | 計画レビュー（検証 1a の URL の形と、書き出しとの比較で期待する結果を、PR 2 の実装に合わせた版） | 承認 | v48 APPROVE |
 | PR | PR 1 | 記録の中核（issueflow を仕様にして Go で書き直す）・照合のテスト・一致の検査（issuehub のリポジトリ） | マージ済み | v7 APPROVE · #2 · #3 |
 | PR | PR 2 | DB の migration・取り込み・書き出し・読む API・コマンドの読む口（issuehub のリポジトリ） | マージ済み | v11 APPROVE · #4 · 人の確認: DB の migration（issuehub 専用の DB） |
-| PR | PR 3 | 書き込み・番号・検査・人が書く状態・版・操作の口・token・メモ・Review の対象版・review-kit・backlog（issuehub のリポジトリ） | 差し戻し | Claude Code v6 BLOCKED（同じ製品の途中のレビュー。Codex の APPROVE 待ち） · #5 · 人の確認: 認証と書き込みの口 |
+| PR | PR 3 | 書き込み・番号・検査・人が書く状態・版・操作の口・token・メモ・Review の対象版・review-kit・backlog（issuehub のリポジトリ） | レビュー待ち | Claude Code v6 BLOCKED（同じ製品の途中のレビュー。Codex の APPROVE 待ち） · #5 · 人の確認: 認証と書き込みの口 |
 | PR | PR 3b | MCP・Gitea の webhook・PR の状態の表・Gitea と GitHub の定期の照会（issuehub のリポジトリ） | 未着手 | — · 人の確認: Gitea に webhook を足す |
 | PR | PR 4 | storage と添付・全文検索・埋め込み・ベクトル検索（issuehub のリポジトリ） | 統合 | P-new-issuehub-storage-search |
 | PR | PR 5 | 棚の画面（SPA。今の棚の画面を移す）と API・保存・forge の OAuth のログイン・自動の更新（issuehub のリポジトリ） | 未着手 | — · 人の確認: Gitea に OAuth2 のアプリ、GitHub に OAuth App を登録する |

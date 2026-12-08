@@ -17,6 +17,8 @@
 | 関係 | 相手 | 備考 |
 |---|---|---|
 | 対象 | P-0001 | PR 3 の再レビュー。前回は R-new8-extract-issueflow-code-review（対象版 c50dd5dc・BLOCKED・B18・B19・N20〜N24）。見たコードの差分は c50dd5dc..73535f5a。HEAD 814652d0 と対象版の差は outputs/ だけ（`git diff --no-renames --name-only 73535f5a HEAD` で確かめた） |
+| 派生先 | I-new-kit-version-tamper-overwrites-draft | 生成 |
+| 派生先 | I-new-placeholder-rewritten-line-ambiguous | 生成 |
 
 ## 依頼
 
@@ -124,3 +126,13 @@ core の試験で確かめた（`resolve` は `{{id}}` → `P-0001`）:
 結果: `go test -count=1 ./...`（`ISSUEHUB_TEST_DATABASE_URL=postgres://postgres:test@127.0.0.1:55432/postgres`）は全 package が ok（store 336 秒・cmd 157 秒・db 67 秒・api 46 秒）。`-race -count=1` は `./cmd/issuehub` の `TestKit|TestPush|TestWorkdirLock|TestCheckout|TestDecideNeedsReason` と、`./internal/store ./core` の `Placeholder|NgIssue|MixedLineEndings|KeepLineEndings|Racing|Parallel|Freeze|Ops|TurnAndAudit` が ok。
 
 BLOCKED
+
+## 対応
+
+取り込んだ側（Claude Code）が書く。B20 と N25 は、指摘の壊れ方を再現する試験を先に書いて落ちることを見てから直した。N26 は起票した（I-new-kit-version-tamper-overwrites-draft）。
+
+| 指摘 | 対応 |
+|---|---|
+| B20 | 再現した（送った直後・取り出し直す前に別の token が同じ記録の優先度を変え、手元にも書き足すと、案内は「版 3」で控えは版 3 と送った本文の組になった）。手元が変わっていた分岐の控えは、送った本文と、送った変更のまとまりの版（`res.Version`）と、その版で入った改訂（改訂の一覧から引く）の組にし、案内の版も `res.Version` にした。手元が変わっていない分岐は、取り出し直した本文と、同じ読み出し（1 つのスナップショット）の版と改訂の組のまま。取り出し直しは、全部の記録の扱いを決めてから書く（改訂を引けずに止まったとき、置き場の一部だけを書き換えない）。試験 TestPushAfterOthersChangeKeepsTheirChange（案内の版と控えの版・改訂が送った版のもの、2 回目の push が 409 base_conflict、別の人の P0 が残る） |
+| N25 | 直した。新しく足した語の判定を、前の改訂との行の差分（並びを保つ最長の共通部分。空行は目印にしない。先頭と末尾の同じ行を除いた間が大きすぎるときは間を 1 つの塊にする）の塊ごとにした。変わらない行の語は残し、前の改訂で消えた行と同じ中身の行（動かした行）の語も残す。変わった塊の中では、消えた行ごとに、語を除いた先頭と末尾が最も長く同じ新しい行を対にしてその行の語を残し、残りは消えた行の語の数だけ塊の先頭から残す。決めた結果: 前からある語の行を直しつつその前（すぐ前・別の所）か後に同じ語を足す → 直した行の語を残し、足した語を置き換える。前からある語の行を消して別の所に同じ語の行を足す → 足した語を置き換える。同じ行を写して増やす → 写しは新しく足した行なので置き換える。行を動かす → 残す。同じ所で似ていない行に書き換えた形だけは区別できず、置き換えない側に倒す（起票 I-new-placeholder-rewritten-line-ambiguous）。前の改訂と同じ本文の送り直しは 1 バイトも変わらず、このリポジトリの P-0001 と R-0009 の試験（TestPlaceholdersInProseAreKept）は通ったまま。`notes promote`: メモの文字はそのまま持ち込むと決め、起票の口（`POST /issues`）の題名は H1 の ID の後ろにそのまま書き、置き換えない（置き換えるのは本文だけ。作る記録の決まり）。OpenAPI の説明に書いた。試験 core の TestReplaceAddedPlaceholdersByHunk、cmd の TestWriteCommands（題名に `{{new:key}}` と `{{id}}` のあるメモの promote が通り、題名がそのまま） |
+| N26 | 起票した（I-new-kit-version-tamper-overwrites-draft）。別の Review・Plan には書けず、残るのは下書きへの判定の無い変更の上書きだけ |
