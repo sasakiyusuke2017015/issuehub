@@ -6,12 +6,13 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -20,6 +21,9 @@ import (
 
 	"issuehub/internal/dbtest"
 )
+
+// startedAddrRe は serve の起動のログから、listen した addr を取る。
+var startedAddrRe = regexp.MustCompile(`issuehub を起動した"? addr=(\S+)`)
 
 // 子のプロセスで serve を動かす (TestServeSigterm が起こす)。
 func TestServeSigtermChild(t *testing.T) {
@@ -39,14 +43,9 @@ func TestServeSigterm(t *testing.T) {
 	mustRun(t, vars, "projects", "import", "sample", repo, sha)
 	token := strings.TrimSpace(mustRun(t, vars, "tokens", "create", "--project", "sample", "--scope", "write", "--name", "t/sigterm").stdout)
 
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := ln.Addr().String()
-	ln.Close()
+	// 子に空いているポートを選ばせ、起動のログの addr から番号を受け取る (先に取って閉じた番号を渡すと、間にほかが取りうる)
 	child := exec.Command(os.Args[0], "-test.run=^TestServeSigtermChild$")
-	child.Env = append(os.Environ(), "ISSUEHUB_SIGTERM_CHILD=1", "ISSUEHUB_DATABASE_URL="+url, "ISSUEHUB_ADDR="+addr)
+	child.Env = append(os.Environ(), "ISSUEHUB_SIGTERM_CHILD=1", "ISSUEHUB_DATABASE_URL="+url, "ISSUEHUB_ADDR=127.0.0.1:0")
 	stderr, err := child.StderrPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -56,13 +55,26 @@ func TestServeSigterm(t *testing.T) {
 	}
 	exited := make(chan error, 1)
 	stopping := make(chan struct{})
+	listening := make(chan string, 1)
+	var mu sync.Mutex
 	var logs bytes.Buffer
+	logText := func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		return logs.String()
+	}
 	go func() {
 		sc := bufio.NewScanner(stderr)
 		closed := false
 		for sc.Scan() {
-			logs.WriteString(sc.Text() + "\n")
-			if !closed && strings.Contains(sc.Text(), "止める") {
+			line := sc.Text()
+			mu.Lock()
+			logs.WriteString(line + "\n")
+			mu.Unlock()
+			if m := startedAddrRe.FindStringSubmatch(line); m != nil {
+				listening <- m[1]
+			}
+			if !closed && strings.Contains(line, "止める") {
 				close(stopping)
 				closed = true
 			}
@@ -70,6 +82,14 @@ func TestServeSigterm(t *testing.T) {
 		exited <- child.Wait()
 	}()
 	t.Cleanup(func() { child.Process.Kill() })
+	var addr string
+	select {
+	case addr = <-listening:
+	case err := <-exited:
+		t.Fatalf("serve が起動しない: %v\n%s", err, logText())
+	case <-time.After(30 * time.Second):
+		t.Fatalf("serve が起動しない:\n%s", logText())
+	}
 	base := "http://" + addr + "/api/v1/projects/sample"
 	deadline := time.Now().Add(30 * time.Second)
 	for {
@@ -80,7 +100,7 @@ func TestServeSigterm(t *testing.T) {
 			}
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("serve が起動しない:\n%s", logs.String())
+			t.Fatalf("serve が起動しない:\n%s", logText())
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
@@ -148,7 +168,7 @@ func TestServeSigterm(t *testing.T) {
 	select {
 	case <-stopping:
 	case <-time.After(10 * time.Second):
-		t.Fatalf("SIGTERM で止まり始めない:\n%s", logs.String())
+		t.Fatalf("SIGTERM で止まり始めない:\n%s", logText())
 	}
 	if status, body := post(); status != 503 || !strings.Contains(body, "shutting_down") {
 		t.Fatalf("止まる途中の新しい書き込み = %d %s", status, body)
@@ -163,10 +183,10 @@ func TestServeSigterm(t *testing.T) {
 	select {
 	case err := <-exited:
 		if err != nil {
-			t.Fatalf("serve の終わり: %v\n%s", err, logs.String())
+			t.Fatalf("serve の終わり: %v\n%s", err, logText())
 		}
 	case <-time.After(30 * time.Second):
-		t.Fatalf("serve が止まらない:\n%s", logs.String())
+		t.Fatalf("serve が止まらない:\n%s", logText())
 	}
 	var res struct {
 		Version int64
