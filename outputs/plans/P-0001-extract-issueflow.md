@@ -4,7 +4,7 @@
 
 | 項目 | 値 |
 |---|---|
-| ステータス | 🟧 コード差し戻し |
+| ステータス | 🟡 実装中 |
 | 作成日時 | 2026-12-05 02:25 JST |
 | 担当 | Claude Code + 笹木さん |
 | ブランチ | issuehub のリポジトリの作業ブランチ（PR 1〜PR 6。PR 4 は P-new-issuehub-storage-search、PR 6 は P-new-issuehub-deploy-backup）・ai_edu の作業ブランチ（PR 7・PR 8 は P-new-issuehub-cutover） |
@@ -1100,6 +1100,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 2026-12-08 | 計画レビュー v47（Codex・NEEDS WORK）の B1 と N1 を反映した（見送りなし）。B1: 保存済みの結果を返す再送の成功の応答は、作った記録の ID・変えた記録の一覧・コミットした版を保存済みの値のまま返し、世代は今のプロジェクトの世代を返す（保存したときの世代は返さない。`op_results` は世代を持たない）。応答の版はその操作がコミットした版で、今の先頭の版とは限らない。PR 3 の自動テストに、作成と操作の再送の (a)〜(d) を書いた。N1: エラー一覧の `generation_required` の条件を「`base` があり `baseGeneration` が無いとき」に揃えた | `op_results` は記録と同じ dump から戻るので、保存済みの結果があればその版は今の世代に在り、応答の世代と版の組を次の書き込みにそのまま使える。Review（R-new9-extract-issueflow-review） |
 | 2026-12-08 | 計画レビュー v48（Codex・APPROVE）。N1（再送の試験で、先頭の版を進めてから世代を変える）は Plan を変えずに起票 I-new-retry-test-head-advanced にした。PR 3 の実装に入る | APPROVE の後に Plan を変えると計画レビューの取り直しになるため。N1 は PR 3 の実装のときに PR 3 の自動テストへ足す。Review（R-new10-extract-issueflow-review） |
 | 2026-12-09 | PR 3 のコードレビュー（Claude Code の 1 回目・NEEDS WORK）の B1 と N2・N4〜N9 を直した。B1 は 4 つの試験を足した（不具合は出なかった）。N1（生成物の行の形だけを書き直した改訂が base_conflict と計画行の写しを止める）は起票 I-new-reshape-revision-base-conflict、N3（資源の一覧に読む口 5 つを足す）は起票 I-new-api-resource-list-read-paths にした | N2 は計画行を下書きと同じ変更のまとまりで送り、対象版の改訂が今の改訂と同じときだけ変える（この Plan の決まりのまま）。N6 は PR 3 で表を作り PR 5 のログインで使う分担のまま、鍵を forge とユーザー ID の組にした（0002 は未マージなので直した）。N3 は APPROVE の後に Plan を変えないため、次に Plan を変えるときに拾う。対応は Review（R-new-extract-issueflow-code-review）の「対応」 |
+| 2026-12-09 | PR 3 のコードレビュー（Claude Code の 2 回目・NEEDS WORK）の B2・B3 と N10・N12〜N14 を直した。B2: 一式の判定は 承認 でない唯一の計画行に写し、0 本か 2 本以上なら判定だけを送る。B3: 止まるときの書き込みの門を同じロックの中で確かめて数える。N11（画像の参照のある Plan への判定が、計画行を写す送り方で判定ごと 422 になる）は起票 I-new-plan-row-copy-with-images にした | B2 はこの Plan の計画行の規則（承認 でない計画行は同時に 1 本まで）のまま、行を決められないことで判定を止めない。N11 は PR 4 の前は DB に画像の参照のある記録が入らない（取り込みと書き込みの口が断る）ので PR 3 では起きず、PR 4 で確かめる。N10 は review-kit と同じく判定の無い Review を下書きとみなす（review_open は求めない）。対応は Review（R-new2-extract-issueflow-code-review）の「対応」 |
 
 ## 進捗
 
@@ -1111,7 +1112,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 計画 | 計画 v31 | 計画レビュー（検証 1a の URL の形と、書き出しとの比較で期待する結果を、PR 2 の実装に合わせた版） | 承認 | v48 APPROVE |
 | PR | PR 1 | 記録の中核（issueflow を仕様にして Go で書き直す）・照合のテスト・一致の検査（issuehub のリポジトリ） | マージ済み | v7 APPROVE · #2 · #3 |
 | PR | PR 2 | DB の migration・取り込み・書き出し・読む API・コマンドの読む口（issuehub のリポジトリ） | マージ済み | v11 APPROVE · #4 · 人の確認: DB の migration（issuehub 専用の DB） |
-| PR | PR 3 | 書き込み・番号・検査・人が書く状態・版・操作の口・token・メモ・Review の対象版・review-kit・backlog（issuehub のリポジトリ） | 差し戻し | v2 NEEDS WORK · #5 · 人の確認: 認証と書き込みの口 |
+| PR | PR 3 | 書き込み・番号・検査・人が書く状態・版・操作の口・token・メモ・Review の対象版・review-kit・backlog（issuehub のリポジトリ） | レビュー待ち | v2 NEEDS WORK · #5 · 人の確認: 認証と書き込みの口 |
 | PR | PR 3b | MCP・Gitea の webhook・PR の状態の表・Gitea と GitHub の定期の照会（issuehub のリポジトリ） | 未着手 | — · 人の確認: Gitea に webhook を足す |
 | PR | PR 4 | storage と添付・全文検索・埋め込み・ベクトル検索（issuehub のリポジトリ） | 統合 | P-new-issuehub-storage-search |
 | PR | PR 5 | 棚の画面（SPA。今の棚の画面を移す）と API・保存・forge の OAuth のログイン・自動の更新（issuehub のリポジトリ） | 未着手 | — · 人の確認: Gitea に OAuth2 のアプリ、GitHub に OAuth App を登録する |

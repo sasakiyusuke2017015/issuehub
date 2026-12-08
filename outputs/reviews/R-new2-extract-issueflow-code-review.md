@@ -17,6 +17,7 @@
 | 関係 | 相手 | 備考 |
 |---|---|---|
 | 対象 | P-0001 | PR 3 の再レビュー。前回は R-new-extract-issueflow-code-review（対象版 85c8392f・NEEDS WORK）。前回からのコードの差分は 85c8392f..7ee7d068。HEAD 2af33cc4 までの 2 commit は outputs/ だけ（`git diff --no-renames --name-only 7ee7d068 HEAD` で確かめた） |
+| 派生先 | I-new-plan-row-copy-with-images | 生成 |
 
 ## 依頼
 
@@ -153,3 +154,21 @@ N2 の直しで、Plan の今の文書を下書きと同じ変更のまとまり
 - [ ] N10〜N14 を直すか、見送るものを起票する（起票は取り込む側）
 
 NEEDS WORK
+
+## 対応
+
+取り込む側（Claude Code）の対応。直した版は fbeb2b1f920ad51c72421a06be2dabc311998c19。見送りは N11 だけで、起票 I-new-plan-row-copy-with-images にした。
+
+- B2（7b3d7fc）: [files.go](../../cmd/issuehub/files.go) の `planRowChange` は、判定を写す行を、進捗表の種類が `計画` で状態が `承認` でない行にする。選び方は core に足した `OpenPlanRows`（[plan.go](../../core/plan.go)。フローの待ちの導出 [flowstate.go](../../core/flowstate.go) も同じ関数を使う）。そういう行がちょうど 1 本のときだけ計画行を変え、0 本・2 本以上なら計画行を入れずに案内の 1 行を出して判定だけを送る。`SetRow` が落ちたときも判定は止めない。試験は [files_test.go](../../cmd/issuehub/files_test.go): `TestReviewKitAndPush` は `計画`（承認）と `計画 2`（レビュー待ち）の Plan で、判定が `計画 2` に写り `計画` が変わらず、版が 1 つだけ進む。`TestKitPushPlanRowWithoutPlainID` は計画行が `計画 v25` だけの Plan で判定がその行に写り、計画行がすべて `承認` になった後の判定は計画行を変えずに Review だけが入る
+- B3（5aa2c82）: [write.go](../../internal/store/write.go) の書き込みの門は `sync.Mutex` を持ち、`enter` が `closing` の確かめと `running.Add(1)` を同じロックの中で行う。`Drain` は同じロックの中で `closing` を立ててから `Wait` する。`go test -race -count=6 -run '^TestServeSigterm$' ./cmd/issuehub/` が 6 回とも緑（直した後と N13 の後の 2 回流した）
+- N10（7b3d7fc）: `records push` は、`kit.json` の `draft` の記録をサーバから取り、同じ世代でその記録が判定の無い Review でなければ何も送らずに止まる（review-kit が一式を組む下書きと同じ条件）。一式に入っている判定済みの R-0002 に `draft` を書き換え、その判定を書き換えた push が止まることを `TestReviewKitAndPush` が固定する。`review_open` は見ていない: review-kit が `review_open` の無い下書き（取り込んだ下書き）からも一式を組むので、push だけが求めると取り込んだ下書きの一式を送れなくなる
+- N11: 見送り。起票 I-new-plan-row-copy-with-images。PR 3 の間は起きない: 取り込みが画像の置き場のファイルを断り（参照だけでファイルが無いと記録の検査で落ちる）、書き込みも画像の参照のある本文を必ず 422 にするので、DB に画像の参照のある Plan が入らない（試験で取り込みを試して確かめた）。起きない経路の送り直しは試験で確かめられないので足さず、PR 4 で前の改訂の対応を重ねたときに確かめる
+- N12（6588586）: [review.go](../../core/review.go) の cache は、ID と名前ごとに最近読んだ本文を 4 つまで持つ（本文の一致で引く）。本文の違う同じ ID と名前の Review を持つプロジェクトどうしで置き換え合わない。古い本文は 5 つ目で捨て、全体の上限 2 万件は件数で数える。core は Store のプロジェクトを知らないので、鍵にプロジェクトは入れていない。[reviewcache_test.go](../../core/reviewcache_test.go) が交互に読んでも読み直さないことと、古い本文を捨てることを固定する
+- N13（bd6e597）: [sigterm_test.go](../../cmd/issuehub/sigterm_test.go) は子に `ISSUEHUB_ADDR=127.0.0.1:0` を渡し、起動のログの `addr=` から番号を受け取る。ログの控えを読む所も mutex で守った
+- N14（fbeb2b1）: 直下の `issuehub`（追跡されていない `go build` のバイナリ）を消し、[.gitignore](../../.gitignore) に `/issuehub` を足した
+
+検査（fbeb2b1f で）:
+
+- `go build ./...`・`go vet ./...`・`gofmt -l` が緑
+- `go test -count=1 ./...`（DB あり・ai_edu の取り込みと issueflow の照合を含む）が全部緑（cmd/issuehub 41s・core 8s・internal/api 19s・internal/db 48s・internal/parity 9s・internal/store 294s）
+- `-race`: cmd/issuehub の `TestServeSigterm`・`TestWriteRetriesWithSameOpID`・`TestReviewKitAndPush`・`TestKitPushPlanRowWithoutPlainID`・`TestKitAfterDropIsConflict`、internal/store の `TestParallelCreatesGetDistinctNumbers`・`TestFreezeRacing…`・`TestDrain…`・`TestOpRacingFreeze`・`TestWriteWaiting…`・`TestOpIDRetries`・`TestRevokeWhileWaiting…`・`TestOpIssueUpdate`、core の全体が緑
