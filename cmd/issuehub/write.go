@@ -1,0 +1,491 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"net/http"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+
+	"issuehub/internal/store"
+)
+
+// 書き込みのコマンド: 操作の口・起票・記録の作成・メモ。ISSUEHUB_URL のサーバへ ISSUEHUB_TOKEN で送る。
+
+// postJSON は書き込みの口へ JSON を送り、応答の WriteResult を返す。
+func postJSON(e env, url string, in any) (store.WriteResult, error) {
+	var res store.WriteResult
+	token, err := required(e, "ISSUEHUB_TOKEN")
+	if err != nil {
+		return res, err
+	}
+	body, err := json.Marshal(in)
+	if err != nil {
+		return res, err
+	}
+	req, err := http.NewRequest("POST", url, bytes.NewReader(body))
+	if err != nil {
+		return res, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+token)
+	r, err := httpClient.Do(req)
+	if err != nil {
+		return res, err
+	}
+	defer r.Body.Close()
+	if r.StatusCode != 200 && r.StatusCode != 201 {
+		var e struct {
+			Error, Code string
+			Details     any
+		}
+		if json.NewDecoder(r.Body).Decode(&e) == nil && e.Error != "" {
+			if e.Details != nil {
+				d, _ := json.Marshal(e.Details)
+				return res, fmt.Errorf("%s (%d %s) %s", e.Error, r.StatusCode, e.Code, d)
+			}
+			return res, fmt.Errorf("%s (%d %s)", e.Error, r.StatusCode, e.Code)
+		}
+		return res, fmt.Errorf("%s: %s", url, r.Status)
+	}
+	return res, json.NewDecoder(r.Body).Decode(&res)
+}
+
+// printWrite は書き込みの結果を出す (作った記録の ID を 1 行ずつ・版)。
+func printWrite(e env, res store.WriteResult, asJSON bool) error {
+	if asJSON {
+		return printJSON(e, res)
+	}
+	keys := make([]string, 0, len(res.Created))
+	for k := range res.Created {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	for _, k := range keys {
+		fmt.Fprintln(e.stdout, res.Created[k])
+	}
+	what := "版"
+	if res.DryRun {
+		what = "dry-run (入れていない) の版"
+	}
+	fmt.Fprintf(e.stderr, "%s %d: %s\n", what, res.Version, strings.Join(res.Records, " "))
+	return nil
+}
+
+// opCommand は操作の口のコマンド。build が位置の引数とフラグから要求を作る (位置の引数の先頭 2 つは project と記録の ID)。
+func opCommand(op string, minArgs, maxArgs int, setup func(fs *flag.FlagSet) func(pos []string, in *store.OpInput) error) command {
+	return func(e env, args []string) error {
+		fs := flag.NewFlagSet("records "+op, flag.ContinueOnError)
+		asJSON := fs.Bool("json", false, "")
+		base := fs.Int64("base", 0, "")
+		generation := fs.String("base-generation", "", "")
+		build := setup(fs)
+		pos, err := parseArgs(fs, args, -1)
+		if err != nil {
+			return err
+		}
+		if len(pos) < minArgs || len(pos) > maxArgs {
+			return errUsage
+		}
+		in := store.OpInput{}
+		if *base > 0 {
+			in.Base, in.BaseGeneration = base, *generation
+		}
+		if err := build(pos, &in); err != nil {
+			return err
+		}
+		u, err := apiBase(e)
+		if err != nil {
+			return err
+		}
+		res, err := postJSON(e, projectPath(u, pos[0], "records", pos[1], "ops", op), in)
+		if err != nil {
+			return err
+		}
+		return printWrite(e, res, *asJSON)
+	}
+}
+
+// isSet はフラグが渡されたか (空の値を渡したときと区別する)。
+func isSet(fs *flag.FlagSet, name string) bool {
+	set := false
+	fs.Visit(func(f *flag.Flag) { set = set || f.Name == name })
+	return set
+}
+
+func atoiStep(s string) (int, error) {
+	n, err := strconv.Atoi(s)
+	if err != nil || n < 1 {
+		return 0, fmt.Errorf("%w: 手順の番号は 1 からの整数: %q", errUsage, s)
+	}
+	return n, nil
+}
+
+var opCommands = map[string]command{
+	"records row": opCommand("row", 3, 3, func(fs *flag.FlagSet) func([]string, *store.OpInput) error {
+		state := fs.String("state", "", "")
+		ref := fs.String("ref", "", "")
+		return func(pos []string, in *store.OpInput) error {
+			if *state == "" {
+				return errUsage
+			}
+			in.Row, in.State = pos[2], *state
+			if isSet(fs, "ref") {
+				in.Ref = ref
+			}
+			return nil
+		}
+	}),
+	"records step": stepCommand(),
+	"records confirm": opCommand("confirm", 3, 4, func(fs *flag.FlagSet) func([]string, *store.OpInput) error {
+		return func(pos []string, in *store.OpInput) error {
+			in.PR = pos[2]
+			if len(pos) == 4 {
+				in.Note = pos[3]
+			}
+			return nil
+		}
+	}),
+	"records decide": opCommand("decide", 4, 4, func(fs *flag.FlagSet) func([]string, *store.OpInput) error {
+		reason := fs.String("reason", "", "")
+		return func(pos []string, in *store.OpInput) error {
+			in.Issue, in.Choice, in.Reason = pos[2], pos[3], *reason
+			return nil
+		}
+	}),
+	"records log-decision": opCommand("log-decision", 4, 4, func(fs *flag.FlagSet) func([]string, *store.OpInput) error {
+		return func(pos []string, in *store.OpInput) error {
+			in.Decision, in.Reason = pos[2], pos[3]
+			return nil
+		}
+	}),
+	"records withdraw": opCommand("withdraw", 2, 2, func(fs *flag.FlagSet) func([]string, *store.OpInput) error {
+		undo := fs.Bool("undo", false, "")
+		return func(pos []string, in *store.OpInput) error {
+			in.Undo = *undo
+			return nil
+		}
+	}),
+	"records wontdo": opCommand("wontdo", 2, 3, func(fs *flag.FlagSet) func([]string, *store.OpInput) error {
+		undo := fs.Bool("undo", false, "")
+		return func(pos []string, in *store.OpInput) error {
+			// 理由と --undo のどちらか 1 つ
+			if *undo == (len(pos) == 3) {
+				return errUsage
+			}
+			in.Undo = *undo
+			if len(pos) == 3 {
+				in.Reason = pos[2]
+			}
+			return nil
+		}
+	}),
+	"records priority": opCommand("priority", 3, 3, func(fs *flag.FlagSet) func([]string, *store.OpInput) error {
+		return func(pos []string, in *store.OpInput) error {
+			in.Priority = &pos[2]
+			return nil
+		}
+	}),
+	"records issue-update": opCommand("issue-update", 2, 2, func(fs *flag.FlagSet) func([]string, *store.OpInput) error {
+		title := fs.String("title", "", "")
+		bodyFile := fs.String("body-file", "", "")
+		return func(pos []string, in *store.OpInput) error {
+			if isSet(fs, "title") {
+				in.Title = title
+			}
+			if *bodyFile != "" {
+				b, err := os.ReadFile(*bodyFile)
+				if err != nil {
+					return err
+				}
+				s := string(b)
+				in.Body = &s
+			}
+			if in.Title == nil && in.Body == nil {
+				return errUsage
+			}
+			return nil
+		}
+	}),
+	"records ng-issue": opCommand("ng-issue", 4, 4, func(fs *flag.FlagSet) func([]string, *store.OpInput) error {
+		title := fs.String("title", "", "")
+		return func(pos []string, in *store.OpInput) error {
+			n, err := atoiStep(pos[3])
+			if err != nil {
+				return err
+			}
+			if strings.TrimSpace(*title) == "" {
+				return errUsage
+			}
+			in.Row, in.No, in.Title = pos[2], n, title
+			return nil
+		}
+	}),
+	"records skip": opCommand("skip", 4, 4, func(fs *flag.FlagSet) func([]string, *store.OpInput) error {
+		return func(pos []string, in *store.OpInput) error {
+			in.Row, in.Reason = pos[2], pos[3]
+			return nil
+		}
+	}),
+	"records due": opCommand("due", 4, 4, func(fs *flag.FlagSet) func([]string, *store.OpInput) error {
+		return func(pos []string, in *store.OpInput) error {
+			in.Row, in.Due = pos[2], pos[3]
+			return nil
+		}
+	}),
+}
+
+// stepCommand は `records step <project> <ID> <検証の ID> <番号> --ok [<備考>] | --ng <備考> | --clear` と `... <検証の ID> --all-ok`。
+func stepCommand() command {
+	return func(e env, args []string) error {
+		fs := flag.NewFlagSet("records step", flag.ContinueOnError)
+		ok := fs.Bool("ok", false, "")
+		ng := fs.Bool("ng", false, "")
+		clear := fs.Bool("clear", false, "")
+		allOK := fs.Bool("all-ok", false, "")
+		fs.Bool("json", false, "")
+		fs.Int64("base", 0, "")
+		fs.String("base-generation", "", "")
+		pos, err := parseArgs(fs, args, -1)
+		if err != nil {
+			return err
+		}
+		marks := 0
+		for _, b := range []bool{*ok, *ng, *clear, *allOK} {
+			if b {
+				marks++
+			}
+		}
+		if marks != 1 {
+			return errUsage
+		}
+		if *allOK {
+			if len(pos) != 3 {
+				return errUsage
+			}
+			return opCommand("steps", 3, 3, func(fs *flag.FlagSet) func([]string, *store.OpInput) error {
+				fs.Bool("all-ok", false, "")
+				return func(pos []string, in *store.OpInput) error {
+					in.Row = pos[2]
+					return nil
+				}
+			})(e, args)
+		}
+		return opCommand("step", 4, 5, func(fs *flag.FlagSet) func([]string, *store.OpInput) error {
+			fs.Bool("ok", false, "")
+			fs.Bool("ng", false, "")
+			fs.Bool("clear", false, "")
+			return func(pos []string, in *store.OpInput) error {
+				n, err := atoiStep(pos[3])
+				if err != nil {
+					return err
+				}
+				in.Row, in.No = pos[2], n
+				if len(pos) == 5 {
+					in.Note = pos[4]
+				}
+				switch {
+				case *ok:
+					in.Mark = "ok"
+				case *ng:
+					if in.Note == "" {
+						return errUsage
+					}
+					in.Mark = "ng"
+				default:
+					if len(pos) == 5 {
+						return errUsage
+					}
+					in.Mark = "open"
+				}
+				return nil
+			}
+		})(e, args)
+	}
+}
+
+func readFrom(path string) (*string, error) {
+	if path == "" {
+		return nil, nil
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	s := string(b)
+	return &s, nil
+}
+
+// cmdIssuesNew は `issues new <project> <slug> [--title <題名>] [--from <ファイル>]` (題名を省くと slug を題名にする)。
+func cmdIssuesNew(e env, args []string) error {
+	fs := flag.NewFlagSet("issues new", flag.ContinueOnError)
+	title := fs.String("title", "", "")
+	from := fs.String("from", "", "")
+	asJSON := fs.Bool("json", false, "")
+	pos, err := parseArgs(fs, args, 2)
+	if err != nil {
+		return err
+	}
+	body, err := readFrom(*from)
+	if err != nil {
+		return err
+	}
+	in := store.IssueInput{Slug: pos[1], Title: *title}
+	if in.Title == "" {
+		in.Title = pos[1]
+	}
+	if body != nil {
+		in.Body = *body
+	}
+	u, err := apiBase(e)
+	if err != nil {
+		return err
+	}
+	res, err := postJSON(e, projectPath(u, pos[0], "issues"), in)
+	if err != nil {
+		return err
+	}
+	return printWrite(e, res, *asJSON)
+}
+
+// cmdRecordNew は `<plans|audits|flows> new <project> <slug> --from <ファイル>`。本文の ID は `{{id}}` と書く (サーバが振る)。
+func cmdRecordNew(kind string) command {
+	return func(e env, args []string) error {
+		fs := flag.NewFlagSet(kind+" new", flag.ContinueOnError)
+		from := fs.String("from", "", "")
+		title := fs.String("title", "", "")
+		asJSON := fs.Bool("json", false, "")
+		pos, err := parseArgs(fs, args, 2)
+		if err != nil {
+			return err
+		}
+		if *from == "" {
+			return fmt.Errorf("%w: %s new は --from <ファイル> で本文を渡す (本文の ID は {{id}})", errUsage, kind)
+		}
+		body, err := readFrom(*from)
+		if err != nil {
+			return err
+		}
+		if *title != "" {
+			// 題名は H1 の ID の後ろ (`# {{id}}: <題名>`・Plan は `# Plan: <題名>`) なので、本文に書いたものを使う
+			return fmt.Errorf("%w: %s new の題名は本文の H1 に書く", errUsage, kind)
+		}
+		u, err := apiBase(e)
+		if err != nil {
+			return err
+		}
+		res, err := postJSON(e, projectPath(u, pos[0], "changesets"), store.ChangesetInput{
+			Message: kind + " new " + pos[1],
+			Changes: []store.Change{{Op: "create", Kind: kind, Key: kind, Slug: pos[1], Body: body}},
+		})
+		if err != nil {
+			return err
+		}
+		return printWrite(e, res, *asJSON)
+	}
+}
+
+// cmdNotesAdd は `notes add <project> (<本文> | --from <ファイル>)`。
+func cmdNotesAdd(e env, args []string) error {
+	fs := flag.NewFlagSet("notes add", flag.ContinueOnError)
+	from := fs.String("from", "", "")
+	asJSON := fs.Bool("json", false, "")
+	pos, err := parseArgs(fs, args, -1)
+	if err != nil {
+		return err
+	}
+	if (len(pos) == 2) == (*from != "") || len(pos) < 1 || len(pos) > 2 {
+		return errUsage
+	}
+	text := ""
+	if *from != "" {
+		b, err := readFrom(*from)
+		if err != nil {
+			return err
+		}
+		text = *b
+	} else {
+		text = pos[1]
+	}
+	u, err := apiBase(e)
+	if err != nil {
+		return err
+	}
+	res, err := postJSON(e, projectPath(u, pos[0], "notes"), store.NoteInput{Body: text})
+	if err != nil {
+		return err
+	}
+	return printWrite(e, res, *asJSON)
+}
+
+// cmdNotesPromote は `notes promote <project> <N-ID>`: メモの題名で起票を作り、本文にメモへの参照を入れる (メモは残す)。
+func cmdNotesPromote(e env, args []string) error {
+	fs := flag.NewFlagSet("notes promote", flag.ContinueOnError)
+	asJSON := fs.Bool("json", false, "")
+	pos, err := parseArgs(fs, args, 2)
+	if err != nil {
+		return err
+	}
+	u, err := apiBase(e)
+	if err != nil {
+		return err
+	}
+	var doc store.RecordDoc
+	if err := getJSON(projectPath(u, pos[0], "records", pos[1]), &doc); err != nil {
+		return err
+	}
+	if doc.Kind != "note" {
+		return fmt.Errorf("%s はメモでない (%s)", pos[1], doc.Kind)
+	}
+	title := doc.Title
+	if title == "" {
+		title = pos[1]
+	}
+	res, err := postJSON(e, projectPath(u, pos[0], "issues"), store.IssueInput{Title: title, Body: "メモ " + pos[1] + " から起こした。\n"})
+	if err != nil {
+		return err
+	}
+	return printWrite(e, res, *asJSON)
+}
+
+// cmdNotesRm は `notes rm <project> <N-ID>`: メモを消す (変更のまとまりの削除)。
+func cmdNotesRm(e env, args []string) error {
+	fs := flag.NewFlagSet("notes rm", flag.ContinueOnError)
+	asJSON := fs.Bool("json", false, "")
+	pos, err := parseArgs(fs, args, 2)
+	if err != nil {
+		return err
+	}
+	if !strings.HasPrefix(pos[1], "N-") {
+		return fmt.Errorf("%s はメモの ID でない", pos[1])
+	}
+	u, err := apiBase(e)
+	if err != nil {
+		return err
+	}
+	res, err := postJSON(e, projectPath(u, pos[0], "changesets"), store.ChangesetInput{
+		Message: "notes rm " + pos[1],
+		Changes: []store.Change{{Op: "delete", ID: pos[1]}},
+	})
+	if err != nil {
+		return err
+	}
+	return printWrite(e, res, *asJSON)
+}
+
+func init() {
+	for k, v := range opCommands {
+		commands[k] = v
+	}
+	commands["issues new"] = cmdIssuesNew
+	commands["plans new"] = cmdRecordNew("plan")
+	commands["audits new"] = cmdRecordNew("audit")
+	commands["flows new"] = cmdRecordNew("flow")
+	commands["notes add"] = cmdNotesAdd
+	commands["notes promote"] = cmdNotesPromote
+	commands["notes rm"] = cmdNotesRm
+}

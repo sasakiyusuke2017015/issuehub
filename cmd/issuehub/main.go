@@ -22,6 +22,26 @@ const usage = `使い方:
     issuehub records get <project> <ID> [--at <改訂>] [--json]
     issuehub changesets list <project> [--json]
 
+  API に書く (ISSUEHUB_URL・ISSUEHUB_TOKEN。--json で結果を JSON で出す。操作は --base <版> --base-generation <世代> を付けられる):
+    issuehub issues new <project> <slug> [--title <題名>] [--from <ファイル>]
+    issuehub <plans|audits|flows> new <project> <slug> --from <ファイル>   本文の ID は {{id}} と書く
+    issuehub notes add <project> (<本文> | --from <ファイル>)
+    issuehub notes promote <project> <N-ID>   メモの題名で起票を作る (メモは残す)
+    issuehub notes rm <project> <N-ID>
+    issuehub records row <project> <Plan の ID か V> <行 ID> --state <状態> [--ref <参照>]
+    issuehub records step <project> <Plan の ID か V> <検証の ID> <番号> --ok [<備考>] | --ng <備考> | --clear
+    issuehub records step <project> <Plan の ID か V> <検証の ID> --all-ok
+    issuehub records confirm <project> <フローの ID> <#PR> [<備考>]
+    issuehub records decide <project> <Plan の ID> <論点の ID> <選択肢> --reason <理由>
+    issuehub records log-decision <project> <Plan の ID> <判断> <理由>
+    issuehub records withdraw <project> <Plan の ID> [--undo]
+    issuehub records wontdo <project> <起票の ID> (<理由> | --undo)
+    issuehub records priority <project> <Plan か起票の ID> <優先度>
+    issuehub records issue-update <project> <起票の ID> [--title <題名>] [--body-file <ファイル>]
+    issuehub records ng-issue <project> <Plan の ID か V> <検証の ID> <番号> --title <題名>
+    issuehub records skip <project> <Plan の ID か V> <検証の ID> <理由>
+    issuehub records due <project> <Plan の ID か V> <検証の ID> <YYYY-MM-DD>
+
   コンテナの中でだけ (ISSUEHUB_DATABASE_URL):
     issuehub projects create <id> [--name <名前>] [--forge gitea|github --repo <owner>/<name>] [--base-branch <名前>]
     issuehub projects import <project> <git のディレクトリ> <sha> [--forge gitea|github --repo <owner>/<name>]

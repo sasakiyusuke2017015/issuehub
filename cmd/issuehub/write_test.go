@@ -1,0 +1,99 @@
+package main
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"issuehub/internal/api"
+	"issuehub/internal/dbtest"
+	"issuehub/internal/store"
+)
+
+func TestWriteCommands(t *testing.T) {
+	vars := map[string]string{"ISSUEHUB_DATABASE_URL": dbtest.URL(t), "ISSUEHUB_BACKUP_DIR": t.TempDir()}
+	if r := runWith(vars, "migrate"); r.code != 0 {
+		t.Fatalf("migrate = %+v", r)
+	}
+	repo, sha := gitRepo(t, filepath.Join("..", "..", "internal", "store", "testdata"))
+	if r := runWith(vars, "projects", "import", "sample", repo, sha); r.code != 0 {
+		t.Fatalf("import = %+v", r)
+	}
+	r := runWith(vars, "tokens", "create", "--project", "sample", "--scope", "write", "--name", "t/cli")
+	if r.code != 0 {
+		t.Fatalf("tokens create (code %d)", r.code)
+	}
+	st, err := store.Open(context.Background(), vars["ISSUEHUB_DATABASE_URL"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	srv := httptest.NewServer(api.New(st, slog.New(slog.NewTextHandler(io.Discard, nil))))
+	defer srv.Close()
+	client := map[string]string{"ISSUEHUB_URL": srv.URL, "ISSUEHUB_TOKEN": strings.TrimSpace(r.stdout)}
+
+	if r := runWith(map[string]string{"ISSUEHUB_URL": srv.URL}, "records", "priority", "sample", "P-0001", "P1"); r.code != 2 || !strings.Contains(r.stderr, "ISSUEHUB_TOKEN") {
+		t.Fatalf("token なし = %+v", r)
+	}
+	ok := func(args ...string) result {
+		t.Helper()
+		r := runWith(client, args...)
+		if r.code != 0 {
+			t.Fatalf("%v = %+v", args, r)
+		}
+		return r
+	}
+	get := func(id string) string {
+		t.Helper()
+		return ok("records", "get", "sample", id).stdout
+	}
+	ok("records", "priority", "sample", "P-0001", "P1")
+	ok("records", "row", "sample", "P-0001", "PR 1", "--state", "実装中", "--ref", "#3")
+	ok("records", "step", "sample", "P-0001", "検証 1", "2", "--ng", "保存できない")
+	if p := get("P-0001"); !strings.Contains(p, "| 優先度 | P1 |") || !strings.Contains(p, "| PR | PR 1 | 試しの実装 | 実装中 | #3 |") || !strings.Contains(p, "- [!] 保存する → 保存した行が済みになる — ") {
+		t.Fatalf("P-0001:\n%s", p)
+	}
+	if r := ok("records", "ng-issue", "sample", "P-0001", "検証 1", "2", "--title", "保存できない"); r.stdout != "I-0003\n" {
+		t.Fatalf("ng-issue = %+v", r)
+	}
+	ok("records", "due", "sample", "V", "V-001", "2027-01-31")
+	ok("records", "log-decision", "sample", "P-0001", "続ける", "まだ要る")
+	ok("records", "wontdo", "sample", "I-0003", "要らなかった")
+	if i := get("I-0003"); !strings.Contains(i, "| 状態 | やらない |") {
+		t.Fatalf("I-0003:\n%s", i)
+	}
+	if r := runWith(client, "records", "row", "sample", "P-0001", "PR 1", "--state", "やりかけ"); r.code != 2 || !strings.Contains(r.stderr, "422 invalid") {
+		t.Fatalf("語彙の外 = %+v", r)
+	}
+	if r := runWith(client, "records", "step", "sample", "P-0001", "検証 1", "2", "--ng"); r.code != 2 || !strings.Contains(r.stderr, "使い方:") {
+		t.Fatalf("備考の無い --ng = %+v", r)
+	}
+	if r := ok("issues", "new", "sample", "after-note", "--title", "メモの後の起票"); r.stdout != "I-0004\n" {
+		t.Fatalf("issues new = %+v", r)
+	}
+	if r := ok("notes", "add", "sample", "# 気づき\n\nI-0001 を見る"); r.stdout != "N-0001\n" {
+		t.Fatalf("notes add = %+v", r)
+	}
+	if r := ok("notes", "promote", "sample", "N-0001"); r.stdout != "I-0005\n" {
+		t.Fatalf("notes promote = %+v", r)
+	}
+	if i := get("I-0005"); !strings.HasPrefix(i, "# I-0005: 気づき") || !strings.Contains(i, "メモ N-0001 から起こした") {
+		t.Fatalf("I-0005:\n%s", i)
+	}
+	ok("notes", "rm", "sample", "N-0001")
+	if r := runWith(client, "records", "get", "sample", "N-0001"); r.code != 2 {
+		t.Fatalf("消したメモ = %+v", r)
+	}
+	plan := filepath.Join(t.TempDir(), "plan.md")
+	if err := os.WriteFile(plan, []byte("# Plan: 閉じた Plan\n\n| 項目 | 値 |\n|---|---|\n| ステータス | ❌ 撤回 |\n| 優先度 |  |\n| 作成日時 | 2026-12-08 10:00 JST |\n\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if r := ok("plans", "new", "sample", "closed", "--from", plan); r.stdout != "P-0003\n" {
+		t.Fatalf("plans new = %+v", r)
+	}
+}
