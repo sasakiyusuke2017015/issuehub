@@ -52,6 +52,17 @@ func IsSettledRow(kind, state string) bool {
 
 func isCodeKind(kind string) bool { return kind == "PR" || kind == "残課題" }
 
+// OpenPlanRows は進捗表の種類が 計画 で状態が 承認 でない行 (規則で同時に 1 本まで。計画レビューの判定はこの行に写す)。
+func OpenPlanRows(plan *Plan) []ProgressRow {
+	out := []ProgressRow{}
+	for _, r := range plan.Progress {
+		if r.Kind == "計画" && r.State != "承認" {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
 var planPhaseStatus = map[string]string{
 	"作成中":    StatusDrafting,
 	"レビュー待ち": StatusPlanReview,

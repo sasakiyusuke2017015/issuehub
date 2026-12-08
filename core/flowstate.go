@@ -332,11 +332,9 @@ func flowWaits(c *Flow, ctx flowCtx, reviewWait reviewWaitFunc) []Wait {
 		if isClosedPlan(plan) {
 			continue
 		}
-		var planRows, codeRows []ProgressRow
+		planRows := OpenPlanRows(plan)
+		var codeRows []ProgressRow
 		for _, r := range plan.Progress {
-			if r.Kind == "計画" && r.State != "承認" {
-				planRows = append(planRows, r)
-			}
 			if isCodeKind(r.Kind) && rng.impl.has(r.ID) {
 				codeRows = append(codeRows, r)
 			}

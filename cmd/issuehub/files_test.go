@@ -218,40 +218,111 @@ func TestReviewKitAndPush(t *testing.T) {
 		t.Fatalf("判定の入った下書きが待ちに残る: %+v", r)
 	}
 
-	// 今の改訂を対象にした計画レビューの判定は計画行に写る
-	mustRun(t, client, "reviews", "new", "sample", "--target", "P-0001@2")
-	dir2 := t.TempDir()
-	mustRun(t, client, "reviews", "kit", "sample", "R-0003", "--dir", dir2)
-	matches, _ := filepath.Glob(filepath.Join(dir2, "reviews", "R-0003-*.md"))
-	if len(matches) != 1 {
-		t.Fatalf("下書きのファイル: %v", matches)
-	}
+	// 今の改訂を対象にした計画レビューの判定は、承認 でない唯一の計画行に写る (承認 の `計画` は変えない)
+	editPlan(t, client, func(body string) string {
+		return strings.Replace(body, "| 計画 | 計画 | 計画レビュー | 承認 | v1 APPROVE |\n", "| 計画 | 計画 | 計画レビュー | 承認 | v1 APPROVE |\n| 計画 | 計画 2 | 計画レビュー（2 段目） | レビュー待ち | — |\n", 1)
+	})
+	id, dir2, matches := currentPlanKit(t, client)
 	// kit.json の下書きを対象の Plan に書き換え、Plan のファイルを直しても、何も送らない
 	kitPath := filepath.Join(dir2, "kit.json")
 	original := readFile(t, kitPath)
-	writeFile(t, kitPath, strings.Replace(original, `"draft": "R-0003"`, `"draft": "P-0001"`, 1))
+	writeFile(t, kitPath, strings.Replace(original, `"draft": "`+id+`"`, `"draft": "P-0001"`, 1))
 	plan2 := filepath.Join(dir2, "plans", "P-0001-sample.md")
 	planText := readFile(t, plan2)
 	writeFile(t, plan2, planText+"\n書き換えた\n")
 	v := projectVersion(t, client)
-	if r := runWith(client, "records", "push", dir2, "-m", "判定"); r.code == 0 || !strings.Contains(r.stderr, "Review でない") || projectVersion(t, client) != v {
+	if r := runWith(client, "records", "push", dir2, "-m", "判定"); r.code == 0 || !strings.Contains(r.stderr, "判定の無い Review でない") || projectVersion(t, client) != v {
 		t.Fatalf("書き換えた kit.json の push = %+v", r)
 	}
-	writeFile(t, kitPath, original)
+	// 判定済みの別の Review (一式に入っている R-0002) に書き換えても、その判定を書き換えて送れない
 	writeFile(t, plan2, planText)
+	writeFile(t, kitPath, strings.Replace(original, `"draft": "`+id+`"`, `"draft": "R-0002"`, 1))
+	judged, _ := filepath.Glob(filepath.Join(dir2, "reviews", "R-0002-*.md"))
+	if len(judged) != 1 {
+		t.Fatalf("判定済みの Review のファイル: %v", judged)
+	}
+	judgedText := readFile(t, judged[0])
+	writeFile(t, judged[0], strings.Replace(judgedText, "| 最終判定 | NEEDS WORK |", "| 最終判定 | APPROVE |", 1))
+	if r := runWith(client, "records", "push", dir2, "-m", "判定"); r.code == 0 || !strings.Contains(r.stderr, "判定の無い Review でない") || projectVersion(t, client) != v {
+		t.Fatalf("判定済みの Review に書き換えた kit.json の push = %+v", r)
+	}
+	writeFile(t, kitPath, original)
+	writeFile(t, judged[0], judgedText)
 	setVerdict(t, matches[0], "NEEDS WORK")
 	// 判定と計画行は 1 つの版で入る
-	if r := mustRun(t, client, "records", "push", dir2, "-m", "判定"); !strings.Contains(r.stdout, "P-0001 の計画行を 差し戻し にした") {
+	if r := mustRun(t, client, "records", "push", dir2, "-m", "判定"); !strings.Contains(r.stdout, "P-0001 の計画行 計画 2 を 差し戻し にした") {
 		t.Fatalf("push = %+v", r)
 	}
 	if got := projectVersion(t, client); got != v+1 {
 		t.Fatalf("判定と計画行の版 = %d, want %d", got, v+1)
 	}
-	if got := mustRun(t, client, "records", "get", "sample", "P-0001").stdout; !strings.Contains(got, "| 計画 | 計画 | 計画レビュー | 差し戻し |") {
+	if got := mustRun(t, client, "records", "get", "sample", "P-0001").stdout; !strings.Contains(got, "| 計画 | 計画 | 計画レビュー | 承認 | v1 APPROVE |") || !strings.Contains(got, "| 計画 | 計画 2 | 計画レビュー（2 段目） | 差し戻し |") {
 		t.Fatalf("P-0001:\n%s", got)
 	}
-	if r := runWith(client, "reviews", "kit", "sample", "R-0003", "--dir", t.TempDir()); r.code == 0 || !strings.Contains(r.stderr, "下書きの Review でない") {
+	if r := runWith(client, "reviews", "kit", "sample", id, "--dir", t.TempDir()); r.code == 0 || !strings.Contains(r.stderr, "下書きの Review でない") {
 		t.Fatalf("判定の入った Review の kit = %+v", r)
+	}
+}
+
+// editPlan は P-0001 を取り出して edit で書き換え、送る。
+func editPlan(t *testing.T, client map[string]string, edit func(string) string) {
+	t.Helper()
+	dir := t.TempDir()
+	mustRun(t, client, "records", "checkout", "sample", "P-0001", "--dir", dir)
+	path := filepath.Join(dir, "plans", "P-0001-sample.md")
+	body := readFile(t, path)
+	next := edit(body)
+	if next == body {
+		t.Fatalf("P-0001 を書き換えられない:\n%s", body)
+	}
+	writeFile(t, path, next)
+	mustRun(t, client, "records", "push", dir, "-m", "計画行を変える")
+}
+
+// currentPlanKit は P-0001 の今の改訂を対象にした計画レビューの下書きを作って一式を取り出し、下書きの ID・一式の置き場・下書きのファイルを返す。
+func currentPlanKit(t *testing.T, client map[string]string) (string, string, []string) {
+	t.Helper()
+	var doc store.RecordDoc
+	if err := json.Unmarshal([]byte(mustRun(t, client, "records", "get", "sample", "P-0001", "--json").stdout), &doc); err != nil {
+		t.Fatal(err)
+	}
+	id := strings.TrimSpace(mustRun(t, client, "reviews", "new", "sample", "--target", "P-0001@"+strconv.Itoa(doc.Revision)).stdout)
+	dir := t.TempDir()
+	mustRun(t, client, "reviews", "kit", "sample", id, "--dir", dir)
+	matches, _ := filepath.Glob(filepath.Join(dir, "reviews", id+"-*.md"))
+	if len(matches) != 1 {
+		t.Fatalf("下書きのファイル: %v", matches)
+	}
+	return id, dir, matches
+}
+
+// 計画行が `計画 v25` だけの Plan でも判定はその行に写り、承認 でない計画行が無ければ判定だけが入る。
+func TestKitPushPlanRowWithoutPlainID(t *testing.T) {
+	client, _, _ := clientFixture(t)
+	editPlan(t, client, func(body string) string {
+		return strings.Replace(body, "| 計画 | 計画 | 計画レビュー | 承認 | v1 APPROVE |", "| 計画 | 計画 v25 | 計画レビュー | レビュー待ち | — |", 1)
+	})
+	_, _, matches := currentPlanKit(t, client)
+	setVerdict(t, matches[0], "APPROVE")
+	v := projectVersion(t, client)
+	if r := mustRun(t, client, "records", "push", filepath.Dir(filepath.Dir(matches[0])), "-m", "判定"); !strings.Contains(r.stdout, "P-0001 の計画行 計画 v25 を 承認 にした") {
+		t.Fatalf("push = %+v", r)
+	}
+	if got := mustRun(t, client, "records", "get", "sample", "P-0001").stdout; !strings.Contains(got, "| 計画 | 計画 v25 | 計画レビュー | 承認 |") || projectVersion(t, client) != v+1 {
+		t.Fatalf("P-0001:\n%s", got)
+	}
+	// 計画行がすべて 承認: 行を決められないので、判定だけを入れる
+	id, dir, matches := currentPlanKit(t, client)
+	setVerdict(t, matches[0], "NEEDS WORK")
+	before := mustRun(t, client, "records", "get", "sample", "P-0001").stdout
+	if r := mustRun(t, client, "records", "push", dir, "-m", "判定"); !strings.Contains(r.stdout, "承認 でない計画行が 0 本") {
+		t.Fatalf("push = %+v", r)
+	}
+	if got := mustRun(t, client, "records", "get", "sample", "P-0001").stdout; got != before {
+		t.Fatalf("計画行が変わった:\n%s", got)
+	}
+	if got := mustRun(t, client, "records", "get", "sample", id).stdout; !strings.Contains(got, "| 最終判定 | NEEDS WORK |") {
+		t.Fatalf("%s:\n%s", id, got)
 	}
 }
 

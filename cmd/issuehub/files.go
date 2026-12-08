@@ -305,11 +305,13 @@ func cmdRecordsPush(e env, args []string) error {
 	}
 	planNote := ""
 	if kit {
-		// kit.json は一式のディレクトリ (レビュアーが書ける所) にあるので、下書きの ID をサーバの記録の種類で確かめる
+		// kit.json は一式のディレクトリ (レビュアーが書ける所) にあるので、下書きの ID がサーバで今も判定の無い Review
+		// (review-kit が一式を組む下書きと同じ条件) であることを確かめる。判定済みの Review の判定を書き換えて送らない。
+		// 世代が違えば (drop の後) 送ると 409 になるので、ここでは止めない
 		var doc store.RecordDoc
 		err := getJSON(projectPath(base, st.Project, "records", st.Draft), &doc)
-		if err == nil && doc.Generation == st.Generation && doc.Kind != "review" {
-			return fmt.Errorf("kit.json の下書き %s は Review でない (何も送っていない)", st.Draft)
+		if err == nil && doc.Generation == st.Generation && (doc.Kind != "review" || core.ParseVerdict(doc.Body) != "") {
+			return fmt.Errorf("kit.json の下書き %s はサーバで判定の無い Review でない (何も送っていない)", st.Draft)
 		}
 		// 計画レビューの判定は、対象版が Plan の今の改訂のときだけ、同じ変更のまとまりで計画行に写す
 		change, note, err := planRowChange(base, st, bodies[st.Draft])
@@ -376,15 +378,21 @@ func planRowChange(base string, st fileState, draft string) (*store.Change, stri
 	if plan.Revision != rev || plan.Generation != st.Generation {
 		return nil, fmt.Sprintf("計画行は変えていない: 対象版 %s は %s の今の改訂 %d と違う (判定は記録した)", fx.TargetVersion, target, plan.Revision), nil
 	}
+	// 判定を写すのは 承認 でない唯一の計画行。決められなければ判定だけを記録する
+	open := core.OpenPlanRows(core.ParsePlan(plan.Body, target))
+	if len(open) != 1 {
+		return nil, fmt.Sprintf("計画行は変えていない: %s の 承認 でない計画行が %d 本で、判定を写す行を決められない (判定は記録した)", target, len(open)), nil
+	}
+	row := open[0].ID
 	state := "差し戻し"
 	if verdict == "APPROVE" {
 		state = "承認"
 	}
-	next, err := core.SetRow(core.KindPlan, plan.Body, "計画", state, nil)
+	next, err := core.SetRow(core.KindPlan, plan.Body, row, state, nil)
 	if err != nil {
-		return nil, "", fmt.Errorf("%s の計画行を %s にできない (何も送っていない): %w", target, state, err)
+		return nil, fmt.Sprintf("計画行は変えていない: %s の %s を %s にできない: %v (判定は記録した)", target, row, state, err), nil
 	}
-	return &store.Change{Op: "update", ID: target, Body: &next}, fmt.Sprintf("%s の計画行を %s にした (%s)", target, state, verdict), nil
+	return &store.Change{Op: "update", ID: target, Body: &next}, fmt.Sprintf("%s の計画行 %s を %s にした (%s)", target, row, state, verdict), nil
 }
 
 func cmdReviewsKit(e env, args []string) error {
