@@ -118,3 +118,26 @@ PR 3 のコードの再レビューをしてください。
 - [x] 基準・前回対象版からのコードの差分で `git diff --check` が通った。D4 はこのリポジトリに実行器が無いため、隣接する ai_edu の読み取り専用の照合関数にこの worktree と両方の比較元を渡し、どちらも 0 件だった。D4 が対象にしない Go の試験差分も目視し、削除された実装の不在だけを固定する追加は見つからなかった。
 
 BLOCKED
+
+## 対応
+
+取り込んだ側（Claude Code）が書く。B26〜B28 は、指摘の壊れ方を再現する試験を先に書いて落ちることを見てから直した。N33 は決まりを 1 つに決めて試験で固定した。見送りなし（起票なし）。直したコードは 52f5369c904c0679d1272c68a8e64d1d091960b0（試験を除くコードは +220 −78）。
+
+| 指摘 | 対応 |
+|---|---|
+| B26 | 直した。置き場への書き込み（本文・state.json・kit.json。checkout・reviews kit・push の取り出し直し）を 1 つの関数 `writeFileIn`（[files.go](../../cmd/issuehub/files.go)）に集め、置き場の直下の一時ファイル（名前は `.issuehub-tmp-` で始まる乱数。記録の置き場・控えのディレクトリには置かないので、記録のファイルや控えと取り違えない）に書いて Sync してから、os.Root の中で rename で置き換える。途中で失敗すれば元のファイルは元のまま残り、一時ファイルは消す。rename の前にプロセスが落ちて残った一時ファイルは、次にロックを取ったときに消す（ロックの下なのでほかの issuehub は書いていない）。reviews kit の空の判定は一時ファイルを数えない（status は控えの記録だけを見るので数えない）。取り出し直しが途中で止まったときの案内は「手元の編集を残すため、別の置き場に records checkout して、この置き場の差分を移す」にした。records checkout は、同じ置き場の既にあるファイルを上書きするのを、控えの本文のままのときと取り出す本文と同じときだけにし、控えと違う（未送信の編集がある）ファイルと控えに無いファイルがあれば何も書かずに止まる（Plan のコマンドの表の checkout は上書きを決めていないので矛盾しない）。試験 cmd の TestPushTakeBackWriteFailureKeepsEdits（2 つの記録を送り、取り出し直しの GET の間に先の記録のファイルを書き換え、後の記録のファイル・控えの書き込みを試験用の継ぎ目で失敗させる。どちらでも書き換えたファイルと前の控えのバイト列が残り、一時ファイルが残らず、案内は別の置き場への checkout。続く同じ置き場への checkout は止まって何も書かない）・TestCheckoutKeepsUnsentEdits（未送信の編集のある記録・控えに無いファイルで止まる。残った一時ファイルは次のロックで消える）。 |
+| B27 | 直した。コードの範囲の判定を 1 つの走査に作り直した（[core/write.go](../../core/write.go) の `codeRanges`）。本文を先頭から 1 回たどり、段落ごとにバッククォートの連なりを並べ、同じ長さの次の連なりを後ろから引いておくので、閉じる連なりを探し直さない。語と画像の参照は、行ごとに当たりとコードの範囲を前から 1 回ずつたどって判定する（`eachOutsideCode`）。処理量は本文の長さに比例する。試験 core の TestCodeRangesAreLinear（1 行にコードの範囲と語が多い本文で、量を 4 倍にしたときの時間を 5 回の最小で比べ、9 倍に収まる。前の作りでは 14 倍で落ちた） |
+| B28 | 直した。インラインのコードは CommonMark のとおり、同じ長さのバッククォートの連なりで閉じ、同じ段落の中なら行をまたぐ。段落は空行・フェンス・見出し・表の行・箇条書きの行で区切り（表の行と見出しは 1 行で 1 つ）、段落の終わりまで閉じない連なりはコードにしない。フェンスの中は今までどおりコード。置き換え（作る記録）・解決できない語・records push の注意・画像の参照（ShotRefs。書き込みの画像の検査と一式の計画行の写しが使う）が同じ判定を通る。試験 core の TestCodeRangesAcrossLines（行をまたぐ範囲の LF と CRLF・閉じていない連なり・空行で閉じない・長さの違う連なり・バッククォート 2 つ以上・表の行・見出し・箇条書き・フェンスの中・行をまたぐコードの中の画像の参照） |
+| N33 | 決めた。人が書いた行（系譜の人の行を含む）はその行の改行のまま残し、取り除いて作り直す系譜の生成行は直前の行（表の区切りか前の行）の改行にそろえる（行を足すときと同じ決まり）。表が本文の最後にあるときは最後の行を改行なしにする。R-new11 の対応の「送ったとおりの改行で保存して返す」には、この生成行の例外がある。OpenAPI の Change の body の説明に書いた。試験 store の TestGeneratedLineageRowsTakePreviousLineEnding（CRLF の本文で、足した人の行と生成行の 1 行目だけを LF にして送ると、人の行は LF のまま、生成行はどれも直前の行と同じ改行で、ほかは送ったとおり） |
+
+コードの範囲の判定を 1 つにした所と、触らなかった所:
+
+- 1 つにした: 置き換えと解決できない語（ReplacePlaceholders）・records push の注意（同じ関数を使う）・画像の参照（ShotRefs）。前の `codeSpans` は消した
+- 触らなかった（issueflow と同じ読み方を保つ読み取り側。変えると照合と parity の試験が崩れる）: Review の判定と依頼文を読むときの HTML コメントの取り除き（[core/review.go](../../core/review.go) の stripComments と findBacktickRun。行ごとのインラインのコード）、フェンスの判定（fenceMarks・fencedLineIndexes。見出し・表・系譜・手順・題名の書き換えが使う。新しい判定もフェンスはこれを使う）、検証の手順の画像の検査（core/assets.go。issueflow の verify-assets と同じ）
+
+残る制約:
+
+- エディタとの競り合いは、置き換える直前の比較までしか防げない。比較してから rename するまでの間に保存されると上書きする
+- rename の前にプロセスが落ちると一時ファイルが置き場の直下に残る（次にロックを取ったときに消える）。rename は 1 ファイルずつなので、取り出し直しが途中で止まると、置き換えたファイルと置き換えていないファイルが混ざる（控えは送る前のまま。次の push は 409 で止まり、checkout は控えと違うファイルで止まる）
+
+検査: `go build ./...`・`go vet ./...`・`gofmt -l .`（出力なし）。`go test -count=1 ./...`（`ISSUEHUB_TEST_DATABASE_URL` と `ISSUEHUB_AIEDU_CLONE`・`ISSUEHUB_AIEDU_SHA`・`ISSUEHUB_ISSUEFLOW_BIN` を付けた）は全 package が ok（store 324 秒・cmd 179 秒・api 63 秒・db 61 秒・core 9 秒・parity 7 秒）。ai_edu の記録の 2 件（TestBacklogMatchesIssueflowOnAIEdu・TestIssueCreateWithin3sOnAIEdu）は PASS。飛んだのは子プロセス用の入口 TestServeSigtermChild だけ。`-race -count=1` は `./core` 全体（TestCodeRangesAreLinear を含む）、`./internal/store` の置き換え・改行・系譜・操作・ng-issue・並行・凍結・大きな更新・画像の試験、`./cmd/issuehub` の `TestPush|TestKit|TestReviewKit|TestWorkdirLock|TestCheckout|TestWriteCommands` が ok。直す前の版で、TestCodeRangesAcrossLines（行をまたぐ範囲 2 つと画像）・TestCodeRangesAreLinear（14 倍）・TestPushTakeBackWriteFailureKeepsEdits（案内）・TestCheckoutKeepsUnsentEdits（上書き）が落ちることを見た。

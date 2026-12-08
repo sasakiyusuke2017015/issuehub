@@ -4,7 +4,7 @@
 
 | 項目 | 値 |
 |---|---|
-| ステータス | 🟧 コード差し戻し |
+| ステータス | 🟡 実装中 |
 | 作成日時 | 2026-12-05 02:25 JST |
 | 担当 | Claude Code + 笹木さん |
 | ブランチ | issuehub のリポジトリの作業ブランチ（PR 1〜PR 6。PR 4 は P-new-issuehub-storage-search、PR 6 は P-new-issuehub-deploy-backup）・ai_edu の作業ブランチ（PR 7・PR 8 は P-new-issuehub-cutover） |
@@ -1120,6 +1120,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 2026-12-09 | PR 3 のコードレビュー（Claude Code の 6 回目・BLOCKED）の B20 と N25 を直し、N26 を I-new-kit-version-tamper-overwrites-draft に起票した。B20: push の後に手元が変わっていたときの控えは、送った本文と送った変更のまとまりの版（とその改訂）の組にする。N25: 新しく足した語の判定は、前の改訂との行の差分の塊ごとに、消えた行と似た行の語を残す形にした。同じ所で似ていない行に書き換えた形は区別できず置き換えない側に倒す（I-new-placeholder-rewritten-line-ambiguous）。起票の口（`POST /issues`。`notes promote` が使う）の題名は置き換えずにそのまま持ち、置き換えるのは本文だけにした | 控えの本文と版はいつも同じ改訂の組にする（次の push が別の人の変更を競合として受けるため）。前からある地の文を黙って書き換えないことを、新しく足した語を置き換えることより優先する。メモの文字はメモの本文と同じく置き換えない。対応は Review（R-new9-extract-issueflow-code-review）の「対応」 |
 | 2026-12-09 | PR 3 の Codex のコードレビュー v4（BLOCKED）の B21〜B25 を直した。B18・N25 の行（全文の更新は新しく足した語だけを置き換える）を改め、`{{id}}`・`{{new:<key>}}` を置き換えるのはその変更のまとまりで作る記録だけにし、更新する記録（changeset の update・records push・issue-update・操作の口）は置き換えずに送った文字のまま保存する。語の新旧を推定する処理は消し、I-new-placeholder-rewritten-line-ambiguous は要らなくなったので取り下げた（やらない）。更新する記録から同じ変更で作る記録の番号を指す使い方は 2 回の書き込みで行う（I-new-update-refers-new-record。Plan の fixture・検証の手順・コマンドに、この使い方は無い）。B24: 操作は行ごとに元の改行を持つ形で編集し、触らない行と改行は元のバイト列のまま継ぐ。新しく書く行は直前の行の改行にそろえる。B21・B23: push の後の取り出し直しは、全部の記録の本文と送った版の改訂を送った結果の世代でそろえてから、ファイルごとに置き換える直前に手元を比べる | 「番号」の節の置き換えは作る記録の決まり（作るときの H1 の `{{id}}`・作る記録どうしの `{{new:<key>}}`・書き込みの 4）で、更新に当てる決まりは無い。推定で前からある地の文を書き換える穴（B25）と、推定の比較量（B22）を、継ぎ足さずに種類ごと無くすため。対応は Review（R-new10-extract-issueflow-code-review）の「対応」 |
 | 2026-12-09 | PR 3 のコードレビュー（Claude Code の 7 回目・APPROVE。同じ製品の途中のレビュー）の N27〜N32 を直した（見送りなし）。N27: 生成物を取り除く・差し込む書き換えも行ごとの改行を持つ形に通し、生成物を持つ記録も送ったとおりの改行で保存する。N28: ng-issue の題名も起票の口と同じく書かれたまま持つ。N29: records push は、送った更新に置き換えなかった語があれば記録ごとに 1 行知らせる（前の改訂からある語かは見分けない）。N30: 取り出し直しが途中で止まったら、送った版と records checkout を誤りの文で案内する | 改行の扱いと題名の扱いを、口と種類によらず 1 つにするため。語の新旧を見分けないのは、消した推定に戻らないため。対応は Review（R-new11-extract-issueflow-code-review）の「対応」 |
+| 2026-12-09 | PR 3 の Codex のコードレビュー v5（BLOCKED）の B26〜B28 と N33 を直した（見送りなし）。B26: 置き場への書き込みは一時ファイルに書き終えてから rename で置き換え、records checkout は控えと違うファイル（未送信の編集）と控えに無いファイルがあれば何も書かずに止まる。取り出し直しが止まったときは、別の置き場に checkout して差分を移すと案内する。B27・B28: コードの範囲の判定（置き換え・解決できない語・push の注意・画像の参照）を、本文を 1 回たどる走査にし、インラインのコードは CommonMark のとおり段落の中で行をまたぐ。issueflow と同じ読み方を保つ読み取り側（Review の HTML コメントの取り除き・フェンスの判定・検証の手順の画像の検査）は変えない。N33: 取り除いて作り直す系譜の生成行は直前の行の改行にそろえ、人が書いた行はその行の改行のまま残す | 手元の未送信の編集を、push の失敗からの復旧でも checkout でも失わないため。コードの範囲の判定を 1 か所にして、処理量を本文の長さに比例させるため。対応は Review（R-new12-extract-issueflow-code-review）の「対応」 |
 
 ## 進捗
 
@@ -1131,7 +1132,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 計画 | 計画 v31 | 計画レビュー（検証 1a の URL の形と、書き出しとの比較で期待する結果を、PR 2 の実装に合わせた版） | 承認 | v48 APPROVE |
 | PR | PR 1 | 記録の中核（issueflow を仕様にして Go で書き直す）・照合のテスト・一致の検査（issuehub のリポジトリ） | マージ済み | v7 APPROVE · #2 · #3 |
 | PR | PR 2 | DB の migration・取り込み・書き出し・読む API・コマンドの読む口（issuehub のリポジトリ） | マージ済み | v11 APPROVE · #4 · 人の確認: DB の migration（issuehub 専用の DB） |
-| PR | PR 3 | 書き込み・番号・検査・人が書く状態・版・操作の口・token・メモ・Review の対象版・review-kit・backlog（issuehub のリポジトリ） | 差し戻し | Codex v5 BLOCKED · #5 · 人の確認: 認証と書き込みの口 |
+| PR | PR 3 | 書き込み・番号・検査・人が書く状態・版・操作の口・token・メモ・Review の対象版・review-kit・backlog（issuehub のリポジトリ） | レビュー待ち | Codex v5 BLOCKED · #5 · 人の確認: 認証と書き込みの口 |
 | PR | PR 3b | MCP・Gitea の webhook・PR の状態の表・Gitea と GitHub の定期の照会（issuehub のリポジトリ） | 未着手 | — · 人の確認: Gitea に webhook を足す |
 | PR | PR 4 | storage と添付・全文検索・埋め込み・ベクトル検索（issuehub のリポジトリ） | 統合 | P-new-issuehub-storage-search |
 | PR | PR 5 | 棚の画面（SPA。今の棚の画面を移す）と API・保存・forge の OAuth のログイン・自動の更新（issuehub のリポジトリ） | 未着手 | — · 人の確認: Gitea に OAuth2 のアプリ、GitHub に OAuth App を登録する |
