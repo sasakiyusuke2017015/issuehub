@@ -134,11 +134,11 @@ func (s *Store) Op(ctx context.Context, project, id, op string, meta WriteMeta, 
 				case in.Undo && r.human == core.HumanNone:
 					return nil, nil, invalid("invalid", id+" は やらない でない", nil)
 				case in.Undo:
-					next = core.RemoveLastNote(core.SetHumanValue(kind, text, ""), wontdoReason)
+					next = core.RemoveLastIssueNote(core.SetHumanValue(kind, text, ""), wontdoReason)
 				case strings.TrimSpace(in.Reason) == "":
 					return nil, nil, invalid("invalid", "やらない には理由が要る", nil)
 				default:
-					next = core.AppendNote(core.SetHumanValue(kind, text, "やらない"), wontdoReason+strings.Join(strings.Fields(in.Reason), " "))
+					next, err = core.AppendIssueNote(core.SetHumanValue(kind, text, "やらない"), wontdoReason+strings.Join(strings.Fields(in.Reason), " "))
 				}
 			}
 		case "priority":

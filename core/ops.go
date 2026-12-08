@@ -369,19 +369,39 @@ func SetIssueTitle(text, id, title string) (string, error) {
 	return "", &OpError{"見出し (# " + id + ": <課題>) が無い"}
 }
 
-// AppendNote は本文の末尾に 1 行足す (やらない の理由など)。
-func AppendNote(text, line string) string {
+// AppendIssueNote は起票の本文の末尾に空行と 1 行を足す (やらない の理由など)。今の本文は変えない。
+// 足した行が起票の本文のコードフェンスの外に来ない (`## 系譜` が無い・末尾のフェンスが閉じていない) ときは、
+// RemoveLastIssueNote で外せないので誤り。
+func AppendIssueNote(text, line string) (string, error) {
 	eol, _ := splitLines(text)
-	trimmed := strings.TrimRight(text, "\r\n")
-	return trimmed + eol + eol + line + eol
+	next := text
+	if next != "" && !strings.HasSuffix(next, eol) {
+		next += eol
+	}
+	next += eol + line + eol
+	_, lines := splitLines(next)
+	at := len(lines) - 2
+	if body := issueBodyStart(lines); body < 0 || at < body {
+		return "", &OpError{"## 系譜 が無いので本文に書けない"}
+	}
+	if fencedLineIndexes(lines)[at] {
+		return "", &OpError{"本文の末尾のコードフェンスが閉じていない (閉じてから書く)"}
+	}
+	return next, nil
 }
 
-// RemoveLastNote は AppendNote が足した形の行のうち、prefix で始まる最後の行と、その前の空行を外す (ほかの行は変えない)。無ければ text のまま。
-func RemoveLastNote(text, prefix string) string {
+// RemoveLastIssueNote は起票の本文 (`## 系譜` の表より後ろ) のコードフェンスの外で prefix で始まる最後の行と、
+// その直前の空行だけを外す。ほかの行と改行は変えない。無ければ text のまま。
+func RemoveLastIssueNote(text, prefix string) string {
 	eol, lines := splitLines(text)
+	body := issueBodyStart(lines)
+	if body < 0 {
+		return text
+	}
+	fenced := fencedLineIndexes(lines)
 	at := -1
-	for i, l := range lines {
-		if strings.HasPrefix(l, prefix) {
+	for i := body; i < len(lines); i++ {
+		if !fenced[i] && strings.HasPrefix(lines[i], prefix) {
 			at = i
 		}
 	}
@@ -389,23 +409,31 @@ func RemoveLastNote(text, prefix string) string {
 		return text
 	}
 	from := at
-	if at > 0 && lines[at-1] == "" {
+	if at-1 >= body && lines[at-1] == "" {
 		from = at - 1
 	}
 	out := append(append([]string{}, lines[:from]...), lines[at+1:]...)
-	return strings.TrimRight(strings.Join(out, eol), "\r\n") + eol
+	return strings.Join(out, eol)
+}
+
+// issueBodyStart は起票の本文 (`## 系譜` の表より後ろ。表が無ければ見出しの次) の最初の行の添字。見出しが無ければ -1。
+func issueBodyStart(lines []string) int {
+	sec := lineageSectionOf(lines)
+	if sec == nil {
+		return -1
+	}
+	if sec.tableStart >= 0 {
+		return sec.tableEnd
+	}
+	return sec.start + 1
 }
 
 // SetIssueBody は起票の本文 (`## 系譜` の表より後ろ) を書き換える。
 func SetIssueBody(text, body string) (string, error) {
 	eol, lines := splitLines(text)
-	sec := lineageSectionOf(lines)
-	if sec == nil {
+	end := issueBodyStart(lines)
+	if end < 0 {
 		return "", &OpError{"## 系譜 が無い"}
-	}
-	end := sec.start + 1
-	if sec.tableStart >= 0 {
-		end = sec.tableEnd
 	}
 	out := append([]string{}, lines[:end]...)
 	body = strings.Trim(strings.ReplaceAll(body, "\r\n", "\n"), "\n")

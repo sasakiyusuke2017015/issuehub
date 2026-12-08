@@ -182,6 +182,38 @@ func TestOpWithdrawAndWontdo(t *testing.T) {
 	consistent(t, s, "sample")
 }
 
+// やらない の取り消しは、本文のコードフェンスの中の同じ形の行 (記入例) を外さず、ほかを 1 バイトも変えない。
+func TestWontdoUndoKeepsFencedExample(t *testing.T) {
+	s := newStore(t)
+	importSample(t, s)
+	who, _ := writerOf(t, s, "sample")
+	example := "記入の例:\n\n```\n" + wontdoReason + "記入例\n```\n\n\n"
+	if _, err := s.Op(ctx, "sample", "I-0002", "issue-update", meta(who), OpInput{Body: str(example)}); err != nil {
+		t.Fatal(err)
+	}
+	// 取り込んだ起票にコード例だけがある: 状態の値のほかは変えない
+	before := body(t, s, "sample", "I-0002")
+	if _, err := s.Op(ctx, "sample", "I-0002", "wontdo", meta(who), OpInput{Undo: true}); err != nil {
+		t.Fatal(err)
+	}
+	undone := body(t, s, "sample", "I-0002")
+	tail := func(b string) string { return b[strings.Index(b, "記入の例:"):] }
+	if !strings.Contains(before, "記入の例:") || !strings.Contains(undone, "記入の例:") || tail(undone) != tail(before) {
+		t.Fatalf("コード例だけの起票の取り消しで本文が変わった:\n%q\n--- before\n%q", undone, before)
+	}
+	// 正規の理由の後ろにコード例がある・理由が末尾にある、のどちらも、取り消すと やらない にする前に戻る
+	if _, err := s.Op(ctx, "sample", "I-0002", "wontdo", meta(who), OpInput{Reason: "本当"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Op(ctx, "sample", "I-0002", "wontdo", meta(who), OpInput{Undo: true}); err != nil {
+		t.Fatal(err)
+	}
+	if b := body(t, s, "sample", "I-0002"); b != undone {
+		t.Fatalf("取り消しの後の本文が、やらない にする前と違う:\n%q\n--- want\n%q", b, undone)
+	}
+	consistent(t, s, "sample")
+}
+
 func TestNgIssueTwiceMakesOne(t *testing.T) {
 	s := newStore(t)
 	importSample(t, s)

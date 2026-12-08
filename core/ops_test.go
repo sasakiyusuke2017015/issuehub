@@ -78,17 +78,50 @@ func TestOpsChangeOnlyTheirLine(t *testing.T) {
 	}
 }
 
-// RemoveLastNote は AppendNote が足した行とその前の空行だけを外し、周りの本文と改行の形を保つ。
-func TestRemoveLastNoteKeepsSurroundings(t *testing.T) {
+// RemoveLastIssueNote は起票の本文 (系譜の表より後ろ) のコードフェンスの外の、AppendNote が足した形の最後の行と
+// その前の空行だけを外し、ほかは 1 バイトも変えない。
+func TestRemoveLastIssueNoteKeepsSurroundings(t *testing.T) {
+	head := "# I-0001: x\n\n| 項目 | 値 |\n|---|---|\n| 状態 | やらない |\n\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n"
+	crlf := strings.ReplaceAll(head, "\n", "\r\n")
+	fence := "\n```\n理由: 記入例\n```\n"
+	appended := func(text string) string {
+		next, err := AppendIssueNote(text, "理由: a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return next
+	}
 	for _, c := range []struct{ name, text, want string }{
-		{"末尾", AppendNote("# x\n\n本文\n", "理由: a"), "# x\n\n本文\n"},
-		{"CRLF", AppendNote("# x\r\n\r\n本文\r\n", "理由: a"), "# x\r\n\r\n本文\r\n"},
-		{"後ろに本文", "# x\n\n理由: a\n\n後ろ\n", "# x\n\n後ろ\n"},
-		{"最後の行だけ", "# x\n\n理由: a\n\n理由: b\n", "# x\n\n理由: a\n"},
-		{"無い", "# x\n\n本文\n", "# x\n\n本文\n"},
+		{"末尾", appended(head + "\n本文\n"), head + "\n本文\n"},
+		{"CRLF", appended(crlf + "\r\n本文\r\n"), crlf + "\r\n本文\r\n"},
+		{"末尾の空行も戻る", appended(head + "\n本文\n\n\n"), head + "\n本文\n\n\n"},
+		{"コード例の後ろに足して戻す", appended(head + fence), head + fence},
+		{"後ろに本文", head + "\n理由: a\n\n後ろ\n", head + "\n後ろ\n"},
+		{"最後の行だけ", head + "\n理由: a\n\n理由: b\n", head + "\n理由: a\n"},
+		{"無い", head + "\n本文\n", head + "\n本文\n"},
+		{"理由の後ろにコード例", head + "\n理由: 本当\n" + fence, head + fence},
+		{"コード例だけ", head + fence, head + fence},
+		{"途中の理由と末尾の空行", head + "\n理由: a\n\n後ろ\n\n\n", head + "\n後ろ\n\n\n"},
+		{"系譜より前の同じ形の行", "# I-0001: x\n\n理由: 見出しの下\n\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n", "# I-0001: x\n\n理由: 見出しの下\n\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n"},
 	} {
-		if got := RemoveLastNote(c.text, "理由: "); got != c.want {
+		if got := RemoveLastIssueNote(c.text, "理由: "); got != c.want {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// AppendIssueNote は今の本文を変えずに末尾へ足し、外せない所 (系譜の無い文書・閉じていないフェンスの中) には足さない。
+func TestAppendIssueNoteKeepsTextAndRefusesFence(t *testing.T) {
+	head := "# I-0001: x\n\n| 項目 | 値 |\n|---|---|\n\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n"
+	if got, err := AppendIssueNote(head+"\n本文\n\n", "理由: a"); err != nil || got != head+"\n本文\n\n\n理由: a\n" {
+		t.Fatalf("足す: %q %v", got, err)
+	}
+	for name, text := range map[string]string{
+		"閉じていないフェンス": head + "\n```\n例\n",
+		"系譜が無い":      "# I-0001: x\n\n本文\n",
+	} {
+		if _, err := AppendIssueNote(text, "理由: a"); !errors.As(err, new(*OpError)) {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 }
