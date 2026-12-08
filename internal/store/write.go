@@ -868,6 +868,23 @@ func (w *writer) render(images map[string]string) error {
 			}
 		}
 	}
+	// 本文を変えていない記録の生成物が変わったとき、取り込んだ sync の形でない行 (値ごと改訂に残した行) は
+	// sync と同じ形に書き直っている。改訂にもその形を書く (書かないと、値が元に戻ったときに改訂から導き直すと古い形が戻る)
+	reshaped := []core.Record{}
+	for _, id := range w.order {
+		pd := w.pend[id]
+		if pd.rec != nil && !pd.touched && !pd.deleted && pd.rec.kind != "note" && pd.rec.kind != "ledger" {
+			reshaped = append(reshaped, pd.rec.core(pd.rec.rendered))
+		}
+	}
+	if len(reshaped) > 0 {
+		for _, r := range core.Strip(append(reshaped, plans...))[:len(reshaped)] {
+			if pd := w.pend[dbID(r)]; r.Text != pd.rec.stored {
+				pd.rec.stored = r.Text
+				pd.touched = true
+			}
+		}
+	}
 	for _, id := range w.order {
 		pd := w.pend[id]
 		if pd.rec != nil && pd.rec.kind == "note" && pd.touched {
