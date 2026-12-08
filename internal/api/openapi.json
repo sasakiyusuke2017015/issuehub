@@ -271,7 +271,7 @@
         ],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/OpInput" } } } },
         "responses": {
-          "201": { "description": "入れた (ng-issue で手順に起票の印が既にあれば、作らずにその ID と今の版を返す)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/WriteResult" } } } },
+          "201": { "description": "入れた (ng-issue で手順に起票の印が既にあれば、作らずにその ID と今の版を返す。dryRun なら 200)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/WriteResult" } } } },
           "200": { "description": "dryRun の結果 (入れていない)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/WriteResult" } } } },
           "400": { "$ref": "#/components/responses/Error" },
           "401": { "$ref": "#/components/responses/Error" },
@@ -563,7 +563,7 @@
       },
       "OpInput": {
         "type": "object",
-        "description": "操作ごとに使う欄が違う。row: row・state・ref / step: row・no・mark・note / steps: row / skip: row・reason / due: row・due / confirm: pr・note / decide: issue・choice・reason / log-decision: decision・reason / withdraw: undo / wontdo: reason か undo / priority: priority / issue-update: title・body・images / ng-issue: row・no・title・body・images (body と images は作る起票のもの。images の <ID か {{...}}> は {{id}} か {{new:issue}})",
+        "description": "操作ごとに使う欄が違う。row: row・state・ref / step: row・no・mark・note / steps: row / skip: row・reason / due: row・due / confirm: pr・note / decide: issue・choice・reason / log-decision: decision・reason / withdraw: undo / wontdo: reason か undo / priority: priority / issue-update: title・body・images / ng-issue: row・no・title・body・images (body と images は作る起票のもの。images の <ID か {{...}}> は {{id}} か {{new:issue}}。起票済みの手順では作らないので body と title は使わず、images は 422 invalid_image_ref)。images を受けるのは issue-update と ng-issue だけで、ほかの操作の images は 422 invalid_image_ref",
         "properties": {
           "opId": { "type": "string", "format": "uuid" },
           "base": { "type": "integer", "description": "付けたときは、対象の記録が base の後に変わっていれば 409" },

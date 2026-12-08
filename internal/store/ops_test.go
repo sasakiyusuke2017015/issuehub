@@ -311,6 +311,70 @@ func TestNgIssueImages(t *testing.T) {
 	consistent(t, s, "sample")
 }
 
+// 操作の口が受けた images は、どの操作でも画像の検査を通る。画像を取らない操作の images は 422 (invalid_image_ref)。
+// 起票済みの手順の ng-issue は、images があれば 422 で、無ければ既にある起票を返す (dryRun は dryRun の結果)。
+func TestOpImagesAreChecked(t *testing.T) {
+	s := newStore(t)
+	importSample(t, s)
+	who, _ := writerOf(t, s, "sample")
+	if _, err := s.Op(ctx, "sample", "P-0001", "step", meta(who), OpInput{Row: "検証 1", No: 2, Mark: "ng", Note: "落ちる"}); err != nil {
+		t.Fatal(err)
+	}
+	first, err := s.Op(ctx, "sample", "P-0001", "ng-issue", meta(who), OpInput{Row: "検証 1", No: 2, Title: str("白くなる")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	issueID := first.Created["issue"]
+	v := version(t, s, "sample")
+	bodies := map[string]string{}
+	for _, id := range []string{"P-0001", "I-0001", issueID} {
+		bodies[id] = body(t, s, "sample", id)
+	}
+	img := func(target string) map[string]string { return map[string]string{target + "/image-1.png": "k1"} }
+	for _, dry := range []bool{false, true} {
+		m := meta(who)
+		m.DryRun = dry
+		for _, c := range []struct {
+			name, id, op string
+			in           OpInput
+			code         string
+		}{
+			{"row", "P-0001", "row", OpInput{Row: "PR 1", State: "実装中", Images: img("P-0001")}, "invalid_image_ref"},
+			{"priority", "P-0001", "priority", OpInput{Priority: str("P1"), Images: img("P-0001")}, "invalid_image_ref"},
+			{"step", "P-0001", "step", OpInput{Row: "検証 1", No: 1, Mark: "ok", Images: img("P-0001")}, "invalid_image_ref"},
+			{"skip", "P-0001", "skip", OpInput{Row: "検証 1", Reason: "r", Images: img("P-0001")}, "invalid_image_ref"},
+			{"wontdo", "I-0001", "wontdo", OpInput{Reason: "r", Images: img("I-0001")}, "invalid_image_ref"},
+			{"issue-update の対応", "I-0001", "issue-update", OpInput{Images: img("{{id}}")}, "image_missing"},
+			{"issue-update の別の記録", "I-0001", "issue-update", OpInput{Images: img("P-0001")}, "invalid_image_ref"},
+			{"起票済みの ng-issue", "P-0001", "ng-issue", OpInput{Row: "検証 1", No: 2, Title: str("白くなる"), Images: img("{{id}}")}, "invalid_image_ref"},
+		} {
+			_, err := s.Op(ctx, "sample", c.id, c.op, m, c.in)
+			if e := storeError(t, err); e.Status != 422 || e.Code != c.code {
+				t.Errorf("dryRun %v: %s: %v", dry, c.name, err)
+			}
+		}
+	}
+	if version(t, s, "sample") != v {
+		t.Fatal("断られた操作で版が進んだ")
+	}
+	for id, b := range bodies {
+		if body(t, s, "sample", id) != b {
+			t.Fatalf("断られた操作で %s が変わった", id)
+		}
+	}
+	// 起票済みの手順の ng-issue は、既にある起票を返す。dryRun は dryRun の結果
+	m := meta(who)
+	m.DryRun = true
+	res, err := s.Op(ctx, "sample", "P-0001", "ng-issue", m, OpInput{Row: "検証 1", No: 2, Title: str("白くなる")})
+	if err != nil || res.Created["issue"] != issueID || !res.DryRun || res.Version != v {
+		t.Fatalf("起票済みの ng-issue の dryRun = %+v, %v", res, err)
+	}
+	res, err = s.Op(ctx, "sample", "P-0001", "ng-issue", meta(who), OpInput{Row: "検証 1", No: 2, Title: str("白くなる")})
+	if err != nil || res.Created["issue"] != issueID || res.DryRun || version(t, s, "sample") != v {
+		t.Fatalf("起票済みの ng-issue = %+v, %v", res, err)
+	}
+}
+
 func TestOpRacingFreeze(t *testing.T) {
 	s := newStore(t)
 	importSample(t, s)

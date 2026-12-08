@@ -76,6 +76,10 @@ func (s *Store) Op(ctx context.Context, project, id, op string, meta WriteMeta, 
 		var err error
 		images := map[string]string{}
 		extra := []Change{}
+		// images を取るのは本文を送る操作 (issue-update・ng-issue) だけ。ほかの操作の images は画像の参照先の無い対応
+		if len(in.Images) > 0 && op != "issue-update" && op != "ng-issue" {
+			return nil, nil, invalid("invalid_image_ref", fmt.Sprintf("%s は images を受けない (images は issue-update・ng-issue だけ)", op), nil)
+		}
 		switch op {
 		case "row":
 			if err = wantKind(r, "plan", "ledger"); err == nil {
@@ -169,7 +173,11 @@ func (s *Store) Op(ctx context.Context, project, id, op string, meta WriteMeta, 
 				return nil, nil, invalid("invalid", fmt.Sprintf("%s の手順 %d は不具合でない", in.Row, in.No), nil)
 			}
 			if existing := core.IssueMarkOf(note); existing != "" {
-				reuse = &WriteResult{Created: map[string]string{"issue": existing}, Records: []string{}}
+				// 起票は作らないので、images の指す作る起票が無い (本文と題名は使わない)
+				if len(in.Images) > 0 {
+					return nil, nil, invalid("invalid_image_ref", fmt.Sprintf("%s の手順 %d は起票済み (%s) で、images の指す作る起票が無い", in.Row, in.No, existing), nil)
+				}
+				reuse = &WriteResult{Created: map[string]string{"issue": existing}, Records: []string{}, DryRun: meta.DryRun}
 				return nil, nil, errReuse
 			}
 			if in.Title == nil || strings.TrimSpace(*in.Title) == "" {
