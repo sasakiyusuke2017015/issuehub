@@ -54,10 +54,21 @@ func TestCodeRangesAcrossLines(t *testing.T) {
 		{"箇条書きの行をまたがない", "- `a\n- {{id}}`\n", "- `a\n- I-0005`\n"},
 		{"フェンスの中", "```\n`\n{{id}}\n```\n{{id}}\n", "```\n`\n{{id}}\n```\nI-0005\n"},
 		{"フェンスで段落が終わる", "`a\n```\nx\n```\n{{id}}`\n", "`a\n```\nx\n```\nI-0005`\n"},
+		{"区切り線 (-) をまたがない", "a `x {{id}}\n---\ny`\n", "a `x I-0005\n---\ny`\n"},
+		{"区切り線 (*) をまたがない", "a `x {{id}}\n***\ny`\n", "a `x I-0005\n***\ny`\n"},
+		{"区切り線 (_ と空白) をまたがない", "a `x {{id}}\n_ _ _\ny`\n", "a `x I-0005\n_ _ _\ny`\n"},
+		{"setext の下線をまたがない", "a `x {{id}}\n===\ny`\n", "a `x I-0005\n===\ny`\n"},
+		{"引用の行をまたがない", "> `a {{id}}\n>\n> b`\n", "> `a I-0005\n>\n> b`\n"},
+		{"引用の始まりで閉じない", "a `x {{id}}\n> b`\n", "a `x I-0005\n> b`\n"},
+		{"HTML のブロックの始まりで閉じない", "<!-- `x -->\n{{id}} y`\n", "<!-- `x -->\nI-0005 y`\n"},
+		{"字下げ 4 つの # は見出しでない", "`a\n    # {{id}}`\n", "`a\n    # {{id}}`\n"},
 	} {
 		if got, _ := ReplacePlaceholders(c.text, resolve); got != c.want {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
 		}
+	}
+	if _, unresolved := ReplacePlaceholders("a `x {{new:zz}}\n---\ny`\n", resolve); !reflect.DeepEqual(unresolved, []string{"{{new:zz}}"}) {
+		t.Fatalf("区切り線の前の置き換えが解決を求めない: %v", unresolved)
 	}
 	if got := ShotRefs("`a\n../shots/P-0001/a.png` ../shots/P-0002/b.png\n"); !reflect.DeepEqual(got, []ShotRef{{"P-0002", "b.png"}}) {
 		t.Fatalf("行をまたぐコードの中の画像: %v", got)

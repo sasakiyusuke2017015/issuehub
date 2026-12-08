@@ -14,6 +14,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -895,7 +897,7 @@ func TestPushDoesNotTakeBackFromOtherGeneration(t *testing.T) {
 	}))
 	defer srv.Close()
 	via := map[string]string{"ISSUEHUB_URL": srv.URL, "ISSUEHUB_TOKEN": client["ISSUEHUB_TOKEN"]}
-	if r := runWith(via, "records", "push", dir, "-m", "送る"); r.code == 0 || !strings.Contains(r.stderr, "作り直された") {
+	if r := runWith(via, "records", "push", dir, "-m", "送る"); r.code == 0 || !strings.Contains(r.stderr, "作り直された") || !strings.Contains(r.stderr, "別の置き場に records checkout") {
 		t.Fatalf("送った後に作り直された push = %+v", r)
 	}
 	if readFile(t, plan) != edited || readFile(t, statePath) != state {
@@ -1072,11 +1074,15 @@ func TestCheckoutKeepsUnsentEdits(t *testing.T) {
 		t.Fatal("止まった checkout が書いた")
 	}
 	// 落ちたプロセスが残した一時ファイルは、次にロックを取ったときに消える (控えのとおりの記録の checkout は通る)
-	left := filepath.Join(dir, tempPrefix+"left")
-	writeFile(t, left, "x")
+	lefts := []string{filepath.Join(dir, tempPrefix+"left"), filepath.Join(dir, "plans", tempPrefix+"left"), filepath.Join(dir, ".issuehub", tempPrefix+"left")}
+	for _, left := range lefts {
+		writeFile(t, left, "x")
+	}
 	mustRun(t, client, "records", "checkout", "sample", "I-0001", "--dir", dir)
-	if _, err := os.Stat(left); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("残った一時ファイルが消えない: %v", err)
+	for _, left := range lefts {
+		if _, err := os.Stat(left); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("残った一時ファイルが消えない: %s %v", left, err)
+		}
 	}
 	other := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(other, "plans"), 0o755); err != nil {
@@ -1085,6 +1091,122 @@ func TestCheckoutKeepsUnsentEdits(t *testing.T) {
 	writeFile(t, filepath.Join(other, "plans", "P-0001-sample.md"), "控えに無いファイル\n")
 	if r := runWith(client, "records", "checkout", "sample", "P-0001", "--dir", other); r.code == 0 || !strings.Contains(r.stderr, "控えと違う") {
 		t.Fatalf("控えに無いファイルのある置き場への checkout = %+v", r)
+	}
+}
+
+// 置き場の書き込みは書く先と同じディレクトリの一時ファイルから置き換え、元のファイルのモードを継ぐ。書く先が symlink なら
+// (置き場の中を指していても) 何も書かずに止まる。
+func TestWorkdirWriteInPlace(t *testing.T) {
+	client, _, _ := clientFixture(t)
+	dir := t.TempDir()
+	mustRun(t, client, "records", "checkout", "sample", "P-0001", "--dir", dir)
+	plan := filepath.Join(dir, "plans", "P-0001-sample.md")
+	if err := os.Chmod(plan, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sawTemp := false
+	beforeWorkdirRename = func(rel string) error {
+		if rel == "plans/P-0001-sample.md" {
+			entries, err := os.ReadDir(filepath.Dir(plan))
+			if err != nil {
+				return err
+			}
+			sawTemp = slices.ContainsFunc(entries, func(en os.DirEntry) bool { return strings.HasPrefix(en.Name(), tempPrefix) })
+		}
+		return nil
+	}
+	defer func() { beforeWorkdirRename = nil }()
+	mustRun(t, client, "records", "checkout", "sample", "P-0001", "--dir", dir)
+	beforeWorkdirRename = nil
+	if !sawTemp {
+		t.Fatal("一時ファイルが書く先のディレクトリに無い")
+	}
+	if runtime.GOOS != "windows" {
+		if fi, err := os.Stat(plan); err != nil || fi.Mode().Perm() != 0o600 {
+			t.Fatalf("元のモードを継がない: %v %v", fi.Mode(), err)
+		}
+	}
+
+	body := readFile(t, plan)
+	copyPath := filepath.Join(dir, "copy.md")
+	writeFile(t, copyPath, body)
+	if err := os.Remove(plan); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("..", "copy.md"), plan); err != nil {
+		t.Skipf("symlink を作れない: %v", err)
+	}
+	statePath := filepath.Join(dir, filepath.FromSlash(stateFile))
+	state := readFile(t, statePath)
+	if r := runWith(client, "records", "checkout", "sample", "P-0001", "--dir", dir); r.code == 0 || !strings.Contains(r.stderr, "symlink") {
+		t.Fatalf("symlink への checkout = %+v", r)
+	}
+	if fi, err := os.Lstat(plan); err != nil || fi.Mode()&os.ModeSymlink == 0 || readFile(t, copyPath) != body || readFile(t, statePath) != state {
+		t.Fatal("止まった checkout が書いた")
+	}
+}
+
+// renameSlug は記録の slug だけを変える (別の人の書き込み)。
+func renameSlug(t *testing.T, client map[string]string, id, slug string) {
+	t.Helper()
+	var out, errOut bytes.Buffer
+	e := env{&out, &errOut, func(k string) string { return client[k] }}
+	base, err := apiBase(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := postJSON(e, projectPath(base, "sample", "changesets"), store.ChangesetInput{Message: "slug", Changes: []store.Change{{Op: "update", ID: id, Slug: slug}}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// checkout で控えから外れる記録 (slug が変わった記録の前のファイル) に未送信の編集があれば、何も書かずに止まる。
+// 編集が無ければ、前のファイルを消して今のパスに取り出す。別の世代 (作り直した後) の控えがある置き場には取り出さない。
+func TestCheckoutDoesNotDropTakenRecords(t *testing.T) {
+	client, vars, _ := clientFixture(t)
+	dir := t.TempDir()
+	mustRun(t, client, "records", "checkout", "sample", "P-0001", "--dir", dir)
+	old := filepath.Join(dir, "plans", "P-0001-sample.md")
+	renamed := filepath.Join(dir, "plans", "P-0001-renamed.md")
+	edited := readFile(t, old) + "\n未送信の編集。\n"
+	writeFile(t, old, edited)
+	statePath := filepath.Join(dir, filepath.FromSlash(stateFile))
+	state := readFile(t, statePath)
+	renameSlug(t, client, "P-0001", "renamed")
+	if r := runWith(client, "records", "checkout", "sample", "P-0001", "--dir", dir); r.code == 0 || !strings.Contains(r.stderr, "plans/P-0001-sample.md") || !strings.Contains(r.stderr, "控えと違う") {
+		t.Fatalf("slug の変わった記録の前のファイルに編集がある checkout = %+v", r)
+	}
+	if readFile(t, old) != edited || readFile(t, statePath) != state {
+		t.Fatal("止まった checkout が書いた")
+	}
+	if _, err := os.Stat(renamed); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("止まった checkout が今のパスに書いた: %v", err)
+	}
+	// 編集を捨てる (ファイルを消す) と取り出せる。控えのままの前のファイルは消して、今のパスに取り出す
+	clean := t.TempDir()
+	mustRun(t, client, "records", "checkout", "sample", "P-0001", "--dir", clean)
+	renameSlug(t, client, "P-0001", "again")
+	mustRun(t, client, "records", "checkout", "sample", "P-0001", "--dir", clean)
+	if _, err := os.Stat(filepath.Join(clean, "plans", "P-0001-renamed.md")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("控えのままの前のファイルが残った: %v", err)
+	}
+	if !strings.Contains(readFile(t, filepath.Join(clean, filepath.FromSlash(stateFile))), "plans/P-0001-again.md") {
+		t.Fatal("今のパスの控えが無い")
+	}
+	// 作り直した後は、前の世代の控えがある置き場に取り出さない (別の置き場を使う)
+	if r := runWith(vars, "projects", "drop", "sample", "--confirm", "sample"); r.code != 0 {
+		t.Fatalf("drop = %+v", r)
+	}
+	repo, sha := gitRepo(t, filepath.Join("..", "..", "internal", "store", "testdata"))
+	if r := runWith(vars, "projects", "import", "sample", repo, sha); r.code != 0 {
+		t.Fatalf("import = %+v", r)
+	}
+	cleanState := readFile(t, filepath.Join(clean, filepath.FromSlash(stateFile)))
+	if r := runWith(client, "records", "checkout", "sample", "I-0001", "--dir", clean); r.code == 0 || !strings.Contains(r.stderr, "別の置き場") {
+		t.Fatalf("前の世代の控えがある置き場への checkout = %+v", r)
+	}
+	if readFile(t, filepath.Join(clean, filepath.FromSlash(stateFile))) != cleanState {
+		t.Fatal("止まった checkout が控えを書いた")
 	}
 }
 

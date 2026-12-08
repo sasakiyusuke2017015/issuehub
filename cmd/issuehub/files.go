@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -111,16 +112,18 @@ func readFileIn(root *os.Root, rel string) ([]byte, error) {
 	return root.ReadFile(p)
 }
 
-// tempPrefix は置き場の書き込みの一時ファイルの名前の頭。一時ファイルは置き場の直下に置き (記録の置き場・控えの
-// ディレクトリには置かない)、記録の ID の形にも控えの名前にも当たらない。
+// tempPrefix は置き場の書き込みの一時ファイルの名前の頭。一時ファイルは書く先と同じディレクトリに置き (別のマウントでも
+// rename できる)、記録の ID の形にも控えの名前にも当たらない。
 const tempPrefix = ".issuehub-tmp-"
 
 // beforeWorkdirRename は試験の継ぎ目: 一時ファイルを書き終えて、置き換える前に呼ぶ (誤りを返すと書き込みが失敗する)。
 var beforeWorkdirRename func(rel string) error
 
-// writeFileIn は置き場の rel を body にする。置き場の直下の一時ファイルに書き終えてから rename で置き換えるので、途中で
-// 失敗しても元のファイルは元のまま残る (置き場の書き込みはすべてここを通る)。失敗した一時ファイルは消す。rename の前に
-// プロセスが落ちて残った一時ファイルは、次にロックを取ったときに消す (removeTempFiles)。
+// writeFileIn は置き場の rel を body にする。同じディレクトリの一時ファイルに書き終えてから rename で置き換えるので、途中で
+// 失敗しても元のファイルは元のまま残る (置き場の書き込みはすべてここを通る)。元のファイルがあればそのモードを継ぐ。
+// rel が symlink か通常のファイルでなければ、指す先が置き場の中でも書かずに止まる (rename は symlink を置き換えてしまう)。
+// 失敗した一時ファイルは消す (Windows で rename が失敗したときも同じ)。rename の前にプロセスが落ちて残った一時ファイルは、
+// 次にロックを取ったときに消す (removeTempFiles)。
 func writeFileIn(root *os.Root, rel string, body []byte) error {
 	p, err := localPath(rel)
 	if err != nil {
@@ -129,12 +132,31 @@ func writeFileIn(root *os.Root, rel string, body []byte) error {
 	if err := root.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return err
 	}
-	tmp := tempPrefix + rand.Text()
-	w, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	mode, keepMode := os.FileMode(0o644), false
+	switch fi, err := root.Lstat(p); {
+	case errors.Is(err, os.ErrNotExist):
+	case err != nil:
+		return err
+	case fi.Mode()&os.ModeSymlink != 0:
+		return fmt.Errorf("%s は symlink なので書かない (何も書いていない)。symlink を通常のファイルに置き換えてから流し直す", rel)
+	case !fi.Mode().IsRegular():
+		return fmt.Errorf("%s は通常のファイルでないので書かない (何も書いていない)", rel)
+	default:
+		mode, keepMode = fi.Mode().Perm(), true
+	}
+	tmp := filepath.Join(filepath.Dir(p), tempPrefix+rand.Text())
+	w, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
 		return err
 	}
 	err = func() error {
+		if keepMode {
+			// OpenFile のモードは umask で削られるので、元のモードを付け直す。
+			if err := w.Chmod(mode); err != nil {
+				w.Close()
+				return err
+			}
+		}
 		if _, err := w.Write(body); err != nil {
 			w.Close()
 			return err
@@ -159,29 +181,18 @@ func writeFileIn(root *os.Root, rel string, body []byte) error {
 	return err
 }
 
-// removeTempFiles は置き場の直下に残った一時ファイルを消す (ロックを取った後に呼ぶ。ほかの issuehub は書いていない)。
+// removeTempFiles は置き場のすべてのディレクトリに残った一時ファイルを消す (ロックを取った後に呼ぶ。ほかの issuehub は
+// 書いていない)。symlink のディレクトリは辿らない。
 func removeTempFiles(root *os.Root) error {
-	names, err := topNames(root)
-	if err != nil {
-		return err
-	}
-	for _, n := range names {
-		if strings.HasPrefix(n, tempPrefix) {
-			if err := root.Remove(n); err != nil {
-				return err
-			}
+	return fs.WalkDir(root.FS(), ".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
 		}
-	}
-	return nil
-}
-
-func topNames(root *os.Root) ([]string, error) {
-	f, err := root.Open(".")
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	return f.Readdirnames(-1)
+		if d.IsDir() || !strings.HasPrefix(d.Name(), tempPrefix) {
+			return nil
+		}
+		return root.Remove(filepath.FromSlash(path))
+	})
 }
 
 func saveState(root *os.Root, rel string, st fileState) error {
@@ -201,13 +212,23 @@ func exists(root *os.Root, rel string) (bool, error) {
 	return err == nil, err
 }
 
-// emptyWorkdir は置き場に何も無いか (自分が取ったロックのファイルと一時ファイルは数えない)。
+// emptyWorkdir は置き場にファイルが無いか (空のディレクトリ・自分が取ったロックのファイル・一時ファイルは数えない。
+// 途中で止まった一式の書き込みが残した空のディレクトリで、書き直しを止めない)。
 func emptyWorkdir(root *os.Root) (bool, error) {
-	names, err := topNames(root)
-	if err != nil {
-		return false, err
+	errFound := errors.New("found")
+	err := fs.WalkDir(root.FS(), ".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() || path == lockFile || strings.HasPrefix(d.Name(), tempPrefix) {
+			return nil
+		}
+		return errFound
+	})
+	if errors.Is(err, errFound) {
+		return false, nil
 	}
-	return !slices.ContainsFunc(names, func(n string) bool { return n != lockFile && !strings.HasPrefix(n, tempPrefix) }), nil
+	return err == nil, err
 }
 
 // loadState は置き場の控えを読む (kit.json なら一式、state.json なら取り出した記録)。
@@ -334,32 +355,64 @@ func cmdRecordsCheckout(e env, args []string) error {
 	}
 	st := fileState{Project: project, Generation: docs[0].Generation, Version: docs[0].Version, TakenAt: time.Now().UTC(), Records: []fileRecord{}}
 	old, kit, oldErr := loadState(root)
-	// 既にあるファイルを上書きするのは、控えの本文のままのときと、取り出す本文と同じときだけ。控えと違う (未送信の編集がある)
-	// ファイルと控えに無いファイルがあれば、何も書かずに止まる
 	taken := map[string]string{}
 	if oldErr == nil && !kit {
+		// 別のプロジェクト・別の世代 (作り直した後) の控えがある置き場には取り出さない (前の控えの記録を黙って外さない)
+		if old.Project != project || old.Generation != st.Generation {
+			return fmt.Errorf("%s には別のプロジェクトか別の世代の控えがある (%s の世代 %s。何も書いていない)。別の置き場に records checkout し、要る差分を移す", *dir, old.Project, old.Generation)
+		}
 		for _, r := range old.Records {
 			taken[r.Path] = r.SHA256
 		}
 	}
-	kept := []string{}
-	for _, d := range docs {
-		path := recordFilePath(d.ID, d.Slug)
-		raw, err := readFileIn(root, path)
+	// 書く前に、上書きするファイルと、この checkout で控えから外れるファイル (同じ ID でパスが変わる記録の前のファイル) を
+	// 照らす。控えの本文のまま (か、取り出す本文と同じ) でないファイルがあれば、何も書かずに止まる。外れるファイルは控えの
+	// 本文のままなら消す (控えに無いファイルを置き場に残さない)
+	kept, dropped := []string{}, []string{}
+	check := func(id, path, body string) error {
+		lp, err := localPath(path)
+		if err != nil {
+			return err
+		}
+		fi, err := root.Lstat(lp)
 		if errors.Is(err, os.ErrNotExist) {
-			continue
+			return nil
 		}
 		if err != nil {
 			return err
 		}
-		if string(raw) != d.Body && sha256Of(raw) != taken[path] {
-			kept = append(kept, d.ID+" ("+path+")")
+		// 書く前に止める (writeFileIn も止めるが、ほかの記録を書き終えた後になる)
+		if !fi.Mode().IsRegular() {
+			return fmt.Errorf("%s は symlink か通常のファイルでないので書かない (何も書いていない)。通常のファイルに置き換えてから流し直す", path)
+		}
+		raw, err := root.ReadFile(lp)
+		if err != nil {
+			return err
+		}
+		if string(raw) != body && sha256Of(raw) != taken[path] {
+			kept = append(kept, id+" ("+path+")")
+		}
+		return nil
+	}
+	paths := map[string]string{}
+	for _, d := range docs {
+		paths[d.ID] = recordFilePath(d.ID, d.Slug)
+		if err := check(d.ID, paths[d.ID], d.Body); err != nil {
+			return err
+		}
+	}
+	for _, r := range old.Records {
+		if p, ok := paths[r.ID]; ok && p != r.Path && !kit && oldErr == nil {
+			if err := check(r.ID, r.Path, ""); err != nil {
+				return err
+			}
+			dropped = append(dropped, r.Path)
 		}
 	}
 	if len(kept) > 0 {
-		return fmt.Errorf("控えと違うファイルがある (未送信の編集か、控えに無いファイル。何も書いていない): %s。送るなら records push、手元を残したまま取り出すなら別の置き場に records checkout して差分を移す", strings.Join(kept, "・"))
+		return fmt.Errorf("控えと違うファイルがある (未送信の編集か、控えに無いファイル。何も書いていない): %s。送るなら records push、手元を残したまま取り出すなら別の置き場に records checkout して差分を移す、編集を捨てるならそのファイルを消してから流し直す", strings.Join(kept, "・"))
 	}
-	if oldErr == nil && !kit && old.Project == project && old.Generation == st.Generation {
+	if oldErr == nil && !kit {
 		// 前に取り出した記録の控えを、取り出した版のまま残す (同じ記録は今の版で置き換える)
 		for _, r := range old.Records {
 			if !slices.Contains(ids, r.ID) {
@@ -369,14 +422,24 @@ func cmdRecordsCheckout(e env, args []string) error {
 		st.Version = max(st.Version, old.Version)
 	}
 	for _, d := range docs {
-		path := recordFilePath(d.ID, d.Slug)
+		path := paths[d.ID]
 		if err := writeFileIn(root, path, []byte(d.Body)); err != nil {
 			return err
 		}
 		st.Records = append(st.Records, fileRecord{ID: d.ID, Kind: d.Kind, Slug: d.Slug, Revision: d.Revision, Version: d.Version, Path: path, SHA256: sha256Of([]byte(d.Body))})
 		fmt.Fprintln(e.stdout, path)
 	}
-	return saveState(root, stateFile, st)
+	if err := saveState(root, stateFile, st); err != nil {
+		return err
+	}
+	for _, p := range dropped {
+		if lp, err := localPath(p); err == nil {
+			if err := root.Remove(lp); err != nil && !errors.Is(err, os.ErrNotExist) {
+				fmt.Fprintf(e.stderr, "控えから外した %s を消せなかった (控えの本文のまま。手で消してよい): %v\n", p, err)
+			}
+		}
+	}
+	return nil
 }
 
 // recordFilePath は記録の置き場の形のパス (`plans/P-0001-<slug>.md`・台帳は `verification-ledger.md`)。
@@ -628,7 +691,7 @@ func cmdRecordsPush(e env, args []string) error {
 	return nil
 }
 
-var errRecreatedAfterPush = errors.New("送った後にプロジェクトが作り直された (送った変更は前の世代に入った。置き場は書き換えていない。records checkout で取り出し直す)")
+var errRecreatedAfterPush = errors.New("送った後にプロジェクトが作り直された (送った変更は前の世代に入った。置き場は書き換えていない。別の置き場に records checkout して、この置き場の差分を移す)")
 
 // revisionAt は記録の改訂のうち、版 version で入ったものの番号を返す (改訂の一覧は新しい順)。どのページも世代 generation で
 // 読めなければ止まる。

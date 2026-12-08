@@ -43,11 +43,28 @@ func NoteMentions(text string) []string {
 
 var placeholderTokenRe = regexp.MustCompile(`\{\{(id|new:[^{}\s]*)\}\}`)
 
-var blockStartRe = regexp.MustCompile(`^\s*(#{1,6}(\s|$)|\||([-*+]|\d+[.)])(\s|$))`)
+var (
+	// 1 行で 1 つのブロック: 見出し・表の行・引用の行・HTML のブロックの始まり・区切り線・setext の下線。
+	oneLineBlockRe = regexp.MustCompile(`^ {0,3}(#{1,6}(\s|$)|\||>|<|(\*[ \t]*){3,}$|(_[ \t]*){3,}$|(-[ \t]*){3,}$|-+[ \t]*$|=+[ \t]*$)`)
+	listItemRe     = regexp.MustCompile(`^ {0,3}([-*+]|\d+[.)])(\s|$)`)
+)
+
+// blockBreak は、行の前で段落が終わるか (before) と、行が 1 行で 1 つのブロックで後ろでも終わるか (alone)。
+// 前で終わるのは空行・箇条書きの行と、1 行で 1 つのブロックの行。フェンスの行は呼ぶ側が扱う。
+// 引用の中と HTML のブロックの中は段落として読まず、行ごとに閉じる (行をまたぐコードにしない側に倒す)。
+func blockBreak(line string) (before, alone bool) {
+	if jsTrim(line) == "" {
+		return true, false
+	}
+	if oneLineBlockRe.MatchString(line) {
+		return true, true
+	}
+	return listItemRe.MatchString(line), false
+}
 
 // codeRanges は行ごとの、コードのバイトの範囲 (前から並ぶ [始まり, 終わり))。フェンスの行は行全体。インラインのコードは
-// CommonMark のとおり、同じ長さのバッククォートの連なりで閉じ、同じ段落の中なら行をまたぐ。段落は空行・フェンス・見出し・
-// 表の行・箇条書きの行で区切り (表の行と見出しは 1 行で 1 つ)、終わりまで閉じない連なりはコードにしない。
+// 同じ長さのバッククォートの連なりで閉じ、同じ段落の中なら行をまたぐ。段落の区切りは blockBreak とフェンスの行で、
+// 終わりまで閉じない連なりはコードにしない。
 // 本文を 1 回たどる: 段落ごとに連なりを並べ、同じ長さの次の連なりを後ろから引いておく。
 func codeRanges(lines []string) [][][2]int {
 	out := make([][][2]int, len(lines))
@@ -91,7 +108,8 @@ func codeRanges(lines []string) [][][2]int {
 			out[i] = [][2]int{{0, len(line)}}
 			continue
 		}
-		if jsTrim(line) == "" || blockStartRe.MatchString(line) {
+		before, alone := blockBreak(line)
+		if before {
 			flush()
 		}
 		for at := 0; at < len(line); {
@@ -106,7 +124,7 @@ func codeRanges(lines []string) [][][2]int {
 			runs = append(runs, run{i, at, end - at})
 			at = end
 		}
-		if strings.HasPrefix(jsTrimStart(line), "|") || strings.HasPrefix(jsTrimStart(line), "#") {
+		if alone {
 			flush()
 		}
 	}
