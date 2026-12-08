@@ -84,15 +84,15 @@ func TestOpsSkipFencedLookalikes(t *testing.T) {
 		"## 判断ログ\n\n| 日付 | 判断 | 理由 |\n|---|---|---|\n| 2026-01-01 | 例 | 例 |\n\n### 検証 1\n\n- [ ] 例 → 例\n## 論点\n\n| ID | 問い | 選択肢 | 決定 | 理由 |\n|---|---|---|---|---|\n| 論点 1 | 例 | a. 例 |  |  |\n```\n"
 	plan := strings.Replace(opsPlan, "## 系譜\n", decoy+"\n## 系譜\n", 1)
 	plan = strings.Replace(plan, "## 検証\n\n### 検証 1\n\n", "## 検証\n\n### 検証 1\n\n"+decoy+"\n", 1)
-	ref := "#12"
+	ref, d := "#12", "2026-12-08"
 	for name, run := range map[string]func(string) (string, error){
 		"row":          func(s string) (string, error) { return SetRow(KindPlan, s, "PR 1", "マージ待ち", &ref) },
 		"skip":         func(s string) (string, error) { return SkipRow(KindPlan, s, "検証 1", "要らない") },
 		"due":          func(s string) (string, error) { return SetDue(KindPlan, s, "検証 1", "2027-01-31") },
-		"step":         func(s string) (string, error) { return SetStep(KindPlan, s, "検証 1", 1, "ok", "2026-12-08", "a", "") },
-		"steps":        func(s string) (string, error) { return SetAllStepsOK(KindPlan, s, "検証 1", "2026-12-08", "a") },
-		"log-decision": func(s string) (string, error) { return LogDecision(s, "2026-12-08", "決めた", "理由") },
-		"decide":       func(s string) (string, error) { return Decide(s, "論点 1", "a", "右", "2026-12-08") },
+		"step":         func(s string) (string, error) { return SetStep(KindPlan, s, "検証 1", 1, "ok", d, "a", "") },
+		"steps":        func(s string) (string, error) { return SetAllStepsOK(KindPlan, s, "検証 1", d, "a") },
+		"log-decision": func(s string) (string, error) { return LogDecision(s, d, "決めた", "理由") },
+		"decide":       func(s string) (string, error) { return Decide(s, "論点 1", "a", "右", d) },
 		"priority":     func(s string) (string, error) { return SetPriority(s, "P1") },
 		"withdraw":     func(s string) (string, error) { return SetHumanValue(KindPlan, s, StatusWithdrawn), nil },
 	} {
