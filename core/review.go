@@ -282,27 +282,28 @@ func validateTargetVersions(reviews []*Review, since string) []string {
 	return errs
 }
 
-// reviewCache は読んだ Review を ID・名前・本文で引く (書き込みのたびに全記録を検査し直すので、変わらない Review を読み直さない)。
+// reviewCache は読んだ Review を ID と名前ごとに、最後に読んだ本文 1 つだけ持つ (書き込みのたびに全記録を検査し直すので、
+// 変わらない Review を読み直さない)。本文が変われば置き換えるので、古い本文を抱えない。
 // 読んだ *Review は読むだけで書き換えない前提で共有する。上限を超えたら捨てて読み直す。
 var reviewCache = struct {
 	sync.Mutex
-	m map[[3]string]*Review
-}{m: map[[3]string]*Review{}}
+	m map[[2]string]*Review
+}{m: map[[2]string]*Review{}}
 
 const reviewCacheMax = 20000
 
 func cachedReview(id, name, text string) *Review {
-	key := [3]string{id, name, text}
+	key := [2]string{id, name}
 	reviewCache.Lock()
 	r, ok := reviewCache.m[key]
 	reviewCache.Unlock()
-	if ok {
+	if ok && r.Text == text {
 		return r
 	}
 	r = ParseReview(id, name, text)
 	reviewCache.Lock()
-	if len(reviewCache.m) >= reviewCacheMax {
-		reviewCache.m = map[[3]string]*Review{}
+	if _, ok := reviewCache.m[key]; !ok && len(reviewCache.m) >= reviewCacheMax {
+		reviewCache.m = map[[2]string]*Review{}
 	}
 	reviewCache.m[key] = r
 	reviewCache.Unlock()
