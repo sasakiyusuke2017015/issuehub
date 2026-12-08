@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -10,32 +12,87 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"issuehub/internal/store"
 )
 
 // 書き込みのコマンド: 操作の口・起票・記録の作成・メモ。ISSUEHUB_URL のサーバへ ISSUEHUB_TOKEN で送る。
 
-// postJSON は書き込みの口へ JSON を送り、応答の WriteResult を返す。
+// postJSON は書き込みの口へ JSON を送り、応答の WriteResult を返す。要求に opId が無ければ 1 つ作って付け、
+// 応答の前に接続が切れたときと 503 (deadlock・shutting_down) のときは同じ opId で送り直す (同じ書き込みを二重に入れない)。
 func postJSON(e env, url string, in any) (store.WriteResult, error) {
 	var res store.WriteResult
 	token, err := required(e, "ISSUEHUB_TOKEN")
 	if err != nil {
 		return res, err
 	}
-	body, err := json.Marshal(in)
+	body, err := withOpID(in)
 	if err != nil {
 		return res, err
 	}
+	var last error
+	for attempt := range postAttempts {
+		if attempt > 0 {
+			time.Sleep(postRetryWait * time.Duration(attempt))
+		}
+		res, retry, err := postOnce(url, token, body)
+		if err == nil || !retry {
+			return res, err
+		}
+		last = err
+	}
+	return res, last
+}
+
+const postAttempts = 3
+
+var postRetryWait = time.Second
+
+// withOpID は要求の JSON に opId が無ければ新しい UUID を足す。
+func withOpID(in any) ([]byte, error) {
+	raw, err := json.Marshal(in)
+	if err != nil {
+		return nil, err
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return nil, err
+	}
+	if _, ok := m["opId"]; ok {
+		return raw, nil
+	}
+	id, err := newUUID()
+	if err != nil {
+		return nil, err
+	}
+	m["opId"], _ = json.Marshal(id)
+	return json.Marshal(m)
+}
+
+func newUUID() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	h := hex.EncodeToString(b[:])
+	return h[0:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:], nil
+}
+
+// postOnce は 1 回送る。retry は同じ opId で送り直してよい失敗か。
+func postOnce(url, token string, body []byte) (store.WriteResult, bool, error) {
+	var res store.WriteResult
 	req, err := http.NewRequest("POST", url, bytes.NewReader(body))
 	if err != nil {
-		return res, err
+		return res, false, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+token)
 	r, err := httpClient.Do(req)
 	if err != nil {
-		return res, err
+		return res, true, err
 	}
 	defer r.Body.Close()
 	if r.StatusCode != 200 && r.StatusCode != 201 {
@@ -44,15 +101,16 @@ func postJSON(e env, url string, in any) (store.WriteResult, error) {
 			Details     any
 		}
 		if json.NewDecoder(r.Body).Decode(&e) == nil && e.Error != "" {
+			retry := r.StatusCode == 503
 			if e.Details != nil {
 				d, _ := json.Marshal(e.Details)
-				return res, fmt.Errorf("%s (%d %s) %s", e.Error, r.StatusCode, e.Code, d)
+				return res, retry, fmt.Errorf("%s (%d %s) %s", e.Error, r.StatusCode, e.Code, d)
 			}
-			return res, fmt.Errorf("%s (%d %s)", e.Error, r.StatusCode, e.Code)
+			return res, retry, fmt.Errorf("%s (%d %s)", e.Error, r.StatusCode, e.Code)
 		}
-		return res, fmt.Errorf("%s: %s", url, r.Status)
+		return res, r.StatusCode == 503, fmt.Errorf("%s: %s", url, r.Status)
 	}
-	return res, json.NewDecoder(r.Body).Decode(&res)
+	return res, false, json.NewDecoder(r.Body).Decode(&res)
 }
 
 // printWrite は書き込みの結果を出す (作った記録の ID を 1 行ずつ・版)。

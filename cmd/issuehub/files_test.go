@@ -1,11 +1,15 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -250,5 +254,52 @@ func TestKitAfterDropIsConflict(t *testing.T) {
 	client["ISSUEHUB_TOKEN"] = newToken()
 	if r := runWith(client, "records", "push", dir, "-m", "判定"); r.code == 0 || !strings.Contains(r.stderr, "409 generation_mismatch") {
 		t.Fatalf("消す前の kit の push = %+v", r)
+	}
+}
+
+// コマンドの書き込みは opId を付け、応答の前に接続が切れたら同じ opId で送り直す (起票が 2 件にならない)。
+func TestWriteRetriesWithSameOpID(t *testing.T) {
+	client, _, _ := clientFixture(t)
+	target, err := url.Parse(client["ISSUEHUB_URL"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	dropped := 0
+	ids := []string{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method != "POST" {
+			proxy.ServeHTTP(w, req)
+			return
+		}
+		raw, _ := io.ReadAll(req.Body)
+		var in struct {
+			OpID string `json:"opId"`
+		}
+		json.Unmarshal(raw, &in)
+		ids = append(ids, in.OpID)
+		req.Body = io.NopCloser(bytes.NewReader(raw))
+		if dropped == 0 {
+			// 書き込みは入れ、応答を返さずに接続を切る
+			dropped++
+			rec := httptest.NewRecorder()
+			proxy.ServeHTTP(rec, req)
+			conn, _, _ := w.(http.Hijacker).Hijack()
+			conn.Close()
+			return
+		}
+		proxy.ServeHTTP(w, req)
+	}))
+	defer srv.Close()
+	prev := postRetryWait
+	postRetryWait = 0
+	defer func() { postRetryWait = prev }()
+	via := map[string]string{"ISSUEHUB_URL": srv.URL, "ISSUEHUB_TOKEN": client["ISSUEHUB_TOKEN"]}
+	r := mustRun(t, via, "issues", "new", "sample", "retry", "--title", "送り直しの起票")
+	if r.stdout != "I-0003\n" || len(ids) != 2 || ids[0] == "" || ids[0] != ids[1] {
+		t.Fatalf("送り直し = %+v (opId %v)", r, ids)
+	}
+	if list := mustRun(t, client, "issues", "list", "sample").stdout; strings.Contains(list, "I-0004") {
+		t.Fatalf("起票が 2 件できた:\n%s", list)
 	}
 }
