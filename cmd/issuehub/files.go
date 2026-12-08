@@ -303,6 +303,24 @@ func cmdRecordsPush(e env, args []string) error {
 	if err != nil {
 		return err
 	}
+	planNote := ""
+	if kit {
+		// kit.json は一式のディレクトリ (レビュアーが書ける所) にあるので、下書きの ID をサーバの記録の種類で確かめる
+		var doc store.RecordDoc
+		err := getJSON(projectPath(base, st.Project, "records", st.Draft), &doc)
+		if err == nil && doc.Generation == st.Generation && doc.Kind != "review" {
+			return fmt.Errorf("kit.json の下書き %s は Review でない (何も送っていない)", st.Draft)
+		}
+		// 計画レビューの判定は、対象版が Plan の今の改訂のときだけ、同じ変更のまとまりで計画行に写す
+		change, note, err := planRowChange(base, st, bodies[st.Draft])
+		if err != nil {
+			return err
+		}
+		if change != nil {
+			in.Changes = append(in.Changes, *change)
+		}
+		planNote = note
+	}
 	u := projectPath(base, st.Project, "changesets")
 	if *dryRun {
 		u += "?dryRun=1"
@@ -318,7 +336,10 @@ func cmdRecordsPush(e env, args []string) error {
 		return nil
 	}
 	if kit {
-		return planRowFromVerdict(e, base, st, bodies[st.Draft], res)
+		if planNote != "" {
+			fmt.Fprintln(e.stdout, planNote)
+		}
+		return nil
 	}
 	// 送った記録を、入った版の本文で取り出し直す (サーバが生成物を差し込み直す)
 	for i, r := range st.Records {
@@ -338,34 +359,32 @@ func cmdRecordsPush(e env, args []string) error {
 	return saveState(dir, stateFile, st)
 }
 
-// planRowFromVerdict は一式から送った計画レビューの判定に合わせて、対象の Plan の計画行を変える。
-// 変えるのは対象版の改訂が Plan の今の改訂と同じときだけで、古い改訂の Review は判定を記録するだけ (変えなかったことを出す)。
-func planRowFromVerdict(e env, base string, st fileState, draft string, res store.WriteResult) error {
+// planRowChange は一式から送る計画レビューの判定に合わせて、対象の Plan の計画行を変える更新を返す。
+// 変えるのは対象版の改訂が Plan の今の改訂と同じときだけで、古い改訂の Review は判定を記録するだけ (変えないことを note で返す)。
+// 更新は下書きと同じ変更のまとまりに入れる (base は kit.json の版なので、その後に Plan が変わっていれば両方入らない)。
+func planRowChange(base string, st fileState, draft string) (*store.Change, string, error) {
 	verdict := core.ParseVerdict(draft)
 	fx := core.ReviewFixedOf(draft)
 	target, rev, ok := core.RevisionTarget(fx.TargetVersion)
 	if verdict == "" || !ok || !strings.HasPrefix(target, "P-") {
-		return nil
+		return nil, "", nil
 	}
 	var plan store.RecordDoc
 	if err := getJSON(projectPath(base, st.Project, "records", target), &plan); err != nil {
-		return err
+		return nil, "", err
 	}
-	if plan.Revision != rev {
-		fmt.Fprintf(e.stdout, "計画行は変えていない: 対象版 %s は %s の今の改訂 %d と違う (判定は記録した)\n", fx.TargetVersion, target, plan.Revision)
-		return nil
+	if plan.Revision != rev || plan.Generation != st.Generation {
+		return nil, fmt.Sprintf("計画行は変えていない: 対象版 %s は %s の今の改訂 %d と違う (判定は記録した)", fx.TargetVersion, target, plan.Revision), nil
 	}
 	state := "差し戻し"
 	if verdict == "APPROVE" {
 		state = "承認"
 	}
-	version := res.Version
-	op := store.OpInput{Row: "計画", State: state, Base: &version, BaseGeneration: res.Generation}
-	if _, err := postJSON(e, projectPath(base, st.Project, "records", target, "ops", "row"), op); err != nil {
-		return fmt.Errorf("判定は記録したが、計画行を %s にできなかった: %w", state, err)
+	next, err := core.SetRow(core.KindPlan, plan.Body, "計画", state, nil)
+	if err != nil {
+		return nil, "", fmt.Errorf("%s の計画行を %s にできない (何も送っていない): %w", target, state, err)
 	}
-	fmt.Fprintf(e.stdout, "%s の計画行を %s にした (%s)\n", target, state, verdict)
-	return nil
+	return &store.Change{Op: "update", ID: target, Body: &next}, fmt.Sprintf("%s の計画行を %s にした (%s)", target, state, verdict), nil
 }
 
 func cmdReviewsKit(e env, args []string) error {

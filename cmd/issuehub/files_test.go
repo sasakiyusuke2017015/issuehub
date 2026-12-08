@@ -226,9 +226,26 @@ func TestReviewKitAndPush(t *testing.T) {
 	if len(matches) != 1 {
 		t.Fatalf("下書きのファイル: %v", matches)
 	}
+	// kit.json の下書きを対象の Plan に書き換え、Plan のファイルを直しても、何も送らない
+	kitPath := filepath.Join(dir2, "kit.json")
+	original := readFile(t, kitPath)
+	writeFile(t, kitPath, strings.Replace(original, `"draft": "R-0003"`, `"draft": "P-0001"`, 1))
+	plan2 := filepath.Join(dir2, "plans", "P-0001-sample.md")
+	planText := readFile(t, plan2)
+	writeFile(t, plan2, planText+"\n書き換えた\n")
+	v := projectVersion(t, client)
+	if r := runWith(client, "records", "push", dir2, "-m", "判定"); r.code == 0 || !strings.Contains(r.stderr, "Review でない") || projectVersion(t, client) != v {
+		t.Fatalf("書き換えた kit.json の push = %+v", r)
+	}
+	writeFile(t, kitPath, original)
+	writeFile(t, plan2, planText)
 	setVerdict(t, matches[0], "NEEDS WORK")
+	// 判定と計画行は 1 つの版で入る
 	if r := mustRun(t, client, "records", "push", dir2, "-m", "判定"); !strings.Contains(r.stdout, "P-0001 の計画行を 差し戻し にした") {
 		t.Fatalf("push = %+v", r)
+	}
+	if got := projectVersion(t, client); got != v+1 {
+		t.Fatalf("判定と計画行の版 = %d, want %d", got, v+1)
 	}
 	if got := mustRun(t, client, "records", "get", "sample", "P-0001").stdout; !strings.Contains(got, "| 計画 | 計画 | 計画レビュー | 差し戻し |") {
 		t.Fatalf("P-0001:\n%s", got)
