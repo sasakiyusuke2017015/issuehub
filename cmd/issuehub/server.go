@@ -70,6 +70,15 @@ func cmdServe(e env, args []string) error {
 	errs := make(chan error, 1)
 	go func() { errs <- srv.Serve(ln) }()
 	log.Info("issuehub を起動した", "addr", ln.Addr().String(), "version", version.Version)
+	// 起動の直後の 1 件目の書き込みに、モデルの読み込みと初めての導出が乗らないように温める (失敗しても書き込みが読み直す)
+	go func() {
+		start := time.Now()
+		if err := st.Warm(ctx); err != nil {
+			log.Warn("メモリのモデルを温められなかった (最初の書き込みで読む)", "err", err)
+			return
+		}
+		log.Info("メモリのモデルを温めた", "took", time.Since(start).Round(time.Millisecond).String())
+	}()
 	select {
 	case err := <-errs:
 		return err
