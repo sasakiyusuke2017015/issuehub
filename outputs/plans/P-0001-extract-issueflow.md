@@ -75,6 +75,7 @@
 | レビュー | R-new12-extract-issueflow-review | 生成 |
 | レビュー | R-new13-extract-issueflow-review | 生成 |
 | レビュー | R-new14-extract-issueflow-review | 生成 |
+| レビュー | R-new15-extract-issueflow-review | 生成 |
 | レビュー | R-new2-extract-issueflow-review | 生成 |
 | レビュー | R-new3-extract-issueflow-review | 生成 |
 | レビュー | R-new4-extract-issueflow-review | 生成 |
@@ -239,7 +240,7 @@ embeddings（任意）          文章をベクトルにするサービス（com
 | `number_counters` | プロジェクト・種類（`P` / `R` / `I` / `A` / `F` / `N`）・次の番号。下げない・使い回さない |
 | `records` | プロジェクト・ID・種類・番号・slug・今の改訂の番号・人が書く状態（`human_state`）・消したか（論理削除） |
 | `record_revisions` | 記録の改訂 1 つ（記録・改訂の番号・版・文書の本文（生成物を除いたもの）・人が書く状態・SHA-256）。消さない（プロジェクトの `drop` だけは例外で、プロジェクトごと消す） |
-| `changesets` | 版 1 つ（プロジェクト・版の番号・書いた人（token の名前かログインした人）・口（API・MCP・画面・取り込み）・メッセージ・時刻・変えた記録の一覧） |
+| `changesets` | 版 1 つ（プロジェクト・版の番号・書いた人（token の名前かログインした人）・口（`api`・`mcp`・`web`・`import`。呼んだ口で数え、コマンドから呼んだ操作の口は `api`、棚の保存は `web`）・メッセージ・時刻・変えた記録の一覧） |
 | `api_tokens` | token のハッシュ・名前・プロジェクト・権限（`read` / `write`）・期限（任意）・最後に使った時刻・作成と取り消しの時刻 |
 | `users` | ブラウザでログインした人。主体は forge とその forge のユーザー ID（変わらない数値）の組で、ユーザー名は表示のために持ち、ログインのたびに今の名前へ直す。書けるプロジェクトは主体に結ぶ |
 | `record_fields`・`record_links`・`progress_rows`・`flow_rows`・`verify_steps`・`ledger_rows` | 今の改訂の文書から導出した表（ヘッダの項目・人が書いた系譜の行・進捗表・フローの表・検証の手順・検証台帳の行）。作り直せる |
@@ -261,7 +262,7 @@ embeddings（任意）          文章をベクトルにするサービス（com
 - 記録を作る口（`POST .../changesets` の中の作成・「操作の口」の起票）が、書き込みのトランザクションの中で `UPDATE number_counters SET next = next + 1 WHERE ... RETURNING` を 1 文で流して番号を取る。
   同じプロジェクトの書き込みは `projects` の行のロックで 1 つずつ通るので、カウンタの行を別にロックしない
 - 番号の形は今と同じ `<接頭辞>-<4 桁以上のゼロ埋め>`（`P-0001`。9999 を超えたら桁が増える。並びは番号の数で決める）
-- **クライアントは番号を決めない**。作成の要求に ID を書いたら 422
+- **クライアントは番号を決めない**。作成の要求に ID を書いたら 422（`id_assigned_by_server`）。検証台帳は例外で、プロジェクトに 1 件。種類 `ledger` の作成は ID を書かずに送り、サーバが `V` にする（2 件目は 409 の `duplicate_id`）。`projects create` は台帳を作らず（取り込みは元の検証台帳を入れる）、台帳の無いプロジェクトで `V` の行を変えると 404
 - **同じ変更のまとまりの中で、作る記録どうしを参照する**ときは、作る記録に `key` を付け、本文に `{{new:<key>}}` と書く。サーバが番号を振った後に置き換えてから検査する。
   置き換えるのは本文とヘッダと系譜で、コードフェンスとインラインのコードの中は置き換えない。解決できない `{{new:...}}` は 422
 - 消した記録の番号は使い回さない。記録は論理削除で、`record_revisions` に残る。プロジェクトの `drop` だけは例外で、プロジェクトの全部を消して ID を空に戻す（切り替えの 3 で止めたときと、予行の後片付けだけで使う）
@@ -317,7 +318,7 @@ issueflow の `check` の規則を、記録の中核のライブラリ（下）�
 - **storage を先に置く**: 画像と添付の中身は、7 のコミットの前に storage へ置く（キーは SHA-256 で、既にあるキーは上書きしない）。コミットに失敗して残った中身は、どの改訂からも参照されないので害がなく、`issuehub storage gc` が消す
 - **凍結**: `issuehub projects freeze <id>` も同じ `projects` の行を `SELECT ... FOR UPDATE` で取ってから印を立て、コミットした時点の版の番号を返す。走っていた書き込みは、凍結より先にコミットしたか、凍結の後にロックを取って 423 で戻るかのどちらかになり、凍結の後に版は進まない。`unfreeze` も同じロックで印を外す
 - **止まったとき**: 書き込みは 1 つのトランザクションなので、途中でプロセスが止まっても（SIGTERM・落ちた）半端な版は残らない。SIGTERM を受けたら新しい書き込みを 503 で断り、走っている書き込みが終わるのを最大 30 秒待ってから止まる
-- **token**: コンテナの中のコマンド `issuehub tokens create --project <id> --scope read|write --name <人>/<エージェント> [--expires <日数>]` が作り、値を標準出力に 1 回だけ出す。DB にはハッシュだけ。`issuehub tokens revoke <名前>` で取り消す。
+- **token**: コンテナの中のコマンド `issuehub tokens create --project <id> --scope read|write --name <人>/<エージェント> [--expires <日数>]` が作り、値を標準出力に 1 回だけ出す。DB にはハッシュだけ。`issuehub tokens revoke --project <id> <名前>` で取り消す（名前はプロジェクトの中で一意。別のプロジェクトに同じ名前の token があってよい）。
   名前は `<人>/<エージェント>`（例 `sasaki/claude`・`sasaki/codex`・`sasaki/cli`）と決め、版の「書いた人」は token の名前。token ごとに 1 分 600 回の上限（超えたら 429）。token ではブラウザのログインの口を使えない
 - **書き込みの口**: `/api/v1/` の `POST` と `DELETE`・`/mcp` の書き込みの道具・画面の保存。読む口は `GET` で認証なし（論点 2）
 
@@ -329,7 +330,7 @@ issueflow の `check` の規則を、記録の中核のライブラリ（下）�
 | 操作 | API（`POST /api/v1/projects/<id>/records/<ID>/ops/<操作>`） | コマンド | すること |
 |---|---|---|---|
 | 進捗表の行 | `row` | `issuehub records row <project> <Plan の ID か V> <行 ID> --state <状態> [--ref <参照>]` | 進捗表の 1 行の `状態` と `参照` を変える（`V` は検証台帳で、台帳の 1 行の `状態` と `実施記録` を変える） |
-| 検証の手順 | `step` | `issuehub records step <project> <Plan の ID か V-NNN> <検証の ID> <手順の番号> --ok [<備考>] \| --ng <備考> \| --clear` | 手順を 1 つ OK・不具合・未に戻す（記録の日付と「誰が」はサーバが入れる） |
+| 検証の手順 | `step` | `issuehub records step <project> <Plan の ID か V> <検証の ID（V のときは V-NNN）> <手順の番号> --ok [<備考>] \| --ng <備考> \| --clear` | 手順を 1 つ OK・不具合・未に戻す（記録の日付と「誰が」はサーバが入れる。サーバが書く日付と時刻は、記録の作成の `作成日時` を含めて Asia/Tokyo（Go のバイナリに `time/tzdata` を埋め込む）。作成の要求に `作成日時` が無ければサーバが入れる） |
 | 検証の手順をまとめて | `steps` | `issuehub records step ... --all-ok` | 未の手順をすべて OK にする |
 | 確認待ち | `confirm` | `issuehub records confirm <project> <フローの ID> <#PR> [<備考>]` | 確認待ちの `#<PR>` の行を確認済みにする |
 | 論点 | `decide` | `issuehub records decide <project> <Plan の ID> <論点の ID> <選択肢> --reason <理由>` | 論点の決定と理由を書く |
@@ -347,14 +348,14 @@ issueflow の `check` の規則を、記録の中核のライブラリ（下）�
 - パスは `/api/v1/` の下に資源で置く（`projects`・`projects/<id>/records`・`.../changesets`・`.../ops/<操作>`・`.../search`・`.../export`・`attachments`）
 - **一覧**はページ分けする: `?limit=`（既定 50・上限 100）と `?cursor=`。返すのは `items`・`total`・`nextCursor`
 - **エラー**の形を 1 つにする: `{"error": "<人が読む 1 行>", "code": "<機械が読む語>", "details": {...}}`。
-  409 の `code` は、記録が `base` の後に変わった `base_conflict`（その記録だけ読み直す）・`generation_mismatch` と `base_ahead`（プロジェクトを取り出し直す）・番号の一意の違反の `duplicate_id` の 4 つで、MCP も同じ `code` を返す。
+  409 の `code` は、記録が `base` の後に変わった `base_conflict`（その記録だけ読み直す）・`generation_mismatch` と `base_ahead`（プロジェクトを取り出し直す）・番号の一意の違反の `duplicate_id` の 4 つで、MCP も同じ `code` を返す。そのほかの `code` は、作成の要求の ID の `id_assigned_by_server`（422）・`対象` と `対象版` の変更の `target_fixed`（422）・履歴なしの改訂の `revision_unavailable`（読み出しは 410、Review の作成は 422）・`base` の無い世代の `generation_required`（422）で、OpenAPI の文書に列挙する。
   422 の `details` は落ちた規則・記録・行の一覧、409 の `details` は `base_conflict` なら対象の記録の今の改訂、`generation_mismatch` と `base_ahead` なら今の世代と版、401 / 403 / 404 / 413 / 423 / 429 / 503 も同じ形
 - 定義（入力と出力の形）は 1 か所（リポジトリの OpenAPI の文書。`/api/v1/openapi.json` で配る）に持ち、そこから Go の入力の検査と型・画面の TypeScript の型・MCP の道具の定義を作る（作ったものが定義と合っていることを CI のテストで見る）
 
 ### Review の対象版
 
 - **計画レビュー**（対象が Plan か Audit）の `対象版` は、対象の記録の改訂 `<ID>@<改訂の番号>`（例 `P-0001@17`）。検査は、その改訂が実在することを見る（写しから戻したプロジェクトでは、履歴なしの改訂も実在と同じに扱う。下の「固定」のとおり、作った後の Review に限る）
-- **`対象` と `対象版` は Review を作ったときに固定する**: 作った後の更新（全文の更新・`push`・MCP）で `## 系譜` の `対象` か `対象版` を変えると 422（`code` は対象の固定）。別の対象・別の改訂を見てほしいときは、新しい依頼を作る。
+- **`対象` と `対象版` は Review を作ったときに固定する**: 作った後の更新（全文の更新・`push`・MCP）で `## 系譜` の `対象` か `対象版` を変えると 422（`code` は `target_fixed`）。別の対象・別の改訂を見てほしいときは、新しい依頼を作る。
   新しく作るときの `対象版` は本文のある改訂だけを受ける（履歴なしは 422。「取り込みと書き出し」の写しからの復元の 3）
 - **コードレビュー**の `対象版` は、今までどおりコードのリポジトリの commit の 40 桁の sha（コードはリポジトリにある）。検査は形だけを見る。
   PR が Plan を回収するときは、作るときに `--plan`（MCP の `create_record` では `plan`）で Plan を渡し、`## 系譜` の `対象` にその Plan が入る（今のコードレビューと同じく、Plan の線・同じ Plan の過去の Review・`reviews kit` の一式はこの `対象` で引く）。Plan の無い PR のコードレビューは `対象` を持たず、`reviews list <project> --target-sha <sha>` で引く。
@@ -401,8 +402,8 @@ issueflow の `check` の規則を、記録の中核のライブラリ（下）�
   1. manifest と各ファイルの SHA-256 を照らす。同じ ID のプロジェクトが既にあれば（空でも）何も入れずに止まる。プロジェクトは manifest のプロジェクトの設定（名前・forge・リポジトリ・基準ブランチ・記録の置き場の名前・`対象版` を求める Review の作成日の下限）で作り、新しい世代を振る
   2. 記録ごとに、manifest の今の改訂の番号を持つ改訂を入れる（番号は元のまま）。manifest の `revisions/` の一覧にある改訂（依頼中の Review の対象版）も同じ番号で入れる。それ以外の前の改訂は「写しから復元・履歴なし」の印で持たない（依頼中の Review は、写しから戻した後も `review-kit` で対象の本文を取り出して判定を入れられる）。人が書く状態・依頼中の印・slug・種類ごとの次の番号・版の番号も manifest のとおりにする（復元の版は manifest の版 + 1）
   3. 記録ごとに「履歴なしの上限」（復元した今の改訂の番号 - 1）を持つ。上限は後の更新で変わらない。改訂を読むときは先に実体を探し、実体があれば（今の改訂と 2 で入れた改訂）実在する改訂と同じに読む。
-     実体が無く上限以下の改訂だけが「履歴なし」で、本文の読み出し（`get --at`・API）は 410（`code` は履歴なし）を返し、`review-kit` はその改訂を一式に入れずに `kit.json` に「履歴なし」と書く（今の本文を過去の改訂の代わりに渡さない）。上限を超える無い改訂は今までどおり 422 / 404。
-     Review の `対象版` の検査: 写しから戻した Review が指す履歴なしの改訂は、その Review の対象版を変えない更新（判定を入れるなど）では通す。対象版は作った後に変えられない（「Review の対象版」の固定）。新しく作る依頼（`reviews new`・`create_record`）は本文がある改訂だけを受け、履歴なしの改訂を指せば 422（`code` は履歴なし）。本文を渡せない依頼を待ちに載せないため
+     実体が無く上限以下の改訂だけが「履歴なし」で、本文の読み出し（`get --at`・API）は 410（`code` は `revision_unavailable`）を返し、`review-kit` はその改訂を一式に入れずに `kit.json` に「履歴なし」と書く（今の本文を過去の改訂の代わりに渡さない）。上限を超える無い改訂は今までどおり 422 / 404。
+     Review の `対象版` の検査: 写しから戻した Review が指す履歴なしの改訂は、その Review の対象版を変えない更新（判定を入れるなど）では通す。対象版は作った後に変えられない（「Review の対象版」の固定）。新しく作る依頼（`reviews new`・`create_record`）は本文がある改訂だけを受け、履歴なしの改訂を指せば 422（`code` は `revision_unavailable`）。本文を渡せない依頼を待ちに載せないため
   4. メモの添付は、中身の無い添付として行だけ入れる（配る口は 410 を返す。メモの検査はゆるいので書き込みは止まらない）
   5. 入れた後に、導出した表を作り、manifest の記録ごとの生成物（書き出しに差し込まれていた値）と同じことを確かめる。違えば入れたものを戻す
 
@@ -417,8 +418,8 @@ issueflow の `check` の規則を、記録の中核のライブラリ（下）�
 | `issuehub reviews new <project> (--target <ID>@<改訂> \| --target-sha <40 桁> --base-sha <40 桁> [--pr <番号>] [--plan <Plan の ID>]) [--kind review\|code-review] [--slug <slug>] [--from <ファイル>]` | 対象版の入った Review の下書きを 1 件作り、振られた ID を出す。`--kind` は Review の種類で、`review` は計画レビュー（`--target` のときの既定）、`code-review` はコードレビュー（`--target-sha` のときの既定で、`--target-sha` には `code-review` だけ）。slug を省くと `<対象の slug>-<kind>`（コードレビューは `code-review-<sha の先頭 8 桁>`）にする。`--plan` は `--target-sha` と一緒にだけ使い、PR が回収する Plan を `## 系譜` の `対象` に入れる（作るときに入るので、後から足さない。「Review の対象版」の固定）。Plan の無い PR は `--plan` を省き、`対象` の無い Review にする。`--base-sha` はレビューする差分の比較元（ヘッダの `比較元`）、`--pr` は PR の番号（ヘッダの `関連 PR`。PR の無い差分は省いて空）で、どちらも `--target-sha` と一緒にだけ使う。`--target-sha` に `--base-sha` が無い・`--target` と `--target-sha` のどちらも無い・両方ある・`--plan` を `--target` と一緒に渡した・`--plan` の記録が Plan でない・種類と対象が合わないときは 422 |
 | `issuehub <plans\|reviews\|issues\|audits\|flows> list <project>`・`issuehub records list <project>` | 種類ごとの一覧・全種類の一覧 |
 | `issuehub records get <project> <ID> [--at <改訂>]` | 記録 1 件の文書（生成物を差し込んだもの） |
-| `issuehub records checkout <project> <ID>... [--dir <dir>]` | 記録を手元のファイルに取り出す（`<dir>/.issuehub/state.json` に世代と版と改訂を控える） |
-| `issuehub records status [<dir>]`・`issuehub records push [<dir>] -m <メッセージ> [--dry-run]` | 取り出したファイルの変更を見る・1 つの変更のまとまりとして送る |
+| `issuehub records checkout <project> <ID>... [--dir <dir>]` | 記録を手元のファイルに取り出す（`<dir>/.issuehub/state.json` に世代と版と、記録ごとの改訂と取り出した本文の SHA-256 を控える） |
+| `issuehub records status [<dir>]`・`issuehub records push [<dir>] -m <メッセージ> [--dry-run]` | 取り出したファイルの変更を見る・1 つの変更のまとまりとして送る（変更は、控えた本文の SHA-256 と比べて決める。今のサーバの本文とは比べない） |
 | `issuehub records row`・`step`・`confirm`・`decide`・`log-decision`・`withdraw`・`wontdo` | 細かい項目を 1 行ずつ変える（「操作の口」） |
 | `issuehub reviews kit <project> <Review の ID> --dir <dir>` | ネットワークの無いレビュアーに渡す一式を取り出す（下の「Codex のレビュー」） |
 | `issuehub records search`・`similar`・`line <project> <ID>` | 検索・近い記録・フローを引く |
@@ -435,7 +436,7 @@ issueflow の `check` の規則を、記録の中核のライブラリ（下）�
   1. `issuehub reviews new ...` で下書きの Review を作る（対象版 `<ID>@<改訂>`、コードレビューは 40 桁の sha で、PR が Plan を回収するなら `--plan <Plan の ID>`。Plan はブランチの名前から決める（ai_edu の git-workflow.md のブランチ命名規則）。どの Plan の slug にも当たらなければ Plan の無い PR として `--plan` を省いて作り、2 本以上の Plan に当たる・行 ID が当たらないなど決めきれなければ止めて人に聞く。`/ask-codex pr --no-plan` で、Plan の無い PR として作ることを明示もできる。コードレビューでは、起動する側が `比較元`（既定は `git merge-base origin/<基準のブランチ> HEAD`。`--base <ref>` で変えられる）と HEAD を 40 桁に決め、PR があればその番号を確かめて、`--base-sha`・`--pr` で下書きに入れる）。
      作ってある下書きを使うときは `/ask-codex <plan|pr> --review <Review の ID>` と打ち、作らずにその下書きを使う（対象と対象版は下書きのものを使う。下書きでない・種類が違う Review なら止まる）。どちらでも、判定は同じ Review の ID に入る
   2. `issuehub reviews kit <project> <Review の ID> --dir <worktree>/.issuehub-review/<Review の ID>` で、読む一式を **worktree の中**に取り出す。
-     一式は、対象の記録の指定の改訂・対象が回収する起票とそのフロー・同じ対象の判定付きの Review（すべて）・対象の系譜の相手・下書きの Review と、`kit.json`（世代・版の番号・各記録の ID と改訂・取り出した時刻）。
+     一式は、対象の記録の指定の改訂・対象が回収する起票とそのフロー・同じ対象の判定付きの Review（すべて）・対象の系譜の相手・下書きの Review と、`kit.json`（世代・版の番号・下書きの Review の ID・各記録の ID と改訂と取り出した本文の SHA-256・取り出した時刻）。一式の下書きのほかのファイルは読むためのもので、`records push` は一式から下書きの Review だけを送る（ほかのファイルが取り出したときの SHA-256 と違えば、何も送らずに止まる。古い改訂の本文で対象を上書きしない）。
      `対象` の無いコードレビューの下書き（Plan の無い PR）では、対象の記録の代わりに、同じプロジェクトの `対象` の無い判定付きのコードレビューのうち、`対象版`・`比較元`・`関連 PR` が下書きと同じものをすべて入れる（Codex は、その中でレビュアー欄が同じ製品のものを「済み」の再利用に使う。`対象` のある下書きの「同じ対象の判定付きの Review」も、再利用の候補はこの 3 つが同じものだけ）
      `.issuehub-review/` は ai_edu の `.gitignore` に入れる（PR 7）
   3. Codex を今と同じ設定（`-C <worktree>`・`workspace-write`・`writable_roots=[]`・ネットワークなし）で起動し、一式のパスと下書きのパスを依頼文に書く。Codex は下書きのファイルだけに書く（worktree の中なので書ける）
@@ -465,7 +466,7 @@ issueflow の `check` の規則を、記録の中核のライブラリ（下）�
 
 - **PR の状態**は `pr_states`（プロジェクト・リポジトリ・PR の番号・状態・マージした時刻・head の sha・取った時刻）に持ち、確認待ちの `#<PR>` の行・`issuehub audit list`・画面はこの表を読む（読むたびに Gitea を呼ばない。Gitea が止まっていても、最後の値と取った時刻で返す）
 - **webhook を受ける**（Gitea だけ）: Gitea のリポジトリの webhook（pull request の出来事）を `/hooks/gitea` で受ける。本文のリポジトリが forge `gitea` のプロジェクトに無ければ、署名を見ずに 202 で捨てる（照会も表の更新もしない）。
-  署名（`X-Gitea-Signature` の HMAC-SHA256。秘密はプロジェクトごとに環境変数 `ISSUEHUB_WEBHOOK_SECRET_<プロジェクトの ID の英字を大文字に、`-` を `_` にしたもの>`）が合わなければ 401。配信の ID（`X-Gitea-Delivery`）を `webhook_deliveries` に入れ、同じ ID は 2 回目から何もしない（200）。
+  署名（`X-Gitea-Signature` の HMAC-SHA256。秘密はプロジェクトごとに環境変数 `ISSUEHUB_WEBHOOK_SECRET_<プロジェクトの ID の英字を大文字に、`-` を `_` にしたもの>`）が合わなければ 401（秘密の変数が無いプロジェクトへの配信も、空の鍵で照らさずに 401）。配信の ID（`X-Gitea-Delivery`）を `webhook_deliveries` に入れ、同じ ID は 2 回目から何もしない（200）。
   知らないリポジトリ・pull request 以外の出来事は 202 で捨てる。受けたら該当の PR を Gitea の API から読み直して `pr_states` を更新する（webhook の本文を信じきらない）
 - **定期の照会**: 10 分おきに、確認待ちの `#<PR>` の行とレビュー待ちの行と、開いた Plan の終端でないコード行（`未着手`・`実装中`・`レビュー待ち`・`差し戻し`・`マージ待ち`）の参照が指す PR のうち、まだ取っていないものと、最後に取った状態がマージ済み・閉じた以外のものを、取った時刻によらずすべてそのプロジェクトの forge の API で読み直す（開いた PR だけなので数は少ない）。webhook を取りこぼしても、マージは 10 分（と照会にかかる時間）以内に `pr_states` に入る。手で流す `issuehub prs sync <project>` は、同じ行（確認待ち・レビュー待ち・終端でないコード行）が指す PR を、最後に取った状態によらずすべて読み直す（どの行も指していない PR は、webhook で表に入っていても読まない）。
   照会の間隔は `.env` の `ISSUEHUB_PR_POLL_MINUTES`（既定 10。`0` で定期の照会を止める）で、起動の直後に 1 回流し、その後は間隔ごとに流す
@@ -522,7 +523,7 @@ ai_edu の記録を `ai-edu` プロジェクトへ移し、ai_edu のリポジ�
 | `.claude/rules/` | `plan-review-workflow.md`（記録の書式は残し、置き場・番号・仮の名前・`assign`・番号の衝突・`sync` と `check` の節を issuehub の書き込みと「操作の口」に書き直す）・`git-workflow.md`（記録の直 push・`WIP:` の ② の番号の確かめ・記録の commit の決まりを消す）・`review-roles.md`（下書きと `/ask-codex` の流れを issuehub の下書きと `review-kit` に）・`agent-orchestration.md`（番号の見張りを消す）・`check-placement.md` と `evergreen.md`（`outputs/` の行とリンク） |
 | `.claude/commands/` | `/issue-*`・`/ask-codex`（`review-kit` の流れ）・`/commander`・`/myturn`・`/cleanup`・`/release-plan` ほか、`outputs/` と `issueflow` を読む 20 本を、`issuehub` のコマンドと「操作の口」に |
 | `.agents/skills/` | Codex の `$issue-*`。ネットワークの無い Codex は issuehub を読めないので、`$issue-review` の引数なし・`一覧だけ` は、レビューの待ちの表を作らずに「待ちの一覧は Claude Code の `/issue-review` が issuehub から作り、Codex には `/ask-codex` の `review-kit` で渡す」と答えて止まる（Review を作らない）。`$issue-plan-review`・`$issue-code-review` は今までどおり `.claude/commands/` の同じ名前のファイルを読み、依頼文の一式（`.issuehub-review/<Review の ID>/`）と下書きを読んで下書きにだけ書く |
-| `.claude/hooks/` | `session-pending-reviews.mjs`（レビュー待ちを issuehub の API から）・`session-register.mjs`・`lib/session-ledger.mjs`・`lib/main-lag.mjs`・`advise-dev-server.mjs` の記録を読む所。セッションの開始で、その日の最初の 1 回だけ写しを取る（「バックアップと復元」） |
+| `.claude/hooks/` | `session-pending-reviews.mjs`（レビュー待ちを issuehub の API から）・`session-register.mjs`・`lib/session-ledger.mjs`・`lib/main-lag.mjs`・`advise-dev-server.mjs` の記録を読む所。セッションの開始で、その日の最初の 1 回だけ写しを取る（日の印はプロジェクトと接続先ごとに持つ。「バックアップと復元」） |
 | `.mcp.json` | issuehub の MCP（`/mcp`）を足す。token は各自の環境変数から読む |
 | `scripts/` | `session-handover.mjs`・`backlog-owners.mjs`・`review-queue.mjs`・`reviews-prune-main.mjs`（消す）・`lib/pending-reviews.mjs`・`lib/verify-targets.mjs`（`docs:outputs-drift` を消す）・`lib/release-plan.mjs`・`pr-conflicts.mjs`・`commander-wait`（人の番を `issuehub turn list` から）ほか、利用するファイル → 要る関数の表を PR 7 の本文に書く（I-0758 の B2） |
 | `.gitea/` | `pr-ci.yml` の記録の検査を消す。branch protection の `unprotected_file_patterns` から `outputs/` を外す。リポジトリに issuehub の webhook を足す |
@@ -588,14 +589,14 @@ ai_edu の記録を `ai-edu` プロジェクトへ移し、ai_edu のリポジ�
 2. **PR 2**: DB の migration（「記録の持ち方」の表）と `migrate` のサービス・取り込み・書き出し（`--legacy` を含む）・読む API（一覧・1 件・改訂・版・書き出しの tar.gz）・コマンドの読む口を作る。API の決まり（ページ分け・エラーの形・OpenAPI）をここで入れる。
    自動テスト: 取り込みと書き出しで同じ `outputs/` に戻る・空でないプロジェクトへの取り込みは止まる・取り込んだ後の次の番号が種類ごとの最大 + 1・撤回とやらないを取り込んで書き出すと同じ値に戻る・
    未適用の migration があると適用の前に dump を取り、dump に失敗したら適用しない・2 つの `migrate` を同時に流しても 1 回だけ適用される
-3. **PR 3**: 書き込み（変更のまとまり・番号・`{{id}}` と `{{new:<key>}}`・生成物の取り除き・人が書く状態・検査・409・`dryRun`・上限・凍結・止まるとき）・「操作の口」・token（期限・最後に使った時刻・回数の上限）・メモ・Review の対象版・`review-kit` を作る。
+3. **PR 3**: 書き込み（変更のまとまり・番号・`{{id}}` と `{{new:<key>}}`・生成物の取り除き・人が書く状態・検査・409・`dryRun`・上限・凍結・止まるとき）・「操作の口」・token（期限・最後に使った時刻・回数の上限）・メモ・Review の対象版・`review-kit` を作る。読む口のうち、`turn list`・`audit list`（期限を過ぎた検証・保留の到達・論点。PR を見る指摘は PR 3b）・`records line`・`reviews list` の絞り込み（`--target`・`--target-sha`・`--no-verdict`）・`backlog list` もここで作る。
    プロジェクトの管理のコマンド（`projects create`・`freeze`・`unfreeze`・`drop`）もここで作る。`drop <id> --confirm <id>`（ID を 2 回求め、違えば何もしない）は、凍結中のプロジェクトでは止まる（先に `unfreeze`。切り替えた後に凍結したまま残す `ai-edu` を打ち間違いで消さない）。消すのは、プロジェクトを鍵に持つすべての表の行（記録・改訂・版・番号・導出の表・メモ・token・付けた権限と、後の PR で足す `pr_states`・`pr_files`・`pr_file_ranges`・`webhook_deliveries`・`snapshot_pulls`・`chunks`・`embeddings`・`attachments`・依頼中の印）で、物理的に消して同じ ID を空いた状態に戻す（切り替えの 3 で止めたときと予行の後片付けが、同じ ID への取り込みのやり直しに頼る）。新しく足す表は、`projects` から `ON DELETE CASCADE` で辿れるようにする。storage の中身は参照が無くなるので `storage gc` が消す。作り直したプロジェクトは新しい世代を持つ（「記録の持ち方」の世代）。PR 3 の migration（0002）に入れるのは、`projects.generation`（今ある行には `gen_random_uuid()` で振る）・`api_tokens`・`users` と付けた権限（PR 3 が使う範囲）・`records.review_open`・写しからの復元の「履歴なしの上限」の列で、新しい表は `projects` から `ON DELETE CASCADE` で辿れるようにする。
    生成物の取り除きは、PR 2 が改訂に残すもの（判断ログの 2026-12-08 の「PR 2 の生成物の持ち方」の行と、コードレビュー v1 の行の「行が sync の書く形のときだけ取り除く」）と同じ規則で書き込みにも当て、値が変わって行の形が戻る場合の扱いは [I-0007](../issues/I-0007-spaced-row-after-state-change.md) で決める。
    自動テスト: token なしは 401・期限切れは 401・`read` は 403・凍結中は 423・同時に作った 2 つの起票が別の番号になる（並べて 20 回）・クライアントが書いた ID は 422・消した番号を使い回さない・
    系譜を消す更新・存在しない相手・生成物を手で変えた文書は 422 で何も入らない・`❌ 撤回` と `やらない` は送れて、外すと導出の値に戻る・`base` の後に同じ記録が変わっていれば 409・別の記録だけなら通る・
    起票を作ると同じ版でフローができる・`回収` を書いた Plan がフローに写る・`{{new:<key>}}` がコードの中で置き換わらない・メモの本文の `` ai_edu の起票 `I-new-x` `` が記録の書き込みを止めない・
    操作の口が指定の行だけを変え、語彙の外は 422・行が無ければ 404・棚の保存（操作の口）でも書き込みと同じ検査が流れ、検証の手順の記録の形を壊す保存は 422・どのフローにも属さない開いた Plan を作る変更と、実装の持ち主の無いコード行を残す変更（開いた Plan に、どのフローの実施の対応にも載らない `未着手` の行を足す）は 422 で、`details` にその Plan の ID と行 ID が出て何も入らない・存在しない改訂を対象版にした Review は 422・`review-kit` が対象の改訂と関係する記録と `kit.json` を出す・
-   書き込みの途中で SIGTERM を送っても半端な版が残らない・凍結の判定の直後で待たせた書き込み（REST と操作の口。MCP は PR 3b）と `freeze` を競わせても、`freeze` が返した版の後に版が増えない・状態の行を省いた全文の更新は人の値を変えず、生成物の行だけを変えた全文の更新は 422・写しから戻した後の状態（「履歴なしの上限」を持つ記録と、履歴なしの改訂を指す依頼中の Review。写しを読むコマンドは PR 6 なので、DB の fixture で作る）で、履歴なしの改訂を指す Review の対象版を変えない更新が通る・履歴なしの改訂の読み出しは 410 で、上限を超える改訂は 404・更新しても履歴なしの上限が広がらない・token の値がログと DB に出ない・取り込んだ ai_edu の記録で 1 件の起票が 3 秒以内・`drop` の後に `GET /api/v1/projects/<id>` が 404 で、同じ ID への `import` が通り、消す前の token は 401・`drop` → 同じ ID への `import` の後に、消す前に読み込んだメモリのモデルを使わず（読み直す）、消す前の世代の `base` は 409（`generation_mismatch`）・消す前に取り出した `kit.json` の版と世代で `records push` すると 409・`base` を付けて `baseGeneration` の無い書き込みは 422・今の版より大きい `base` は 409（`base_ahead`）・1 の認証を通った後、ロックの前で待たせた `base` なしの書き込み（作成と操作の口）を、`drop` と同じ ID への `import` の後に再開しても 401 で、新しい世代の版と記録が変わらない・読む口も別のプロセスの `drop` と `import` の後に読み直す・世代の違う `cursor` は 400・`--confirm` の ID が違う `drop` と凍結中の `drop` は何も消さない・`backlog` が今の issueflow の `backlog` と同じ区分を返す（別のブランチの印を除く）
+   書き込みの途中で SIGTERM を送っても半端な版が残らない・凍結の判定の直後で待たせた書き込み（REST と操作の口。MCP は PR 3b）と `freeze` を競わせても、`freeze` が返した版の後に版が増えない・状態の行を省いた全文の更新は人の値を変えず、生成物の行だけを変えた全文の更新は 422・写しから戻した後の状態（「履歴なしの上限」を持つ記録と、履歴なしの改訂を指す依頼中の Review。写しを読むコマンドは PR 6 なので、DB の fixture で作る）で、履歴なしの改訂を指す Review の対象版を変えない更新が通る・履歴なしの改訂の読み出しは 410 で、上限を超える改訂は 404・`review-kit` の一式（対象の今の改訂より古い改訂を含む）を `records push` すると下書きの Review だけが入り、対象の今の改訂の番号と本文が変わらない・一式の下書きでないファイルを書き換えた `records push` は何も送らずに止まる・更新しても履歴なしの上限が広がらない・token の値がログと DB に出ない・取り込んだ ai_edu の記録で 1 件の起票が 3 秒以内・`drop` の後に `GET /api/v1/projects/<id>` が 404 で、同じ ID への `import` が通り、消す前の token は 401・`drop` → 同じ ID への `import` の後に、消す前に読み込んだメモリのモデルを使わず（読み直す）、消す前の世代の `base` は 409（`generation_mismatch`）・消す前に取り出した `kit.json` の版と世代で `records push` すると 409・`base` を付けて `baseGeneration` の無い書き込みは 422・今の版より大きい `base` は 409（`base_ahead`）・1 の認証を通った後、ロックの前で待たせた `base` なしの書き込み（作成と操作の口）を、`drop` と同じ ID への `import` の後に再開しても 401 で、新しい世代の版と記録が変わらない・読む口も別のプロセスの `drop` と `import` の後に読み直す・世代の違う `cursor` は 400・`--confirm` の ID が違う `drop` と凍結中の `drop` は何も消さない・`backlog` が今の issueflow の `backlog` と同じ区分を返す（別のブランチの印を除く）
 4. **PR 3b**: MCP と forge とのつながり（`pr_states`・`pr_files`・Gitea の webhook・定期の照会。照会は Gitea と GitHub）を作る。PR 3b の migration は `pr_states`・`pr_files`・`pr_file_ranges`・`webhook_deliveries` を作り、どれも `projects` から `ON DELETE CASCADE` で辿れるようにする（PR 3 の `drop` の規則）。
    自動テスト（偽の Gitea と偽の GitHub）: `実装中` の行だけが参照する PR がマージされると、webhook なしで定期の照会と `prs sync` が取り、`audit list` と `backlog list` の「済んでいる疑い」に出る・「済んでいる疑い」のファイルの重なり（ai_edu の P-0362 の PR 5 の段 2 の規則: 開いた Plan の `未着手`・`実装中` の行の節（見出しが行 ID で始まる `###`）がコードの書式で挙げるファイルと、Plan の `作成日時` より後にプロジェクトの基準ブランチにマージされ、その Plan の進捗表が参照していない PR の `pr_files` を突き合わせ、名前の 3 つ以上かつ行の挙げたファイルの半分以上で候補にする。`README.md` などのありふれた名前はパスが一致したときだけ数える。行の参照に `重なりは別の作業（#<PR>）` があれば出さない）: ai_edu の基準 `7eb47f005` の P-0340 の PR 2 の節と #999 の変更ファイルを写した固定データで、#999 を参照していない間は `audit list` と `backlog list` の両方に候補（行・PR 番号・重なったファイル・その PR を参照する起票とフロー）として出て、行を `マージ済み · #999` にするか `重なりは別の作業（#999）` を書くと消える・新しい `作成日時` の Plan だけで照会して取り終えた期間を作った後に、それより前に作った Plan を足すと、次の照会（定期の照会と `prs sync` の両方）が広がった期間を取り、その期間に基準ブランチへマージされてどの行も参照していない PR が両方の一覧に候補として出る・一覧のページか PR のファイルの取得を偽の forge で 1 回失敗させた照会の後は、その期間が取り終えた扱いにならず、次の照会で取り直して候補が出る・同じファイルを変えた基準ブランチ向けの PR と保守のブランチ向けの PR のうち、基準ブランチ向けだけが候補になり、保守のブランチ向けの PR の変更ファイルは取らない・開いた Plan の一番古いものより後で、ある Plan の `作成日時` より前にマージされた PR は、その Plan の候補にならず、それより前に作った Plan の候補にはなる・照会の一覧を読んだ後にマージされた PR が、次の照会で取られる・`drop` の後に同じ ID で作ったプロジェクトは `pr_states`・`pr_files`・`pr_file_ranges` を引き継がず、最初の照会で必要な期間の全部を取る・偽の forge の応答（PR の一覧・PR のファイル・PR の状態）を止めている間に `drop` して同じ ID を別のリポジトリで作り直し、応答を返すと、前の結果が `pr_states`・`pr_files`・`pr_file_ranges` に入らず、次の照会が新しいリポジトリの候補を出す・偽の Gitea からマージ済みの PR の状態を取った後に、`audit list` と `backlog list` の「済んでいる疑い」に、終端でない行の PR がマージ済みの Plan が出て、行がすべて終端の Plan と、起票がすべて `やらない` のフローは出ない（PR の状態を取る前は出ない）・凍結の判定の直後で待たせた MCP の書き込みと `freeze` を競わせても、`freeze` が返した版の後に版が増えない・MCP の `tools/list` が上の道具のうち `search` と `similar` を除いたものを返す・token なしは 401・道具の入力の検査とエラーが REST と同じ・署名の違う webhook は 401・同じ配信の ID は 2 回目に何もしない・webhook を受けると PR を読み直して表を直す・
    Gitea が落ちていても確認待ちの一覧が最後の値で返る・定期の照会がマージ済みでない PR と未取得の PR をすべて読み直す・webhook を落としても照会でマージが入る・`pr_states` が変わると `prVersion` が進み、記録の版は進まない・`pr_states` が空（未取得）で Gitea も落ちているとき、線・Review の一覧・確認待ちが 200 で返り、PR の行は「未取得」と出る・2 本のフローが同じ PR を指しても照会は 1 回・マージ済みの PR の行にマージした時刻が出る・同じ番号の PR を指す Gitea のプロジェクトと GitHub のプロジェクトで、照会がそれぞれの forge とリポジトリだけに飛ぶ・GitHub のプロジェクトは webhook なしで、未取得と open の PR が定期の照会でマージ済みになる（両 forge で、出来事を送らずに）・`prs sync` はマージ済みの PR も読み直し、定期の照会は読み直さない・`ISSUEHUB_PR_POLL_MINUTES=0` では定期の照会が流れず、起動の直後の 1 回も流れない・`/hooks/gitea` に forge `github` のプロジェクトのリポジトリの出来事を Gitea の形と正しい署名で送ると 202 で、forge の API を呼ばず表も変わらない・`/hooks/github` は 404・forge なしのプロジェクトは定期の照会も `prs sync` も外への呼び出しが 0 件で、確認待ちの `#<PR>` の行を「未取得」・`confirmable` が真で返し、`confirm` で確認済みにでき、確認の後は確認待ちから消えてフローが導き直され、`pr_states` に行が増えない・forge のあるプロジェクトでは、未取得・開いている PR の行は `confirmable` が偽で、`confirm` が 422 で何も入らず、マージ済みの行だけが確認できる・同じ forge なしの固定の記録で、確認の前と後のどちらでも、PR に基づく `audit list` の指摘（マージ済みの確認待ち）と `backlog list` の照合の印が出ず、期限を過ぎた検証と進捗表で残る Plan は出る
@@ -669,7 +670,7 @@ ai_edu の記録を `ai-edu` プロジェクトへ移し、ai_edu のリポジ�
 - コマンド `issuehub` は、README の手順で `http://localhost:6020/download/issuehub-windows-amd64.exe` から取って PATH の通った所に置いたバイナリ。`issuehub version` で、コマンドとサーバの版が同じことを見ておく。先に `$env:ISSUEHUB_URL = "http://localhost:6020"` と `$env:ISSUEHUB_TOKEN = $W` を設定する
 - 送る本文は issuehub のリポジトリの `fixtures/write/` にある: `issue.json`（題名「書き込みの確認用の起票」の起票を 1 件作る）・`with-id.json`（ID `I-0099` を書いた起票を作る）・
   `plan-with-issue.json`（`key` が `i1` の起票と、`## 系譜` に `| 回収 | {{new:i1}} | |` を書き、進捗表に `PR 1`（未着手）と `検証 1`（手順 3 つ）、論点の表に未決の `論点 1` を持つ Plan を作る）・`broken.json`（`## 系譜` の無い起票を作る）・
-  `ledger.json`（検証台帳に `V-001`（`未`・担当 `verify`・期限 `2099-12-31`）を足し、起票 1 件とそのフローに次の 4 本の Plan を載せる: 「台帳 A」と「台帳 B」（どちらも `PR 1` が `マージ済み`、`検証 1` の参照が `V-001`）・
+  `ledger.json`（検証台帳（`trial` には無いので、ID を書かない種類 `ledger` の作成で作る）に `V-001`（`未`・担当 `verify`・期限 `2099-12-31`）を足し、起票 1 件とそのフローに次の 4 本の Plan を載せる: 「台帳 A」と「台帳 B」（どちらも `PR 1` が `マージ済み`、`検証 1` の参照が `V-001`）・
   「待ち先」（`PR 1` が `未着手`、`検証 1` が `スキップ`）・「保留の確認」（`PR 1` が `マージ済み`、`検証 1` が `保留 2026-01-01〜 · <待ち先の ID>`、`検証 2` が `未`・担当 `verify`・期限 `2026-01-01`））
 - POST は、本文と状態コードの両方を見る形で送る: `curl.exe -s -w "\n%{http_code}\n" -X POST -H "Content-Type: application/json" --data-binary "@<ファイル>" <URL>`（下では「送る」と書く。出力の最後の行が状態コード）。
   書き込みの URL は `http://localhost:6020/api/v1/projects/trial/changesets`
@@ -751,7 +752,7 @@ ai_edu の記録を `ai-edu` プロジェクトへ移し、ai_edu のリポジ�
 - バックアップの置き場は `.env` の `ISSUEHUB_BACKUP_DIR`（開発 PC では `C:/issuehub-backup`）。README の手順で空のディレクトリを作ってある
 - 検証 1b の `$W`・`$R` を使う（`verify/r` は下で取り消す）。`$env:ISSUEHUB_TOKEN = $W`
 
-- [ ] `docker compose exec issuehub issuehub tokens revoke verify/r` を流す → 出力に取り消した名前が出る
+- [ ] `docker compose exec issuehub issuehub tokens revoke --project trial verify/r` を流す → 出力に取り消した名前が出る
 - [ ] `docker compose exec issuehub issuehub projects export trial /tmp/before` の後に `docker compose cp issuehub:/tmp/before C:/issuehub-before` を流す → `C:/issuehub-before/outputs` に `trial` の記録がある
 - [ ] `docker compose exec issuehub issuehub backups create` を流す → 出力に `/backup/<日時>` が出て、`C:/issuehub-backup/<日時>/manifest.json` がある
 - [ ] `curl.exe -s http://localhost:6020/api/v1/projects/trial` と `curl.exe -s http://localhost:6020/api/v1/projects/ai-edu-copy` の出力を控える → 版の番号と種類ごとの次の番号が出ている
@@ -763,8 +764,8 @@ ai_edu の記録を `ai-edu` プロジェクトへ移し、ai_edu のリポジ�
 - [ ] `curl.exe -s -o C:/issuehub-pull.tar.gz "http://localhost:6020/api/v1/projects/trial/export?client=verify-pc"` を流して展開し、`manifest.json` の各ファイルの SHA-256 を `Get-FileHash` で照らす → すべて合い、`curl.exe -s http://localhost:6020/api/v1/projects/trial` の写しの最後の時刻が今で、取った PC の数が 1
 - [ ] 復元の途中で止めた状態を作る: `docker compose down -v` → `docker compose up -d postgres storage` → `backups restore` を流して 5 秒後に `Ctrl+C` で止める → `docker compose up -d issuehub` の後の `docker compose ps` で issuehub が起動しておらず、`docker compose logs issuehub` に「復元に失敗」とある
 - [ ] **写しだけから戻す**: `Rename-Item C:/issuehub-backup C:/issuehub-backup-aside` で同じサーバのバックアップを隠し、`New-Item -ItemType Directory C:/issuehub-backup` で空にする。`docker compose down -v` → `docker compose up -d` で前提の上限まで待ち、`docker compose cp C:/issuehub-pull.tar.gz issuehub:/tmp/pull.tar.gz` → `docker compose exec issuehub issuehub projects restore-snapshot trial /tmp/pull.tar.gz` を流す → 出力の最後の行が「復元済み」で、`curl.exe -s http://localhost:6020/api/v1/projects/trial` の種類ごとの次の番号が、展開した `manifest.json` の値と同じで、forge・リポジトリ・基準ブランチが写しを取る前（`gitea`・`sasaki_yusuke/issuehub-trial`・`main`）と同じ
-- [ ] `$W2 = docker compose exec -T issuehub issuehub tokens create --project trial --scope write --name verify/w2` を作って `$env:ISSUEHUB_TOKEN = $W2` にし、先に `issuehub turn list trial --json` を流して、検証 1c の前提で作った棚の Plan の下書き（写しを取った時点で依頼中）がレビュー待ちに出ていることを見る。続けて `issuehub reviews kit trial <その下書き> --dir C:/issuehub-kit` を流す → `C:/issuehub-kit` に棚の Plan の改訂 1 の本文があり（今の改訂は 1c の保存で進んでいる）、`kit.json` に「履歴なし」が無い。先に `C:/issuehub-kit` の下書きの `対象版` だけを `<棚の Plan>@2` に書き換えて `issuehub records push C:/issuehub-kit -m "対象版を変える"` を流す → 422（`code` は対象の固定）で、`issuehub records get trial <その下書き>` の対象版が `@1` のまま、`turn --json` のレビュー待ちに残っている。`対象版` を `@1` に戻し、`## 判定` を APPROVE で埋めて `issuehub records push C:/issuehub-kit -m "復元後の判定"` で送る → 同じ下書きの ID に判定が入り、`turn --json` のレビュー待ちから消える。`C:/issuehub-kit` は消す（写しの印と対象の改訂から戻り、同じ依頼を再開できた。取り込んだ判定の無い Review が待ちに出ないことは検証 1g の 11 行目）。
-  続けて `issuehub records get trial <棚の Plan> --json` の今の改訂が 3 以上であることを見て（1c の保存で進んでいる）、`issuehub records get trial <棚の Plan> --at 2` と `issuehub reviews new trial --target <棚の Plan>@2 --kind review` を流す → どちらも `code` が履歴なし（`get` は 410、`reviews new` は 422。改訂 2 は写しに無い）。`issuehub issues new trial after-snapshot` を流す → 起票の ID が manifest の次の番号。`issuehub records get trial N-0001` でメモの本文が読める
+- [ ] `$W2 = docker compose exec -T issuehub issuehub tokens create --project trial --scope write --name verify/w2` を作って `$env:ISSUEHUB_TOKEN = $W2` にし、先に `issuehub turn list trial --json` を流して、検証 1c の前提で作った棚の Plan の下書き（写しを取った時点で依頼中）がレビュー待ちに出ていることを見る。続けて `issuehub reviews kit trial <その下書き> --dir C:/issuehub-kit` を流す → `C:/issuehub-kit` に棚の Plan の改訂 1 の本文があり（今の改訂は 1c の保存で進んでいる）、`kit.json` に「履歴なし」が無い。先に `C:/issuehub-kit` の下書きの `対象版` だけを `<棚の Plan>@2` に書き換えて `issuehub records push C:/issuehub-kit -m "対象版を変える"` を流す → 422（`code` は `target_fixed`）で、`issuehub records get trial <その下書き>` の対象版が `@1` のまま、`turn --json` のレビュー待ちに残っている。`対象版` を `@1` に戻し、`## 判定` を APPROVE で埋めて `issuehub records push C:/issuehub-kit -m "復元後の判定"` で送る → 同じ下書きの ID に判定が入り、棚の Plan の今の改訂の番号と本文が push の前と同じで、`turn --json` のレビュー待ちから消える。`C:/issuehub-kit` は消す（写しの印と対象の改訂から戻り、同じ依頼を再開できた。取り込んだ判定の無い Review が待ちに出ないことは検証 1g の 11 行目）。
+  続けて `issuehub records get trial <棚の Plan> --json` の今の改訂が 3 以上であることを見て（1c の保存で進んでいる）、`issuehub records get trial <棚の Plan> --at 2` と `issuehub reviews new trial --target <棚の Plan>@2 --kind review` を流す → どちらも `code` が `revision_unavailable`（`get` は 410、`reviews new` は 422。改訂 2 は写しに無い）。`issuehub issues new trial after-snapshot` を流す → 起票の ID が manifest の次の番号。`issuehub records get trial N-0001` でメモの本文が読める
 - [ ] `Remove-Item -Recurse C:/issuehub-backup` の後に `Rename-Item C:/issuehub-backup-aside C:/issuehub-backup` で戻し、5 行目の手順で `/backup/<日時>` から復元し直して起動し、`$env:ISSUEHUB_TOKEN = $W` に戻す（`verify/w2` は写しから戻した DB にだけあり、ここで消える） → `curl.exe -s http://localhost:6020/api/v1/projects/ai-edu-copy` が `generation` のほかは 4 行目で控えた出力と同じで、`generation` は 4 行目の値とも 6 行目で控えた値とも違い（復元し直すたびに新しい世代になる）、`issuehub records list trial --json` が通る
 
 ### 検証 1e
@@ -772,7 +773,7 @@ ai_edu の記録を `ai-edu` プロジェクトへ移し、ai_edu のリポジ�
 開発 PC のターミナル（PowerShell）で行う。検証 1b の後、同じ compose が起動している状態から始める。MCP と、Gitea の webhook と、Gitea と GitHub の PR の照会を確かめる。使うプロジェクトは `trial`（Gitea）と `trial-gh`（GitHub）、token は `$W`。
 `trial` は検証 1b の前提で Gitea の試しのリポジトリ（README に書いた `sasaki_yusuke/issuehub-trial`。PR #1 と、`trial/a.md`・`trial/b.md`・`trial/c.md` の 3 つを変えた PR #2 が基準ブランチ `main`（`trial` を作るときの `--base-branch`）にマージ済み。#2 のマージの時刻も README に書く。#2 はどの記録も参照しない。#1 は `trial/` の下を変えない）に結んである。webhook の秘密を `.env` の `ISSUEHUB_WEBHOOK_SECRET_TRIAL` に入れてある（値は表示しない）。
 GitHub は、プロジェクト `trial-gh` を `docker compose exec issuehub issuehub projects create trial-gh --forge github --repo sasakiyusuke2017015/issuehub-trial`（README に書いた GitHub の試しのリポジトリ。PR #1 がマージ済み）で作り、読むだけの token を `ISSUEHUB_GITHUB_TOKEN` に入れてある。GitHub の webhook は登録しない。
-送る webhook の本文は `fixtures/webhook/pr-merged.json`（試しのリポジトリの PR #1 がマージされた出来事）。署名は `issuehub dev sign-webhook fixtures/webhook/pr-merged.json` が出す（秘密は `.env` から読み、署名だけを出す）。
+送る webhook の本文は `fixtures/webhook/pr-merged.json`（試しのリポジトリの PR #1 がマージされた出来事）。署名は `issuehub dev sign-webhook --project trial fixtures/webhook/pr-merged.json` が出す（秘密はそのプロジェクトの `.env` の変数から読み、署名だけを出す）。
 **照会の時刻を決めておく**: 始める前に `.env` の `ISSUEHUB_PR_POLL_MINUTES` を `0` にして `docker compose up -d issuehub` で起動し直す（1〜9 行目の間に定期の照会が流れない）。戻すのは 10 行目。
 **`trial` の確認待ちの行**: 始める前に、issuehub のリポジトリの `fixtures/write/gitea-pr-row.json`（Gitea の PR `#1` を指す確認待ちの行を `## 実施の対応` に持つ起票とフロー。確認は空）を検証 1b の「送る」で `trial` の書き込みの URL へ送り、作られた起票とフローの ID を控え（下と検証 1c で「確認待ちの起票」「棚のフロー」と書く）、`curl.exe -s http://localhost:6020/api/v1/projects/trial/prs/1` の状態が「未取得」であることを見ておく。この起票とフローは検証 1c でも使う。
 
@@ -786,7 +787,7 @@ GitHub は、プロジェクト `trial-gh` を `docker compose exec issuehub iss
 - [ ] `docker compose exec issuehub issuehub prs sync trial` を流す → `prs/1` の取った時刻が今に変わる
 - [ ] `fixtures/write/github-pr-row.json`（GitHub の PR `#1` を指す確認待ちの行を持つ起票とフロー）を `trial-gh` の書き込みの URL へ送り（token は `trial-gh` に書ける `$G = docker compose exec -T issuehub issuehub tokens create --project trial-gh --scope write --name verify/g`）、`curl.exe -s http://localhost:6020/api/v1/projects/trial-gh/prs/1` を引く → 送った応答の最後の行が `201`。そのあとに引いた `prs/1` の状態が「未取得」（定期の照会は止めてある）
 - [ ] `.env` の `ISSUEHUB_PR_POLL_MINUTES` を `10` に戻して `docker compose up -d issuehub` で起動し直し、何も送らず `prs sync` も流さずに 11 分待ち、もう一度 `trial-gh` の `prs/1` を引く → 状態が `merged` で、マージした時刻が入っている（定期の照会が GitHub から取った）。`trial` の `prs/1` の取った時刻は 8 行目のまま（マージ済みなので定期の照会は読み直さない）
-- [ ] `fixtures/webhook/pr-merged-github-repo.json`（本文のリポジトリが `sasakiyusuke2017015/issuehub-trial` の、Gitea の形の出来事）を、`issuehub dev sign-webhook` の正しい署名と `X-Gitea-Delivery: verify-2` で `/hooks/gitea` へ送る → 最後の行が `202` で、`trial-gh` と `trial` の `prVersion` が変わらず、`docker compose logs issuehub` に forge の API を呼んだ行が増えない。`/hooks/github` へ POST する → `404`
+- [ ] `fixtures/webhook/pr-merged-github-repo.json`（本文のリポジトリが `sasakiyusuke2017015/issuehub-trial` の、Gitea の形の出来事）を、`issuehub dev sign-webhook --project trial` の正しい署名と `X-Gitea-Delivery: verify-2` で `/hooks/gitea` へ送る → 最後の行が `202` で、`trial-gh` と `trial` の `prVersion` が変わらず、`docker compose logs issuehub` に forge の API を呼んだ行が増えない。`/hooks/github` へ POST する → `404`
 - [ ] `docker compose exec issuehub issuehub prs sync trial-gh` を流す → `trial-gh` の `prs/1` の取った時刻が今に変わり、状態が `merged` のまま（`prs sync` はマージ済みの PR も読み直す）
 - [ ] `fixtures/write/suspect.json`（`作成日時` が `2000-01-01 00:00 JST` の Plan 2 本を持つ起票とフロー。両 Plan の計画行は `承認`。「参照あり」は `PR 1` が `実装中` で参照が `#1`、節 `### PR 1` を置かない。「重なり」は `PR 1` が `未着手` で参照が空、節 `### PR 1` が試しのリポジトリの PR #2 の変えたファイル 3 つ（`trial/a.md`・`trial/b.md`・`trial/c.md`）をコードの書式で挙げる）を `$W` を付けて `trial` の書き込みの URL へ送り（`201`）、`docker compose exec issuehub issuehub prs sync trial` の後に `issuehub audit list trial --json` と `issuehub backlog list trial --json` を流す → どちらにも「済んでいる疑い」として、「参照あり」の `PR 1`（参照の #1 がマージ済み）と、「重なり」の `PR 1`（#2 と重なったファイル 3 つ）が出る（必要な期間が 2000 年まで広がるので、前の照会でどこまで取っていても #2 を取る）
 - [ ] `issuehub records row trial <「重なり」の ID> "PR 1" --state マージ済み --ref "#2"` を流し、2 つの一覧をもう一度流す → 「重なり」の行が消え、「参照あり」の行は残る
@@ -876,7 +877,7 @@ token は、コマンドが標準出力に出す値をそのままシェルの�
 - [ ] `W=$(docker compose exec -T issuehub issuehub tokens create --project ai-edu-rehearsal --scope write --name stg/verify)` を流し、`time` を付けて起票を 1 件作る（`curl -s -w "\n%{http_code}\n" -X POST -H "Authorization: Bearer $W" -H "Content-Type: application/json" -d '{"title":"stg の確認用の起票"}' http://localhost:6020/api/v1/projects/ai-edu-rehearsal/issues`） → 最後の行が `201` で、`real` が 3 秒以内
 - [ ] `docker compose exec issuehub issuehub backups create` を流す → 出力に `/backup/<日時>` が出て、バックアップの置き場に `manifest.json` がある
 - [ ] 開発 PC で `curl.exe -s -o C:/issuehub-pull-stg.tar.gz "<入口の URL>/api/v1/projects/ai-edu-rehearsal/export?client=<自分の PC の名前>"` を流して展開し、`manifest.json` と照らす → すべて合う
-- [ ] `docker compose exec issuehub issuehub tokens revoke stg/verify` を流し、`docker compose exec issuehub issuehub projects drop ai-edu-rehearsal --confirm ai-edu-rehearsal` を流す → `curl -s http://localhost:6020/api/v1/projects` に `ai-edu-rehearsal` が無い
+- [ ] `docker compose exec issuehub issuehub tokens revoke --project ai-edu-rehearsal stg/verify` を流し、`docker compose exec issuehub issuehub projects drop ai-edu-rehearsal --confirm ai-edu-rehearsal` を流す → `curl -s http://localhost:6020/api/v1/projects` に `ai-edu-rehearsal` が無い
 - [ ] `docker compose stop issuehub` を流し、README に書いた ai_edu の stg の web と Storybook の入口を `curl -s -o /dev/null -w "%{http_code}\n"` で引く → どちらも `200`。`docker compose start issuehub` を流して前提の上限まで待つ → issuehub が `healthy` で、ai_edu の 2 つも `200` のまま
 
 ### 検証 2b
@@ -919,7 +920,7 @@ stg の issuehub を Gitea の OAuth2 のアプリとして登録し（リダイ
 - [ ] `/commander` を始め、司令塔に判断を 1 つ出させる → チャットに `#/turn/D<番号>` の URL の 1 行が出て、その URL を開くと材料・選択肢・推奨のある判断のページが開き、issuehub の `#/turn` にもその判断が出る
 - [ ] 棚の `#/turn` で判断に答えて保存する → 司令塔が答えを拾い、チャットに 1 行返す
 - [ ] 確認待ちの行を持つフローを棚で開いたまま、その行の PR をマージする → 画面を読み直さずに、15 分以内にその PR の行が確認待ちの欄に出る（webhook か定期の照会で `pr_states` と `prVersion` が更新されている）
-- [ ] 3 行目のマージの後に `/issue-sync` を流す → マージした PR の Plan の行が `マージ済み` になり、`issuehub changesets list ai-edu` の最後の版の書いた人が自分の token の名前で、口が `ops`
+- [ ] 3 行目のマージの後に `/issue-sync` を流す → マージした PR の Plan の行が `マージ済み` になり、`issuehub changesets list ai-edu` の最後の版の書いた人が自分の token の名前で、口が `api`
 - [ ] issuehub のリポジトリの `fixtures/switch/plan.md`（計画行が `作成中`・PR の行なし・`検証 1` に手順 1 つ・`## 系譜` に `| 回収 | <起票> | |`）を写し、`<起票>` を検証 3a の 4 行目の起票の ID に書き換えて `issuehub plans new ai-edu switch-check --from <写し>` で Plan を作る（下では `<切替の Plan>`）。
   `issuehub records line ai-edu <3a の 4 行目の起票> --json` → 起票のフローの実施の対応に `<切替の Plan>` がある。`<切替の Plan>` で `/issue-plan-review` を流す → issuehub に Review の下書きが作られ、`対象版` が `<Plan の ID>@<改訂>` で、判定が入った後に Plan の計画行の `状態` が判定どおりに変わる（操作の口の `row`）
 - [ ] 5 行目の Review（このセッションの `/issue-plan-review` なので、レビュアー欄の先頭が `Claude Code`）に判定が書かれた後、その `対象版` を控え、`issuehub reviews new ai-edu --target <控えた対象版> --kind review` で同じ対象・対象版の下書きを作り、`/ask-codex plan --review <その下書きの ID>` を流す
@@ -1292,6 +1293,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 2026-12-08 | 計画レビュー v39（Codex・NEEDS WORK）の B1 と N1・N2 を反映した（見送りなし）。B1: 定期の照会・`prs sync`・webhook を受けた読み直しは、始めるときにプロジェクトの世代を控え、`pr_states`・`pr_files`・`pr_file_ranges` を保存するトランザクションで `projects` の行をロックして世代を照らし、行が無いか世代が違えば結果を捨てる。偽の forge の応答を止めている間に `drop` と同じ ID の作り直しをする試験を PR 3b に足した。N1: 当て方で F-0732 の `## 完了条件` の `c4` の文も PR 3・PR 3b と検証 1b・1e に揃える。N2: `trial` を作るコマンドに `--base-branch main` を付け、PR #2 のマージ先を `main` と書いた | Review（R-new12） |
 | 2026-12-08 | Claude Code の途中の計画レビュー 4 回目（NEEDS WORK）の B1・B2 と N1・N2 を反映した（見送りなし）。B1: `pr_files` にマージの時刻と PR の base を持ち、Plan ごとに `作成日時` より後のマージだけを数える。一覧で取った PR は `pr_states` に書かない。B2: `manifest.json` にプロジェクトの設定（forge・リポジトリ・基準ブランチ・記録の置き場の名前・`対象版` を求める Review の作成日の下限）を持たせ、`restore-snapshot` がその設定で作る。N1: 取り終えた期間の終わりは、最初の一覧の要求の前の時刻から 10 分を引いた値。N2: 検証 1e の #1 は `trial/` を変えず、「参照あり」の `PR 1` に節を置かない | Review（R-new13） |
 | 2026-12-08 | Claude Code の途中の計画レビュー 5 回目（NEEDS WORK）の B1 と N1〜N5 を反映した（見送りなし）。B1: ai_edu の PR 7 のフック・スクリプト・コマンドの手順はプロジェクトを `ISSUEHUB_PROJECT` から読む（予行は `ai-edu-copy`、切り替えの後は `ai-edu`）。N1: `restore-snapshot` は同じ ID のプロジェクトが既にあれば止まる。N2: manifest を広げるのは PR 6。N3: `pr_states` は行が指す PR と webhook で受けた PR を持つ。N4: webhook の秘密の変数名と、切り替えの 3 での投入と Gitea への登録、検証 3a の配信の確かめ。N5: 切り替えの 4 で戻すためのブランチを積み直し、1f の (A) の 3・4 行目を流し直す | Review（R-new14） |
+| 2026-12-08 | Claude Code の途中の計画レビュー 6 回目（NEEDS WORK）の B1・B2 と N1〜N8 を反映した（見送りなし）。B1: `review-kit` の一式から `records push` するときは下書きの Review だけを送り、変更は取り出した本文の SHA-256 と比べる。B2: 版の口は `api`・`mcp`・`web`・`import` で、操作の口は呼んだ口で数える（検証 3b を `api` に）。N1: `turn`・`audit`・`records line`・`reviews list` の絞り込みは PR 3。N2: 検証台帳は ID を書かずに作るとサーバが `V` にする。N3: token の名前はプロジェクトの中で一意、`revoke --project`。N4: `step` は `V` と `V-NNN`。N5: サーバの時刻は Asia/Tokyo。N6: `sign-webhook --project`、秘密の無いプロジェクトは 401。N7: 写しの日の印はプロジェクトと接続先ごと。N8: `code` の一覧 | Review（R-new15） |
 
 ## 進捗
 
