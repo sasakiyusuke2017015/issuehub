@@ -7,7 +7,7 @@
 | ステータス | 🟡 実装中 |
 | 作成日時 | 2026-12-05 02:25 JST |
 | 担当 | Claude Code + 笹木さん |
-| ブランチ | issuehub のリポジトリの作業ブランチ（PR 1〜PR 6）・ai_edu の作業ブランチ（PR 7・PR 8） |
+| ブランチ | issuehub のリポジトリの作業ブランチ（PR 1〜PR 6。PR 4 は P-new-issuehub-storage-search）・ai_edu の作業ブランチ（PR 7・PR 8 は P-new-issuehub-cutover） |
 | 優先度 | P2 |
 | 関連 PR | #1 · #2 · #3 · #4 · #5 |
 
@@ -18,7 +18,7 @@
 | 派生先 | I-0002 | 生成 |
 | 分岐先 | P-new-issuehub-cutover | 生成 · PR 7 |
 | 分岐先 | P-new-issuehub-cutover | 生成 · PR 8 |
-| 分岐先 | P-new-issuehub-images | 生成 · PR 4 |
+| 分岐先 | P-new-issuehub-storage-search | 生成 · PR 4 |
 | レビュー | R-0001 | 生成 |
 | レビュー | R-0002 | 生成 |
 | レビュー | R-0003 | 生成 |
@@ -328,7 +328,7 @@ issueflow の `check` の規則を、記録の中核のライブラリ（下）�
 PostgreSQL がデッドロックとして書き込みを落としたときは、何も入れずに 503（`code` は `deadlock`）を返す。送り直してよい（`opId` を付けていれば同じ `opId` で）。
 
 - **`dryRun`**: `?dryRun=1` で 1〜6 を行って戻し、入るはずの結果か 422 を返す
-- **画像の口**（PR 4）: 画像の口（`images` の送り方・名前の形・同じファイルに解決される名前・`storage_keys`・置き始めた中身の回収（`storage_uploads`）・`revision_images`・画像の参照の検査・取り込みと書き出しの画像・`images put`・`records checkout` と `records push` の画像）と「storage を先に置く」は、[P-new-issuehub-images](P-new-issuehub-images.md#画像の口) に移した。7 の `images` とメモの添付のキーの確かめ（`image_missing`）は PR 4 で入れる（実装計画の 5）
+- **画像の口**（PR 4）: 画像の口（`images` の送り方・名前の形・同じファイルに解決される名前・`storage_keys`・置き始めた中身の回収（`storage_uploads`）・`revision_images`・画像の参照の検査・取り込みと書き出しの画像・`images put`・`records checkout` と `records push` の画像）と「storage を先に置く」は、[P-new-issuehub-storage-search](P-new-issuehub-storage-search.md#画像の口) に移した。7 の `images` とメモの添付のキーの確かめ（`image_missing`）は PR 4 で入れる（実装計画の 5）
 - **操作の ID**: 書き込みの口（変更のまとまり・操作の口・起票・メモ）は任意の `opId`（UUID）を受ける。同じプロジェクトに同じ `opId` と同じ要求の指紋が来たら、書き込まずに前の結果を返す（書き込みの 2 で権限を確かめ直した後）。要求の指紋は、その要求の意味を決める入力の SHA-256 で、メソッド・パス（口の種類・操作の名前・対象の記録の ID を含む。`.../records/<ID>/ops/priority` の `<ID>` も入る）・クエリ（`dryRun`）・本文を区切って並べたものから作る。同じ `opId` と本文で対象の記録だけを変えた要求は指紋が違うので、前の結果を返さずに 409（`code` は `op_id_reused`）。`op_results`（プロジェクト・`opId`・要求の指紋・結果）に 7 日持つ（`projects` から `ON DELETE CASCADE`）。棚の画面は保存ごとに `opId` を付け、送り直しは同じ `opId` で送る
 - **上限**: 1 回の変更は 200 記録・本文の合計 5MB まで（超えたら 413）。取り込み（コンテナの中のコマンド）はこの上限を当てない
 - **凍結**: `issuehub projects freeze <id>` も同じ `projects` の行を `SELECT ... FOR UPDATE` で取ってから印を立て、コミットした時点の版の番号を返す。走っていた書き込みは、凍結より先にコミットしたか、凍結の後にロックを取って 423 で戻るかのどちらかになり、凍結の後に版は進まない。`unfreeze` も同じロックで印を外す（凍結していないプロジェクトには何もせず、凍結していないと出して終了コード 0 で返す。後片付けの手順で 2 回流しても止まらない）
@@ -507,7 +507,7 @@ PostgreSQL がデッドロックとして書き込みを落としたときは、
 
 ### storage
 
-storage（バケットとキー・置く中身と大きさ・受けるときの確かめ・配り方・`storage gc`・消したプロジェクトの中身・置き始めたまま残った中身）は [P-new-issuehub-images](P-new-issuehub-images.md#storage) に移した（PR 4）。
+storage（バケットとキー・置く中身と大きさ・受けるときの確かめ・配り方・`storage gc`・消したプロジェクトの中身・置き始めたまま残った中身）は [P-new-issuehub-storage-search](P-new-issuehub-storage-search.md#storage) に移した（PR 4）。
 
 ### バックアップと復元
 
@@ -546,8 +546,8 @@ ai_edu の切り替え（変えるもの（PR 7）・戻すための PR・切り
 
 - この Plan と起票・フロー・Review は、issuehub のリポジトリ（GitHub）の記録。2026-12-07 に ai_edu の記録から番号を振り直して移した（ai_edu の P-0440 → P-0001・F-0732 → F-0001。対応は冒頭の注記）。issuehub が動くまでは、このリポジトリの `outputs/` を issueflow で持ち、PR 6 の後に issuehub の `issuehub` プロジェクト（forge `github`）へ取り込む
 - **ID はプロジェクトの中でだけ一意**。この Plan の本文の ID は、断りが無ければ ai_edu の記録の番号（巻き取る記録の P-0247 など）。この Plan 自身と起票・フローは「issuehub の P-0001」と書く。検証で `ai-edu-copy`・`ai-edu`（ai_edu の記録）の記録を指すときは ai_edu の番号を使う（ai_edu の P-0001 は別の Plan）
-- **ai_edu 側の受け皿**: ai_edu の P-0440 とそのフロー F-0732 は、ai_edu の記録として残す。P-0440 は設計と手順を issuehub の P-0001 に任せ、進捗表に P-0001 と同じ ID の行（PR 1〜PR 8・検証 1a〜3b）を持つ。issuehub のリポジトリの PR の行（PR 1〜PR 6）の `参照` は `PR なし（issuehub のリポジトリの PR #<番号>）`、ai_edu の PR（PR 7・PR 8）は ai_edu の `#<番号>`。F-0732 が巻き取った ai_edu の起票を持ち、完了条件ごとに P-0440 の決まった行だけを結ぶ（「巻き取る記録」の「当て方」の表。issuehub の F-0001 も同じ表で P-0001 の行を結ぶ）。P-0440 の検証の行は、P-0001 の同じ ID の節の手順を済ませた後に棚で `済み` にし、備考に `issuehub の P-0001 の手順で確認` と書く。issuehub の P-0001 の同じ行も同じ日に `済み` にする
-- **進捗表の `参照`**: このリポジトリの記録の `#<番号>` は issuehub のリポジトリ（GitHub）の PR だけを指す。PR 1〜PR 6（PR 3b を含む）は `#<番号>`。ai_edu の PR（PR 7・PR 8）は `PR なし（ai_edu の Gitea の PR #<番号>）` と書き、照合の対象から外す（ai_edu の P-0440 の進捗表には ai_edu の `#<番号>` で書く）
+- **ai_edu 側の受け皿**: ai_edu の P-0440 とそのフロー F-0732 は、ai_edu の記録として残す。P-0440 は設計と手順を issuehub の P-0001 とその子 Plan（PR 4 と検証 1h は P-new-issuehub-storage-search、PR 7・PR 8 と検証 1f・1g・3a・3b は P-new-issuehub-cutover）に任せ、進捗表にそれらと同じ ID の行（PR 1〜PR 8・検証 1a〜3b）を持つ。issuehub のリポジトリの PR の行（PR 1〜PR 6）の `参照` は `PR なし（issuehub のリポジトリの PR #<番号>）`、ai_edu の PR（PR 7・PR 8）は ai_edu の `#<番号>`。F-0732 が巻き取った ai_edu の起票を持ち、完了条件ごとに P-0440 の決まった行だけを結ぶ（「巻き取る記録」の「当て方」の表。issuehub の F-0001 も同じ表で P-0001 と子 Plan の行を結ぶ）。P-0440 の検証の行は、P-0001 か子 Plan の同じ ID の節の手順を済ませた後に棚で `済み` にし、備考に `issuehub の P-0001 の手順で確認`（子 Plan の節なら子 Plan の ID）と書く。issuehub の P-0001 か子 Plan の同じ行も同じ日に `済み` にする
+- **進捗表の `参照`**: このリポジトリの記録の `#<番号>` は issuehub のリポジトリ（GitHub）の PR だけを指す。PR 1〜PR 6（PR 3b を含む）は `#<番号>`。ai_edu の PR（P-new-issuehub-cutover の PR 7・PR 8）は `PR なし（ai_edu の Gitea の PR #<番号>）` と書き、照合の対象から外す（ai_edu の P-0440 の進捗表には ai_edu の `#<番号>` で書く）
 
 ## 実装計画
 
@@ -568,7 +568,7 @@ ai_edu の切り替え（変えるもの（PR 7）・戻すための PR・切り
 4. **PR 3b**: MCP と forge とのつながり（`pr_states`・`pr_files`・Gitea の webhook・定期の照会。照会は Gitea と GitHub）を作る。PR 3b の migration は `pr_states`・`pr_files`・`pr_file_ranges`・`webhook_deliveries` を作り、どれも `projects` から `ON DELETE CASCADE` で辿れるようにする（PR 3 の `drop` の規則）。
    自動テスト（偽の Gitea と偽の GitHub）: `実装中` の行だけが参照する PR がマージされると、webhook なしで定期の照会と `prs sync` が取り、`audit list` と `backlog list` の「済んでいる疑い」に出る・「済んでいる疑い」のファイルの重なり（ai_edu の P-0362 の PR 5 の段 2 の規則: 開いた Plan の `未着手`・`実装中` の行の節（見出しが行 ID で始まる `###`）がコードの書式で挙げるファイルと、Plan の `作成日時` より後にプロジェクトの基準ブランチにマージされ、その Plan の進捗表が参照していない PR の `pr_files` を突き合わせ、名前の 3 つ以上かつ行の挙げたファイルの半分以上で候補にする。`README.md` などのありふれた名前はパスが一致したときだけ数える。行の参照に `重なりは別の作業（#<PR>）` があれば出さない）: ai_edu の基準 `7eb47f005` の P-0340 の PR 2 の節と #999 の変更ファイルを写した固定データで、#999 を参照していない間は `audit list` と `backlog list` の両方に候補（行・PR 番号・重なったファイル・その PR を参照する起票とフロー）として出て、行を `マージ済み · #999` にするか `重なりは別の作業（#999）` を書くと消える・新しい `作成日時` の Plan だけで照会して取り終えた期間を作った後に、それより前に作った Plan を足すと、次の照会（定期の照会と `prs sync` の両方）が広がった期間を取り、その期間に基準ブランチへマージされてどの行も参照していない PR が両方の一覧に候補として出る・一覧のページか PR のファイルの取得を偽の forge で 1 回失敗させた照会の後は、その期間が取り終えた扱いにならず、次の照会で取り直して候補が出る・同じファイルを変えた基準ブランチ向けの PR と保守のブランチ向けの PR のうち、基準ブランチ向けだけが候補になり、保守のブランチ向けの PR の変更ファイルは取らない・開いた Plan の一番古いものより後で、ある Plan の `作成日時` より前にマージされた PR は、その Plan の候補にならず、それより前に作った Plan の候補にはなる・照会の一覧を読んだ後にマージされた PR が、次の照会で取られる・`drop` の後に同じ ID で作ったプロジェクトは `pr_states`・`pr_files`・`pr_file_ranges` を引き継がず、最初の照会で必要な期間の全部を取る・偽の forge の応答（PR の一覧・PR のファイル・PR の状態）を止めている間に `drop` して同じ ID を別のリポジトリで作り直し、応答を返すと、前の結果が `pr_states`・`pr_files`・`pr_file_ranges` に入らず、次の照会が新しいリポジトリの候補を出す・偽の Gitea からマージ済みの PR の状態を取った後に、`audit list` と `backlog list` の「済んでいる疑い」に、終端でない行の PR がマージ済みの Plan が出て、行がすべて終端の Plan と、起票がすべて `やらない` のフローは出ない（PR の状態を取る前は出ない）・凍結の判定の直後で待たせた MCP の書き込みと `freeze` を競わせても、`freeze` が返した版の後に版が増えない・MCP の `tools/list` が上の道具のうち `search` と `similar` を除いたものを返す・token なしは 401・道具の入力の検査とエラーが REST と同じ・署名の違う webhook は 401・同じ配信の ID は 2 回目に何もしない・前の世代で署名を確かめた配信を、配信の ID を入れる前で止め、`drop` と同じ ID・同じリポジトリでの作り直しの後に再開すると、配信の ID が入らずに 202 で、新しい世代へ同じ配信の ID を送ると受け付けて PR を読み直す・webhook を受けると PR を読み直して表を直す・
    Gitea が落ちていても確認待ちの一覧が最後の値で返る・定期の照会がマージ済みでない PR と未取得の PR をすべて読み直す・webhook を落としても照会でマージが入る・`pr_states` が変わると `prVersion` が進み、記録の版は進まない・`pr_states` が空（未取得）で Gitea も落ちているとき、線・Review の一覧・確認待ちが 200 で返り、PR の行は「未取得」と出る・2 本のフローが同じ PR を指しても照会は 1 回・マージ済みの PR の行にマージした時刻が出る・同じ番号の PR を指す Gitea のプロジェクトと GitHub のプロジェクトで、照会がそれぞれの forge とリポジトリだけに飛ぶ・GitHub のプロジェクトは webhook なしで、未取得と open の PR が定期の照会でマージ済みになる（両 forge で、出来事を送らずに）・`prs sync` はマージ済みの PR も読み直し、定期の照会は読み直さない・`ISSUEHUB_PR_POLL_MINUTES=0` では定期の照会が流れず、起動の直後の 1 回も流れない・`/hooks/gitea` に forge `github` のプロジェクトのリポジトリの出来事を Gitea の形と正しい署名で送ると 202 で、forge の API を呼ばず表も変わらない・`/hooks/github` は 404・forge なしのプロジェクトは定期の照会も `prs sync` も外への呼び出しが 0 件で、確認待ちの `#<PR>` の行を「未取得」・`confirmable` が真で返し、`confirm` で確認済みにでき、確認の後は確認待ちから消えてフローが導き直され、`pr_states` に行が増えない・forge のあるプロジェクトでは、未取得・開いている PR の行は `confirmable` が偽で、`confirm` が 422 で何も入らず、マージ済みの行だけが確認できる・同じ forge なしの固定の記録で、確認の前と後のどちらでも、PR に基づく `audit list` の指摘（マージ済みの確認待ち）と `backlog list` の照合の印が出ず、期限を過ぎた検証と進捗表で残る Plan は出る
-5. **PR 4**: [P-new-issuehub-images](P-new-issuehub-images.md#実装計画) に移した（storage と添付・画像の口・全文検索・埋め込みの生成・ベクトル検索と似た記録）
+5. **PR 4**: [P-new-issuehub-storage-search](P-new-issuehub-storage-search.md#実装計画) に移した（storage と添付・画像の口・全文検索・埋め込みの生成・ベクトル検索と似た記録）
 6. **PR 5**: 棚の画面（今の棚の React を移す・「巻き取る記録」の画面の要件）と、その API（今の棚の API と同じ形）・保存（操作の口）・forge の OAuth のログイン（Gitea・GitHub）・自動の更新を作る。棚の API は `Accept-Encoding: gzip` に圧縮で答える。今の棚の起票を Plan に引き継ぐボタン（`/api/issue/adopt`）は移さない（引き継ぎは `submit_changeset` で行う）。先に ai_edu の PR で `@ai-education/ui` を Registry に公開する。画面は `web/` でビルドし、成果物をバイナリに埋め込む。画面が使う API の型は OpenAPI の文書から作る。
    画面の試験（ブラウザで動かす自動テスト。固定の記録を入れたプロジェクトで、幅は 390px と 1440px）。「巻き取る記録」の 4 で「PR 5 の画面の試験」に結んだものは、ここに書いた操作と期待で確かめる:
    - **入力の保護**（P-0355 検証 2）: 検証の一覧でチェックを入れたまま担当や語句の絞り込みを変える → 確認は出ず、チェックが残る。入力のある 7 つの画面（起票のメモ欄・起票する・課題の編集・Plan の検証のチェック・論点・確認待ち・検証の一覧）でそれぞれ入力してから左のペインで別の画面へ移る → 破棄の確認が出て、取り消すと入力と画面がそのまま残り、承認したときだけ移る。
@@ -601,7 +601,7 @@ ai_edu の切り替え（変えるもの（PR 7）・戻すための PR・切り
 「巻き取る記録」で元の Plan の検証をスキップにした行は、どの手順で同じことを確かめるかを「巻き取る記録」の 4 に書いた。
 開発 PC の PowerShell では、各検証の始めに `[Console]::OutputEncoding = [Text.Encoding]::UTF8` を流す（`curl.exe` の UTF-8 の出力を崩さない）。JSON の fixture を書き換えるときは `[IO.File]::WriteAllText(<パス>, <JSON>, (New-Object Text.UTF8Encoding $false))` で BOM なしに書く（サーバと `records push` は先頭の BOM を取り除いてから読む）。
 行う順は 1a → 1b → 1e → 1c → 1d → 1h（PR 6 の後）→ 2a → 2b → 1f → 1g（PR 7 と戻すための PR のブランチを作った後・PR 7 のマージの前）→ 3a → 3b。各検証は、使うプロジェクトと token を前提に書く。
-検証 1h は [P-new-issuehub-images](P-new-issuehub-images.md#検証-1h) に、検証 1f・1g・3a・3b は [P-new-issuehub-cutover](P-new-issuehub-cutover.md#検証) に移した。
+検証 1h は [P-new-issuehub-storage-search](P-new-issuehub-storage-search.md#検証-1h) に、検証 1f・1g・3a・3b は [P-new-issuehub-cutover](P-new-issuehub-cutover.md#検証) に移した。
 
 ### 検証 1a
 
@@ -674,6 +674,7 @@ ai_edu の切り替え（変えるもの（PR 7）・戻すための PR・切り
 ログインは forge の OAuth で、1〜4 行目はログインせず、5 行目で Gitea でログインして 27 行目まで続ける。28 行目で GitHub のログインに替え、29・30 行目は GitHub でログインしたまま行う（29・30 行目は読むだけ。`ai-edu-copy` はどちらの forge のログインでも読むだけ）。README の手順で、開発 PC の issuehub を Gitea の OAuth2 のアプリと GitHub の OAuth App として登録し（リダイレクト先は Gitea が `http://localhost:6020/auth/callback/gitea`、GitHub が `http://localhost:6020/auth/callback/github`）、
 `docker compose exec issuehub issuehub users grant gitea:<自分の Gitea のユーザー名> trial` と `docker compose exec issuehub issuehub users grant github:<自分の GitHub のユーザー名> trial` で `trial` に書けるようにしておく。`ai-edu-copy` には書けるようにしない。
 ターミナルの `ISSUEHUB_TOKEN` は `$W` のまま（検証 1b の 24 行目で戻してある）。
+下の前提の画像と 6・12 行目は画像の口を使うので、この検証は PR 4（[P-new-issuehub-storage-search](P-new-issuehub-storage-search.md)）が入った後に行う。
 画面の確かめ用の記録を、issuehub のリポジトリの `fixtures/board/board.json` で `trial` に作っておく。`board.json` の Plan の `## 系譜` には `| 回収 | <確認待ちの起票> | |` があるので、写しを作ってそこを検証 1e の前提で控えた起票の ID に書き換えてから、検証 1b の「送る」で `$W` を付けて送る（Plan が棚のフローに入る）。作られるのは:
 「棚の確認用」の Plan（送る前に `fixtures/board/shot.png` を画像の口へ `curl.exe -s -X POST -H "Authorization: Bearer $W" -H "Content-Type: image/png" --data-binary "@fixtures/board/shot.png" http://localhost:6020/api/v1/projects/trial/images` で送り（`Content-Type` は 1 つの値だけにする。2 つ以上だと 400）、応答の JSON の `key` の値を写しの `images` の `{{new:plan}}/shot.png` に書く。`検証 1` に前提の段落と未の手順が 4 つ。手順 2 に `fixtures/board/shot.png` の画像と `https://example.test/` へのリンク、手順 3 に語 `shelf-check-token` を含むコードブロック。
 手順の無い `検証 2` と `検証 3`（どちらも `未`・担当 `verify`・期限 `2099-12-31`）。論点の表に未決の `論点 1` と `論点 2`）。
@@ -825,7 +826,7 @@ stg の issuehub を Gitea の OAuth2 のアプリとして登録し（リダイ
 | migration が途中で失敗して DB が壊れる | Medium | 適用の前に dump を取り、取れなければ適用しない。advisory lock で 1 つずつ流す。戻すのは dump からの復元 |
 | stg サーバのメモリ（3.5GB）が足りず、ai_edu の stg のサービスが落ちる | Medium | コンテナに上限を付け、検証 2a で起動の前後を見る。足りなければ issuehub の compose だけを `down` する。埋め込みは、はじめ起動しない |
 
-画像と添付のリスクは [P-new-issuehub-images](P-new-issuehub-images.md#リスク) に、切り替えのリスク（途中の書き込み・戻したくなる・開いている PR・Codex のレビュー）は [P-new-issuehub-cutover](P-new-issuehub-cutover.md#リスク) に移した。
+画像と添付のリスクは [P-new-issuehub-storage-search](P-new-issuehub-storage-search.md#リスク) に、切り替えのリスク（途中の書き込み・戻したくなる・開いている PR・Codex のレビュー）は [P-new-issuehub-cutover](P-new-issuehub-cutover.md#リスク) に移した。
 
 ## 論点
 
@@ -999,7 +1000,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 - ai_edu の P-0440 を受け皿の形（P-0001 と同じ ID の行。「記録の持ち方（この Plan）」）に書き直す。
 - F-0732 の `## 起票の対応` の起票ごとに、担当（笹木さん）が条件を確かめて `確認`（`YYYY-MM-DD 笹木`）を書く。`仮:` の条件を残さない。issuehub の F-0001 の I-0001 の行も同じ日に確かめて書く
 - ai_edu の F-0732（P-0440 のフロー）の `## 完了条件` を、仮の `c1` から次の 4 つに書き直し、`## 実施の対応` を条件ごとに下の表の P-0440 の行と、F-0732 が引き継いだ P-0439 の検証 1（`c2`・役割 `検証`）だけで書く（`行` が `—` の対応を残さない。1 行 1 つの行 ID・実装の行は役割 `実装`、検証の行は役割 `検証`）。
-  issuehub の F-0001 の `## 実施の対応` も、同じ表を P-0001 の行で書く（P-0439 は ai_edu の記録なので F-0001 には載せない）
+  issuehub の F-0001 の `## 実施の対応` も、同じ表を P-0001 の行（PR 4 と検証 1h は P-new-issuehub-storage-search、PR 7・PR 8 と検証 1f・1g・3a・3b は P-new-issuehub-cutover の行）で書く（P-0439 は ai_edu の記録なので F-0001 には載せない）
 
   | 条件 | 内容 | 実装の行 | 検証の行 |
   |---|---|---|---|
@@ -1165,7 +1166,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 2026-12-08 | Claude Code の途中の計画レビュー 11 回目（NEEDS WORK）の B1〜B3 と N1・N2 を反映した（見送りなし）。B1: 画像の口と添付の受け取りは、行を取った後に storage に中身があるかを HEAD で確かめ、無ければ置く（上書きしないのは中身があるときだけ）。コミットの 7 も行を取った後に HEAD で中身を確かめ、無ければ 422（`image_missing`）。gc の候補は `storage_keys` から選び、中身を消した後に落ちて行だけが残っても、コミットは通らず送り直しで置き直る。storage のキーをプロジェクトの ID ではなく `projects.storage_prefix`（行を作るときに振る UUID。使い回さない）の下に置き、`drop` は同じトランザクションで接頭辞を `storage_dropped`（CASCADE で消えない表）に入れ、gc がその下を消す。PR 4 の試験に gc の途中の停止と `drop` の後の gc を足した。B2: 画像の名前を 1 段のファイル名（`/`・`\`・`..`・制御文字なし・100 文字まで・`png`・`jpg`・`jpeg`・`webp`）にし、本文が参照してよいのは自分の置き場だけ、外れれば 422（`invalid_image_ref`）。`records checkout` の配置を `<dir>/<置き場>/<ID>-<slug>.md` と `<dir>/shots/<ID>/` に決め、取り出し・書き出し・`restore-snapshot`・PC での写しの展開はパスが置き場の中に収まることを確かめてから書く。git からの取り込みにも同じ規則を当てる。PR 4・PR 6 の試験を足した。B3: 切り替えの 4 の (6) と検証 1f の前提に、`ai-edu-rb` が 404 であることの確かめ（残っていれば `unfreeze` → `drop`）と予行の clone の `fetch origin` を足し、切り替えの 4 では `$S` に切替元の sha を入れて merge-base が同じことを確かめる。「途中で止めるとき」に、(6) を始めていたら clone を戻して `ai-edu-rb` を消すことを足した。N1: コミットの 7 はキーの昇順で行を取り、デッドロックで落ちたら 503（`deadlock`。送り直してよい）。N2: 凍結していないプロジェクトへの `unfreeze` は何もせず終了コード 0（PR 3 の試験に足した）。あわせて、判断ログに残っていた古い仮の名前 `R-new11`〜`R-new19` を振った番号 `R-0064`〜`R-0072` に直した | Review（R-new3-extract-issueflow-review） |
 | 2026-12-08 | 計画レビュー v41（Codex・NEEDS WORK）の B1〜B4 と N1・N2 を反映した（見送りなし）。B1: 切り替えの 4 で、(2) で直さないときは照合した PR 7 の先頭を `$H` に控え、(3) で APPROVE を取り直したときはその Review の `比較元` と `対象版` を控えて `対象版` を `$H` にする。(4) で PR 7 の `head.sha` と `$H`（と比較元が切替元の sha であること）を照合してから `$P7` に固定する。(7) で develop の先頭が切替元の sha のままであることも確かめ、進んでいれば (1) に戻る。(8) のマージは Gitea の API に `head_commit_id` で `$P7` を指定する（head が違えばマージされない）。2 の停止を、4 のマージまでは develop へのすべてのマージと push に広げ、「途中で止めるとき」で解く。B2: 画像の名前に Windows で使えない文字と予約名を禁じ、1 つの改訂の対応の中で大文字小文字を畳んで同じになる名前を 422（`invalid_image_ref`）にする。取り込み・書き出し・`checkout`・`restore-snapshot`・PC での写しの展開も書く前に照合する。PR 4 の試験を足した。B3: 書き込みの 2 で、ロックの後にまず token と権限を今の世代で確かめ直し、その後で `op_results` を引く。同じ要求かの照合を、メソッド・パス（操作と対象の記録の ID）・クエリ・本文から作る要求の指紋にした。PR 3 の試験に、権限を失った再送と、対象だけを変えた同じ `opId` と本文の要求を足した。B4: PUT の前に別のトランザクションで `storage_uploads` に回収の対象を入れてコミットし、PUT からコミットまでキーの advisory lock を持つ（取り込みと `restore-snapshot` は接頭辞の advisory lock）。gc は 24 時間を過ぎた `storage_uploads` の行を、ロックを取れたときだけ、`storage_keys` に行が無ければ中身ごと消す。PR 4 の試験を足した。N1: `backups restore` は「DB を戻した（記録 N 件）」と storage の進み具合を出し、検証用の `--pause-after-db` で DB を戻した後に待つ。検証 1d の 11 行目はそこで止めて、途中まで戻ったことを確かめてから印と migrate を見る（PR 6 の試験にも足した）。N2: 棚の保存の説明を画像の口の決まり（本文は相対パス・キーは `images`）に揃え、「巻き取る記録」の画面の要件の期限とスキップの検証先を検証 1c の 31・34 行目にした | Review（R-new-extract-issueflow-review） |
 | 2026-12-08 | 計画レビュー v42（Codex・NEEDS WORK）の B1〜B4 と N1 を反映した（見送りなし）。直しは指摘を塞ぐ最小の決まりにとどめた。B1: 切り替えの 4 の (7) で develop が切替元の sha から動いていたら（コードだけの commit でも）、切り替えを中止して「途中で止めるとき」で片付け、2 から新しい切替元の sha でやり直す（古い sha のまま (1) に戻らない）。検証 1f の前置きも同じ再開先と sha の条件にした。B2: (8) で成功の応答が返らなければ、停止を保ったまま PR の `merged` と `git merge-base --is-ancestor $P7 origin/develop` でマージの有無を照合し、マージ済みなら先へ、未マージなら送り直すか、PR 7 を閉じて照合し直してから片付け、分からない間は `drop` しない。「途中で止めるとき」を揃え、検証 1f の最後に試しのリポジトリで照合と `head_commit_id` を確かめる行を足した。B3: 画像の名前を ASCII の英数字と `_`・`-`・`.` に絞り（拡張子は小文字）、予約名に `COM0`・`LPT0` と最初の `.` より前の部分の判定を足した。正規化の違う書き方と上付き数字の予約名は形の検査で外れる。棚の画面は名前を `image-<連番>.<拡張子>` に付け直す。PR 4・PR 6 の試験を足した。B4: 画像の口はキーのロックを取った後・PUT の前に自分の `storage_uploads` の行があることを確かめ、無ければ PUT せず 503（`upload_expired`）。取り込みと `restore-snapshot` は接頭辞のロックの後・最初の PUT の前に自分の行がすべてあることを確かめ、欠けていれば止まる。gc はキーのロックの後に行を確かめ直す。PR 4 の試験を足した。N1: リスク表の切り替えの行から「ai_edu の切り替え」へリンクし、2 の停止の範囲・4 の head の照合と `head_commit_id`・応答が分からないときの扱いを書いた | Review（R-new4-extract-issueflow-review） |
-| 2026-12-08 | 画像（PR 4）と切り替え（PR 7・PR 8）を子 Plan に切り出した。理由: 計画レビュー v41・v42 の BLOCKER 8 件がこの 2 つの範囲だけで、PR 3 の着手を止めていたため（人の判断） | 子 Plan は P-new-issuehub-images（PR 4・検証 1h）と P-new-issuehub-cutover（PR 7・PR 8・検証 1f・1g・3a・3b）。本文は移しただけで、設計は変えていない。この Plan には PR 3・PR 3b・PR 5・PR 6 が読む所と、子 Plan への 1 行の行き先を残した |
+| 2026-12-08 | 画像（PR 4）と切り替え（PR 7・PR 8）を子 Plan に切り出した。理由: 計画レビュー v41・v42 の BLOCKER 8 件がこの 2 つの範囲だけで、PR 3 の着手を止めていたため（人の判断） | 子 Plan は P-new-issuehub-storage-search（PR 4・検証 1h）と P-new-issuehub-cutover（PR 7・PR 8・検証 1f・1g・3a・3b）。本文は移しただけで、設計は変えていない。この Plan には PR 3・PR 3b・PR 5・PR 6 が読む所と、子 Plan への 1 行の行き先を残した |
 
 ## 進捗
 
@@ -1179,7 +1180,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | PR | PR 2 | DB の migration・取り込み・書き出し・読む API・コマンドの読む口（issuehub のリポジトリ） | マージ済み | v11 APPROVE · #4 · 人の確認: DB の migration（issuehub 専用の DB） |
 | PR | PR 3 | 書き込み・番号・検査・人が書く状態・版・操作の口・token・メモ・Review の対象版・review-kit・backlog（issuehub のリポジトリ） | 未着手 | #5 · 人の確認: 認証と書き込みの口 |
 | PR | PR 3b | MCP・Gitea の webhook・PR の状態の表・Gitea と GitHub の定期の照会（issuehub のリポジトリ） | 未着手 | — · 人の確認: Gitea に webhook を足す |
-| PR | PR 4 | storage と添付・全文検索・埋め込み・ベクトル検索（issuehub のリポジトリ） | 統合 | P-new-issuehub-images |
+| PR | PR 4 | storage と添付・全文検索・埋め込み・ベクトル検索（issuehub のリポジトリ） | 統合 | P-new-issuehub-storage-search |
 | PR | PR 5 | 棚の画面（SPA。今の棚の画面を移す）と API・保存・forge の OAuth のログイン・自動の更新（issuehub のリポジトリ） | 未着手 | — · 人の確認: Gitea に OAuth2 のアプリ、GitHub に OAuth App を登録する |
 | PR | PR 6 | Dockerfile・compose・migrate・README・コマンドのバイナリを配る口・バックアップと復元・書き出しの写し・image の push・stg に立てる（issuehub のリポジトリ） | 未着手 | — · 人の確認: stg サーバ（共有環境）に新しい compose を立てる |
 | PR | PR 7 | ai_edu の切り替え（ai_edu の PR。ai_edu の P-0440 の行と同じ）（outputs/ を消す・規約・コマンド・フック・スクリプト・MCP の設定・CI・branch protection・stg の棚を止める）と、戻すための PR のブランチ | 統合 | P-new-issuehub-cutover |

@@ -24,11 +24,11 @@ P-0001 の PR 7（ai_edu の切り替えと、戻すための PR のブランチ
 ## スコープ
 
 - 対象: ai_edu の切り替え（変えるもの・戻すための PR・切り替えの順・途中で止めるとき・開いている PR とブランチ・戻し方・片付け）・PR 7 の成果物とスクリプトのテスト・PR 8・検証 1f・1g・3a・3b・切り替えのリスク
-- 対象外: issuehub のリポジトリの PR 1〜PR 6（P-0001。PR 4 は [P-new-issuehub-images](P-new-issuehub-images.md)）・巻き取る記録とその当て方（P-0001 の「巻き取る記録」）
+- 対象外: issuehub のリポジトリの PR 1〜PR 6（P-0001。PR 4 は [P-new-issuehub-storage-search](P-new-issuehub-storage-search.md)）・巻き取る記録とその当て方（P-0001 の「巻き取る記録」）
 
 ## 現状コンテキスト
 
-- 親は [P-0001](P-0001-extract-issueflow.md)。構成・書き込み・操作の口・コマンド・取り込みと書き出し・バックアップと復元・image と置き場・記録の持ち方（この Plan）・巻き取る記録・検証 1a〜1e・2a・2b・論点は P-0001 にあり、検証 1h は [P-new-issuehub-images](P-new-issuehub-images.md) にある。この Plan の本文が「巻き取る記録」「当て方」「記録の持ち方（この Plan）」などの節や、検証 1a〜1e・1h・2a・2b、PR 1〜PR 6 を指すときは、それらの記録のものを指す
+- 親は [P-0001](P-0001-extract-issueflow.md)。構成・書き込み・操作の口・コマンド・取り込みと書き出し・バックアップと復元・image と置き場・記録の持ち方（この Plan）・巻き取る記録・検証 1a〜1e・2a・2b・論点は P-0001 にあり、検証 1h は [P-new-issuehub-storage-search](P-new-issuehub-storage-search.md) にある。この Plan の本文が「巻き取る記録」「当て方」「記録の持ち方（この Plan）」などの節や、検証 1a〜1e・1h・2a・2b、PR 1〜PR 6 を指すときは、それらの記録のものを指す
 - 下の「設計」「実装計画」「検証」「リスク」の本文は、P-0001 の同じ名前の節から移した（P-0001 の判断ログの 2026-12-08 の切り出しの行）
 
 ## 設計
@@ -96,7 +96,7 @@ ai_edu の記録を `ai-edu` プロジェクトへ移し、ai_edu のリポジ�
 5. 戻したことを知らせる。issuehub の `ai-edu` は凍結のまま残す（消さない）
 - 戻した後に残らないもの: 改訂の履歴（git には書き出した 1 つの commit として入る）・版の「書いた人」・メモ（リポジトリに入れない）。どれも issuehub の凍結したプロジェクトで読める
 
-- **片付け（PR 8。ai_edu の PR）**: PR 8 をマージした後、ai_edu の P-0440 と issuehub の P-0001 の `PR 8` の行を `マージ済み` にし、`issuehub records line ai-edu F-0732 --json` と F-0001 の線で、c1〜c4 に「当て方」の表の検証の行の根拠が揃い、`implRows` に `done` が `false` の行が無くなり、両フローの `状態` が `解決済み` になることを確かめる。
+- **片付け（PR 8。ai_edu の PR）**: PR 8 をマージした後、ai_edu の P-0440 と issuehub のこの Plan の `PR 8` の行を `マージ済み` にし、`issuehub records line ai-edu F-0732 --json` と F-0001 の線で、c1〜c4 に「当て方」の表の検証の行の根拠が揃い、`implRows` に `done` が `false` の行が無くなり、両フローの `状態` が `解決済み` になることを確かめる。
   中身は、切り替えから 14 日、戻す必要が無ければ、`packages/issueflow`（画面のソースは PR 5 で issuehub に移し済み）・`publish-issueflow.yml`・`scripts/issueflow-publish.mjs`・stg の棚の compose と Dockerfile と nginx と volume・`docs:issueflow-assets`・戻すための PR のブランチを消す
 
 ## 実装計画

@@ -5,7 +5,7 @@ ai_edu のセッションで進めていた issuehub の計画を、このリポ
 ## 流れ
 
 1. このリポジトリで P-0001 の計画レビューを APPROVE まで進める（v26 のレビュー待ち。v25 は APPROVE 済み）
-2. P-0001 の実装計画（PR 1〜PR 6。PR 4 は [P-new-issuehub-images](outputs/plans/P-new-issuehub-images.md)）を、このリポジトリの PR として作る
+2. P-0001 の実装計画（PR 1〜PR 6。PR 4 は [P-new-issuehub-storage-search](outputs/plans/P-new-issuehub-storage-search.md)）を、このリポジトリの PR として作る
 3. build した issuehub を立て、ai_edu の記録を取り込んで切り替える（[P-new-issuehub-cutover](outputs/plans/P-new-issuehub-cutover.md) の PR 7・PR 8。ai_edu 側の PR）
 4. 続けて wanonwan の記録も issuehub に持たせる（P-0001 の「この後の段」。別の Plan）
 
