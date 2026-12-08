@@ -1,0 +1,552 @@
+package store
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"issuehub/core"
+)
+
+// writer は sample に書ける token の書き手。
+func writerOf(t *testing.T, s *Store, project string) (Principal, string) {
+	t.Helper()
+	value, err := s.CreateToken(ctx, project, "test/w", "write", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	who, err := s.Authenticate(ctx, value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return who, value
+}
+
+func meta(who Principal) WriteMeta {
+	return WriteMeta{Who: who, Channel: "api", Fingerprint: strings.Repeat("0", 64)}
+}
+
+func str(s string) *string { return &s }
+
+func version(t *testing.T, s *Store, project string) int64 {
+	t.Helper()
+	p, err := s.GetProject(ctx, project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p.Version
+}
+
+func body(t *testing.T, s *Store, project, id string) string {
+	t.Helper()
+	doc, err := s.GetRecord(ctx, project, id, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return doc.Body
+}
+
+func testdataText(t *testing.T, rel string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("testdata", "outputs", rel))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// consistent は、DB の改訂から導き直した文書が生成物の写し (derived) と同じで、検査に落ちないことを確かめる。
+func consistent(t *testing.T, s *Store, project string) {
+	t.Helper()
+	cur, err := loadCurrent(ctx, s.Pool, project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	diffs, _, err := compareStored(ctx, s.Pool, project, cur.Rendered)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range diffs {
+		t.Errorf("%s: %s\n%s", d.Record, d.What, strings.Join(d.Lines, "\n"))
+	}
+}
+
+const newIssue = "# {{id}}: ログインが切れる\n\n| 項目 | 値 |\n|---|---|\n| 優先度 | P2 |\n| 作成日時 | 2026-12-08 10:00 JST |\n\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n"
+
+func TestCreateIssueMakesFlowInSameVersion(t *testing.T) {
+	s := newStore(t)
+	importSample(t, s)
+	who, _ := writerOf(t, s, "sample")
+	res, err := s.Submit(ctx, "sample", meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: "issue", Key: "a", Slug: "login", Body: str(newIssue)}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Version != 2 || res.Created["a"] != "I-0003" || strings.Join(res.Records, ",") != "F-0003,I-0003" {
+		t.Fatalf("%+v", res)
+	}
+	issue := body(t, s, "sample", "I-0003")
+	if !strings.HasPrefix(issue, "# I-0003: ログインが切れる") || !strings.Contains(issue, "| 状態 | 未着手 |") {
+		t.Fatalf("起票:\n%s", issue)
+	}
+	if flow := body(t, s, "sample", "F-0003"); !strings.Contains(flow, "| I-0003 |  | 起票 |  |") || !strings.Contains(flow, "| 状態 | 未整理 |") {
+		t.Fatalf("フロー:\n%s", flow)
+	}
+	consistent(t, s, "sample")
+}
+
+func TestClientWrittenIDAndBadSlug(t *testing.T) {
+	s := newStore(t)
+	importSample(t, s)
+	who, _ := writerOf(t, s, "sample")
+	for _, c := range []struct {
+		change Change
+		code   string
+	}{
+		{Change{Op: "create", Kind: "issue", ID: "I-0009", Body: str(newIssue)}, "id_assigned_by_server"},
+		{Change{Op: "create", Kind: "issue", Slug: "日本語", Body: str(newIssue)}, "invalid_slug"},
+		{Change{Op: "create", Kind: "issue", Slug: "a/b", Body: str(newIssue)}, "invalid_slug"},
+		{Change{Op: "update", ID: "I-0001", Slug: "..", Body: nil}, "invalid_slug"},
+	} {
+		_, err := s.Submit(ctx, "sample", meta(who), ChangesetInput{Changes: []Change{c.change}})
+		if e := storeError(t, err); e.Code != c.code {
+			t.Errorf("%+v: %v", c.change, err)
+		}
+	}
+	if v := version(t, s, "sample"); v != 1 {
+		t.Fatalf("版が進んだ: %d", v)
+	}
+	// slug を付けない日本語の題名だけの起票は issue になる
+	res, err := s.Submit(ctx, "sample", meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: "issue", Key: "a", Body: str(newIssue)}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, _ := s.GetRecord(ctx, "sample", res.Created["a"], 0)
+	if doc.Slug != "issue" {
+		t.Fatalf("slug = %s", doc.Slug)
+	}
+}
+
+func TestParallelCreatesGetDistinctNumbers(t *testing.T) {
+	s := newStore(t)
+	importSample(t, s)
+	who, _ := writerOf(t, s, "sample")
+	seen := map[string]bool{}
+	for round := 0; round < 20; round++ {
+		var wg sync.WaitGroup
+		ids := make([]string, 2)
+		errs := make([]error, 2)
+		for i := range 2 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				res, err := s.Submit(ctx, "sample", meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: "issue", Key: "a", Slug: "x", Body: str(newIssue)}}})
+				ids[i], errs[i] = res.Created["a"], err
+			}()
+		}
+		wg.Wait()
+		for i := range 2 {
+			if errs[i] != nil {
+				t.Fatal(errs[i])
+			}
+			if seen[ids[i]] {
+				t.Fatalf("同じ番号: %s", ids[i])
+			}
+			seen[ids[i]] = true
+		}
+	}
+	consistent(t, s, "sample")
+}
+
+func TestDeletedNumberIsNotReused(t *testing.T) {
+	s := newStore(t)
+	importSample(t, s)
+	who, _ := writerOf(t, s, "sample")
+	res, err := s.Submit(ctx, "sample", meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: "note", Key: "n", Body: str("# メモ\n")}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Submit(ctx, "sample", meta(who), ChangesetInput{Changes: []Change{{Op: "delete", ID: res.Created["n"]}}}); err != nil {
+		t.Fatal(err)
+	}
+	again, err := s.Submit(ctx, "sample", meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: "note", Key: "n", Body: str("# メモ\n")}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Created["n"] == res.Created["n"] {
+		t.Fatalf("番号を使い回した: %s", again.Created["n"])
+	}
+	if _, err := s.GetRecord(ctx, "sample", res.Created["n"], 0); !IsNotFound(err) {
+		t.Fatalf("消した記録が読める: %v", err)
+	}
+}
+
+func TestBrokenChangesAre422AndWriteNothing(t *testing.T) {
+	s := newStore(t)
+	importSample(t, s)
+	who, _ := writerOf(t, s, "sample")
+	plan := body(t, s, "sample", "P-0001")
+	for name, c := range map[string]Change{
+		"系譜を消す":     {Op: "update", ID: "P-0001", Body: str(strings.Replace(plan, "## 系譜\n", "## けいふ\n", 1))},
+		"存在しない相手":   {Op: "update", ID: "P-0001", Body: str(strings.Replace(plan, "| 回収 | I-0001 | 生成 · F-0001 |\n", "| 回収 | I-0001 | 生成 · F-0001 |\n| 派生元 | P-0099 | |\n", 1))},
+		"生成物を手で変える": {Op: "update", ID: "P-0001", Body: str(strings.Replace(plan, "⚪ 実装待ち", "✅ 検証完了", 1))},
+		"生成行を手で変える": {Op: "update", ID: "P-0001", Body: str(strings.Replace(plan, "| レビュー | R-0001 | 生成 |\n", "", 1))},
+		"見出しの ID":   {Op: "update", ID: "I-0001", Body: str(strings.Replace(body(t, s, "sample", "I-0001"), "# I-0001:", "# I-0002:", 1))},
+		"手順の記録の形":   {Op: "update", ID: "P-0001", Body: str(strings.Replace(plan, "- [x] 一覧を開く → 行が出る — 2026-12-02 sasaki", "- [x] 一覧を開く → 行が出る", 1))},
+	} {
+		_, err := s.Submit(ctx, "sample", meta(who), ChangesetInput{Changes: []Change{c}})
+		if e, ok := err.(*Error); !ok || e.Status != 422 {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// 実装の持ち主の無いコード行を残す変更 (フローが行を指定して持つ Plan に、どのフローにも載らない行を足す)
+	flow := body(t, s, "sample", "F-0001")
+	_, err := s.Submit(ctx, "sample", meta(who), ChangesetInput{Changes: []Change{
+		{Op: "update", ID: "F-0001", Body: str(strings.Replace(flow, "| c1 | P-0001 | — | 実装 · 検証 |", "| c1 | P-0001 | PR 1 | 実装 · 検証 |", 1))},
+		{Op: "update", ID: "P-0001", Body: str(plan + "| PR | PR 2 | 次の実装 | 未着手 | — |\n")},
+	}})
+	if e, ok := err.(*Error); !ok || e.Status != 422 || !strings.Contains(fmt.Sprint(e.Details), "PR 2") {
+		t.Errorf("持ち主の無い行: %v", err)
+	}
+	if v := version(t, s, "sample"); v != 1 {
+		t.Fatalf("版が進んだ: %d", v)
+	}
+	if got := body(t, s, "sample", "P-0001"); got != plan {
+		t.Fatal("Plan が変わった")
+	}
+}
+
+func TestOpenPlanOutsideFlowIs422WithPlanID(t *testing.T) {
+	s := newStore(t)
+	importSample(t, s)
+	who, _ := writerOf(t, s, "sample")
+	plan := "# Plan: 迷子\n\n| 項目 | 値 |\n|---|---|\n| 作成日時 | 2026-12-08 10:00 JST |\n\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n\n## 進捗\n\n| 種類 | ID | 内容 | 状態 | 参照 |\n|---|---|---|---|---|\n| PR | PR 1 | 実装 | 未着手 | — |\n| 検証 | 検証 1 | 確かめる | 未 | a・2026-12-31 |\n"
+	_, err := s.Submit(ctx, "sample", meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: "plan", Slug: "lost", Body: str(plan)}}})
+	e := storeError(t, err)
+	if e.Status != 422 || !strings.Contains(fmt.Sprint(e.Details), "P-0003") {
+		t.Fatalf("%v %v", err, e.Details)
+	}
+}
+
+func TestHumanStates(t *testing.T) {
+	s := newStore(t)
+	importSample(t, s)
+	who, _ := writerOf(t, s, "sample")
+	plan := body(t, s, "sample", "P-0001")
+	submit := func(id, text string) {
+		t.Helper()
+		if _, err := s.Submit(ctx, "sample", meta(who), ChangesetInput{Changes: []Change{{Op: "update", ID: id, Body: str(text)}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 撤回は送れて、外すと導出の値に戻る
+	submit("P-0001", strings.Replace(plan, "⚪ 実装待ち", core.StatusWithdrawn, 1))
+	if got := body(t, s, "sample", "P-0001"); !strings.Contains(got, "| ステータス | ❌ 撤回 |") {
+		t.Fatalf("撤回:\n%s", got)
+	}
+	// 状態の行を省いた全文の更新は人の値を変えない
+	submit("P-0001", strings.Replace(body(t, s, "sample", "P-0001"), "| ステータス | ❌ 撤回 |\n", "", 1))
+	if got := body(t, s, "sample", "P-0001"); !strings.Contains(got, "| ステータス | ❌ 撤回 |") {
+		t.Fatalf("行を省いて撤回が外れた:\n%s", got)
+	}
+	submit("P-0001", strings.Replace(body(t, s, "sample", "P-0001"), "❌ 撤回", "🟡 実装中", 1))
+	if got := body(t, s, "sample", "P-0001"); !strings.Contains(got, "| ステータス | ⚪ 実装待ち |") {
+		t.Fatalf("撤回を外して導出の値に戻らない:\n%s", got)
+	}
+	// やらない も同じ
+	issue := body(t, s, "sample", "I-0002")
+	submit("I-0002", strings.Replace(issue, "| 状態 | やらない |", "| 状態 | 未着手 |", 1))
+	if got := body(t, s, "sample", "I-0002"); strings.Contains(got, "やらない |") {
+		t.Fatalf("やらない が外れない:\n%s", got)
+	}
+	consistent(t, s, "sample")
+}
+
+func TestBaseAndGeneration(t *testing.T) {
+	s := newStore(t)
+	importSample(t, s)
+	who, _ := writerOf(t, s, "sample")
+	p, _ := s.GetProject(ctx, "sample")
+	base := p.Version
+	issue := body(t, s, "sample", "I-0001")
+	edit := func(id, text string, b *int64, gen string) error {
+		_, err := s.Submit(ctx, "sample", meta(who), ChangesetInput{Base: b, BaseGeneration: gen, Changes: []Change{{Op: "update", ID: id, Body: str(text)}}})
+		return err
+	}
+	if e := storeError(t, edit("I-0001", issue, &base, "")); e.Code != "generation_required" || e.Status != 422 {
+		t.Fatalf("%v", e)
+	}
+	ahead := base + 5
+	if e := storeError(t, edit("I-0001", issue, &ahead, p.Generation)); e.Code != "base_ahead" || e.Status != 409 {
+		t.Fatalf("%v", e)
+	}
+	if e := storeError(t, edit("I-0001", issue, &base, "00000000-0000-0000-0000-000000000000")); e.Code != "generation_mismatch" || e.Details.(map[string]any)["generation"] != p.Generation {
+		t.Fatalf("%v", e)
+	}
+	if err := edit("I-0001", strings.Replace(issue, "| P2 |", "| P1 |", 1), &base, p.Generation); err != nil {
+		t.Fatal(err)
+	}
+	// 同じ記録が base の後に変わっていれば 409
+	if e := storeError(t, edit("I-0001", issue, &base, p.Generation)); e.Code != "base_conflict" || e.Status != 409 {
+		t.Fatalf("%v", e)
+	}
+	// 別の記録だけが変わっていれば通る
+	if err := edit("I-0002", strings.Replace(body(t, s, "sample", "I-0002"), "| P3 |", "| P2 |", 1), &base, p.Generation); err != nil {
+		t.Fatal(err)
+	}
+	consistent(t, s, "sample")
+}
+
+func TestPlaceholdersInCodeStay(t *testing.T) {
+	s := newStore(t)
+	importSample(t, s)
+	who, _ := writerOf(t, s, "sample")
+	res, err := s.Submit(ctx, "sample", meta(who), ChangesetInput{Changes: []Change{
+		{Op: "create", Kind: "issue", Key: "a", Slug: "a", Body: str(newIssue + "\n本文 `{{new:b}}` と {{new:b}}\n")},
+		{Op: "create", Kind: "note", Key: "b", Body: str("# メモ\n\nai_edu の起票 `I-new-x` と ../shots/N-0001/a.png\n")},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := body(t, s, "sample", res.Created["a"])
+	if !strings.Contains(got, "`{{new:b}}` と "+res.Created["b"]) {
+		t.Fatalf("置き換え:\n%s", got)
+	}
+	_, err = s.Submit(ctx, "sample", meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: "issue", Body: str(newIssue + "\n{{new:zz}}\n")}}})
+	if e := storeError(t, err); e.Status != 422 {
+		t.Fatalf("解決できない置き換え: %v", err)
+	}
+}
+
+func TestImages(t *testing.T) {
+	s := newStore(t)
+	importSample(t, s)
+	who, _ := writerOf(t, s, "sample")
+	withRef := newIssue + "\n![画面](../shots/{{id}}/shot.png)\n"
+	for _, dry := range []bool{false, true} {
+		m := meta(who)
+		m.DryRun = dry
+		for _, c := range []struct {
+			in   ChangesetInput
+			code string
+		}{
+			{ChangesetInput{Changes: []Change{{Op: "create", Kind: "issue", Key: "a", Slug: "a", Body: str(withRef)}}}, "invalid_image_ref"},
+			{ChangesetInput{Changes: []Change{{Op: "create", Kind: "issue", Key: "a", Slug: "a", Body: str(withRef)}}, Images: map[string]string{"{{new:a}}/shot.png": "k1"}}, "image_missing"},
+			{ChangesetInput{Changes: []Change{{Op: "create", Kind: "issue", Key: "a", Slug: "a", Body: str(newIssue)}}, Images: map[string]string{"{{new:a}}/shot.png": "k1"}}, "image_missing"},
+			{ChangesetInput{Changes: []Change{{Op: "create", Kind: "issue", Key: "a", Slug: "a", Body: str(newIssue + "\n![x](../shots/P-0001/a.png)\n")}}}, "invalid_image_ref"},
+			{ChangesetInput{Changes: []Change{{Op: "create", Kind: "issue", Key: "a", Slug: "a", Body: str(newIssue)}}, Images: map[string]string{"{{new:a}}/CON.png": "k1"}}, "invalid_image_ref"},
+			{ChangesetInput{Changes: []Change{{Op: "create", Kind: "issue", Key: "a", Slug: "a", Body: str(withRef)}}, Images: map[string]string{"{{new:a}}/shot.png": "k1", "{{new:a}}/Shot.png": "k2"}}, "invalid_image_ref"},
+			{ChangesetInput{Changes: []Change{{Op: "create", Kind: "note", Key: "n", Body: str("# メモ\n")}}, Images: map[string]string{"{{new:n}}/a.png": "k1"}}, "invalid_image_ref"},
+		} {
+			_, err := s.Submit(ctx, "sample", m, c.in)
+			if e := storeError(t, err); e.Code != c.code || e.Status != 422 {
+				t.Errorf("dryRun %v: %+v: %v", dry, c.in.Images, err)
+			}
+		}
+	}
+	if v := version(t, s, "sample"); v != 1 {
+		t.Fatalf("版が進んだ: %d", v)
+	}
+	// 画像を使わない保存は通り、dryRun は版を進めない
+	m := meta(who)
+	m.DryRun = true
+	res, err := s.Submit(ctx, "sample", m, ChangesetInput{Changes: []Change{{Op: "create", Kind: "issue", Key: "a", Slug: "a", Body: str(newIssue)}}})
+	if err != nil || !res.DryRun || res.Version != 2 || version(t, s, "sample") != 1 {
+		t.Fatalf("dryRun: %+v %v", res, err)
+	}
+	if _, err := s.Submit(ctx, "sample", meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: "issue", Key: "a", Slug: "a", Body: str(newIssue)}}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRecoveryIsCopiedToFlow(t *testing.T) {
+	s := newStore(t)
+	importSample(t, s)
+	who, _ := writerOf(t, s, "sample")
+	plan := "# Plan: 直す\n\n| 項目 | 値 |\n|---|---|\n| 作成日時 | 2026-12-08 11:00 JST |\n\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n| 回収 | {{new:i}} | |\n\n## 進捗\n\n| 種類 | ID | 内容 | 状態 | 参照 |\n|---|---|---|---|---|\n| 計画 | 計画 | 計画レビュー | 作成中 | — |\n| PR | PR 1 | 実装 | 未着手 | — |\n| 検証 | 検証 1 | 確かめる | 未 | a・2026-12-31 |\n"
+	res, err := s.Submit(ctx, "sample", meta(who), ChangesetInput{Changes: []Change{
+		{Op: "create", Kind: "issue", Key: "i", Slug: "fix", Body: str(newIssue)},
+		{Op: "create", Kind: "plan", Key: "p", Slug: "fix", Body: str(plan)},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	flow := body(t, s, "sample", "F-0003")
+	if !strings.Contains(flow, "| c1 | "+res.Created["p"]+" | — | 実装 · 検証 |") {
+		t.Fatalf("フローに写っていない:\n%s", flow)
+	}
+	if got := body(t, s, "sample", res.Created["p"]); !strings.Contains(got, "| 回収 | "+res.Created["i"]+" | 生成 · F-0003 |") {
+		t.Fatalf("回収が生成行にならない:\n%s", got)
+	}
+	consistent(t, s, "sample")
+}
+
+func TestFrozenAndAuth(t *testing.T) {
+	s := newStore(t)
+	importSample(t, s)
+	who, value := writerOf(t, s, "sample")
+	change := ChangesetInput{Changes: []Change{{Op: "create", Kind: "note", Body: str("# メモ\n")}}}
+	if _, _, err := s.FreezeProject(ctx, "sample"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Submit(ctx, "sample", meta(who), change); storeError(t, err).Status != 423 {
+		t.Fatalf("凍結中: %v", err)
+	}
+	if _, err := s.UnfreezeProject(ctx, "sample"); err != nil {
+		t.Fatal(err)
+	}
+	readValue, _ := s.CreateToken(ctx, "sample", "test/r", "read", 0)
+	reader, _ := s.Authenticate(ctx, readValue)
+	if _, err := s.Submit(ctx, "sample", meta(reader), change); storeError(t, err).Status != 403 {
+		t.Fatalf("read: %v", err)
+	}
+	if err := s.RevokeToken(ctx, "sample", "test/w"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Submit(ctx, "sample", meta(who), change); storeError(t, err).Status != 401 {
+		t.Fatalf("取り消した token: %v", err)
+	}
+	_ = value
+}
+
+func TestWriteWaitingBeforeLockAfterDropAndImportIs401(t *testing.T) {
+	s := newStore(t)
+	in, _ := importSample(t, s)
+	who, _ := writerOf(t, s, "sample")
+	reached, release := make(chan struct{}), make(chan struct{})
+	beforeWriteLock = func(string) { close(reached); <-release }
+	defer func() { beforeWriteLock = nil }()
+	done := make(chan error)
+	go func() {
+		_, err := s.Submit(ctx, "sample", meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: "issue", Slug: "a", Body: str(newIssue)}}})
+		done <- err
+	}()
+	<-reached
+	beforeWriteLock = nil
+	if err := s.DropProject(ctx, "sample", "sample"); err != nil {
+		t.Fatal(err)
+	}
+	_, _, sha := sample(t)
+	if _, err := s.Import(ctx, ProjectSpec{ID: "sample"}, in, sha); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	if err := <-done; storeError(t, err).Status != 401 {
+		t.Fatalf("drop と import の後の書き込み: %v", err)
+	}
+	if v := version(t, s, "sample"); v != 1 {
+		t.Fatalf("新しい世代の版が進んだ: %d", v)
+	}
+}
+
+func TestFreezeRacingWriteDoesNotAdvanceAfterFreeze(t *testing.T) {
+	s := newStore(t)
+	importSample(t, s)
+	who, _ := writerOf(t, s, "sample")
+	reached, release := make(chan struct{}), make(chan struct{})
+	afterFrozenCheck = func(string) { close(reached); <-release }
+	defer func() { afterFrozenCheck = nil }()
+	done := make(chan error)
+	go func() {
+		_, err := s.Submit(ctx, "sample", meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: "note", Body: str("# メモ\n")}}})
+		done <- err
+	}()
+	<-reached
+	afterFrozenCheck = nil
+	frozen := make(chan int64)
+	go func() {
+		v, _, err := s.FreezeProject(context.Background(), "sample")
+		if err != nil {
+			t.Error(err)
+		}
+		frozen <- v
+	}()
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	v := <-frozen
+	if _, err := s.Submit(ctx, "sample", meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: "note", Body: str("# メモ\n")}}}); storeError(t, err).Status != 423 {
+		t.Fatalf("凍結の後: %v", err)
+	}
+	if now := version(t, s, "sample"); now != v {
+		t.Fatalf("freeze の返した版 %d の後に版が増えた: %d", v, now)
+	}
+}
+
+func TestOpIDRetries(t *testing.T) {
+	s := newStore(t)
+	importSample(t, s)
+	who, _ := writerOf(t, s, "sample")
+	op := "6f1c2b8e-0d3a-4b7e-9c1d-2a3b4c5d6e7f"
+	m := meta(who)
+	m.Fingerprint = strings.Repeat("a", 64)
+	create := ChangesetInput{OpID: op, Changes: []Change{{Op: "create", Kind: "issue", Key: "a", Slug: "a", Body: str(newIssue)}}}
+	first, err := s.Submit(ctx, "sample", m, create)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 先頭を進める (別の記録を変える)
+	if _, err := s.Submit(ctx, "sample", meta(who), ChangesetInput{Changes: []Change{{Op: "update", ID: "I-0002", Body: str(strings.Replace(body(t, s, "sample", "I-0002"), "| P3 |", "| P2 |", 1))}}}); err != nil {
+		t.Fatal(err)
+	}
+	again, err := s.Submit(ctx, "sample", m, create)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Version != first.Version || again.Created["a"] != first.Created["a"] || strings.Join(again.Records, ",") != strings.Join(first.Records, ",") || version(t, s, "sample") != first.Version+1 {
+		t.Fatalf("送り直し: %+v (初回 %+v)", again, first)
+	}
+	// 別の中身なら 409
+	other := m
+	other.Fingerprint = strings.Repeat("b", 64)
+	if _, err := s.Submit(ctx, "sample", other, create); storeError(t, err).Code != "op_id_reused" {
+		t.Fatalf("別の中身: %v", err)
+	}
+	// 世代だけ変えた fixture: base を付けない送り直しは保存済みの結果を今の世代で返し、その組で次の更新が通る
+	if _, err := s.Pool.Exec(ctx, "UPDATE projects SET generation = gen_random_uuid() WHERE id = 'sample'"); err != nil {
+		t.Fatal(err)
+	}
+	p, _ := s.GetProject(ctx, "sample")
+	retried, err := s.Submit(ctx, "sample", m, create)
+	if err != nil || retried.Generation != p.Generation || retried.Version != first.Version || retried.Created["a"] != first.Created["a"] || version(t, s, "sample") != p.Version {
+		t.Fatalf("世代の変わった後の送り直し: %+v %v", retried, err)
+	}
+	b := retried.Version
+	if _, err := s.Submit(ctx, "sample", meta(who), ChangesetInput{Base: &b, BaseGeneration: retried.Generation, Changes: []Change{{Op: "update", ID: first.Created["a"], Body: str(strings.Replace(body(t, s, "sample", first.Created["a"]), "| P2 |", "| P1 |", 1))}}}); err != nil {
+		t.Fatalf("返った世代と版での更新: %v", err)
+	}
+	// 前の世代の baseGeneration を付けた送り直しは 409 で、保存済みの結果を返さない
+	withGen := create
+	withGen.Base, withGen.BaseGeneration = &b, first.Generation
+	if _, err := s.Submit(ctx, "sample", m, withGen); storeError(t, err).Code != "generation_mismatch" {
+		t.Fatalf("前の世代の送り直し: %v", err)
+	}
+	// token を取り消した後の送り直しは 401 で、保存済みの結果を返さない
+	if err := s.RevokeToken(ctx, "sample", "test/w"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Submit(ctx, "sample", m, create); storeError(t, err).Status != 401 {
+		t.Fatalf("取り消した後の送り直し: %v", err)
+	}
+}
+
+func TestLimits(t *testing.T) {
+	s := newStore(t)
+	importSample(t, s)
+	who, _ := writerOf(t, s, "sample")
+	many := make([]Change, 201)
+	for i := range many {
+		many[i] = Change{Op: "create", Kind: "note", Body: str("# メモ\n")}
+	}
+	if _, err := s.Submit(ctx, "sample", meta(who), ChangesetInput{Changes: many}); storeError(t, err).Status != 413 {
+		t.Fatalf("201 記録: %v", err)
+	}
+	big := strings.Repeat("a", maxChangeBytes+1)
+	if _, err := s.Submit(ctx, "sample", meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: "note", Body: &big}}}); storeError(t, err).Status != 413 {
+		t.Fatalf("5MB を超える本文: %v", err)
+	}
+}

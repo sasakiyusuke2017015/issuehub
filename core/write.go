@@ -7,6 +7,38 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
+// KindNote はメモ。記録の検査と導出の入力には入れない (題名だけを見る)。
+const KindNote Kind = "note"
+
+// NoteTitle はメモの題名 (最初の `# ` の行、無ければ本文の最初の空でない行)。
+func NoteTitle(text string) string {
+	_, lines := splitLines(text)
+	for _, l := range lines {
+		if strings.HasPrefix(l, "# ") {
+			return oneLine(strings.TrimLeft(l, "# "))
+		}
+	}
+	for _, l := range lines {
+		if t := jsTrim(l); t != "" {
+			return oneLine(t)
+		}
+	}
+	return ""
+}
+
+var mentionRe = regexp.MustCompile(`\b([PRIAFN]-\d{4,})\b`)
+
+// NoteMentions はメモの本文に書いた記録の ID (書いた順・重なりなし)。
+func NoteMentions(text string) []string {
+	out := []string{}
+	for _, m := range mentionRe.FindAllStringSubmatch(text, -1) {
+		if !contains(out, m[1]) {
+			out = append(out, m[1])
+		}
+	}
+	return out
+}
+
 // 書き込みが使う文書の読み書き: `{{id}}` と `{{new:<key>}}` の置き換え・人が書く状態の行・生成物の値・画像の参照・slug。
 
 var placeholderTokenRe = regexp.MustCompile(`\{\{(id|new:[^{}\s]*)\}\}`)
@@ -241,4 +273,32 @@ func MemoSlug(title, fallback string) string {
 		return fallback
 	}
 	return s
+}
+
+// EnsureStateRow は、作る起票とフローに `状態` の行が無ければ空の値で足す (値は導出が入れる)。
+// 置く所はテンプレートと同じ (起票は 作成日時 の前、フローは 担当 か 作成日時 の前。どちらも無ければヘッダ表の末尾)。
+func EnsureStateRow(kind Kind, text string) string {
+	if kind != KindIssue && kind != KindFlow {
+		return text
+	}
+	if _, ok := HeaderValue(text, "状態"); ok {
+		return text
+	}
+	eol, lines := splitLines(text)
+	first, last, _ := headerBounds(lines)
+	if first < 0 {
+		return text
+	}
+	at := last + 1
+	for _, key := range []string{"担当", "作成日時"} {
+		if kind == KindIssue && key == "担当" {
+			continue
+		}
+		for i := first; i <= last; i++ {
+			if cellAt(splitTableRow(lines[i]), 0) == key && i < at {
+				at = i
+			}
+		}
+	}
+	return strings.Join(insertLines(lines, at, "| 状態 |  |"), eol)
 }

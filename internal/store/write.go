@@ -1,0 +1,948 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"sort"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"issuehub/core"
+)
+
+// 書き込み: 変更のまとまり (記録の作成・更新・削除) を 1 つの版にする。API の変更のまとまり・操作の口・起票・メモのどれもここを通る。
+// 手順は P-0001 の「書き込み」の 1〜8。
+
+const (
+	maxChangeRecords = 200
+	maxChangeBytes   = 5 << 20
+	opResultDays     = 7
+)
+
+// Change は変更のまとまりの 1 件。Op は create・update・delete。
+type Change struct {
+	Op   string  `json:"op"`
+	Kind string  `json:"kind,omitempty"`
+	ID   string  `json:"id,omitempty"`
+	Key  string  `json:"key,omitempty"`
+	Slug string  `json:"slug,omitempty"`
+	Body *string `json:"body,omitempty"`
+}
+
+// ChangesetInput は変更のまとまりの要求。Images は `<ID か {{...}}>/<名前>` → storage のキー。
+type ChangesetInput struct {
+	OpID           string            `json:"opId,omitempty"`
+	Base           *int64            `json:"base,omitempty"`
+	BaseGeneration string            `json:"baseGeneration,omitempty"`
+	Message        string            `json:"message,omitempty"`
+	Changes        []Change          `json:"changes"`
+	Images         map[string]string `json:"images,omitempty"`
+}
+
+// WriteResult は書き込みの結果。Created は key → 作った記録の ID、Records は変えた記録の ID。
+type WriteResult struct {
+	Version    int64             `json:"version"`
+	Generation string            `json:"generation"`
+	Created    map[string]string `json:"created"`
+	Records    []string          `json:"records"`
+	DryRun     bool              `json:"dryRun"`
+}
+
+// WriteMeta は書き込みの要求の外側 (誰が・どの口から・要求の指紋・dryRun)。
+type WriteMeta struct {
+	Who         Principal
+	Channel     string
+	Fingerprint string
+	DryRun      bool
+}
+
+func invalid(code, msg string, details any) *Error {
+	return &Error{Status: 422, Code: code, Message: msg, Details: details}
+}
+
+// ── 止まるとき ──
+
+// writeGate は SIGTERM の後に新しい書き込みを断り、走っている書き込みを待つ。
+type writeGate struct {
+	closing atomic.Bool
+	running sync.WaitGroup
+}
+
+func (s *Store) gate() *writeGate {
+	s.once.Do(func() { s.writes = &writeGate{}; s.models = map[string]*model{} })
+	return s.writes
+}
+
+// Drain は新しい書き込みを 503 で断り、走っている書き込みが終わるのを timeout まで待つ。待ち切れたら true。
+func (s *Store) Drain(timeout time.Duration) bool {
+	g := s.gate()
+	g.closing.Store(true)
+	done := make(chan struct{})
+	go func() { g.running.Wait(); close(done) }()
+	select {
+	case <-done:
+		return true
+	case <-time.After(timeout):
+		return false
+	}
+}
+
+// ── メモリのモデル (ID・世代・版で照らす) ──
+
+type modelRec struct {
+	id, kind, slug string
+	revision       int
+	human          core.HumanState
+	stored         string // 人が書いた所 (今の改訂の本文)
+	rendered       string // 生成物を差し込んだ文書 (derived)
+	reviewOpen     bool
+	historyFloor   int
+}
+
+func (r *modelRec) core(text string) core.Record { return coreRecord(r.id, r.kind, r.slug, text) }
+
+type model struct {
+	generation string
+	version    int64
+	recs       map[string]*modelRec
+}
+
+// loadModel は今の版の記録の集まり。メモリにある版が DB の世代と版と同じならそれを使う。
+func (s *Store) loadModel(ctx context.Context, q Querier, p projectRow) (*model, error) {
+	s.gate()
+	s.mu.Lock()
+	m := s.models[p.ID]
+	s.mu.Unlock()
+	if m != nil && m.generation == p.Generation && m.version == p.Version {
+		return m, nil
+	}
+	rows, err := q.Query(ctx, `SELECT r.id, r.kind, r.slug, r.current_revision, r.human_state, r.review_open, r.history_floor, v.body, d.body
+		FROM records r JOIN record_revisions v ON v.project = r.project AND v.record_id = r.id AND v.revision = r.current_revision
+		JOIN derived d ON d.project = r.project AND d.record_id = r.id
+		WHERE r.project = $1 AND NOT r.deleted`, p.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	m = &model{generation: p.Generation, version: p.Version, recs: map[string]*modelRec{}}
+	for rows.Next() {
+		r := &modelRec{}
+		var human string
+		if err := rows.Scan(&r.id, &r.kind, &r.slug, &r.revision, &human, &r.reviewOpen, &r.historyFloor, &r.stored, &r.rendered); err != nil {
+			return nil, err
+		}
+		r.human = core.HumanState(human)
+		m.recs[r.id] = r
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	s.models[p.ID] = m
+	s.mu.Unlock()
+	return m, nil
+}
+
+func (s *Store) keepModel(project string, m *model) {
+	s.mu.Lock()
+	s.models[project] = m
+	s.mu.Unlock()
+}
+
+// ── 書き込みの手順 ──
+
+// writeOp は書き込み 1 つ。build は今の記録の集まりから変更を組み立てる (操作の口は今の改訂を書き換える)。
+type writeOp struct {
+	meta           WriteMeta
+	opID           string
+	base           *int64
+	baseGeneration string
+	message        string
+	build          func(m *model) ([]Change, map[string]string, error)
+	// beforeLock はテストが、認証の後・ロックの前で書き込みを待たせるためのもの
+}
+
+// beforeWriteLock はテストが、1 の認証の後・2 のロックの前に書き込みを止めるためのもの。
+var beforeWriteLock func(project string)
+
+// afterFrozenCheck はテストが、凍結の判定の直後に書き込みを止めるためのもの。
+var afterFrozenCheck func(project string)
+
+// Submit は変更のまとまりを書く。
+func (s *Store) Submit(ctx context.Context, project string, meta WriteMeta, in ChangesetInput) (WriteResult, error) {
+	return s.write(ctx, project, writeOp{meta: meta, opID: in.OpID, base: in.Base, baseGeneration: in.BaseGeneration, message: in.Message,
+		build: func(*model) ([]Change, map[string]string, error) { return in.Changes, in.Images, nil }})
+}
+
+// errStored は op_results の保存済みの結果を返すときに、トランザクションを (何も書かずに) 終えるための印。
+type storedResult struct{ result WriteResult }
+
+func (storedResult) Error() string { return "保存済みの結果" }
+
+// errDryRun は dryRun でトランザクションを戻すための印。
+type dryRunResult struct{ result WriteResult }
+
+func (dryRunResult) Error() string { return "dryRun" }
+
+func (s *Store) write(ctx context.Context, project string, op writeOp) (WriteResult, error) {
+	g := s.gate()
+	if g.closing.Load() {
+		return WriteResult{}, &Error{Status: 503, Code: "shutting_down", Message: "サーバが止まるところなので書き込みを受けない (少し待って送り直す)"}
+	}
+	g.running.Add(1)
+	defer g.running.Done()
+	if err := op.meta.Who.Allows(project); err != nil {
+		return WriteResult{}, err
+	}
+	if op.base != nil && op.baseGeneration == "" {
+		return WriteResult{}, invalid("generation_required", "base を付けたときは baseGeneration (読んだときの世代) も付ける", nil)
+	}
+	if op.opID != "" && !uuidRe.MatchString(op.opID) {
+		return WriteResult{}, &Error{Status: 400, Code: "bad_request", Message: "opId は UUID: " + op.opID}
+	}
+	if beforeWriteLock != nil {
+		beforeWriteLock(project)
+	}
+	var out WriteResult
+	var next *model
+	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		var err error
+		out, next, err = s.writeTx(ctx, tx, project, op)
+		return err
+	})
+	var stored storedResult
+	var dry dryRunResult
+	switch {
+	case errors.As(err, &stored):
+		return stored.result, nil
+	case errors.As(err, &dry):
+		return dry.result, nil
+	case err != nil:
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) {
+			switch pgErr.Code {
+			case "40P01":
+				return WriteResult{}, &Error{Status: 503, Code: "deadlock", Message: "書き込みがデッドロックで落ちた (送り直してよい)"}
+			case "23505":
+				return WriteResult{}, &Error{Status: 409, Code: "duplicate_id", Message: "番号が重なった: " + pgErr.Detail}
+			}
+		}
+		return WriteResult{}, err
+	}
+	s.keepModel(project, next)
+	return out, nil
+}
+
+type pending struct {
+	rec     *modelRec // 書いた後の記録
+	created bool
+	deleted bool
+	sent    string // 送られた本文 (生成物の値を比べる)
+	key     string
+	touched bool // 本文を変えた (改訂を足す)
+}
+
+func (s *Store) writeTx(ctx context.Context, tx pgx.Tx, project string, op writeOp) (WriteResult, *model, error) {
+	p, err := loadProject(ctx, tx, project, true)
+	if err != nil {
+		if IsNotFound(err) {
+			// 認証の後に drop されたプロジェクトには、token ごと書けない
+			return WriteResult{}, nil, unauthorized("token が無いか、取り消されたか、期限が切れている")
+		}
+		return WriteResult{}, nil, err
+	}
+	if err := op.meta.Who.recheck(ctx, tx, project); err != nil {
+		return WriteResult{}, nil, err
+	}
+	if op.baseGeneration != "" && op.baseGeneration != p.Generation {
+		return WriteResult{}, nil, &Error{Status: 409, Code: "generation_mismatch", Message: "プロジェクトの世代が違う (作り直された。プロジェクトを取り出し直す)",
+			Details: map[string]any{"generation": p.Generation, "version": p.Version}}
+	}
+	if op.opID != "" {
+		var fp string
+		var raw []byte
+		err := tx.QueryRow(ctx, `SELECT fingerprint, result FROM op_results WHERE project = $1 AND op_id = $2
+			AND created_at > now() - make_interval(days => $3)`, project, op.opID, opResultDays).Scan(&fp, &raw)
+		switch {
+		case err == nil && fp != op.meta.Fingerprint:
+			return WriteResult{}, nil, &Error{Status: 409, Code: "op_id_reused", Message: "opId が別の要求に使われている: " + op.opID}
+		case err == nil:
+			var r WriteResult
+			if err := json.Unmarshal(raw, &r); err != nil {
+				return WriteResult{}, nil, err
+			}
+			r.Generation = p.Generation
+			return WriteResult{}, nil, storedResult{r}
+		case !errors.Is(err, pgx.ErrNoRows):
+			return WriteResult{}, nil, err
+		}
+	}
+	if p.Frozen {
+		return WriteResult{}, nil, frozenError(project)
+	}
+	if afterFrozenCheck != nil {
+		afterFrozenCheck(project)
+	}
+	if op.base != nil && *op.base > p.Version {
+		return WriteResult{}, nil, &Error{Status: 409, Code: "base_ahead", Message: fmt.Sprintf("base (%d) が今の版 (%d) より大きい", *op.base, p.Version),
+			Details: map[string]any{"generation": p.Generation, "version": p.Version}}
+	}
+	m, err := s.loadModel(ctx, tx, p)
+	if err != nil {
+		return WriteResult{}, nil, err
+	}
+	changes, images, err := op.build(m)
+	if err != nil {
+		return WriteResult{}, nil, err
+	}
+	if err := checkLimits(changes); err != nil {
+		return WriteResult{}, nil, err
+	}
+	if op.base != nil && *op.base < p.Version {
+		if err := baseConflict(ctx, tx, project, *op.base, changes, m); err != nil {
+			return WriteResult{}, nil, err
+		}
+	}
+	w := &writer{ctx: ctx, tx: tx, p: p, m: m, op: op, pend: map[string]*pending{}, created: map[string]string{}}
+	if err := w.apply(changes, images); err != nil {
+		return WriteResult{}, nil, err
+	}
+	return w.commit()
+}
+
+func checkLimits(changes []Change) error {
+	if len(changes) == 0 {
+		return &Error{Status: 400, Code: "bad_request", Message: "変更が無い"}
+	}
+	if len(changes) > maxChangeRecords {
+		return &Error{Status: 413, Code: "too_large", Message: fmt.Sprintf("1 回の変更は %d 記録まで (%d)", maxChangeRecords, len(changes))}
+	}
+	total := 0
+	for _, c := range changes {
+		if c.Body != nil {
+			total += len(*c.Body)
+		}
+	}
+	if total > maxChangeBytes {
+		return &Error{Status: 413, Code: "too_large", Message: fmt.Sprintf("1 回の変更の本文は合わせて %d バイトまで (%d)", maxChangeBytes, total)}
+	}
+	return nil
+}
+
+// baseConflict は、変える記録のどれかが base の後に変わっていれば 409 (その記録の今の改訂を返す)。
+func baseConflict(ctx context.Context, tx pgx.Tx, project string, base int64, changes []Change, m *model) error {
+	ids := []string{}
+	for _, c := range changes {
+		if c.Op != "create" && c.ID != "" {
+			ids = append(ids, c.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	rows, err := tx.Query(ctx, `SELECT r.id, greatest(coalesce(r.deleted_version, 0), (SELECT max(version) FROM record_revisions v WHERE v.project = r.project AND v.record_id = r.id))
+		FROM records r WHERE r.project = $1 AND r.id = ANY($2) ORDER BY r.id`, project, ids)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var last int64
+		if err := rows.Scan(&id, &last); err != nil {
+			return err
+		}
+		if last > base {
+			details := map[string]any{"id": id}
+			if r := m.recs[id]; r != nil {
+				details["revision"], details["body"] = r.revision, r.rendered
+			}
+			return &Error{Status: 409, Code: "base_conflict", Message: fmt.Sprintf("%s は base (%d) の後に変わった (読み直す)", id, base), Details: details}
+		}
+	}
+	return rows.Err()
+}
+
+// ── 変更を当てる ──
+
+var kindPrefix = map[string]string{"plan": "P", "review": "R", "issue": "I", "audit": "A", "flow": "F", "note": "N"}
+
+type writer struct {
+	ctx     context.Context
+	tx      pgx.Tx
+	p       projectRow
+	m       *model
+	op      writeOp
+	pend    map[string]*pending
+	order   []string
+	created map[string]string // key → ID
+	version int64
+}
+
+func (w *writer) allocate(prefix string) (string, error) {
+	var n int
+	err := w.tx.QueryRow(w.ctx, "UPDATE number_counters SET next = next + 1 WHERE project = $1 AND prefix = $2 RETURNING next - 1", w.p.ID, prefix).Scan(&n)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%s-%04d", prefix, n), nil
+}
+
+func (w *writer) touch(id string, pd *pending) {
+	if _, ok := w.pend[id]; !ok {
+		w.order = append(w.order, id)
+	}
+	w.pend[id] = pd
+}
+
+// current は書いている途中の記録 (変えていればその値)。
+func (w *writer) current(id string) *modelRec {
+	if pd, ok := w.pend[id]; ok {
+		if pd.deleted {
+			return nil
+		}
+		return pd.rec
+	}
+	return w.m.recs[id]
+}
+
+func validText(s string) bool { return utf8.ValidString(s) && !strings.ContainsRune(s, 0) }
+
+func (w *writer) apply(changes []Change, images map[string]string) error {
+	// 1) 作る記録に番号を振る
+	keys := map[string]bool{}
+	for i := range changes {
+		c := &changes[i]
+		switch c.Op {
+		case "create":
+			if c.ID != "" {
+				return invalid("id_assigned_by_server", "作る記録の ID はサーバが振る (ID を書かない): "+c.ID, nil)
+			}
+			if c.Kind != "ledger" && kindPrefix[c.Kind] == "" {
+				return invalid("invalid", "種類が違う: "+c.Kind, nil)
+			}
+			if c.Key != "" {
+				if keys[c.Key] {
+					return invalid("invalid", "同じ key が 2 つある: "+c.Key, nil)
+				}
+				keys[c.Key] = true
+			}
+			if c.Body == nil {
+				return invalid("invalid", "作る記録に本文が無い", nil)
+			}
+			id := ledgerID
+			if c.Kind == "ledger" {
+				var n int
+				if err := w.tx.QueryRow(w.ctx, "SELECT count(*) FROM records WHERE project = $1 AND id = $2", w.p.ID, ledgerID).Scan(&n); err != nil {
+					return err
+				}
+				if n > 0 {
+					return &Error{Status: 409, Code: "duplicate_id", Message: "検証台帳はプロジェクトに 1 件"}
+				}
+			} else {
+				var err error
+				if id, err = w.allocate(kindPrefix[c.Kind]); err != nil {
+					return err
+				}
+			}
+			c.ID = id
+			if c.Key != "" {
+				w.created[c.Key] = id
+			}
+		case "update", "delete":
+			if !validRecordID(c.ID) || w.m.recs[c.ID] == nil {
+				return notFound("記録が無い: %s/%s", w.p.ID, c.ID)
+			}
+			if c.Op == "update" && c.Body == nil && c.Slug == "" {
+				return invalid("invalid", c.ID+": 更新に本文も slug も無い", nil)
+			}
+		default:
+			return invalid("invalid", "op は create・update・delete のどれか: "+c.Op, nil)
+		}
+	}
+	seen := map[string]bool{}
+	for _, c := range changes {
+		if seen[c.ID] {
+			return invalid("invalid", "同じ記録への変更が 2 つある: "+c.ID, nil)
+		}
+		seen[c.ID] = true
+	}
+
+	// 2) {{id}} と {{new:<key>}} を置き換え、slug・人が書く状態・生成物の値を見る
+	for _, c := range changes {
+		if c.Op == "delete" {
+			if c.ID == ledgerID {
+				return invalid("invalid", "検証台帳は消さない", nil)
+			}
+			w.touch(c.ID, &pending{deleted: true, rec: w.m.recs[c.ID]})
+			continue
+		}
+		prev := w.m.recs[c.ID]
+		rec := &modelRec{id: c.ID, kind: c.Kind}
+		if prev != nil {
+			cp := *prev
+			rec = &cp
+		}
+		pd := &pending{rec: rec, created: prev == nil, key: c.Key}
+		if c.Body != nil {
+			text, unresolved := core.ReplacePlaceholders(*c.Body, func(tok string) (string, bool) {
+				if tok == "id" {
+					return c.ID, c.ID != ledgerID
+				}
+				id, ok := w.created[strings.TrimPrefix(tok, "new:")]
+				return id, ok
+			})
+			if len(unresolved) > 0 {
+				return invalid("invalid", c.ID+": 解決できない置き換えがある", unresolved)
+			}
+			if !validText(text) {
+				return invalid("invalid", c.ID+": 本文が UTF-8 でないか NUL を含む", nil)
+			}
+			pd.sent, pd.touched = text, true
+			if pd.created {
+				text = core.EnsureStateRow(core.Kind(c.Kind), text)
+			}
+			rec.stored = text
+		}
+		switch {
+		case c.Slug != "":
+			if rec.kind == "ledger" {
+				return invalid("invalid_slug", "検証台帳の slug は変えない", nil)
+			}
+			if !core.SlugOK(c.Slug) {
+				return invalid("invalid_slug", fmt.Sprintf("slug は英数字の語をハイフンでつなぐ (60 文字まで): %q", c.Slug), nil)
+			}
+			rec.slug = c.Slug
+			pd.touched = true
+		case pd.created && rec.kind == "ledger":
+			rec.slug = ledgerSlug
+		case pd.created:
+			rec.slug = core.MemoSlug(titleOf(rec.kind, c.ID, rec.stored), "issue")
+		}
+		if rec.kind == "issue" || rec.kind == "flow" {
+			if tid := titleIDOf(rec.core(rec.stored)); tid == nil || *tid != c.ID {
+				return invalid("invalid", fmt.Sprintf("%s: 見出しの ID が記録の ID と違う (作るときは # {{id}}: <題名> と書く)", c.ID), nil)
+			}
+		}
+		if rec.kind != "note" && c.Body != nil {
+			if err := w.humanState(pd, prev); err != nil {
+				return err
+			}
+		}
+		w.touch(c.ID, pd)
+	}
+	if err := w.checkImages(images); err != nil {
+		return err
+	}
+	if err := w.assignFlows(); err != nil {
+		return err
+	}
+	if err := w.render(images); err != nil {
+		return err
+	}
+	if len(images) > 0 {
+		// storage_keys は PR 4 で作るので、今はどのキーも行が無い
+		ks := []string{}
+		for _, k := range images {
+			ks = append(ks, k)
+		}
+		sort.Strings(ks)
+		return invalid("image_missing", "画像のキーが無い (画像を画像の口へ送り直してから書き込み直す)", ks)
+	}
+	return nil
+}
+
+func titleOf(kind, id, text string) string {
+	switch kind {
+	case "issue":
+		return core.ParseIssue(id, text).Body
+	case "flow":
+		return core.ParseFlow(text, id).Title
+	case "note":
+		return core.NoteTitle(text)
+	}
+	return core.ParsePlan(text, id).Title
+}
+
+// humanState は人が書く状態を分け、手で変えた生成物の値を見る (P-0001 の「記録の持ち方」の人が書く状態)。
+func (w *writer) humanState(pd *pending, prev *modelRec) error {
+	rec := pd.rec
+	kind := core.Kind(rec.kind)
+	text := rec.stored
+	human := core.HumanNone
+	skipState := false
+	if field := core.HumanField(kind); field != "" {
+		v, has := core.HeaderValue(text, field)
+		prevHuman := core.HumanNone
+		if prev != nil {
+			prevHuman = prev.human
+		}
+		switch {
+		case has && core.IsHumanValue(kind, v):
+			human = core.HumanStateOf(rec.core(text))
+		case has && prevHuman != core.HumanNone:
+			// 人の値を外す (送られた値は捨てる)
+			text, skipState = core.SetHumanValue(kind, text, ""), true
+		case !has && prevHuman != core.HumanNone:
+			text, human = core.SetHumanValue(kind, text, prevHuman.Value()), prevHuman
+		}
+	}
+	rec.human = human
+	rec.stored = text
+	sent := core.GeneratedOf(kind, text)
+	if skipState {
+		sent.State = nil
+	}
+	if prev != nil {
+		diffs := core.GeneratedDiff(sent, core.GeneratedOf(kind, prev.rendered))
+		if len(diffs) > 0 && w.op.base != nil && *w.op.base < w.p.Version {
+			baseText, err := w.baseRendered(rec.id)
+			if err != nil {
+				return err
+			}
+			if baseText != nil {
+				diffs = core.GeneratedDiff(sent, core.GeneratedOf(kind, *baseText))
+			}
+		}
+		if len(diffs) > 0 {
+			return invalid("generated_changed", rec.id+": 生成物を手で変えている (生成物はサーバが導く)", prefixed(rec.id, diffs))
+		}
+	}
+	return nil
+}
+
+func prefixed(id string, lines []string) []string {
+	out := make([]string, len(lines))
+	for i, l := range lines {
+		out[i] = id + ": " + l
+	}
+	return out
+}
+
+// baseRendered は base の版の記録の集まりから導き直した記録 id の文書 (base の版に無ければ nil)。
+func (w *writer) baseRendered(id string) (*string, error) {
+	base := *w.op.base
+	rows, err := w.tx.Query(w.ctx, `SELECT r.id, r.kind, r.slug, v.body FROM records r
+		JOIN LATERAL (SELECT body FROM record_revisions v WHERE v.project = r.project AND v.record_id = r.id AND v.version <= $2 ORDER BY v.revision DESC LIMIT 1) v ON true
+		WHERE r.project = $1 AND r.kind <> 'note' AND (r.deleted_version IS NULL OR r.deleted_version > $2)`, w.p.ID, base)
+	if err != nil {
+		return nil, err
+	}
+	records := []core.Record{}
+	for rows.Next() {
+		var rid, kind, slug, body string
+		if err := rows.Scan(&rid, &kind, &slug, &body); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		records = append(records, coreRecord(rid, kind, slug, body))
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rendered, _, err := core.Render(core.Input{Records: records, OutputsName: w.p.OutputsName, ReviewTargetSince: w.p.ReviewTargetSince, Files: allFiles{}})
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range rendered {
+		if dbID(r) == id {
+			return &r.Text, nil
+		}
+	}
+	return nil, nil
+}
+
+// allFiles は前の版を導き直すときの置き場 (画像の検査の結果は使わない)。
+type allFiles struct{}
+
+func (allFiles) Stat(string) core.FileInfo { return core.FileInfo{Exists: true, Regular: true} }
+
+// mappedFiles は送られた images の対応がある画像だけがある置き場。
+type mappedFiles map[string]bool
+
+func (f mappedFiles) Stat(rel string) core.FileInfo {
+	if rel == "shots" || f[rel] {
+		return core.FileInfo{Exists: true, Regular: rel != "shots"}
+	}
+	for k := range f {
+		if strings.HasPrefix(k, rel+"/") {
+			return core.FileInfo{Exists: true}
+		}
+	}
+	return core.FileInfo{}
+}
+
+// checkImages は images の対応と、本文の `../shots/…` の参照を見る (P-0001 の「書き込み」の画像の参照)。
+func (w *writer) checkImages(images map[string]string) error {
+	bad := func(msg string) error { return invalid("invalid_image_ref", msg, nil) }
+	byRecord := map[string]map[string]bool{}
+	folded := map[string]map[string]string{}
+	for key := range images {
+		target, name, ok := strings.Cut(key, "/")
+		if !ok || !core.ImageNameOK(name) {
+			return bad(fmt.Sprintf("images の名前の形が違う: %q", key))
+		}
+		resolved, unresolved := core.ReplacePlaceholders(target, func(tok string) (string, bool) {
+			id, ok := w.created[strings.TrimPrefix(tok, "new:")]
+			return id, ok && tok != "id"
+		})
+		pd := w.pend[resolved]
+		if len(unresolved) > 0 || pd == nil || pd.deleted || pd.rec.kind == "note" || !pd.touched {
+			return bad(fmt.Sprintf("images は同じ変更で書く検査の対象の記録だけを指す: %q", key))
+		}
+		if byRecord[resolved] == nil {
+			byRecord[resolved], folded[resolved] = map[string]bool{}, map[string]string{}
+		}
+		lower := strings.ToLower(name)
+		if other, ok := folded[resolved][lower]; ok && other != name {
+			return bad(fmt.Sprintf("大文字小文字だけが違う画像の名前が重なる: %s と %s", other, name))
+		}
+		folded[resolved][lower] = name
+		byRecord[resolved][name] = true
+	}
+	for _, id := range w.order {
+		pd := w.pend[id]
+		if pd.deleted || pd.rec.kind == "note" || pd.sent == "" {
+			continue
+		}
+		for _, ref := range core.ShotRefs(pd.rec.stored) {
+			own := ref.Dir == id || (id == ledgerID && ledgerShotDirRe.MatchString(ref.Dir))
+			if !own {
+				return bad(fmt.Sprintf("%s: 別の記録の置き場の画像を参照している (../shots/%s/%s)", id, ref.Dir, ref.Name))
+			}
+			if !core.ImageNameOK(ref.Name) || !byRecord[id][ref.Name] {
+				return bad(fmt.Sprintf("%s: 本文の画像 ../shots/%s/%s に images の対応が無い", id, ref.Dir, ref.Name))
+			}
+		}
+	}
+	return nil
+}
+
+// assignFlows は起票とフローをそろえる (フローを持たない起票に最小のフローを作り、手書きの 回収 をフローへ写す)。
+func (w *writer) assignFlows() error {
+	need := false
+	for _, id := range w.order {
+		if k := w.pend[id].rec.kind; k == "issue" || k == "plan" || k == "flow" {
+			need = true
+		}
+	}
+	if !need {
+		return nil
+	}
+	records := []core.Record{}
+	for _, r := range w.coreSet(func(r *modelRec) string { return r.stored }) {
+		records = append(records, r)
+	}
+	created := createdAt()
+	res, err := core.AssignFlows(records, func(issueSlug string) (string, string, error) {
+		id, err := w.allocate("F")
+		return id, issueSlug, err
+	}, created)
+	if err != nil {
+		return err
+	}
+	if len(res.Refusals) > 0 {
+		return invalid("check_failed", fmt.Sprintf("回収をフローへ写せない (%d 件)", len(res.Refusals)), res.Refusals)
+	}
+	for _, c := range res.Creates {
+		rec := &modelRec{id: c.ID, kind: "flow", slug: strings.TrimPrefix(c.Name, c.ID+"-"), stored: c.Text}
+		w.touch(c.ID, &pending{rec: rec, created: true, touched: true})
+	}
+	for id, text := range res.Writes {
+		cur := w.current(id)
+		cp := *cur
+		cp.stored = text
+		pd, ok := w.pend[id]
+		if !ok {
+			pd = &pending{}
+		}
+		pd.rec, pd.touched = &cp, true
+		w.touch(id, pd)
+	}
+	return nil
+}
+
+// coreSet は記録の集まり (メモを除く。消した記録を除く) を、記録ごとに text で選んだ本文で並べる。
+func (w *writer) coreSet(text func(r *modelRec) string) []core.Record {
+	ids := make([]string, 0, len(w.m.recs)+len(w.order))
+	for id := range w.m.recs {
+		ids = append(ids, id)
+	}
+	for _, id := range w.order {
+		if w.m.recs[id] == nil {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+	out := []core.Record{}
+	for _, id := range ids {
+		r := w.current(id)
+		if r == nil || r.kind == "note" {
+			continue
+		}
+		out = append(out, r.core(text(r)))
+	}
+	return out
+}
+
+// render は変更を当てた集まりで生成物を導き、検査する。落ちたら 422。
+func (w *writer) render(images map[string]string) error {
+	plans := []core.Record{}
+	changed := []core.Record{}
+	for _, r := range w.coreSet(func(r *modelRec) string { return r.stored }) {
+		if r.Kind == core.KindPlan {
+			plans = append(plans, r)
+		}
+		if pd, ok := w.pend[dbID(r)]; ok && pd.touched {
+			changed = append(changed, r)
+		}
+	}
+	// 生成物を取り除く (統合 行の子を引くために全 Plan を一緒に渡す)
+	stripped := map[string]string{}
+	for _, r := range core.Strip(append(changed, plans...))[:len(changed)] {
+		stripped[dbID(r)] = r.Text
+	}
+	for id, text := range stripped {
+		w.pend[id].rec.stored = text
+	}
+	files := mappedFiles{}
+	for key := range images {
+		target, name, _ := strings.Cut(key, "/")
+		resolved, _ := core.ReplacePlaceholders(target, func(tok string) (string, bool) {
+			id, ok := w.created[strings.TrimPrefix(tok, "new:")]
+			return id, ok
+		})
+		files["shots/"+resolved+"/"+name] = true
+	}
+	input := w.coreSet(func(r *modelRec) string {
+		if pd, ok := w.pend[r.id]; ok && pd.touched {
+			return r.stored
+		}
+		return r.rendered
+	})
+	rendered, errs, err := core.Render(core.Input{Records: input, OutputsName: w.p.OutputsName, ReviewTargetSince: w.p.ReviewTargetSince, Files: files, Strict: true})
+	if err != nil {
+		return err
+	}
+	if len(errs) > 0 {
+		return invalid("check_failed", fmt.Sprintf("記録の検査に落ちた (%d 件)", len(errs)), errs)
+	}
+	for _, r := range rendered {
+		id := dbID(r)
+		cur := w.current(id)
+		if cur.rendered == r.Text {
+			continue
+		}
+		pd, ok := w.pend[id]
+		if !ok {
+			cp := *cur
+			pd = &pending{rec: &cp}
+			w.touch(id, pd)
+		}
+		pd.rec.rendered = r.Text
+		// 作るときに書いた生成物の値は、変更を当てた後の集まりで導いた値と同じでなければならない
+		if pd.created && pd.sent != "" {
+			kind := core.Kind(pd.rec.kind)
+			if diffs := core.GeneratedDiff(core.GeneratedOf(kind, pd.sent), core.GeneratedOf(kind, r.Text)); len(diffs) > 0 {
+				return invalid("generated_changed", id+": 作る記録の生成物の値が導いた値と違う", prefixed(id, diffs))
+			}
+		}
+	}
+	for _, id := range w.order {
+		pd := w.pend[id]
+		if pd.rec != nil && pd.rec.kind == "note" && pd.touched {
+			pd.rec.rendered = pd.rec.stored
+		}
+	}
+	return nil
+}
+
+// ── 入れる ──
+
+func (w *writer) commit() (WriteResult, *model, error) {
+	version := w.p.Version + 1
+	res := WriteResult{Version: version, Generation: w.p.Generation, Created: w.created, Records: []string{}, DryRun: w.op.meta.DryRun}
+	for _, id := range w.order {
+		if pd := w.pend[id]; pd.touched || pd.deleted {
+			res.Records = append(res.Records, id)
+		}
+	}
+	sort.Strings(res.Records)
+	if w.op.meta.DryRun {
+		return WriteResult{}, nil, dryRunResult{res}
+	}
+	message := w.op.message
+	if message == "" {
+		message = "変更"
+	}
+	ctx, tx, project := w.ctx, w.tx, w.p.ID
+	if _, err := tx.Exec(ctx, `INSERT INTO changesets (project, version, author, channel, message, record_ids) VALUES ($1, $2, $3, $4, $5, $6)`,
+		project, version, w.op.meta.Who.Name, w.op.meta.Channel, message, res.Records); err != nil {
+		return WriteResult{}, nil, err
+	}
+	next := &model{generation: w.p.Generation, version: version, recs: maps.Clone(w.m.recs)}
+	for _, id := range w.order {
+		pd := w.pend[id]
+		rec := pd.rec
+		switch {
+		case pd.deleted:
+			delete(next.recs, id)
+			if _, err := tx.Exec(ctx, "UPDATE records SET deleted = true, deleted_version = $3 WHERE project = $1 AND id = $2", project, id, version); err != nil {
+				return WriteResult{}, nil, err
+			}
+			continue
+		case pd.created:
+			prefix, number, _ := idParts(id)
+			rec.revision = 1
+			if _, err := tx.Exec(ctx, `INSERT INTO records (project, id, kind, prefix, number, slug, current_revision, human_state)
+				VALUES ($1, $2, $3, $4, $5, $6, 1, $7)`, project, id, rec.kind, prefix, number, rec.slug, string(rec.human)); err != nil {
+				return WriteResult{}, nil, err
+			}
+		case pd.touched:
+			rec.revision++
+			if _, err := tx.Exec(ctx, "UPDATE records SET current_revision = $3, slug = $4, human_state = $5 WHERE project = $1 AND id = $2",
+				project, id, rec.revision, rec.slug, string(rec.human)); err != nil {
+				return WriteResult{}, nil, err
+			}
+		}
+		if pd.touched {
+			if _, err := tx.Exec(ctx, `INSERT INTO record_revisions (project, record_id, revision, version, body, human_state, sha256)
+				VALUES ($1, $2, $3, $4, $5, $6, $7)`, project, id, rec.revision, version, rec.stored, string(rec.human), sha256Hex(rec.stored)); err != nil {
+				return WriteResult{}, nil, err
+			}
+		}
+		if err := saveDerived(ctx, tx, project, version, rec.core(rec.rendered)); err != nil {
+			return WriteResult{}, nil, err
+		}
+		next.recs[id] = rec
+	}
+	if _, err := tx.Exec(ctx, "UPDATE projects SET version = $2 WHERE id = $1", project, version); err != nil {
+		return WriteResult{}, nil, err
+	}
+	if w.op.opID != "" {
+		stored := res
+		stored.Generation = ""
+		raw, err := json.Marshal(stored)
+		if err != nil {
+			return WriteResult{}, nil, err
+		}
+		if _, err := tx.Exec(ctx, "DELETE FROM op_results WHERE created_at <= now() - make_interval(days => $1)", opResultDays); err != nil {
+			return WriteResult{}, nil, err
+		}
+		if _, err := tx.Exec(ctx, "INSERT INTO op_results (project, op_id, fingerprint, result) VALUES ($1, $2, $3, $4)",
+			project, w.op.opID, w.op.meta.Fingerprint, raw); err != nil {
+			return WriteResult{}, nil, err
+		}
+	}
+	return res, next, nil
+}

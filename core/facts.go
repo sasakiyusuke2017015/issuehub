@@ -69,6 +69,13 @@ func stepFacts(text, heading string) []StepFact {
 // FactsOf は記録 1 本の文書から表の行を導く。
 func FactsOf(r Record) Facts {
 	switch r.Kind {
+	case KindNote:
+		links := []LineageRow{}
+		for _, id := range NoteMentions(r.Text) {
+			target := id
+			links = append(links, LineageRow{Rel: "言及", Target: id, ID: &target})
+		}
+		return Facts{Title: NoteTitle(r.Text), Fields: []Field{}, Links: links, Steps: []StepFact{}, FlowRows: []FlowRowFact{}, LedgerRows: []*LedgerRow{}}
 	case KindLedger:
 		l := ParseLedger(r.Text)
 		rows := make([]*LedgerRow, 0, len(l.Order))

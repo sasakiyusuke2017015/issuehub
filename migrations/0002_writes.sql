@@ -8,6 +8,8 @@ ALTER TABLE projects ADD COLUMN generation uuid NOT NULL DEFAULT gen_random_uuid
 -- history_floor は写しから戻した記録の履歴なしの上限 (この番号以下で本文の無い改訂は 410)。0 は履歴なしの改訂が無い
 ALTER TABLE records ADD COLUMN review_open boolean NOT NULL DEFAULT false;
 ALTER TABLE records ADD COLUMN history_floor integer NOT NULL DEFAULT 0 CHECK (history_floor >= 0);
+-- deleted_version は記録を消した版 (消していなければ NULL)。base の版の記録の集まりを導き直すときに使う
+ALTER TABLE records ADD COLUMN deleted_version bigint CHECK (deleted_version IS NULL OR deleted_version >= 1);
 
 CREATE TABLE api_tokens (
     id           bigserial PRIMARY KEY,

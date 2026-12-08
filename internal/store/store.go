@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -29,6 +30,12 @@ type Querier interface {
 // Store は DB の記録の置き場。
 type Store struct {
 	Pool *pgxpool.Pool
+
+	once   sync.Once
+	mu     sync.Mutex
+	writes *writeGate
+	// models はプロジェクトごとのメモリのモデル (世代と版で照らし、違えば読み直す)
+	models map[string]*model
 }
 
 // Open は DB に繋ぐ。
@@ -80,6 +87,11 @@ type ProjectSpec struct {
 	OutputsName       string
 	ReviewTargetSince string
 }
+
+var (
+	uuidRe          = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	ledgerShotDirRe = regexp.MustCompile(`^V-\d{3,}$`)
+)
 
 var projectIDRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
