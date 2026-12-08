@@ -121,6 +121,45 @@ func TestWritesMatchOpenAPI(t *testing.T) {
 	}
 }
 
+// 本文の合計の上限 (5MiB) は、JSON のエスケープで膨らんだ要求の大きさでなく、読んだ本文で照らす。
+// 5MiB ちょうどの本文は、エスケープで 6 倍 (<) に膨らんでも入り、1 バイト超えると 413。
+func TestBodyLimitCountsDecodedText(t *testing.T) {
+	srv, st, _ := newServerFull(t)
+	ctx := context.Background()
+	w, err := st.CreateToken(ctx, "sample", "test/w", "write", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	post := func(body string) (int, string) {
+		t.Helper()
+		raw, _ := json.Marshal(map[string]string{"body": body}) // encoding/json は < を < にする
+		req, _ := http.NewRequest("POST", srv.URL+"/api/v1/projects/sample/notes", bytes.NewReader(raw))
+		req.Header.Set("Authorization", "Bearer "+w)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		got, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(got)
+	}
+	head := "# メモ\n"
+	fill := func(n int, s string) string { return head + strings.Repeat(s, (n-len(head))/len(s)) }
+	for _, c := range []struct {
+		name   string
+		body   string
+		status int
+	}{
+		{"引用符と改行 (2 倍)", fill(5<<20, "\"\n"), 201},
+		{"< (6 倍)", fill(5<<20, "<"), 201},
+		{"1 バイト超える", fill(5<<20, "<") + "<", 413},
+	} {
+		if status, body := post(c.body); status != c.status {
+			t.Fatalf("%s (本文 %d バイト): %d %.200s", c.name, len(c.body), status, body)
+		}
+	}
+}
+
 func TestRateLimit(t *testing.T) {
 	l := &limiter{windows: map[int64]*window{}, now: time.Now}
 	start := time.Now()

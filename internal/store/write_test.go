@@ -701,7 +701,7 @@ func TestLimits(t *testing.T) {
 	if _, err := s.Submit(ctx, "sample", meta(who), ChangesetInput{Changes: many}); storeError(t, err).Status != 413 {
 		t.Fatalf("201 記録: %v", err)
 	}
-	big := strings.Repeat("a", maxChangeBytes+1)
+	big := strings.Repeat("a", MaxChangeBytes+1)
 	if _, err := s.Submit(ctx, "sample", meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: "note", Body: &big}}}); storeError(t, err).Status != 413 {
 		t.Fatalf("5MB を超える本文: %v", err)
 	}

@@ -23,9 +23,11 @@ import (
 
 const (
 	maxChangeRecords = 200
-	maxChangeBytes   = 5 << 20
 	opResultDays     = 7
 )
+
+// MaxChangeBytes は 1 回の変更の本文の合計の上限 (読んだ本文のバイト数で照らす。HTTP の読み取りの上限はここから決める)。
+const MaxChangeBytes = 5 << 20
 
 // Change は変更のまとまりの 1 件。Op は create・update・delete。
 type Change struct {
@@ -354,8 +356,8 @@ func checkLimits(changes []Change) error {
 			total += len(*c.Body)
 		}
 	}
-	if total > maxChangeBytes {
-		return &Error{Status: 413, Code: "too_large", Message: fmt.Sprintf("1 回の変更の本文は合わせて %d バイトまで (%d)", maxChangeBytes, total)}
+	if total > MaxChangeBytes {
+		return &Error{Status: 413, Code: "too_large", Message: fmt.Sprintf("1 回の変更の本文は合わせて %d バイトまで (%d)", MaxChangeBytes, total)}
 	}
 	return nil
 }

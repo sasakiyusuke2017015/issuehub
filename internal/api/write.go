@@ -18,9 +18,11 @@ import (
 // 書き込みの口 (POST)。token (Authorization: Bearer) が要る。token ごとに 1 分 600 回まで。
 
 const (
-	rateLimit    = 600
-	rateWindow   = time.Minute
-	maxBodyBytes = 6 << 20 // 本文の合計 5MB の上限に、JSON の外側の分を足したもの
+	rateLimit  = 600
+	rateWindow = time.Minute
+	// maxBodyBytes は要求の JSON の読み取りの上限。本文の合計の上限は読んだ本文で照らす (store.MaxChangeBytes) ので、
+	// ここは上限いっぱいの本文が JSON のエスケープで最も膨らんだ形 (1 バイトが < の 6 バイト) と、外側の欄の分を収める
+	maxBodyBytes = 6*store.MaxChangeBytes + 1<<20
 )
 
 // limiter は token ごとの回数の上限 (1 分の窓)。
