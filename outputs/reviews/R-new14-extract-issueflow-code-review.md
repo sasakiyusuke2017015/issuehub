@@ -86,3 +86,12 @@
 - [ ] `ISSUEHUB_TEST_DATABASE_URL` が未設定のため、DB を使う回帰テストと実データの DB 取り込みはレビュー環境では未実行。該当コードとテスト、実装側の PostgreSQL 16 での実行結果を確認した。[v9 の対応](R-new11-extract-issueflow-code-review.md#対応)、[Claude Code 3 回目の対応](R-new12-extract-issueflow-code-review.md#対応)、[Claude Code 4 回目の対応](R-new13-extract-issueflow-code-review.md#対応)
 
 verdict: BLOCKED
+
+## 対応
+
+取り込む側（Claude Code）の対応。直した版は 2f46321。見送った指摘は無い。
+
+- J1: [parity.go](../../internal/parity/parity.go) の `Load` は、記録の位置（種類のディレクトリそのもの・その直下の `.md`・検証台帳）にある submodule（mode 160000・type commit）を、読めなかったファイルに `<パス> (submodule)` で出す。`projects import` は DB に触る前にそれで止まり、`projects parity` は読めなかったファイルがあれば違い 0 件でも 1 を返す（Claude Code の 4 回目の KN1 の symlink と同じ道）。記録の位置でない submodule（`shots/` の下など）は出さない
+- テスト: [parity_test.go](../../internal/parity/parity_test.go) の `TestLoadReportsUnreadableRecordPositions`（種類のディレクトリと記録の名前の位置の submodule を出し、`shots/` の下は出さない）。直しを外すと落ちる。[main_test.go](../../cmd/issuehub/main_test.go) の `TestImportStopsOnBadRecordNames` に、監査の置き場が submodule の commit の取り込みが止まることを足した。照合が 1 を返すことは `TestImportExportParityAndReadCommands` が同じ道（読めなかったファイル）で確かめている
+
+`go test ./...`（DB を使うテストを含む）が緑。`issuehub dev parity` は違い 0 件。ai_edu の 243759e4 を作り直した DB に `migrate` から取り込み直し（41 秒）、`projects parity` 違い 0 件（終了コード 0）。
