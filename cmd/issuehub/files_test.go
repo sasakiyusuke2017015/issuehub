@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -943,7 +944,8 @@ func TestPushStopsWhenRecreatedBeforeRevisions(t *testing.T) {
 	}
 }
 
-// 送った後の取り出し直しが途中で止まったら、送った版と records checkout での取り出し直しを誤りの文で知らせ、控えは変えない。
+// 送った後の取り出し直しが途中で止まったら、送った版と、別の置き場への records checkout で差分を移すことを誤りの文で知らせ、
+// 控えは変えない。
 func TestPushTellsCheckoutWhenTakeBackStops(t *testing.T) {
 	client, _, _ := clientFixture(t)
 	dir := t.TempDir()
@@ -971,11 +973,118 @@ func TestPushTellsCheckoutWhenTakeBackStops(t *testing.T) {
 	defer srv.Close()
 	via := map[string]string{"ISSUEHUB_URL": srv.URL, "ISSUEHUB_TOKEN": client["ISSUEHUB_TOKEN"]}
 	r := runWith(via, "records", "push", dir, "-m", "送る")
-	if r.code == 0 || !strings.Contains(r.stderr, fmt.Sprintf("送った分は版 %d に入ったが、取り出し直しの途中で止まった", sent)) || !strings.Contains(r.stderr, "records checkout で取り出し直す") {
+	if r.code == 0 || !strings.Contains(r.stderr, fmt.Sprintf("送った分は版 %d に入ったが、取り出し直しの途中で止まった", sent)) || !strings.Contains(r.stderr, "別の置き場に records checkout して") {
 		t.Fatalf("取り出し直しが止まった push = %+v", r)
 	}
 	if readFile(t, statePath) != state {
 		t.Fatal("止まった取り出し直しで控えが変わった")
+	}
+}
+
+// 取り出し直しの書き込み (後の記録のファイル・控え) が途中で失敗しても、送った後に書き換えた先の記録のファイルと、
+// 前の控えは壊れずに残る。一時ファイルも残らない。案内は同じ置き場への checkout を勧めず、別の置き場に取り出して差分を移す形。
+// 同じ置き場への records checkout は、控えと違うファイルがあれば何も書かずに止まる。
+func TestPushTakeBackWriteFailureKeepsEdits(t *testing.T) {
+	client, _, _ := clientFixture(t)
+	for _, fail := range []string{"issues/I-0001-sample.md", stateFile} {
+		t.Run(fail, func(t *testing.T) {
+			dir := t.TempDir()
+			mustRun(t, client, "records", "checkout", "sample", "P-0001", "I-0001", "--dir", dir)
+			plan := filepath.Join(dir, "plans", "P-0001-sample.md")
+			issue := filepath.Join(dir, "issues", "I-0001-sample.md")
+			writeFile(t, plan, readFile(t, plan)+"\n送る "+fail+"。\n")
+			writeFile(t, issue, readFile(t, issue)+"\n送る "+fail+"。\n")
+			statePath := filepath.Join(dir, filepath.FromSlash(stateFile))
+			state := readFile(t, statePath)
+			target, err := url.Parse(client["ISSUEHUB_URL"])
+			if err != nil {
+				t.Fatal(err)
+			}
+			proxy := httputil.NewSingleHostReverseProxy(target)
+			pushed, late := false, ""
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				if req.Method == "POST" && strings.HasSuffix(req.URL.Path, "/changesets") {
+					pushed = true
+				} else if pushed && req.Method == "GET" && late == "" && strings.HasPrefix(req.URL.Path, "/api/v1/projects/sample/records/") {
+					late = readFile(t, plan) + "後から書いた。\n"
+					writeFile(t, plan, late)
+				}
+				proxy.ServeHTTP(w, req)
+			}))
+			defer srv.Close()
+			beforeWorkdirRename = func(rel string) error {
+				if rel == fail {
+					return errors.New("書けない (試験)")
+				}
+				return nil
+			}
+			defer func() { beforeWorkdirRename = nil }()
+			via := map[string]string{"ISSUEHUB_URL": srv.URL, "ISSUEHUB_TOKEN": client["ISSUEHUB_TOKEN"]}
+			r := runWith(via, "records", "push", dir, "-m", "送る")
+			if r.code == 0 || !strings.Contains(r.stderr, "取り出し直しの途中で止まった") || !strings.Contains(r.stderr, "別の置き場に records checkout") || strings.Contains(r.stderr, "この置き場に records checkout で") {
+				t.Fatalf("書き込みが失敗した push = %+v", r)
+			}
+			beforeWorkdirRename = nil
+			if late == "" || readFile(t, plan) != late {
+				t.Fatal("送った後に書き換えたファイルが残っていない")
+			}
+			if readFile(t, statePath) != state {
+				t.Fatal("前の控えが変わった")
+			}
+			for _, d := range []string{dir, filepath.Dir(statePath), filepath.Dir(plan), filepath.Dir(issue)} {
+				entries, err := os.ReadDir(d)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, en := range entries {
+					if strings.HasPrefix(en.Name(), tempPrefix) {
+						t.Fatalf("一時ファイルが残った: %s", en.Name())
+					}
+				}
+			}
+			// 同じ置き場への checkout は、手元の編集を上書きせずに止まる (何も書かない)
+			if r := runWith(client, "records", "checkout", "sample", "P-0001", "--dir", dir); r.code == 0 || !strings.Contains(r.stderr, "控えと違う") {
+				t.Fatalf("編集のある置き場への checkout = %+v", r)
+			}
+			if readFile(t, plan) != late || readFile(t, statePath) != state {
+				t.Fatal("止まった checkout が書いた")
+			}
+		})
+	}
+}
+
+// 同じ置き場への records checkout は、控えのとおりのファイルは今の本文で置き換え、控えと違うファイル (未送信の編集) と
+// 控えに無いファイルがあれば何も書かずに止まる。
+func TestCheckoutKeepsUnsentEdits(t *testing.T) {
+	client, _, _ := clientFixture(t)
+	dir := t.TempDir()
+	mustRun(t, client, "records", "checkout", "sample", "P-0001", "--dir", dir)
+	mustRun(t, client, "records", "checkout", "sample", "P-0001", "I-0001", "--dir", dir)
+	plan := filepath.Join(dir, "plans", "P-0001-sample.md")
+	edited := readFile(t, plan) + "\n未送信の編集。\n"
+	writeFile(t, plan, edited)
+	statePath := filepath.Join(dir, filepath.FromSlash(stateFile))
+	state := readFile(t, statePath)
+	if r := runWith(client, "records", "checkout", "sample", "I-0001", "P-0001", "--dir", dir); r.code == 0 || !strings.Contains(r.stderr, "P-0001") || !strings.Contains(r.stderr, "控えと違う") {
+		t.Fatalf("編集のある記録の checkout = %+v", r)
+	}
+	if readFile(t, plan) != edited || readFile(t, statePath) != state {
+		t.Fatal("止まった checkout が書いた")
+	}
+	// 落ちたプロセスが残した一時ファイルは、次にロックを取ったときに消える (控えのとおりの記録の checkout は通る)
+	left := filepath.Join(dir, tempPrefix+"left")
+	writeFile(t, left, "x")
+	mustRun(t, client, "records", "checkout", "sample", "I-0001", "--dir", dir)
+	if _, err := os.Stat(left); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("残った一時ファイルが消えない: %v", err)
+	}
+	other := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(other, "plans"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(other, "plans", "P-0001-sample.md"), "控えに無いファイル\n")
+	if r := runWith(client, "records", "checkout", "sample", "P-0001", "--dir", other); r.code == 0 || !strings.Contains(r.stderr, "控えと違う") {
+		t.Fatalf("控えに無いファイルのある置き場への checkout = %+v", r)
 	}
 }
 

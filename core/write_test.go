@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 // 置き換えは語のある行の中だけを変え、ほかの行と改行 (混ざっていても・末尾に無くても) は元のバイト列のまま。
@@ -34,6 +35,57 @@ func TestReplacePlaceholdersSkipsCode(t *testing.T) {
 	want := "# I-0005: x\n\n`{{new:a}}` と P-0003 と {{new:b}}\n\n```\n{{id}}\n```\n"
 	if got != want || !reflect.DeepEqual(unresolved, []string{"{{new:b}}"}) {
 		t.Fatalf("got %q %v", got, unresolved)
+	}
+}
+
+// インラインのコードは CommonMark のとおり、同じ長さのバッククォートの連なりで閉じ、同じ段落の中なら行をまたぐ。
+// 段落 (空行・フェンス・見出し・表の行・箇条書きの行で区切る) の終わりまで閉じない連なりはコードにしない。
+func TestCodeRangesAcrossLines(t *testing.T) {
+	resolve := func(tok string) (string, bool) { return "I-0005", tok == "id" }
+	for _, c := range []struct{ name, text, want string }{
+		{"行をまたぐ (LF)", "作る `a\n{{id}} b` 外 {{id}}\n", "作る `a\n{{id}} b` 外 I-0005\n"},
+		{"行をまたぐ (CRLF)", "作る `a\r\n{{id}} b` 外 {{id}}\r\n", "作る `a\r\n{{id}} b` 外 I-0005\r\n"},
+		{"閉じていない", "`{{id}} と {{id}}\n", "`I-0005 と I-0005\n"},
+		{"空行では閉じない", "`a\n\n{{id}}`\n", "`a\n\nI-0005`\n"},
+		{"長さの違う連なりでは閉じない", "`` a ` {{id}} ``  {{id}}\n", "`` a ` {{id}} ``  I-0005\n"},
+		{"長さの違う連なりが閉じない", "``` {{id}} `` x\n", "``` I-0005 `` x\n"},
+		{"表の行をまたがない", "| `a | b |\n| {{id}}` |\n", "| `a | b |\n| I-0005` |\n"},
+		{"見出しをまたがない", "`a\n## {{id}}`\n", "`a\n## I-0005`\n"},
+		{"箇条書きの行をまたがない", "- `a\n- {{id}}`\n", "- `a\n- I-0005`\n"},
+		{"フェンスの中", "```\n`\n{{id}}\n```\n{{id}}\n", "```\n`\n{{id}}\n```\nI-0005\n"},
+		{"フェンスで段落が終わる", "`a\n```\nx\n```\n{{id}}`\n", "`a\n```\nx\n```\nI-0005`\n"},
+	} {
+		if got, _ := ReplacePlaceholders(c.text, resolve); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+	if got := ShotRefs("`a\n../shots/P-0001/a.png` ../shots/P-0002/b.png\n"); !reflect.DeepEqual(got, []ShotRef{{"P-0002", "b.png"}}) {
+		t.Fatalf("行をまたぐコードの中の画像: %v", got)
+	}
+}
+
+// コードの範囲の判定は本文を 1 回たどる。1 行にコードの範囲と語が多い本文で、量を 4 倍にしたときの時間が 4 倍の程度に
+// 収まる (範囲と語の組み合わせを比べると 16 倍になる)。時間は 5 回の最小で比べる。
+func TestCodeRangesAreLinear(t *testing.T) {
+	resolve := func(string) (string, bool) { return "I-0005", true }
+	measure := func(n int) time.Duration {
+		line := strings.Repeat("`a` {{id}} `` b ` `` {{new:k}} ", n) + "\n"
+		best := time.Duration(1 << 62)
+		for range 5 {
+			start := time.Now()
+			got, _ := ReplacePlaceholders(line, resolve)
+			if d := time.Since(start); d < best {
+				best = d
+			}
+			if strings.Count(got, "I-0005") != 2*n {
+				t.Fatalf("%d: 置き換えの数が違う", n)
+			}
+		}
+		return best
+	}
+	small, big := measure(5000), measure(20000)
+	if big > 9*small+20*time.Millisecond {
+		t.Fatalf("4 倍の本文に %v (1 倍は %v)", big, small)
 	}
 }
 

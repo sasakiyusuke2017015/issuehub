@@ -3,6 +3,7 @@ package core
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -464,7 +465,8 @@ func replaceLineageRows(text string, build func([]currentLineageRow) []currentLi
 	for i := sec.tableStart + 2; i < sec.tableEnd; i++ {
 		current = append(current, currentLineageRow{lineageRowOf(splitTableRow(lines[i]), i), lines[i]})
 	}
-	replaced := render(build(current))
+	rows := build(current)
+	replaced := render(rows)
 	before := lines[sec.tableStart+2 : sec.tableEnd]
 	if len(before) == len(replaced) {
 		same := true
@@ -478,7 +480,31 @@ func replaceLineageRows(text string, build func([]currentLineageRow) []currentLi
 			return text
 		}
 	}
-	d.replace(sec.tableStart+2, sec.tableEnd, replaced...)
+	// 残す行 (人の行と、変わらない生成行) は元の行の改行を持ち、作り直した生成行は直前の行 (表の区切りか前の行) の改行に
+	// そろえる (insert と同じ決まり)。表が本文の最後にあるときは、最後の行を改行なしにする
+	ends := make([]string, len(rows))
+	prev := d.ends[sec.tableStart+1]
+	if prev == "" {
+		prev = d.firstEnd()
+	}
+	for i, r := range rows {
+		if r.raw != "" && d.ends[r.Line] != "" {
+			prev = d.ends[r.Line]
+		}
+		ends[i] = prev
+	}
+	if len(rows) > 0 && d.ends[sec.tableStart+1] == "" {
+		d.ends[sec.tableStart+1] = prev
+	}
+	if sec.tableEnd == len(lines) {
+		if len(rows) > 0 {
+			ends[len(rows)-1] = ""
+		} else {
+			d.ends[sec.tableStart+1] = ""
+		}
+	}
+	d.lines = slices.Concat(lines[:sec.tableStart+2], replaced, lines[sec.tableEnd:])
+	d.ends = slices.Concat(d.ends[:sec.tableStart+2], ends, d.ends[sec.tableEnd:])
 	return d.String()
 }
 

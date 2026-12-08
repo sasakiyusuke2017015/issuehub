@@ -43,53 +43,104 @@ func NoteMentions(text string) []string {
 
 var placeholderTokenRe = regexp.MustCompile(`\{\{(id|new:[^{}\s]*)\}\}`)
 
-// codeSpans は 1 行のうち、インラインのコード (同じ長さのバッククォートで閉じた範囲) のバイトの範囲。
-func codeSpans(line string) [][2]int {
-	out := [][2]int{}
-	for i := 0; i < len(line); {
-		if line[i] != '`' {
-			i++
-			continue
+var blockStartRe = regexp.MustCompile(`^\s*(#{1,6}(\s|$)|\||([-*+]|\d+[.)])(\s|$))`)
+
+// codeRanges は行ごとの、コードのバイトの範囲 (前から並ぶ [始まり, 終わり))。フェンスの行は行全体。インラインのコードは
+// CommonMark のとおり、同じ長さのバッククォートの連なりで閉じ、同じ段落の中なら行をまたぐ。段落は空行・フェンス・見出し・
+// 表の行・箇条書きの行で区切り (表の行と見出しは 1 行で 1 つ)、終わりまで閉じない連なりはコードにしない。
+// 本文を 1 回たどる: 段落ごとに連なりを並べ、同じ長さの次の連なりを後ろから引いておく。
+func codeRanges(lines []string) [][][2]int {
+	out := make([][][2]int, len(lines))
+	marks := fenceMarks(lines)
+	type run struct{ line, at, n int }
+	var runs []run
+	flush := func() {
+		next := make([]int, len(runs))
+		last := map[int]int{}
+		for i := len(runs) - 1; i >= 0; i-- {
+			next[i] = -1
+			if j, ok := last[runs[i].n]; ok {
+				next[i] = j
+			}
+			last[runs[i].n] = i
 		}
-		j := i
-		for j < len(line) && line[j] == '`' {
-			j++
+		for i := 0; i < len(runs); {
+			j := next[i]
+			if j < 0 {
+				i++
+				continue
+			}
+			from, to := runs[i], runs[j]
+			end := to.at + to.n
+			if from.line == to.line {
+				out[from.line] = append(out[from.line], [2]int{from.at, end})
+			} else {
+				out[from.line] = append(out[from.line], [2]int{from.at, len(lines[from.line])})
+				for l := from.line + 1; l < to.line; l++ {
+					out[l] = append(out[l], [2]int{0, len(lines[l])})
+				}
+				out[to.line] = append(out[to.line], [2]int{0, end})
+			}
+			i = j + 1
 		}
-		closeAt := findBacktickRun(line, j, j-i)
-		if closeAt < 0 {
-			i = j
-			continue
-		}
-		end := closeAt + (j - i)
-		out = append(out, [2]int{i, end})
-		i = end
+		runs = runs[:0]
 	}
+	for i, line := range lines {
+		if marks[i] != FenceNone {
+			flush()
+			out[i] = [][2]int{{0, len(line)}}
+			continue
+		}
+		if jsTrim(line) == "" || blockStartRe.MatchString(line) {
+			flush()
+		}
+		for at := 0; at < len(line); {
+			if line[at] != '`' {
+				at++
+				continue
+			}
+			end := at
+			for end < len(line) && line[end] == '`' {
+				end++
+			}
+			runs = append(runs, run{i, at, end - at})
+			at = end
+		}
+		if strings.HasPrefix(jsTrimStart(line), "|") || strings.HasPrefix(jsTrimStart(line), "#") {
+			flush()
+		}
+	}
+	flush()
 	return out
+}
+
+// eachOutsideCode は、コードの外で始まる re の当たりを、出てくる順に fn に渡す (行の添字と当たりの位置)。
+// 当たりとコードの範囲はどちらも前から並ぶので、行ごとに 1 回ずつたどる。
+func eachOutsideCode(lines []string, needle string, re *regexp.Regexp, fn func(i int, m []int)) {
+	ranges := codeRanges(lines)
+	for i, line := range lines {
+		if !strings.Contains(line, needle) {
+			continue
+		}
+		k := 0
+		for _, m := range re.FindAllStringSubmatchIndex(line, -1) {
+			for k < len(ranges[i]) && ranges[i][k][1] <= m[0] {
+				k++
+			}
+			if k < len(ranges[i]) && ranges[i][k][0] <= m[0] {
+				continue
+			}
+			fn(i, m)
+		}
+	}
 }
 
 // eachPlaceholder は、コードフェンスとインラインのコードの外の `{{id}}`・`{{new:<key>}}` を、出てくる順に fn に渡す
 // (行の添字・語の始まりと終わりのバイト位置・`{{` `}}` の中身)。
 func eachPlaceholder(lines []string, fn func(i, start, end int, token string)) {
-	marks := fenceMarks(lines)
-	for i, line := range lines {
-		if marks[i] != FenceNone || !strings.Contains(line, "{{") {
-			continue
-		}
-		spans := codeSpans(line)
-		inCode := func(at int) bool {
-			for _, s := range spans {
-				if at >= s[0] && at < s[1] {
-					return true
-				}
-			}
-			return false
-		}
-		for _, m := range placeholderTokenRe.FindAllStringSubmatchIndex(line, -1) {
-			if !inCode(m[0]) {
-				fn(i, m[0], m[1], line[m[2]:m[3]])
-			}
-		}
-	}
+	eachOutsideCode(lines, "{{", placeholderTokenRe, func(i int, m []int) {
+		fn(i, m[0], m[1], lines[i][m[2]:m[3]])
+	})
 }
 
 // ReplacePlaceholders は、コードフェンスとインラインのコードの外の `{{id}}`・`{{new:<key>}}` を resolve の値で置き換える。
@@ -240,23 +291,10 @@ var shotRefRe = regexp.MustCompile(`\.\./shots/([^/\s)>"'\]]*)/([^\s)>"'\]]*)`)
 // ShotRefs はコードの外の `../shots/…` の参照を並べる。
 func ShotRefs(text string) []ShotRef {
 	lines := splitLineBreaks(text)
-	marks := fenceMarks(lines)
 	out := []ShotRef{}
-	for i, line := range lines {
-		if marks[i] != FenceNone || !strings.Contains(line, "../shots/") {
-			continue
-		}
-		spans := codeSpans(line)
-	next:
-		for _, m := range shotRefRe.FindAllStringSubmatchIndex(line, -1) {
-			for _, s := range spans {
-				if m[0] >= s[0] && m[0] < s[1] {
-					continue next
-				}
-			}
-			out = append(out, ShotRef{line[m[2]:m[3]], line[m[4]:m[5]]})
-		}
-	}
+	eachOutsideCode(lines, "../shots/", shotRefRe, func(i int, m []int) {
+		out = append(out, ShotRef{lines[i][m[2]:m[3]], lines[i][m[4]:m[5]]})
+	})
 	return out
 }
 

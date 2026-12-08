@@ -376,6 +376,56 @@ func TestUpdateKeepsMixedLineEndings(t *testing.T) {
 	consistent(t, s, "sample")
 }
 
+// 系譜の生成行は取り除いて作り直すので、送った改行を持たない。作り直した生成行は直前の行の改行にそろえ (行を足すときと
+// 同じ決まり)、人が書いた行はその行の改行のまま残す。
+func TestGeneratedLineageRowsTakePreviousLineEnding(t *testing.T) {
+	s := newStore(t)
+	importSample(t, s)
+	who, _ := writerOf(t, s, "sample")
+	p, err := s.GetRecord(ctx, "sample", "P-0001", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 全部を CRLF にし、生成行の 1 行目と、足した人の行だけを LF にする
+	crlf := strings.ReplaceAll(strings.ReplaceAll(p.Body, "\r\n", "\n"), "\n", "\r\n")
+	sent := strings.Replace(crlf, "|---|---|---|\r\n| レビュー | R-0001 | 生成 |\r\n", "|---|---|---|\r\n| 派生元 | — | 人の行 |\n| レビュー | R-0001 | 生成 |\n", 1)
+	if sent == crlf {
+		t.Fatal("系譜の表が見つからない")
+	}
+	if _, err := s.Submit(ctx, "sample", meta(who), ChangesetInput{Base: &p.Version, BaseGeneration: p.Generation,
+		Changes: []Change{{Op: "update", ID: "P-0001", Body: &sent}}}); err != nil {
+		t.Fatal(err)
+	}
+	got := body(t, s, "sample", "P-0001")
+	if !strings.Contains(got, "| 派生元 | — | 人の行 |\n") || strings.Contains(got, "| 派生元 | — | 人の行 |\r\n") {
+		t.Fatalf("人の行の改行が変わった:\n%q", got)
+	}
+	// 生成行は、どれも直前の行と同じ改行
+	lines := strings.SplitAfter(got, "\n")
+	end := func(l string) string {
+		if strings.HasSuffix(l, "\r\n") {
+			return "\r\n"
+		}
+		return "\n"
+	}
+	generated := 0
+	for i, l := range lines {
+		if strings.Contains(l, "| 生成") && strings.HasPrefix(l, "| ") {
+			generated++
+			if end(l) != end(lines[i-1]) {
+				t.Fatalf("生成行 %q の改行が直前の行 %q と違う", l, lines[i-1])
+			}
+		}
+	}
+	if generated == 0 || got == sent {
+		t.Fatalf("生成行を作り直していない:\n%q", got)
+	}
+	// 生成行のほかは送ったとおり
+	if strings.ReplaceAll(got, "\r\n", "\n") != strings.ReplaceAll(sent, "\r\n", "\n") {
+		t.Fatalf("中身が変わった:\n%q", got)
+	}
+}
+
 // 大きな本文の更新は置き換えを通らず、行数に比例する時間で済む (行の組み合わせを比べない)。時間は同じ試験の中で
 // 1 MiB の更新と比べる (行の組み合わせを比べると 5 倍の本文で 25 倍かかる。機械の速さと -race に左右されない)。
 func TestLargeUpdateIsLinear(t *testing.T) {

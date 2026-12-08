@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -82,7 +83,12 @@ func lockWorkdir(root *os.Root) (func(), error) {
 	}
 	fmt.Fprintf(f, "pid %d %s\n", os.Getpid(), time.Now().UTC().Format(time.RFC3339))
 	f.Close()
-	return func() { root.Remove(lockFile) }, nil
+	unlock := func() { root.Remove(lockFile) }
+	if err := removeTempFiles(root); err != nil {
+		unlock()
+		return nil, err
+	}
+	return unlock, nil
 }
 
 // afterWorkdirCheck は試験の継ぎ目: 置き場の種別を確かめた直後 (書き始める前) に呼ぶ。
@@ -105,6 +111,16 @@ func readFileIn(root *os.Root, rel string) ([]byte, error) {
 	return root.ReadFile(p)
 }
 
+// tempPrefix は置き場の書き込みの一時ファイルの名前の頭。一時ファイルは置き場の直下に置き (記録の置き場・控えの
+// ディレクトリには置かない)、記録の ID の形にも控えの名前にも当たらない。
+const tempPrefix = ".issuehub-tmp-"
+
+// beforeWorkdirRename は試験の継ぎ目: 一時ファイルを書き終えて、置き換える前に呼ぶ (誤りを返すと書き込みが失敗する)。
+var beforeWorkdirRename func(rel string) error
+
+// writeFileIn は置き場の rel を body にする。置き場の直下の一時ファイルに書き終えてから rename で置き換えるので、途中で
+// 失敗しても元のファイルは元のまま残る (置き場の書き込みはすべてここを通る)。失敗した一時ファイルは消す。rename の前に
+// プロセスが落ちて残った一時ファイルは、次にロックを取ったときに消す (removeTempFiles)。
 func writeFileIn(root *os.Root, rel string, body []byte) error {
 	p, err := localPath(rel)
 	if err != nil {
@@ -113,7 +129,59 @@ func writeFileIn(root *os.Root, rel string, body []byte) error {
 	if err := root.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return err
 	}
-	return root.WriteFile(p, body, 0o644)
+	tmp := tempPrefix + rand.Text()
+	w, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	err = func() error {
+		if _, err := w.Write(body); err != nil {
+			w.Close()
+			return err
+		}
+		if err := w.Sync(); err != nil {
+			w.Close()
+			return err
+		}
+		if err := w.Close(); err != nil {
+			return err
+		}
+		if beforeWorkdirRename != nil {
+			if err := beforeWorkdirRename(rel); err != nil {
+				return err
+			}
+		}
+		return root.Rename(tmp, p)
+	}()
+	if err != nil {
+		root.Remove(tmp)
+	}
+	return err
+}
+
+// removeTempFiles は置き場の直下に残った一時ファイルを消す (ロックを取った後に呼ぶ。ほかの issuehub は書いていない)。
+func removeTempFiles(root *os.Root) error {
+	names, err := topNames(root)
+	if err != nil {
+		return err
+	}
+	for _, n := range names {
+		if strings.HasPrefix(n, tempPrefix) {
+			if err := root.Remove(n); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func topNames(root *os.Root) ([]string, error) {
+	f, err := root.Open(".")
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return f.Readdirnames(-1)
 }
 
 func saveState(root *os.Root, rel string, st fileState) error {
@@ -133,18 +201,13 @@ func exists(root *os.Root, rel string) (bool, error) {
 	return err == nil, err
 }
 
-// emptyWorkdir は置き場に何も無いか (自分が取ったロックのファイルは数えない)。
+// emptyWorkdir は置き場に何も無いか (自分が取ったロックのファイルと一時ファイルは数えない)。
 func emptyWorkdir(root *os.Root) (bool, error) {
-	f, err := root.Open(".")
+	names, err := topNames(root)
 	if err != nil {
 		return false, err
 	}
-	defer f.Close()
-	names, err := f.Readdirnames(-1)
-	if err != nil {
-		return false, err
-	}
-	return !slices.ContainsFunc(names, func(n string) bool { return n != lockFile }), nil
+	return !slices.ContainsFunc(names, func(n string) bool { return n != lockFile && !strings.HasPrefix(n, tempPrefix) }), nil
 }
 
 // loadState は置き場の控えを読む (kit.json なら一式、state.json なら取り出した記録)。
@@ -270,7 +333,33 @@ func cmdRecordsCheckout(e env, args []string) error {
 		afterWorkdirCheck("checkout")
 	}
 	st := fileState{Project: project, Generation: docs[0].Generation, Version: docs[0].Version, TakenAt: time.Now().UTC(), Records: []fileRecord{}}
-	if old, kit, err := loadState(root); err == nil && !kit && old.Project == project && old.Generation == st.Generation {
+	old, kit, oldErr := loadState(root)
+	// 既にあるファイルを上書きするのは、控えの本文のままのときと、取り出す本文と同じときだけ。控えと違う (未送信の編集がある)
+	// ファイルと控えに無いファイルがあれば、何も書かずに止まる
+	taken := map[string]string{}
+	if oldErr == nil && !kit {
+		for _, r := range old.Records {
+			taken[r.Path] = r.SHA256
+		}
+	}
+	kept := []string{}
+	for _, d := range docs {
+		path := recordFilePath(d.ID, d.Slug)
+		raw, err := readFileIn(root, path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if string(raw) != d.Body && sha256Of(raw) != taken[path] {
+			kept = append(kept, d.ID+" ("+path+")")
+		}
+	}
+	if len(kept) > 0 {
+		return fmt.Errorf("控えと違うファイルがある (未送信の編集か、控えに無いファイル。何も書いていない): %s。送るなら records push、手元を残したまま取り出すなら別の置き場に records checkout して差分を移す", strings.Join(kept, "・"))
+	}
+	if oldErr == nil && !kit && old.Project == project && old.Generation == st.Generation {
 		// 前に取り出した記録の控えを、取り出した版のまま残す (同じ記録は今の版で置き換える)
 		for _, r := range old.Records {
 			if !slices.Contains(ids, r.ID) {
@@ -481,12 +570,13 @@ func cmdRecordsPush(e env, args []string) error {
 	// (2) ファイルを 1 つずつ、置き換える直前に読み直して送った本文と比べ、同じなら取り出した本文で置き換え、違えば残す
 	// (3) 控えを最後に 1 回書く。控えの本文と版はいつも同じ改訂の組にする (置き換えた記録は取り出した本文・その版・その改訂、
 	// 残した記録は送った本文・送った版・その改訂。取り出した版は送った後に別の人が変えた後の版でありうるので、送った本文とは組にしない)
-	// 途中で止まったら控えは送る前のまま (置き場のファイルは一部だけ置き換わっていることがある)。次の push は 409 で止まるので、取り出し直しを案内する
+	// 途中で止まったら控えは送る前のまま (置き場のファイルは一部だけ置き換わっていることがある)。次の push は 409 で止まる。
+	// 送った後の手元の編集を残せるよう、同じ置き場への checkout ではなく、別の置き場に取り出して差分を移す形を案内する
 	stopped := func(err error) error {
 		if errors.Is(err, errRecreatedAfterPush) {
 			return err
 		}
-		return fmt.Errorf("送った分は版 %d に入ったが、取り出し直しの途中で止まった (控えは送る前のまま。records checkout で取り出し直す): %w", res.Version, err)
+		return fmt.Errorf("送った分は版 %d に入ったが、取り出し直しの途中で止まった (控えは送る前のまま。手元の編集を残すため、別の置き場に records checkout して、この置き場の差分を移す): %w", res.Version, err)
 	}
 	type fetched struct {
 		doc  store.RecordDoc
@@ -557,11 +647,11 @@ func revisionAt(base, project, id string, version int64, generation string) (int
 				return r.Revision, nil
 			}
 			if r.Version < version {
-				return 0, fmt.Errorf("%s に版 %d の改訂が無い (置き場は書き換えていない。records checkout で取り出し直す)", id, version)
+				return 0, fmt.Errorf("%s に版 %d の改訂が無い", id, version)
 			}
 		}
 		if list.NextCursor == nil {
-			return 0, fmt.Errorf("%s に版 %d の改訂が無い (置き場は書き換えていない。records checkout で取り出し直す)", id, version)
+			return 0, fmt.Errorf("%s に版 %d の改訂が無い", id, version)
 		}
 		u = projectPath(base, project, "records", id, "revisions") + "?limit=100&cursor=" + url.QueryEscape(*list.NextCursor)
 	}

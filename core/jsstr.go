@@ -136,18 +136,6 @@ func (d *lineDoc) remove(from, to int) {
 	d.ends = slices.Concat(d.ends[:from], d.ends[to:])
 }
 
-// replace は from から to の前までの行を add に置き換える。前から同じ位置の行は元の改行を継ぎ、増えた行は insert、
-// 減った行は remove と同じ決まりで足し引きする。
-func (d *lineDoc) replace(from, to int, add ...string) {
-	n := min(to-from, len(add))
-	copy(d.lines[from:from+n], add[:n])
-	if n < len(add) {
-		d.insert(from+n, add[n:]...)
-	} else if from+n < to {
-		d.remove(from+n, to)
-	}
-}
-
 // splitLineBreaks は JavaScript の text.split(/\r?\n/)。
 func splitLineBreaks(text string) []string {
 	lines := strings.Split(text, "\n")
