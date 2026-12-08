@@ -199,7 +199,7 @@ ai_edu の記録を `ai-edu` プロジェクトへ移し、ai_edu のリポジ�
 - [ ] 計画の承認を揃える: `<切替の Plan>` の今の改訂で `issuehub reviews new ai-edu --target <切替の Plan>@<今の改訂> --kind review` の下書きを作り、`/ask-codex plan --review <その ID>` を流す。APPROVE でなければ指摘を直して、今の改訂で同じことを流し直す。`issuehub records get ai-edu <切替の Plan>` で計画行が `承認` になり、`line` のフローの待ちに計画レビューが無いことを見てから続ける。
   続けて、検証 3a の 4 行目の起票のフローを `issuehub records checkout ai-edu <そのフロー>` で取り出し、`## 完了条件` に `| c1 | 切り替えの確認の起票を <切替の Plan> の検証で確かめる | 実装不要: 確かめるだけ |`、`## 起票の対応` の行の条件に `c1` と確認（今日の日付と自分）、`## 実施の対応` の `<切替の Plan>` の行の条件に `c1`・行に `検証 1`・役割に `検証` を書いて `issuehub records push -m "切り替えの確認の条件"` で送る。
   棚で `<切替の Plan>` の `検証 1` の手順を OK にして保存し、`issuehub records line ai-edu <その起票> --json` を流す → 同じ ID の起票の `状態` が `解決済み`、フローの `状態` が `解決済み` で、線に `<切替の Plan>`・5 行目と 6 行目の Review・`検証 1`（`済み`）が並ぶ（作ってから計画・レビュー・検証を経て解決するまでを記録だけで辿れる）
-- [ ] 3b の 1〜12 行目が済んだ後、ai_edu の P-0440 の `検証 3b` の行と issuehub の P-0001 の `検証 3b` の行を `済み` にし、`issuehub records line ai-edu F-0732 --json` と、issuehub のリポジトリで F-0001 の線を引く → 両フローの `状態` が `対応中` で、c1〜c4 のそれぞれに「当て方」の表の検証の行の `済み` が根拠として出て、`flow.conditions[].implRows` で `done` が `false` の行が c1 の PR 8（切り替えから 14 日後）だけ（両フローの `解決済み` は PR 8 の後に「片付け」で確かめる）
+- [ ] 3b の 1〜12 行目が済んだ後、ai_edu の P-0440 の `検証 3b` の行と issuehub のこの Plan の `検証 3b` の行を `済み` にし、`issuehub records line ai-edu F-0732 --json` と、issuehub のリポジトリで F-0001 の線を引く → 両フローの `状態` が `対応中` で、c1〜c4 のそれぞれに「当て方」の表の検証の行の `済み` が根拠として出て、`flow.conditions[].implRows` で `done` が `false` の行が c1 の PR 8（切り替えから 14 日後）だけ（両フローの `解決済み` は PR 8 の後に「片付け」で確かめる）
 
 ## リスク
 
