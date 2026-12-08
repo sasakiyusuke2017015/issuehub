@@ -288,6 +288,47 @@
         }
       }
     },
+    "/api/v1/projects/{project}/backlog": {
+      "get": {
+        "operationId": "getBacklog",
+        "summary": "承認済みで残りのある Plan を区分ごとに (issueflow backlog --json --no-branches と同じ区分)。by=flow なら実装の持ち主のフローごとにも束ね、束ねられない残りの行があれば 422",
+        "parameters": [{ "$ref": "#/components/parameters/project" }, { "name": "by", "in": "query", "required": false, "schema": { "type": "string", "enum": ["flow"] } }],
+        "responses": {
+          "200": { "description": "Backlog", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/BacklogResult" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" },
+          "500": { "$ref": "#/components/responses/Error" },
+          "405": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/api/v1/projects/{project}/turn": {
+      "get": {
+        "operationId": "getTurn",
+        "summary": "人の番 (残っている検証・未決の論点・確認待ち・依頼中の印のある Review)",
+        "parameters": [{ "$ref": "#/components/parameters/project" }],
+        "responses": {
+          "200": { "description": "Turn", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TurnResult" } } } },
+          "404": { "$ref": "#/components/responses/Error" },
+          "500": { "$ref": "#/components/responses/Error" },
+          "405": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/api/v1/projects/{project}/audit": {
+      "get": {
+        "operationId": "getAudit",
+        "summary": "棚卸しの報告 (検証の期限超過・保留のトリガーの到達と消失・長期保留・統合の付け替え候補・台帳化の候補)。PR の状態を見る報告は PR の状態の写しが入ってから。何も書かない",
+        "parameters": [{ "$ref": "#/components/parameters/project" }],
+        "responses": {
+          "200": { "description": "Audit", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AuditResult" } } } },
+          "404": { "$ref": "#/components/responses/Error" },
+          "500": { "$ref": "#/components/responses/Error" },
+          "405": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
     "/api/v1/projects/{project}/export": {
       "get": {
         "operationId": "exportProject",
@@ -530,6 +571,102 @@
           "body": { "type": "string", "description": "issue-update: 系譜の表より後ろの本文" },
           "images": { "$ref": "#/components/schemas/Images" },
           "due": { "type": "string", "format": "date" }
+        }
+      },
+      "BacklogResult": {
+        "type": "object",
+        "required": ["groups", "counts", "errors", "pullNumbers", "generation", "version"],
+        "properties": {
+          "groups": { "type": "array", "items": { "type": "object" }, "description": "区分ごとの Plan (形は issueflow backlog --json の groups と同じ)" },
+          "counts": { "type": "object" },
+          "errors": { "type": "array", "items": { "type": "object" } },
+          "pullNumbers": { "type": "array", "items": { "type": "integer" } },
+          "byFlow": { "type": "object", "description": "by=flow のときだけ。フローごとの残りの行 (issueflow backlog --by flow --json の形)" },
+          "generation": { "type": "string" },
+          "version": { "type": "integer" }
+        }
+      },
+      "TurnResult": {
+        "type": "object",
+        "required": ["verify", "decide", "confirm", "reviews", "generation", "version"],
+        "properties": {
+          "verify": {
+            "type": "array",
+            "description": "残っている検証 (閉じていない Plan の 未・保留 の検証行。台帳に任せた行は台帳の行ごとに 1 件。並びは期限を過ぎた 未 → 優先度 → 期限 → Plan → 行)",
+            "items": {
+              "type": "object",
+              "required": ["key", "label", "state", "plan", "row", "overdue", "refs"],
+              "properties": {
+                "key": { "type": "string" },
+                "label": { "type": "string" },
+                "state": { "type": "string", "enum": ["未", "保留"] },
+                "plan": { "type": "string" },
+                "title": { "type": "string" },
+                "priority": { "type": ["string", "null"] },
+                "row": { "type": "string" },
+                "ledger": { "type": ["string", "null"] },
+                "body": { "type": "string" },
+                "due": { "type": ["string", "null"] },
+                "holdSince": { "type": ["string", "null"] },
+                "overdue": { "type": "boolean" },
+                "refs": { "type": "array", "items": { "type": "object" } }
+              }
+            }
+          },
+          "decide": {
+            "type": "array",
+            "description": "閉じていない Plan の未決の論点",
+            "items": {
+              "type": "object",
+              "required": ["plan", "id", "question"],
+              "properties": {
+                "plan": { "type": "string" },
+                "title": { "type": "string" },
+                "id": { "type": "string" },
+                "question": { "type": "string" },
+                "choices": { "type": "array", "items": { "type": "object" } }
+              }
+            }
+          },
+          "confirm": {
+            "type": "array",
+            "description": "現行のフローの確認待ち",
+            "items": {
+              "type": "object",
+              "required": ["kind", "flow", "pr", "confirmable"],
+              "properties": {
+                "kind": { "type": "string", "enum": ["confirm"] },
+                "flow": { "type": "string" },
+                "target": { "type": "string" },
+                "pr": { "type": "integer" },
+                "confirmable": { "type": "boolean", "description": "人の確認だけで確認できるか (forge のあるプロジェクトは PR の状態を確かめられるまで偽)" }
+              }
+            }
+          },
+          "reviews": { "type": "array", "items": { "$ref": "#/components/schemas/RecordMeta" }, "description": "依頼中の印のある Review (判定がまだ入っていない下書き)" },
+          "generation": { "type": "string" },
+          "version": { "type": "integer" }
+        }
+      },
+      "AuditResult": {
+        "type": "object",
+        "required": ["reports", "generation", "version"],
+        "properties": {
+          "reports": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["kind", "plan", "id", "detail"],
+              "properties": {
+                "kind": { "type": "string", "enum": ["overdue", "long-hold", "trigger-reached", "trigger-gone", "merge-rechain", "ledger-candidate"] },
+                "plan": { "type": "string" },
+                "id": { "type": "string" },
+                "detail": { "type": "string" }
+              }
+            }
+          },
+          "generation": { "type": "string" },
+          "version": { "type": "integer" }
         }
       },
       "LineResult": {

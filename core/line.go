@@ -24,6 +24,7 @@ type LineContext struct {
 	auditIDs    map[string]bool
 	status      map[string]string
 	material    *flowMaterial
+	confirmable *bool
 }
 
 // NewLineContext は記録の集まりから線の文脈を作る。
@@ -43,7 +44,7 @@ func NewLineContext(in Input) (*LineContext, error) {
 		ledger = ParseLedger(ledgerRec.Text)
 	}
 	ctx := &LineContext{Plans: plans, Reviews: reviews, Issues: issues, Flows: flows, Ledger: ledger,
-		reviewsOf: reviewIndex(reviews), reviewsByID: map[string]*Review{}, auditIDs: map[string]bool{}, status: res.Statuses}
+		reviewsOf: reviewIndex(reviews), reviewsByID: map[string]*Review{}, auditIDs: map[string]bool{}, status: res.Statuses, confirmable: in.Confirmable}
 	for _, r := range reviews {
 		ctx.reviewsByID[r.ID] = r
 	}
@@ -87,7 +88,7 @@ func (ctx *LineContext) flowMat() *flowMaterial {
 }
 
 func (ctx *LineContext) flowCtx() flowCtx {
-	return flowCtx{plans: ctx.flowMat().derivedPlans, issues: ctx.Issues, ledger: ctx.Ledger}
+	return flowCtx{plans: ctx.flowMat().derivedPlans, issues: ctx.Issues, ledger: ctx.Ledger, confirmable: ctx.confirmable}
 }
 
 // LinePlan・LineReview・LineRow は線に載せる Plan・Review・進捗表の行。

@@ -21,6 +21,10 @@ const usage = `使い方:
     issuehub <plans|issues|audits|flows> list <project> [--json]
     issuehub reviews list <project> [--target <ID>] [--target-sha <40 桁>] [--no-verdict] [--json]
     issuehub records line <project> <ID> [--json]   記録の ID からフローを引く
+    issuehub backlog list <project> [--by flow] [--summary] [--json]
+                                       承認済みで残りのある Plan (--by flow は実装の持ち主のフローごと)
+    issuehub turn list <project> [--json]   人の番 (残っている検証・未決の論点・確認待ち・レビュー待ち)
+    issuehub audit list <project> [--json]  棚卸しの報告 (期限超過・保留のトリガー。何も書かない)
     issuehub records get <project> <ID> [--at <改訂>] [--json]
     issuehub changesets list <project> [--json]
 
@@ -91,6 +95,9 @@ var commands = map[string]command{
 	"plans list":        cmdRecordsList("plan"),
 	"reviews list":      cmdReviewsList,
 	"records line":      cmdRecordsLine,
+	"backlog list":      cmdBacklogList,
+	"turn list":         cmdTurnList,
+	"audit list":        cmdAuditList,
 	"issues list":       cmdRecordsList("issue"),
 	"audits list":       cmdRecordsList("audit"),
 	"flows list":        cmdRecordsList("flow"),

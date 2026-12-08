@@ -53,6 +53,9 @@ var routes = []route{
 	{"POST", "/api/v1/projects/{project}/notes", (*server).createNote},
 	{"GET", "/api/v1/projects/{project}/records/{id}/line", (*server).line},
 	{"POST", "/api/v1/projects/{project}/records/{id}/ops/{op}", (*server).recordOp},
+	{"GET", "/api/v1/projects/{project}/backlog", (*server).backlog},
+	{"GET", "/api/v1/projects/{project}/turn", (*server).turn},
+	{"GET", "/api/v1/projects/{project}/audit", (*server).audit},
 	{"GET", "/api/v1/projects/{project}/export", (*server).export},
 }
 
@@ -270,6 +273,41 @@ func (s *server) record(w http.ResponseWriter, req *http.Request) error {
 
 func (s *server) line(w http.ResponseWriter, req *http.Request) error {
 	res, err := s.store.Line(req.Context(), req.PathValue("project"), req.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 200, res)
+	return nil
+}
+
+func (s *server) backlog(w http.ResponseWriter, req *http.Request) error {
+	q, err := query(req)
+	if err != nil {
+		return err
+	}
+	by := q.Get("by")
+	if by != "" && by != "flow" {
+		return badRequest("by は flow だけ: %q", by)
+	}
+	res, err := s.store.Backlog(req.Context(), req.PathValue("project"), by == "flow")
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 200, res)
+	return nil
+}
+
+func (s *server) turn(w http.ResponseWriter, req *http.Request) error {
+	res, err := s.store.Turn(req.Context(), req.PathValue("project"))
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 200, res)
+	return nil
+}
+
+func (s *server) audit(w http.ResponseWriter, req *http.Request) error {
+	res, err := s.store.Audit(req.Context(), req.PathValue("project"))
 	if err != nil {
 		return err
 	}

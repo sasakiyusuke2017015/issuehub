@@ -101,6 +101,21 @@ func TestWriteCommands(t *testing.T) {
 	if r := ok("records", "line", "sample", "I-0001"); !strings.HasPrefix(r.stdout, "F-0001  ") || !strings.Contains(r.stdout, "  P-0001  ") {
 		t.Fatalf("records line = %+v", r)
 	}
+	if r := ok("backlog", "list", "sample", "--summary"); r.stdout != "承認済みで残りのある Plan 1 本（途中 1・未着手 0・残課題だけ 0・待ち 0）\n" {
+		t.Fatalf("backlog list --summary = %+v", r)
+	}
+	if r := ok("backlog", "list", "sample", "--by", "flow"); !strings.Contains(r.stdout, "  F-0001 途中 ") {
+		t.Fatalf("backlog list --by flow = %+v", r)
+	}
+	if r := runWith(client, "backlog", "list", "sample", "--by", "plan"); r.code != 2 {
+		t.Fatalf("backlog list --by plan = %+v", r)
+	}
+	if r := ok("turn", "list", "sample"); !strings.HasPrefix(r.stdout, "検証 1・論点 0・確認待ち 0・レビュー待ち 1\n") || !strings.Contains(r.stdout, "レビュー  R-0002  P-0001@1") {
+		t.Fatalf("turn list = %+v", r)
+	}
+	if r := ok("audit", "list", "sample", "--json"); !strings.Contains(r.stdout, `"reports": []`) {
+		t.Fatalf("audit list = %+v", r)
+	}
 	plan := filepath.Join(t.TempDir(), "plan.md")
 	if err := os.WriteFile(plan, []byte("# Plan: 閉じた Plan\n\n| 項目 | 値 |\n|---|---|\n| ステータス | ❌ 撤回 |\n| 優先度 |  |\n| 作成日時 | 2026-12-08 10:00 JST |\n\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n"), 0o644); err != nil {
 		t.Fatal(err)

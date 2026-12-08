@@ -1,0 +1,50 @@
+{
+  "generated": "2026-12-08T14:52:26.510Z",
+  "by": "flow",
+  "api": "none",
+  "branches": "off",
+  "behind": null,
+  "openPulls": "none",
+  "flows": [
+    {
+      "id": "F-0001",
+      "title": "試しの課題",
+      "priority": "P2",
+      "issues": 1,
+      "group": "not-started",
+      "next": "着手する / 優先度を下げる / 撤回する",
+      "rows": 1,
+      "breakdown": {
+        "未着手": 1
+      },
+      "plans": [
+        {
+          "id": "P-0001",
+          "title": "試しの Plan",
+          "status": "⚪ 実装待ち",
+          "priority": "P2",
+          "created": "2026-12-01",
+          "next": "着手する / 優先度を下げる / 撤回する",
+          "group": "not-started",
+          "rows": [
+            {
+              "kind": "PR",
+              "id": "PR 1",
+              "state": "未着手",
+              "ref": "—",
+              "prs": [],
+              "mark": null,
+              "inFlight": []
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "totals": {
+    "flows": 1,
+    "plans": 1,
+    "rows": 1
+  },
+  "errors": []
+}

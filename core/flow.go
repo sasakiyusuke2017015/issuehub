@@ -727,6 +727,8 @@ type flowCtx struct {
 	plans  *Plans
 	issues *Issues
 	ledger *Ledger
+	// confirmable は確認待ちの待ちに載せる値 (nil なら載せない)
+	confirmable *bool
 }
 
 func sameHeader(a, b []string) bool {

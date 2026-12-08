@@ -276,3 +276,142 @@ func cmdRecordsLine(e env, args []string) error {
 	}
 	return nil
 }
+
+func cmdBacklogList(e env, args []string) error {
+	fs := flag.NewFlagSet("backlog list", flag.ContinueOnError)
+	asJSON := fs.Bool("json", false, "")
+	summary := fs.Bool("summary", false, "")
+	by := fs.String("by", "", "")
+	pos, err := parseArgs(fs, args, 1)
+	if err != nil {
+		return err
+	}
+	if *by != "" && *by != "flow" {
+		return errUsage
+	}
+	base, err := apiBase(e)
+	if err != nil {
+		return err
+	}
+	u := projectPath(base, pos[0], "backlog")
+	if *by != "" {
+		u += "?by=flow"
+	}
+	var raw json.RawMessage
+	if err := getJSON(u, &raw); err != nil {
+		return err
+	}
+	if *asJSON {
+		return printRaw(e, raw)
+	}
+	var res store.BacklogResult
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return err
+	}
+	if res.ByFlow != nil {
+		fmt.Fprintln(e.stdout, core.FormatByFlow(*res.ByFlow, res.Backlog, *summary))
+		return nil
+	}
+	fmt.Fprintln(e.stdout, core.FormatBacklog(res.Backlog, *summary))
+	return nil
+}
+
+func cmdTurnList(e env, args []string) error {
+	fs := flag.NewFlagSet("turn list", flag.ContinueOnError)
+	asJSON := fs.Bool("json", false, "")
+	pos, err := parseArgs(fs, args, 1)
+	if err != nil {
+		return err
+	}
+	base, err := apiBase(e)
+	if err != nil {
+		return err
+	}
+	var raw json.RawMessage
+	if err := getJSON(projectPath(base, pos[0], "turn"), &raw); err != nil {
+		return err
+	}
+	if *asJSON {
+		return printRaw(e, raw)
+	}
+	var res struct {
+		Verify  []core.TurnVerify `json:"verify"`
+		Decide  []core.TurnDecide `json:"decide"`
+		Confirm []struct {
+			Flow        string `json:"flow"`
+			PR          int    `json:"pr"`
+			Confirmable bool   `json:"confirmable"`
+		} `json:"confirm"`
+		Reviews []store.RecordMeta `json:"reviews"`
+	}
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return err
+	}
+	fmt.Fprintf(e.stdout, "検証 %d・論点 %d・確認待ち %d・レビュー待ち %d\n", len(res.Verify), len(res.Decide), len(res.Confirm), len(res.Reviews))
+	for _, v := range res.Verify {
+		when := ""
+		switch {
+		case v.Overdue:
+			when = "  期限超過 " + *v.Due
+		case v.Due != nil:
+			when = "  期限 " + *v.Due
+		case v.HoldSince != nil:
+			when = "  保留 " + *v.HoldSince + "〜"
+		}
+		fmt.Fprintf(e.stdout, "検証  %s  %s%s  %s\n", v.Label, v.State, when, oneLineText(v.Body))
+	}
+	for _, d := range res.Decide {
+		fmt.Fprintf(e.stdout, "論点  %s %s  %s\n", d.Plan, d.ID, d.Question)
+	}
+	for _, c := range res.Confirm {
+		mark := ""
+		if !c.Confirmable {
+			mark = "  (PR の状態を確かめられるまで確認できない)"
+		}
+		fmt.Fprintf(e.stdout, "確認  %s #%d%s\n", c.Flow, c.PR, mark)
+	}
+	for _, r := range res.Reviews {
+		fmt.Fprintf(e.stdout, "レビュー  %s  %s\n", r.ID, r.Review.TargetVersion)
+	}
+	return nil
+}
+
+func cmdAuditList(e env, args []string) error {
+	fs := flag.NewFlagSet("audit list", flag.ContinueOnError)
+	asJSON := fs.Bool("json", false, "")
+	pos, err := parseArgs(fs, args, 1)
+	if err != nil {
+		return err
+	}
+	base, err := apiBase(e)
+	if err != nil {
+		return err
+	}
+	var raw json.RawMessage
+	if err := getJSON(projectPath(base, pos[0], "audit"), &raw); err != nil {
+		return err
+	}
+	if *asJSON {
+		return printRaw(e, raw)
+	}
+	var res store.AuditResult
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return err
+	}
+	for _, r := range res.Reports {
+		fmt.Fprintf(e.stdout, "[%s] %s / %s: %s\n", r.Kind, r.Plan, r.ID, r.Detail)
+	}
+	fmt.Fprintf(e.stdout, "報告 %d\n", len(res.Reports))
+	return nil
+}
+
+// printRaw はサーバの JSON を字下げして出す。
+func printRaw(e env, raw json.RawMessage) error {
+	var v any
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return err
+	}
+	return printJSON(e, v)
+}
+
+func oneLineText(s string) string { return strings.Join(strings.Fields(s), " ") }

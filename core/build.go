@@ -46,6 +46,9 @@ type Input struct {
 	// Strict なら、フローへ写す前の手書きの 回収 を許さない (issueflow の既定の check と同じ)。
 	// 偽なら作業中 (sync・check --draft) と同じく、手書きの 回収 を持つ Plan は所属を満たすとみなす
 	Strict bool
+	// Confirmable は確認待ちの行を人の確認だけで確認できるか (nil なら線と棚に載せない。issueflow の形と同じ)。
+	// forge の無いプロジェクトは真、forge のあるプロジェクトは PR の状態を確かめられるまで偽
+	Confirmable *bool
 }
 
 // Write は書き換わる記録 1 本。
