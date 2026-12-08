@@ -254,3 +254,41 @@ func TestOpIDOnOtherRecordIsReused(t *testing.T) {
 		t.Fatal("2 件目の記録が変わった")
 	}
 }
+
+// issue-update: 題名だけ・本文だけが指定の所だけを変え (系譜の表の最後の行と人の状態を残す)、images を付けた本文は 422 (image_missing)。
+func TestOpIssueUpdate(t *testing.T) {
+	s := newStore(t)
+	importSample(t, s)
+	who, _ := writerOf(t, s, "sample")
+	before := body(t, s, "sample", "I-0001")
+	if _, err := s.Op(ctx, "sample", "I-0001", "issue-update", meta(who), OpInput{Title: str("題名を変えた課題")}); err != nil {
+		t.Fatal(err)
+	}
+	if got := changedLines(t, before, body(t, s, "sample", "I-0001")); strings.Join(got, "\n") != "# I-0001: 題名を変えた課題" {
+		t.Fatalf("題名だけ: 変わった行\n%s", strings.Join(got, "\n"))
+	}
+	// 本文は系譜の表より後ろを置き換える。表の最後の行も人の状態 (やらない) も残る
+	refused := body(t, s, "sample", "I-0002")
+	if _, err := s.Op(ctx, "sample", "I-0002", "issue-update", meta(who), OpInput{Body: str("書き直した本文。\n")}); err != nil {
+		t.Fatal(err)
+	}
+	after := body(t, s, "sample", "I-0002")
+	head := refused[:strings.Index(refused, "やらない理由")]
+	if !strings.HasPrefix(after, head) || !strings.Contains(after, "| 派生元 | — | 試し |\n") || !strings.Contains(after, "| 状態 | やらない |") ||
+		!strings.Contains(after, "書き直した本文。") || strings.Contains(after, "やらない理由: 試し。") {
+		t.Fatalf("本文だけ:\n%s", after)
+	}
+	// 画像の参照を付けた本文は、キーの行がまだ無いので 422 で、版も本文も変わらない
+	v := version(t, s, "sample")
+	_, err := s.Op(ctx, "sample", "I-0001", "issue-update", meta(who), OpInput{
+		Body:   str("画面の写し: ![写し](../shots/{{id}}/image-1.png)\n"),
+		Images: map[string]string{"{{id}}/image-1.png": strings.Repeat("a", 64)},
+	})
+	if e := storeError(t, err); e.Status != 422 || e.Code != "image_missing" {
+		t.Fatalf("images 付きの本文: %v", err)
+	}
+	if version(t, s, "sample") != v || strings.Contains(body(t, s, "sample", "I-0001"), "画面の写し") {
+		t.Fatal("断った書き込みで版か本文が変わった")
+	}
+	consistent(t, s, "sample")
+}

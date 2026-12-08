@@ -414,6 +414,21 @@ func TestFrozenAndAuth(t *testing.T) {
 }
 
 func TestWriteWaitingBeforeLockAfterDropAndImportIs401(t *testing.T) {
+	for name, write := range map[string]func(s *Store, who Principal) error{
+		"作成": func(s *Store, who Principal) error {
+			_, err := s.Submit(ctx, "sample", meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: "issue", Slug: "a", Body: str(newIssue)}}})
+			return err
+		},
+		"操作の口": func(s *Store, who Principal) error {
+			_, err := s.Op(ctx, "sample", "P-0001", "priority", meta(who), OpInput{Priority: str("P0")})
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) { writeWaitingAfterDropAndImport(t, write) })
+	}
+}
+
+func writeWaitingAfterDropAndImport(t *testing.T, write func(s *Store, who Principal) error) {
 	s := newStore(t)
 	in, _ := importSample(t, s)
 	who, _ := writerOf(t, s, "sample")
@@ -421,10 +436,7 @@ func TestWriteWaitingBeforeLockAfterDropAndImportIs401(t *testing.T) {
 	beforeWriteLock = func(string) { close(reached); <-release }
 	defer func() { beforeWriteLock = nil }()
 	done := make(chan error)
-	go func() {
-		_, err := s.Submit(ctx, "sample", meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: "issue", Slug: "a", Body: str(newIssue)}}})
-		done <- err
-	}()
+	go func() { done <- write(s, who) }()
 	<-reached
 	beforeWriteLock = nil
 	if err := s.DropProject(ctx, "sample", "sample"); err != nil {
@@ -440,6 +452,43 @@ func TestWriteWaitingBeforeLockAfterDropAndImportIs401(t *testing.T) {
 	}
 	if v := version(t, s, "sample"); v != 1 {
 		t.Fatalf("新しい世代の版が進んだ: %d", v)
+	}
+	if b := body(t, s, "sample", "P-0001"); !strings.Contains(b, "| 優先度 | P2 |") {
+		t.Fatalf("新しい世代の記録が変わった:\n%s", b)
+	}
+}
+
+// 1 の認証を通った後・ロックの前で待っている間に token を取り消すと、保存済みの opId に当たる送り直しでも 401 で、保存済みの結果を返さない。
+func TestRevokeWhileWaitingBeforeLockWithStoredOpID(t *testing.T) {
+	s := newStore(t)
+	importSample(t, s)
+	who, _ := writerOf(t, s, "sample")
+	m := meta(who)
+	m.Fingerprint = strings.Repeat("d", 64)
+	in := OpInput{OpID: "3c9e1a7b-5d2f-4e8a-b6c0-9f1d3e5a7b9c", Priority: str("P1")}
+	first, err := s.Op(ctx, "sample", "P-0001", "priority", m, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reached, release := make(chan struct{}), make(chan struct{})
+	beforeWriteLock = func(string) { close(reached); <-release }
+	defer func() { beforeWriteLock = nil }()
+	done := make(chan error)
+	go func() {
+		_, err := s.Op(ctx, "sample", "P-0001", "priority", m, in)
+		done <- err
+	}()
+	<-reached
+	beforeWriteLock = nil
+	if err := s.RevokeToken(ctx, "sample", "test/w"); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	if err := <-done; storeError(t, err).Status != 401 {
+		t.Fatalf("待っている間に取り消した token の送り直し: %v", err)
+	}
+	if v := version(t, s, "sample"); v != first.Version {
+		t.Fatalf("版が変わった: %d (初回 %d)", v, first.Version)
 	}
 }
 
