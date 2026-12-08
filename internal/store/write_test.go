@@ -638,7 +638,13 @@ func TestDrainRefusesNewWritesAndWaitsForRunning(t *testing.T) {
 	afterFrozenCheck = nil
 	drained := make(chan bool)
 	go func() { drained <- s.Drain(10 * time.Second) }()
-	for !s.gate().closing.Load() {
+	closing := func() bool {
+		g := s.gate()
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		return g.closing
+	}
+	for !closing() {
 		time.Sleep(time.Millisecond)
 	}
 	if _, err := s.Submit(ctx, "sample", meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: "note", Body: str("# メモ\n")}}}); storeError(t, err).Status != 503 {

@@ -9,7 +9,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -74,9 +73,22 @@ func invalid(code, msg string, details any) *Error {
 // ── 止まるとき ──
 
 // writeGate は SIGTERM の後に新しい書き込みを断り、走っている書き込みを待つ。
+// closing の確かめと running.Add は mu の中で 1 つにする (WaitGroup は、0 からの Add が Wait より前に起きることを求める)。
 type writeGate struct {
-	closing atomic.Bool
+	mu      sync.Mutex
+	closing bool
 	running sync.WaitGroup
+}
+
+// enter は書き込みを始めてよければ running に数えて true を返す。止まるところなら false。
+func (g *writeGate) enter() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.closing {
+		return false
+	}
+	g.running.Add(1)
+	return true
 }
 
 func (s *Store) gate() *writeGate {
@@ -87,7 +99,9 @@ func (s *Store) gate() *writeGate {
 // Drain は新しい書き込みを 503 で断り、走っている書き込みが終わるのを timeout まで待つ。待ち切れたら true。
 func (s *Store) Drain(timeout time.Duration) bool {
 	g := s.gate()
-	g.closing.Store(true)
+	g.mu.Lock()
+	g.closing = true
+	g.mu.Unlock()
 	done := make(chan struct{})
 	go func() { g.running.Wait(); close(done) }()
 	select {
@@ -196,10 +210,9 @@ func (dryRunResult) Error() string { return "dryRun" }
 
 func (s *Store) write(ctx context.Context, project string, op writeOp) (WriteResult, error) {
 	g := s.gate()
-	if g.closing.Load() {
+	if !g.enter() {
 		return WriteResult{}, &Error{Status: 503, Code: "shutting_down", Message: "サーバが止まるところなので書き込みを受けない (少し待って送り直す)"}
 	}
-	g.running.Add(1)
 	defer g.running.Done()
 	if err := op.meta.Who.Allows(project); err != nil {
 		return WriteResult{}, err
