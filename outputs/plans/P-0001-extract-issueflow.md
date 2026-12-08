@@ -523,7 +523,7 @@ ai_edu の記録を `ai-edu` プロジェクトへ移し、ai_edu のリポジ�
 1. PR 7 を、記録を読む所が issuehub を向いた状態で作り、戻すための PR のブランチも作る。開発 PC で検証 1f と 1g を行い、別の製品のコードレビューの APPROVE まで済ませる（マージはまだ）
 2. **記録の書き込みを止める**: stg の棚を「受付を閉じたまま、途中の操作の片付けだけ流す」状態で起動し直し（P-0435 の PR 0）、未完了の操作が 0 になるのを待つ。
    記録（`outputs/`）を変える PR のマージと直 push を止める。止めた時点の develop の先頭を**切替元の sha** として知らせる
-3. issuehub で `issuehub projects import ai-edu <clone> <切替元の sha> --forge gitea --repo sasaki_yusuke/ai_edu` と `issuehub projects parity ai-edu <clone> <切替元の sha>` を流す（取り込みはこの 1 回だけ。出力は担当が控える）。`parity` の終了コードが 0 でないか違いが 0 件でなければ止めて 2 の前に戻る（このときは ai_edu に何も変えていないので、棚を通常の状態で起動し直すだけで戻る）。
+3. issuehub で `issuehub projects import ai-edu <clone> <切替元の sha> --forge gitea --repo sasaki_yusuke/ai_edu` と `issuehub projects parity ai-edu <clone> <切替元の sha>` を流す（取り込みはこの 1 回だけ。出力は担当が控える）。`import` が失敗したか、`parity` の終了コードが 0 でないか違いが 0 件でなければ止めて 2 の前に戻る。`import` が成功していれば、下の「途中で止めるとき」と同じく `issuehub projects drop ai-edu` で取り込んだプロジェクトを消してから（消さないと、次に流す 3 の `import` が空でないプロジェクトへの取り込みとして止まる）、棚を通常の状態で起動し直す（`import` は失敗すると何も入れない。ai_edu には何も変えていない）。
    続けて、担当だけに書く権限を付ける: `issuehub users grant gitea:<担当の Gitea のユーザー名> ai-edu` と `issuehub tokens create --project ai-edu --scope write --name <担当>/cli`（値は担当の PC の `ISSUEHUB_TOKEN` にだけ入れる）。ほかの人には 6 まで付けない（旧い棚の受付を閉じてから正本を切り替えるまで、担当の確かめのほかに書き込みが入らない）
 4. PR 7 に develop（切替元）を取り込み、`outputs/` を消した版で、APPROVE の対象版からの差が `outputs/` の削除と取り込みだけであることを確かめてマージする
 5. マージの後、develop の先頭で `outputs/` が無いことと、ai_edu の worktree から `issuehub issues new ai-edu ...` で起票が作れることと、棚の `ai-edu` にブラウザで保存できることを確かめる（検証 3a）
@@ -776,6 +776,7 @@ GitHub は、プロジェクト `trial-gh` を `docker compose exec issuehub iss
   `git -C C:/issuehub-rollback/ai_edu ls-tree --name-only HEAD outputs` が何も出さないこと（`outputs/` が無い）を確かめる
 - **戻す変更を当てる**: `git -C C:/issuehub-rollback/ai_edu merge --ff-only $RB` で、戻すための commit を当てる（`$RB` は `$P7` の子孫なので早送りになる）。
   当てた後も `outputs/` が無く、`.claude/rules/plan-review-workflow.md` が旧 issueflow の書き方に戻っていることを確かめる
+- **旧い棚の画面を用意する**（初回の「戻す変更を当てる」の後に 1 回）: 新しい clone には棚の画面のビルド（`packages/issueflow/dist/`）が無く、無いと棚はブラウザに 503 を返す。`pnpm --dir C:/issuehub-rollback/ai_edu install --frozen-lockfile` → `pnpm --dir C:/issuehub-rollback/ai_edu issueflow:build` を流し、`C:/issuehub-rollback/ai_edu/packages/issueflow/dist/index.html` があることを確かめる（`dist/` は git の外なので、各回の戻し方で消えない）
 - **各回の戻し方**: 各回の終わりに `git -C C:/issuehub-rollback/ai_edu reset --hard` → `git -C C:/issuehub-rollback/ai_edu checkout --detach $P7` → `git -C C:/issuehub-rollback/ai_edu clean -fdx -- outputs` で開始の状態に戻し（`reset --hard` は、切替元の sha から取り出して index に載ったファイルを消す）、次の回は「戻す変更を当てる」からやり直す
 - 予行は専用のプロジェクト `ai-edu-rb` で行う: 検証 1a と同じ `$S` で `docker compose exec issuehub issuehub projects import ai-edu-rb /import/ai_edu $S` と `parity` を流し（`parity` の終了コードが 0 で、最後の行が「違い 0 件」）、
   `$B = docker compose exec -T issuehub issuehub tokens create --project ai-edu-rb --scope write --name verify/rb` を作って `$env:ISSUEHUB_TOKEN = $B` にする
@@ -1253,6 +1254,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 2026-12-08 | コードレビュー v10（Codex・BLOCKED）の J1 を反映した（見送りなし）。記録の位置の submodule は、symlink と同じく読めなかったファイルに出し、取り込みを止めて `projects parity` を 1 にする | issueflow は submodule の checkout の中身を読むが、issuehub は親の commit の木しか読めず、黙ってディレクトリとして扱うと記録を落としたまま成功する |
 | 2026-12-08 | PR 2 は #4 でマージした（コードレビュー v11・Codex の APPROVE）。検証 1a を PR 2 の実装に合わせて直す: 4・5 行目の URL は設計の「API の決まり」の `/api/v1/projects/<project>/records/<ID>` で、見るのは応答の `body`。7 行目の書き出しとの比較で出るのは、clone にだけある記録でないファイル（`outputs/README.md`・`_template.md`・`outputs/audits/issueflow-uiux-evidence/` の下）。APPROVE の後に Plan を変えたので、計画レビューを取り直す（計画 v31） | 検証の手順が実装と違うと、手順のとおりに確かめた人が不具合と取り違える。取り込みは記録でないファイルを入れないので、書き出しに出ないのが正しい |
 | 2026-12-08 | 計画レビュー v31（Codex・NEEDS WORK）の B1〜B4 と N1 を反映した（見送りなし）。B1: 検証 1b の 4 行目の URL を `/api/v1/projects/trial/records/F-0001` にし、状態コード 200 と `body` を見る。B2: 検証 1a・2a の件数を、`$S` の番号付きの記録を種類ごとに数えた数にした（ai_edu の 243759e4 で plan 435・review 2243・issue 732・audit 36・flow 702 と取り込みの件数に合う）。設計の「取り込みと書き出し」は、記録は改行の違いを除いて同じで、取り込まないファイルは書き出しに出ないと書いた。B3: 戻し方の 3 で、旧 issueflow に要る記録でないファイル（`outputs/README.md`・`_template.md` 5 本・`outputs/audits/issueflow-uiux-evidence/`）を切替元の sha から `git checkout` で戻す。検証 1f は (A) の 2 行目で同じく `$S` から戻し、3 行目は戻した起票の雛形を使い、各回の戻し方に `reset --hard` を足した。B4: `parity` の合格の条件を、終了コード 0 と「違い 0 件」の両方にした（検証 1a・1f・2a・3a と、切り替えの 3・設計の文・リスクの表）。N1: 実装計画の PR 3 から、PR 2 の生成物の持ち方の判断ログと I-0007 を指した |
+| 2026-12-08 | 計画レビュー v32（Codex・NEEDS WORK）の B1・B2 を反映した（見送りなし）。B1: 切り替えの 3 で止めるとき、`import` が成功していれば「途中で止めるとき」と同じく `projects drop ai-edu` で取り込んだプロジェクトを消してから棚を起動し直す（消さないと次の 3 の `import` が空でないプロジェクトとして止まる）。B2: 検証 1f に「旧い棚の画面を用意する」を足し、予行の clone で `pnpm install --frozen-lockfile` → `pnpm issueflow:build` を流して `packages/issueflow/dist/index.html` を作る（無いと棚が 503 を返す。`dist/` は git の外なので各回の戻し方で消えない） |
 
 ## 進捗
 

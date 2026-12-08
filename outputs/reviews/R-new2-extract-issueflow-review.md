@@ -93,3 +93,10 @@
 - 読み取り専用の `issueflow check --draft` は Plan の系譜の生成行に差分を報告した。Review の取り込み時に `issueflow sync` が必要。
 
 NEEDS WORK
+
+## 対応
+
+取り込む側（Claude Code）の対応。すべて反映した（見送りなし）。
+
+- B1: 切り替えの 3 で止めるとき、`import` が成功していれば「途中で止めるとき」と同じく `issuehub projects drop ai-edu` で取り込んだプロジェクトを消してから棚を通常の状態で起動し直す、と書いた。消さないと、次に流す 3 の `import` が空でないプロジェクトへの取り込みとして止まる。`import` が失敗したときは何も入っていないので消すものは無い
+- B2: 検証 1f に「旧い棚の画面を用意する」を足した。初回の「戻す変更を当てる」の後に 1 回、予行の clone で `pnpm install --frozen-lockfile` → `pnpm issueflow:build`（ai_edu の 243759e4 の `package.json` の `issueflow:build`）を流し、`packages/issueflow/dist/index.html` があることを確かめる。`dist/` は ai_edu の `.gitignore` に入っているので、各回の戻し方（`reset --hard`・`clean -fdx -- outputs`）で消えない
