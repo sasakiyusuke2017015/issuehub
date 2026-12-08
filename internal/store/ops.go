@@ -74,6 +74,7 @@ func (s *Store) Op(ctx context.Context, project, id, op string, meta WriteMeta, 
 		text := r.stored
 		var next string
 		var err error
+		var after func(map[string]string) (string, error)
 		images := map[string]string{}
 		extra := []Change{}
 		// images を取るのは本文を送る操作 (issue-update・ng-issue) だけ。ほかの操作は images の欄があれば (空のオブジェクトでも) 断る
@@ -198,14 +199,25 @@ func (s *Store) Op(ctx context.Context, project, id, op string, meta WriteMeta, 
 			extra = append(extra, Change{Op: "create", Kind: "issue", Key: "issue", Slug: core.MemoSlug(title, "issue"), Body: &issue})
 			// 本文の画像 (../shots/{{id}}/<名前>) の対応は、起票の口と同じく作る起票を指す ({{id}} か {{new:issue}})
 			maps.Copy(images, in.Images)
-			next, err = core.MarkStepIssue(kind, text, in.Row, in.No, "{{new:issue}}")
+			// 印は、番号を振った後に作った起票の ID をこの 1 か所に書く (本文のほかの所の {{...}} は置き換えない)
+			if next, err = core.MarkStepIssue(kind, text, in.Row, in.No, "{{new:issue}}"); err == nil {
+				row, no := in.Row, in.No
+				after = func(created map[string]string) (string, error) {
+					marked, err := core.MarkStepIssue(kind, text, row, no, created["issue"])
+					return core.KeepLineEndings(text, marked), err
+				}
+			}
 		default:
 			return nil, nil, notFound("操作が無い: %s", op)
 		}
 		if err != nil {
 			return nil, nil, opError(err)
 		}
-		changes := append(extra, Change{Op: "update", ID: id, Body: &next})
+		// 改行が混ざった本文でも、触らない行の改行を変えない
+		next = core.KeepLineEndings(text, next)
+		// 操作の口が組み立てた全文は {{id}}・{{new:<key>}} を置き換えない (指定の行の外を変えない)。
+		// issue-update は送られた本文で全文を書くので、全文の更新と同じく新しく足された語だけを置き換える
+		changes := append(extra, Change{Op: "update", ID: id, Body: &next, raw: op != "issue-update", after: after})
 		return changes, images, nil
 	}
 	res, err := s.write(ctx, project, w)

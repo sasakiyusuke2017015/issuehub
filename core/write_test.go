@@ -6,6 +6,48 @@ import (
 	"testing"
 )
 
+// KeepLineEndings は改行が混ざった本文で、書き換えていない行の改行を元に戻す。
+func TestKeepLineEndings(t *testing.T) {
+	prev := "a\r\nb\nc\r\nd\n"
+	for _, c := range []struct{ name, next, want string }{
+		{"1 行を変えた", "a\r\nB\r\nc\r\nd\r\n", "a\r\nB\nc\r\nd\n"},
+		{"行を足した", "a\r\nb\r\nx\r\nc\r\nd\r\n", "a\r\nb\nx\r\nc\r\nd\n"},
+		{"行を消した", "a\r\nc\r\nd\r\n", "a\r\nc\r\nd\n"},
+		{"末尾に足した", "a\r\nb\r\nc\r\nd\r\n\r\ne\r\n", "a\r\nb\nc\r\nd\n\r\ne\r\n"},
+	} {
+		if got := KeepLineEndings(prev, c.next); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+	if got := KeepLineEndings("a\r\nb\r\n", "a\r\nB\r\n"); got != "a\r\nB\r\n" {
+		t.Errorf("そろった改行: %q", got)
+	}
+}
+
+// 全文の更新の置き換えは、前の本文に既にある語を残し、新しく足された語だけを置き換える。
+func TestReplaceAddedPlaceholdersKeepsOldTokens(t *testing.T) {
+	resolve := func(tok string) (string, bool) {
+		if tok == "id" {
+			return "P-0001", true
+		}
+		return "", false
+	}
+	prev := "# x\r\n\r\n地の文の {{id}} と {{new:k}}。\r\n\nほかの行\n"
+	for _, c := range []struct{ name, text, want, unresolved string }{
+		{"同じ本文", prev, prev, ""},
+		{"前に足した語", "足した {{id}}\r\n" + prev, "足した P-0001\r\n" + prev, ""},
+		{"語のある行を直した", strings.Replace(prev, "地の文の", "直した地の文の", 1), strings.Replace(prev, "地の文の", "直した地の文の", 1), ""},
+		{"足した解決できない語", prev + "{{new:z}}\n", prev + "{{new:z}}\n", "{{new:z}}"},
+		{"同じ語を 2 つ目として足した", prev + "もう 1 つの {{id}}\n", prev + "もう 1 つの P-0001\n", ""},
+		{"コードの中は見ない", prev + "`{{new:z}}`\n", prev + "`{{new:z}}`\n", ""},
+	} {
+		got, unresolved := ReplaceAddedPlaceholders(c.text, prev, resolve)
+		if got != c.want || strings.Join(unresolved, ",") != c.unresolved {
+			t.Errorf("%s: %q %v, want %q %q", c.name, got, unresolved, c.want, c.unresolved)
+		}
+	}
+}
+
 func TestReplacePlaceholdersSkipsCode(t *testing.T) {
 	text := "# {{id}}: x\n\n`{{new:a}}` と {{new:a}} と {{new:b}}\n\n```\n{{id}}\n```\n"
 	got, unresolved := ReplacePlaceholders(text, func(tok string) (string, bool) {

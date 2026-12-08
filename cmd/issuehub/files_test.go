@@ -738,6 +738,36 @@ func TestKitPushWhenRecreatedBeforePlanRead(t *testing.T) {
 	}
 }
 
+// 取り込んだ記録の地の文の {{id}}・{{new:<key>}} は、records push で送っても置き換わらず、422 にもならない。
+func TestPushKeepsPlaceholdersInProse(t *testing.T) {
+	client, vars, _ := clientFixture(t)
+	src := t.TempDir()
+	if err := os.CopyFS(src, os.DirFS(filepath.Join("..", "..", "internal", "store", "testdata"))); err != nil {
+		t.Fatal(err)
+	}
+	prose := "作るときは H1 に {{id}} と書き、同じ変更では {{new:k}} で指す。"
+	planFile := filepath.Join(src, "outputs", "plans", "P-0001-sample.md")
+	writeFile(t, planFile, strings.Replace(readFile(t, planFile), "試しの Plan。\n", "試しの Plan。\n\n"+prose+"\n", 1))
+	repo, sha := gitRepo(t, src)
+	if r := runWith(vars, "projects", "import", "prose", repo, sha); r.code != 0 {
+		t.Fatalf("import = %+v", r)
+	}
+	r := runWith(vars, "tokens", "create", "--project", "prose", "--scope", "write", "--name", "t/prose")
+	if r.code != 0 {
+		t.Fatalf("tokens create (code %d)", r.code)
+	}
+	via := map[string]string{"ISSUEHUB_URL": client["ISSUEHUB_URL"], "ISSUEHUB_TOKEN": strings.TrimSpace(r.stdout)}
+	dir := t.TempDir()
+	mustRun(t, via, "records", "checkout", "prose", "P-0001", "--dir", dir)
+	plan := filepath.Join(dir, "plans", "P-0001-sample.md")
+	writeFile(t, plan, strings.Replace(readFile(t, plan), "手元で行う。", "手元で行う (直した)。", 1))
+	mustRun(t, via, "records", "push", dir, "-m", "直す")
+	got := mustRun(t, via, "records", "get", "prose", "P-0001").stdout
+	if !strings.Contains(got, prose) || !strings.Contains(got, "手元で行う (直した)。") {
+		t.Fatalf("push の後の P-0001:\n%s", got)
+	}
+}
+
 // 送った後、取り出し直す前に作り直されたら、ほかの世代の本文と版を置き場に書かない (控えも変えない)。
 func TestPushDoesNotTakeBackFromOtherGeneration(t *testing.T) {
 	client, vars, _ := clientFixture(t)

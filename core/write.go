@@ -67,12 +67,10 @@ func codeSpans(line string) [][2]int {
 	return out
 }
 
-// ReplacePlaceholders は、コードフェンスとインラインのコードの外の `{{id}}`・`{{new:<key>}}` を resolve の値で置き換える。
-// resolve が false を返したもの (解決できない) は置き換えずに並べて返す。
-func ReplacePlaceholders(text string, resolve func(token string) (string, bool)) (string, []string) {
-	eol, lines := splitLines(text)
+// eachPlaceholder は、コードフェンスとインラインのコードの外の `{{id}}`・`{{new:<key>}}` を、出てくる順に fn に渡す
+// (行の添字・語の始まりと終わりのバイト位置・`{{` `}}` の中身)。
+func eachPlaceholder(lines []string, fn func(i, start, end int, token string)) {
 	marks := fenceMarks(lines)
-	unresolved := []string{}
 	for i, line := range lines {
 		if marks[i] != FenceNone || !strings.Contains(line, "{{") {
 			continue
@@ -86,26 +84,94 @@ func ReplacePlaceholders(text string, resolve func(token string) (string, bool))
 			}
 			return false
 		}
+		for _, m := range placeholderTokenRe.FindAllStringSubmatchIndex(line, -1) {
+			if !inCode(m[0]) {
+				fn(i, m[0], m[1], line[m[2]:m[3]])
+			}
+		}
+	}
+}
+
+// ReplacePlaceholders は、コードフェンスとインラインのコードの外の `{{id}}`・`{{new:<key>}}` を resolve の値で置き換える。
+// resolve が false を返したもの (解決できない) は置き換えずに並べて返す。
+func ReplacePlaceholders(text string, resolve func(token string) (string, bool)) (string, []string) {
+	return ReplaceAddedPlaceholders(text, "", resolve)
+}
+
+// ReplaceAddedPlaceholders は ReplacePlaceholders と同じだが、前の本文 prev (のコードの外) に既にある語は置き換えず、
+// 解決できない語にも数えない。前の本文と同じ行 (行の多重集合で対にする) の語はそのまま残し、対にならなかった行の語は、
+// 前の本文の対にならなかった行にあった同じ語の数だけ (先に出てくるものから) 残す。前の本文をそのまま送り直せば 1 バイトも変わらない。
+func ReplaceAddedPlaceholders(text, prev string, resolve func(token string) (string, bool)) (string, []string) {
+	eol, lines := splitLines(text)
+	same := map[int]bool{}
+	keep := map[string]int{}
+	if prev != "" {
+		_, old := splitLines(prev)
+		count := map[string]int{}
+		for _, l := range lines {
+			count[l]++
+		}
+		oldSame := map[int]bool{}
+		for i, l := range old {
+			if count[l] > 0 {
+				count[l]--
+				oldSame[i] = true
+			}
+		}
+		eachPlaceholder(old, func(i, _, _ int, token string) {
+			if !oldSame[i] {
+				keep[token]++
+			}
+		})
+		count = map[string]int{}
+		for i, l := range old {
+			if oldSame[i] {
+				count[l]++
+			}
+		}
+		for i, l := range lines {
+			if count[l] > 0 {
+				count[l]--
+				same[i] = true
+			}
+		}
+	}
+	unresolved := []string{}
+	type edit struct {
+		start, end int
+		value      string
+	}
+	edits := map[int][]edit{}
+	eachPlaceholder(lines, func(i, start, end int, token string) {
+		if same[i] {
+			return
+		}
+		if keep[token] > 0 {
+			keep[token]--
+			return
+		}
+		value, ok := resolve(token)
+		if !ok {
+			unresolved = append(unresolved, "{{"+token+"}}")
+			return
+		}
+		edits[i] = append(edits[i], edit{start, end, value})
+	})
+	for i, es := range edits {
 		var b strings.Builder
 		last := 0
-		for _, m := range placeholderTokenRe.FindAllStringSubmatchIndex(line, -1) {
-			if inCode(m[0]) {
-				continue
-			}
-			token := line[m[2]:m[3]]
-			value, ok := resolve(token)
-			if !ok {
-				unresolved = append(unresolved, "{{"+token+"}}")
-				continue
-			}
-			b.WriteString(line[last:m[0]])
-			b.WriteString(value)
-			last = m[1]
+		for _, e := range es {
+			b.WriteString(lines[i][last:e.start])
+			b.WriteString(e.value)
+			last = e.end
 		}
-		b.WriteString(line[last:])
+		b.WriteString(lines[i][last:])
 		lines[i] = b.String()
 	}
-	return strings.Join(lines, eol), unresolved
+	if len(edits) == 0 {
+		return text, unresolved
+	}
+	return KeepLineEndings(text, strings.Join(lines, eol)), unresolved
 }
 
 // HumanField は人が書く状態を持つヘッダの項目 (Plan は ステータス、起票は 状態。ほかの種類は空)。

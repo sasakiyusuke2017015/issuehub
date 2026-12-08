@@ -558,6 +558,7 @@ func planRowChange(base string, st fileState, draft string) (*store.Change, stri
 	if err != nil {
 		return nil, fmt.Sprintf("計画行は変えていない: %s の %s を %s にできない: %v (判定は記録した)", target, row, state, err), nil
 	}
+	next = core.KeepLineEndings(plan.Body, next)
 	return &store.Change{Op: "update", ID: target, Body: &next}, fmt.Sprintf("%s の計画行 %s を %s にした (%s)", target, row, state, verdict), nil
 }
 

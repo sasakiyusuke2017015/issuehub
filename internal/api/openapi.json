@@ -526,7 +526,7 @@
           "id": { "type": "string", "description": "更新・削除する記録の ID (作るときに書くと 422 id_assigned_by_server)" },
           "key": { "type": "string", "description": "同じ変更の中で {{new:<key>}} として参照する名前" },
           "slug": { "type": "string", "description": "[A-Za-z0-9]+(-[A-Za-z0-9]+)* で 60 文字まで (外れたら 422 invalid_slug)。作るときに省くと題名から作る" },
-          "body": { "type": "string", "description": "文書。{{id}} と {{new:<key>}} はコードの外だけ置き換える。生成物の行は受け取って捨てる" }
+          "body": { "type": "string", "description": "文書。{{id}} と {{new:<key>}} はコードの外だけ置き換える (更新は前の改訂に無く新しく足した語だけを置き換え、前の改訂から残る語はそのまま。メモの本文は置き換えない)。生成物の行は受け取って捨てる" }
         }
       },
       "ChangesetInput": {

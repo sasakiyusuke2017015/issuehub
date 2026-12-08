@@ -39,6 +39,10 @@ type Change struct {
 	Body *string `json:"body,omitempty"`
 	// open は reviews new で作った依頼中の Review (API の要求からは付かない)
 	open bool
+	// raw は本文の {{id}}・{{new:<key>}} を置き換えない (操作の口が組み立てた全文。API の要求からは付かない)
+	raw bool
+	// after は番号を振った後に本文を組み立てる (key → 作った ID を受ける。操作の口の ng-issue の印。API の要求からは付かない)
+	after func(created map[string]string) (string, error)
 }
 
 // ChangesetInput は変更のまとまりの要求。Images は `<ID か {{...}}>/<名前>` → storage のキー。
@@ -442,6 +446,37 @@ func (w *writer) imageTarget(target string) (string, bool) {
 	return resolved, len(unresolved) == 0
 }
 
+// placeholders は送られた本文の {{id}}・{{new:<key>}} を置き換える。作成は全部を、全文の更新は前の改訂 (のコードの外) に
+// 無く新しく足された語だけを置き換え、前の改訂から残る語は置き換えず解決できない語にも数えない ({{id}} は記録の ID、
+// {{new:<key>}} は同じ要求で作る記録)。メモの本文と操作の口が組み立てた全文は置き換えない。
+func (w *writer) placeholders(c Change, kind string, prev *modelRec) (string, error) {
+	switch {
+	case c.after != nil:
+		text, err := c.after(w.created)
+		if err != nil {
+			return "", opError(err)
+		}
+		return text, nil
+	case c.raw || kind == "note":
+		return *c.Body, nil
+	}
+	before := ""
+	if prev != nil {
+		before = prev.stored
+	}
+	text, unresolved := core.ReplaceAddedPlaceholders(*c.Body, before, func(tok string) (string, bool) {
+		if tok == "id" {
+			return c.ID, c.ID != ledgerID
+		}
+		id, ok := w.created[strings.TrimPrefix(tok, "new:")]
+		return id, ok
+	})
+	if len(unresolved) > 0 {
+		return "", invalid("invalid", c.ID+": 解決できない置き換えがある", unresolved)
+	}
+	return text, nil
+}
+
 func (w *writer) allocate(prefix string) (string, error) {
 	var n int
 	err := w.tx.QueryRow(w.ctx, "UPDATE number_counters SET next = next + 1 WHERE project = $1 AND prefix = $2 RETURNING next - 1", w.p.ID, prefix).Scan(&n)
@@ -551,15 +586,9 @@ func (w *writer) apply(changes []Change, images map[string]string) error {
 		}
 		pd := &pending{rec: rec, created: prev == nil, key: c.Key}
 		if c.Body != nil {
-			text, unresolved := core.ReplacePlaceholders(*c.Body, func(tok string) (string, bool) {
-				if tok == "id" {
-					return c.ID, c.ID != ledgerID
-				}
-				id, ok := w.created[strings.TrimPrefix(tok, "new:")]
-				return id, ok
-			})
-			if len(unresolved) > 0 {
-				return invalid("invalid", c.ID+": 解決できない置き換えがある", unresolved)
+			text, err := w.placeholders(c, rec.kind, prev)
+			if err != nil {
+				return err
 			}
 			if !validText(text) {
 				return invalid("invalid", c.ID+": 本文が UTF-8 でないか NUL を含む", nil)

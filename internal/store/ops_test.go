@@ -3,8 +3,12 @@ package store
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"issuehub/core"
 )
 
 // changedLines は before と after で違う行 (行数が同じときだけ比べる)。
@@ -179,6 +183,171 @@ func TestOpWithdrawAndWontdo(t *testing.T) {
 		if b := body(t, s, "sample", "I-0002"); b != undone {
 			t.Fatalf("やらない の取り消しの後の本文が、やらない にする前と違う:\n%s\n--- want\n%s", b, undone)
 		}
+	}
+	consistent(t, s, "sample")
+}
+
+// 改行が混ざった本文に操作を当てても、触らない行の改行を変えない。
+func TestOpsKeepMixedLineEndings(t *testing.T) {
+	s := newStore(t)
+	in, _, sha := sample(t)
+	// 生成物を取り除く物の無い記録 (検証台帳) は、取り込んだ改行のまま持つ。前半を CRLF・後半を LF にする
+	for i, r := range in.Records {
+		if r.Kind == core.KindLedger {
+			at := strings.Index(r.Text, "## 手順")
+			in.Records[i].Text = strings.ReplaceAll(r.Text[:at], "\n", "\r\n") + r.Text[at:]
+		}
+	}
+	if _, err := s.Import(ctx, ProjectSpec{ID: "sample"}, in, sha); err != nil {
+		t.Fatal(err)
+	}
+	who, _ := writerOf(t, s, "sample")
+	stored := func() string {
+		t.Helper()
+		var b string
+		if err := s.Pool.QueryRow(ctx, `SELECT v.body FROM record_revisions v JOIN records r ON r.project = v.project AND r.id = v.record_id
+			AND r.current_revision = v.revision WHERE r.project = 'sample' AND r.id = 'V'`).Scan(&b); err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	before := stored()
+	if !strings.Contains(before, "\r\n") || !strings.Contains(before, "### V-001\n") {
+		t.Fatalf("混ざった改行で取り込めていない: %q", before)
+	}
+	if _, err := s.Op(ctx, "sample", "V", "due", meta(who), OpInput{Row: "V-001", Due: "2027-02-01"}); err != nil {
+		t.Fatal(err)
+	}
+	want := strings.Replace(before, "| sasaki | 2026-12-31 | 未 | |\r\n", "| sasaki | 2027-02-01 | 未 |  |\r\n", 1)
+	if got := stored(); got != want {
+		t.Fatalf("due が触らない行の改行を変えた:\n%q\n--- want\n%q", got, want)
+	}
+	if _, err := s.Op(ctx, "sample", "V", "step", meta(who), OpInput{Row: "V-001", No: 1, Mark: "ok"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := stored(); !strings.Contains(got, "\r\n| V-001 |") || strings.Count(got, "\r\n") != strings.Count(want, "\r\n") {
+		t.Fatalf("step が触らない行の改行を変えた:\n%q", got)
+	}
+}
+
+// repoLine はこのリポジトリの記録から、want を含む 1 行を返す (取り込んだ記録の地の文の形を試験に使う)。
+func repoLine(t *testing.T, path, want string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range strings.Split(string(raw), "\n") {
+		if strings.Contains(l, want) {
+			return strings.TrimSuffix(l, "\r")
+		}
+	}
+	t.Fatalf("%s に %q を含む行が無い", path, want)
+	return ""
+}
+
+// 取り込んだ記録の地の文 (コードの外) にある {{id}}・{{new:<key>}} は、操作の口・全文の更新で置き換えず、
+// 解決できない語にも数えない。全文の更新が置き換えるのは、前の改訂に無く新しく足された語だけ。メモの本文は置き換えない。
+func TestPlaceholdersInProseAreKept(t *testing.T) {
+	s := newStore(t)
+	in, _, sha := sample(t)
+	// このリポジトリの P-0001 の判断ログ (地の文の {{id}}) と R-0009 (地の文の {{new:<key>}}) の行を、取り込む記録の地の文に入れる
+	planProse := "作るときは H1 に {{id}} と書き、同じ変更では {{new:k}} で指す。\n\n" +
+		repoLine(t, "outputs/plans/P-0001-extract-issueflow.md", "images の {{id}} は") + "\n"
+	issueProse := "\n" + repoLine(t, "outputs/reviews/R-0009-extract-issueflow-review.md", "{{new:<key>}}") + "\n\n地の文の {{id}} と {{new:k}}。\n"
+	for i, r := range in.Records {
+		switch r.ID {
+		case "P-0001":
+			in.Records[i].Text = strings.Replace(r.Text, "試しの Plan。\n", "試しの Plan。\n\n"+planProse, 1)
+		case "I-0001":
+			in.Records[i].Text = r.Text + issueProse
+		}
+	}
+	if _, err := s.Import(ctx, ProjectSpec{ID: "sample"}, in, sha); err != nil {
+		t.Fatal(err)
+	}
+	who, _ := writerOf(t, s, "sample")
+	keeps := func(id, prose, what string) string {
+		t.Helper()
+		b := body(t, s, "sample", id)
+		if !strings.Contains(b, prose) {
+			t.Fatalf("%s: %s の地の文が変わった:\n%s", what, id, b)
+		}
+		return b
+	}
+	before := keeps("P-0001", planProse, "取り込み")
+	if _, err := s.Op(ctx, "sample", "P-0001", "priority", meta(who), OpInput{Priority: str("P1")}); err != nil {
+		t.Fatal(err)
+	}
+	if got := changedLines(t, before, keeps("P-0001", planProse, "priority")); strings.Join(got, "\n") != "| 優先度 | P1 |" {
+		t.Fatalf("priority が変えた行: %q", got)
+	}
+	for _, c := range []struct {
+		op string
+		in OpInput
+	}{
+		{"row", OpInput{Row: "PR 1", State: "実装中"}},
+		{"step", OpInput{Row: "検証 1", No: 2, Mark: "ng", Note: "保存できない"}},
+		{"due", OpInput{Row: "検証 1", Due: "2027-01-31"}},
+		{"log-decision", OpInput{Decision: "続ける", Reason: "要る"}},
+		{"withdraw", OpInput{}},
+		{"withdraw", OpInput{Undo: true}},
+		{"ng-issue", OpInput{Row: "検証 1", No: 2, Title: str("保存できない")}},
+	} {
+		if _, err := s.Op(ctx, "sample", "P-0001", c.op, meta(who), c.in); err != nil {
+			t.Fatalf("%s: %v", c.op, err)
+		}
+		keeps("P-0001", planProse, c.op)
+	}
+	if b := body(t, s, "sample", "P-0001"); !strings.Contains(b, " · 保存できない 起票 I-0003") {
+		t.Fatalf("ng-issue の印:\n%s", b)
+	}
+	for _, c := range []struct {
+		op string
+		in OpInput
+	}{
+		{"priority", OpInput{Priority: str("P1")}},
+		{"issue-update", OpInput{Title: str("試しの課題 (直した)")}},
+	} {
+		if _, err := s.Op(ctx, "sample", "I-0001", c.op, meta(who), c.in); err != nil {
+			t.Fatalf("I-0001 の %s: %v", c.op, err)
+		}
+		keeps("I-0001", issueProse, c.op)
+	}
+	// 全文の更新: 今の本文をそのまま送り直すと 1 バイトも変わらない。新しく足した {{id}} だけを置き換え、新しく足した解決できない語は 422
+	update := func(text string) (WriteResult, error) {
+		doc, err := s.GetRecord(ctx, "sample", "P-0001", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.Submit(ctx, "sample", meta(who), ChangesetInput{Base: &doc.Version, BaseGeneration: doc.Generation, Message: "全文",
+			Changes: []Change{{Op: "update", ID: "P-0001", Body: &text}}})
+	}
+	current := body(t, s, "sample", "P-0001")
+	if _, err := update(current); err != nil {
+		t.Fatal(err)
+	}
+	if b := body(t, s, "sample", "P-0001"); b != current {
+		t.Fatalf("同じ本文の送り直しで変わった:\n%s\n--- want\n%s", b, current)
+	}
+	added := strings.Replace(current, "試しの Plan。\n", "試しの Plan。\n\n足した行の {{id}}。\n", 1)
+	if _, err := update(added); err != nil {
+		t.Fatal(err)
+	}
+	if b := keeps("P-0001", planProse, "全文の更新"); b != strings.Replace(added, "足した行の {{id}}。", "足した行の P-0001。", 1) {
+		t.Fatalf("足した語だけを置き換えていない:\n%s", b)
+	}
+	if _, err := update(strings.Replace(added, "足した行の {{id}}。", "足した行の {{new:zz}}。", 1)); storeError(t, err).Status != 422 {
+		t.Fatalf("足した解決できない語: %v", err)
+	}
+	// メモの本文は置き換えない
+	note := "# API のメモ\n\n同じ変更の中で作る記録は {{new:<key>}} で指し、作る記録の H1 は {{id}} と書く。\n"
+	res, err := s.CreateNote(ctx, "sample", meta(who), NoteInput{Body: note})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := body(t, s, "sample", res.Created["note"]); b != note {
+		t.Fatalf("メモの本文が変わった:\n%s", b)
 	}
 	consistent(t, s, "sample")
 }

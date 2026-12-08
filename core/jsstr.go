@@ -58,6 +58,65 @@ func splitLines(text string) (eol string, lines []string) {
 	return eol, splitLineBreaks(text)
 }
 
+// splitLineEnds は行の中身と、行ごとの改行 (`\r\n`・`\n`、最後の行は空) に分ける。
+func splitLineEnds(text string) (lines, ends []string) {
+	for {
+		at := strings.IndexByte(text, '\n')
+		if at < 0 {
+			return append(lines, text), append(ends, "")
+		}
+		line, end := text[:at], "\n"
+		if strings.HasSuffix(line, "\r") {
+			line, end = line[:len(line)-1], "\r\n"
+		}
+		lines, ends = append(lines, line), append(ends, end)
+		text = text[at+1:]
+	}
+}
+
+// KeepLineEndings は、改行が混ざった prev を書き換えた next (改行を 1 つにそろえて継いだもの) の行のうち、prev と先頭から・
+// 末尾から同じ行と、書き換えた所が同じ行数ならその行にも、prev のその行の改行を付け直す (触らない行の改行を変えない)。
+// prev の改行がそろっていれば next のまま。
+func KeepLineEndings(prev, next string) string {
+	pl, pe := splitLineEnds(prev)
+	mixed := false
+	for _, e := range pe {
+		if e != "" && e != pe[0] {
+			mixed = true
+			break
+		}
+	}
+	if !mixed {
+		return next
+	}
+	nl, ne := splitLineEnds(next)
+	i := 0
+	// 最後の行 (改行の後ろ) どうしは末尾から対にする
+	for i < len(pl)-1 && i < len(nl)-1 && pl[i] == nl[i] {
+		ne[i] = pe[i]
+		i++
+	}
+	a, b := len(pl)-1, len(nl)-1
+	for a >= i && b >= i && pl[a] == nl[b] {
+		ne[b] = pe[a]
+		a, b = a-1, b-1
+	}
+	if a-i == b-i {
+		for k := 0; i+k <= b; k++ {
+			if pe[i+k] != "" {
+				ne[i+k] = pe[i+k]
+			}
+		}
+	}
+	ne[len(ne)-1] = ""
+	var out strings.Builder
+	for k, l := range nl {
+		out.WriteString(l)
+		out.WriteString(ne[k])
+	}
+	return out.String()
+}
+
 // splitLineBreaks は JavaScript の text.split(/\r?\n/)。
 func splitLineBreaks(text string) []string {
 	lines := strings.Split(text, "\n")
