@@ -387,18 +387,22 @@ func cmdRecordsPush(e env, args []string) error {
 		// kit.json は一式のディレクトリ (レビュアーが書ける所) にあるので、下書きの ID がサーバで今も判定の無い Review
 		// (review-kit が一式を組む下書きと同じ条件) であることを確かめる。判定済みの Review の判定を書き換えて送らない。
 		// 世代が違えば (drop の後) 送ると 409 になるので、ここでは止めない
-		if err := checkKitDraft(base, st); err != nil {
-			return err
-		}
-		// 計画レビューの判定は、対象版が Plan の今の改訂のときだけ、同じ変更のまとまりで計画行に写す
-		change, note, err := planRowChange(base, st, bodies[st.Draft])
+		stale, err := checkKitDraft(base, st)
 		if err != nil {
 			return err
 		}
-		if change != nil {
-			in.Changes = append(in.Changes, *change)
+		// 計画レビューの判定は、対象版が Plan の今の改訂のときだけ、同じ変更のまとまりで計画行に写す。
+		// 世代が違えば計画行を組まずに下書きだけを kit.json の世代で送り、サーバの 409 を受ける (作り直したプロジェクトに対象が無くてもよい)
+		if !stale {
+			change, note, err := planRowChange(base, st, bodies[st.Draft])
+			if err != nil {
+				return err
+			}
+			if change != nil {
+				in.Changes = append(in.Changes, *change)
+			}
+			planNote = note
 		}
-		planNote = note
 	}
 	u := projectPath(base, st.Project, "changesets")
 	if *dryRun {
@@ -440,24 +444,24 @@ func cmdRecordsPush(e env, args []string) error {
 }
 
 // checkKitDraft は一式の下書きを送ってよいかを確かめる。送ってよいのは、同じ世代で判定の無い Review と確かめられたときと、
-// サーバの世代が kit.json と違う (送れば 409 になる) と確かめられたときだけ。読み出しに失敗したら送らない。
-func checkKitDraft(base string, st fileState) error {
+// サーバの世代が kit.json と違う (送れば 409 になる) と確かめられたとき (stale) だけ。読み出しに失敗したら送らない。
+func checkKitDraft(base string, st fileState) (stale bool, err error) {
 	var doc store.RecordDoc
-	err := getJSON(projectPath(base, st.Project, "records", st.Draft), &doc)
+	err = getJSON(projectPath(base, st.Project, "records", st.Draft), &doc)
 	if err == nil {
 		if doc.Generation != st.Generation {
-			return nil
+			return true, nil
 		}
 		if doc.Kind != "review" || core.ParseVerdict(doc.Body) != "" {
-			return fmt.Errorf("kit.json の下書き %s はサーバで判定の無い Review でない (何も送っていない)", st.Draft)
+			return false, fmt.Errorf("kit.json の下書き %s はサーバで判定の無い Review でない (何も送っていない)", st.Draft)
 		}
-		return nil
+		return false, nil
 	}
 	var p store.Project
 	if perr := getJSON(projectPath(base, st.Project), &p); perr == nil && p.Generation != st.Generation {
-		return nil
+		return true, nil
 	}
-	return fmt.Errorf("kit.json の下書き %s を確かめられない (何も送っていない): %v", st.Draft, err)
+	return false, fmt.Errorf("kit.json の下書き %s を確かめられない (何も送っていない): %v", st.Draft, err)
 }
 
 // planRowChange は一式から送る計画レビューの判定に合わせて、対象の Plan の計画行を変える更新を返す。

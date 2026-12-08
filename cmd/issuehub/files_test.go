@@ -592,6 +592,23 @@ func TestCheckoutAndKitDoNotShareWorkdir(t *testing.T) {
 	}
 }
 
+// 作り直したプロジェクトに一式の対象の Plan が無くても、消す前の kit.json の push は計画行を組まずに 409 (generation_mismatch)。
+func TestKitAfterRecreateWithoutTargetIsConflict(t *testing.T) {
+	client, vars, newToken := clientFixture(t)
+	mustRun(t, client, "reviews", "new", "sample", "--target", "P-0001@1")
+	dir := t.TempDir()
+	mustRun(t, client, "reviews", "kit", "sample", "R-0002", "--dir", dir)
+	matches, _ := filepath.Glob(filepath.Join(dir, "reviews", "R-0002-*.md"))
+	setVerdict(t, matches[0], "APPROVE")
+
+	mustRun(t, vars, "projects", "drop", "sample", "--confirm", "sample")
+	mustRun(t, vars, "projects", "create", "sample")
+	client["ISSUEHUB_TOKEN"] = newToken()
+	if r := runWith(client, "records", "push", dir, "-m", "判定"); r.code == 0 || !strings.Contains(r.stderr, "409 generation_mismatch") {
+		t.Fatalf("作り直した後の kit の push = %+v", r)
+	}
+}
+
 // 一式の下書きをサーバで確かめられない (読み出しの失敗・同じ世代で記録が無い) ときは、何も送らずに止まる。
 func TestKitPushStopsWhenDraftUnreadable(t *testing.T) {
 	client, _, _ := clientFixture(t)
