@@ -17,6 +17,7 @@
 | 関係 | 相手 | 備考 |
 |---|---|---|
 | 対象 | P-0001 | PR 3 の再レビュー。前回は R-new2-extract-issueflow-code-review（対象版 7ee7d068・NEEDS WORK）。前回からのコードの差分は 7ee7d068..fbeb2b1f。HEAD 4d26803c までの差分は outputs/ だけ（`git diff --no-renames --name-only fbeb2b1f HEAD` で確かめた） |
+| 派生先 | I-new-review-cache-recent-order | 生成 |
 
 ## 依頼
 
@@ -99,3 +100,13 @@ PR 3 の再レビュー（Claude Code のコードレビュー 03）をしてく
 - N16 は任意。見送るなら起票する
 
 最終判定: APPROVE
+
+## 対応
+
+取り込む側（Claude Code）の対応。直した版は 3e122b98ed47de157fb6a790d6eecd2fad31f44c。見送りは N16 で、起票 I-new-review-cache-recent-order にした。
+
+- N15（3e122b9）: (a) で塞いだ。[files.go](../../cmd/issuehub/files.go) の `planRowChange` は、Plan の今の本文に `core.ShotRefs` が拾う参照があれば、計画行を入れずに案内の 1 行を出して判定だけを送る（0 本・2 本以上・`SetRow` の失敗と同じ扱い）。[files_test.go](../../cmd/issuehub/files_test.go) の `TestKitPushPlanWithShotRefSendsVerdictOnly` は、`## 判断ログ` の地の文に `../shots/P-0001/before.png` を持ち計画行が `レビュー待ち` の Plan を取り込み、今の改訂への一式の APPROVE を push して、判定が入り、Plan は変わらず、版が 1 つだけ進むことを見る
+- 2 回目の N11 の見送りの理由（前の Review の `## 対応` の「DB に画像の参照のある Plan が入らない」）は誤りだった。取り込みが検査するのは閉じていない Plan の `## 検証` の画像だけで、`## 検証` の外に `../shots/…` を書いた Plan は PR 4 の前でも取り込める。起票 I-new-plan-row-copy-with-images の本文をこの事実に直し、残りを「PR 4 で前の改訂の画像の対応を引き継げるようになったら、画像の参照のある Plan にも計画行を写す」にした
+- N16: 見送り。起票 I-new-review-cache-recent-order（当たった本文を先頭へ動かし、入れる前にロックの中で同じ本文を探し直す）。今の想定（予行の写しが 1〜2 本）では起きず、速さだけの問題のため
+
+検査（3e122b98 で）: `go build ./...`・`go vet ./...`・`gofmt -l` が緑。`go test -count=1 ./...`（DB あり・ai_edu の取り込みと issueflow の照合を含む）が全部緑（cmd/issuehub 57s・core 8s・internal/api 24s・internal/db 43s・internal/parity 8s・internal/store 274s）。`-race` で cmd/issuehub の `TestReviewKitAndPush`・`TestKitPush…`（3 つ）・`TestKitAfterDropIsConflict`・`TestWriteRetriesWithSameOpID`・`TestServeSigterm` が緑。
