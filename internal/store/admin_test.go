@@ -122,8 +122,14 @@ func TestDropRemovesEverythingAndGivesNewGeneration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Pool.Exec(ctx, "INSERT INTO op_results (project, op_id, fingerprint, result) VALUES ('sample', gen_random_uuid(), repeat('a', 64), '{}')"); err != nil {
-		t.Fatal(err)
+	for _, q := range []string{
+		"INSERT INTO op_results (project, op_id, fingerprint, result) VALUES ('sample', gen_random_uuid(), repeat('a', 64), '{}')",
+		"INSERT INTO users (forge, user_id, login) VALUES ('github', 3456789, 'someone')",
+		"INSERT INTO user_grants (project, forge, user_id, scope) VALUES ('sample', 'github', 3456789, 'write')",
+	} {
+		if _, err := s.Pool.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
 	}
 	// 確かめの ID が違えば何も消さない
 	if err := s.DropProject(ctx, "sample", "sampel"); storeError(t, err).Status != 422 {

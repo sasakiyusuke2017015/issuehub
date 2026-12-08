@@ -26,18 +26,25 @@ CREATE TABLE api_tokens (
 -- 名前はプロジェクトの中で、取り消していない token のあいだで一意
 CREATE UNIQUE INDEX api_tokens_name ON api_tokens (project, name) WHERE revoked_at IS NULL;
 
--- 利用者 (ブラウザのログイン) と、プロジェクトごとに付けた権限。ログインの口は後の PR で足す
+-- 利用者 (ブラウザのログイン) と、プロジェクトごとに付けた権限。ログインの口は後の PR で足す。
+-- 人の主体は forge とユーザー ID の組 (gitea#12・github#3456789) で、名前では決めない (改名しても権限は本人の ID に残る)。
+-- login は権限を付けた時点のユーザー名 (表示と版の「書いた人」に使う)
 CREATE TABLE users (
-    login      text PRIMARY KEY,
-    created_at timestamptz NOT NULL DEFAULT now()
+    forge      text NOT NULL CHECK (forge IN ('gitea', 'github')),
+    user_id    bigint NOT NULL CHECK (user_id > 0),
+    login      text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (forge, user_id)
 );
 
 CREATE TABLE user_grants (
     project    text NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
-    login      text NOT NULL REFERENCES users (login) ON DELETE CASCADE,
+    forge      text NOT NULL,
+    user_id    bigint NOT NULL,
     scope      text NOT NULL CHECK (scope IN ('read', 'write')),
     created_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (project, login)
+    PRIMARY KEY (project, forge, user_id),
+    FOREIGN KEY (forge, user_id) REFERENCES users (forge, user_id) ON DELETE CASCADE
 );
 
 -- op_results は操作の ID (opId) の結果。7 日持つ。世代は持たない (返すときに今の世代を付ける)
