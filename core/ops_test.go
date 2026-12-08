@@ -77,3 +77,18 @@ func TestOpsChangeOnlyTheirLine(t *testing.T) {
 		t.Fatalf("確認済みの行: %v", err)
 	}
 }
+
+// RemoveLastNote は AppendNote が足した行とその前の空行だけを外し、周りの本文と改行の形を保つ。
+func TestRemoveLastNoteKeepsSurroundings(t *testing.T) {
+	for _, c := range []struct{ name, text, want string }{
+		{"末尾", AppendNote("# x\n\n本文\n", "理由: a"), "# x\n\n本文\n"},
+		{"CRLF", AppendNote("# x\r\n\r\n本文\r\n", "理由: a"), "# x\r\n\r\n本文\r\n"},
+		{"後ろに本文", "# x\n\n理由: a\n\n後ろ\n", "# x\n\n後ろ\n"},
+		{"最後の行だけ", "# x\n\n理由: a\n\n理由: b\n", "# x\n\n理由: a\n"},
+		{"無い", "# x\n\n本文\n", "# x\n\n本文\n"},
+	} {
+		if got := RemoveLastNote(c.text, "理由: "); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+}

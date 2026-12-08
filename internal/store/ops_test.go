@@ -158,11 +158,26 @@ func TestOpWithdrawAndWontdo(t *testing.T) {
 	if _, err := s.Op(ctx, "sample", "I-0002", "wontdo", meta(who), OpInput{Undo: true}); err != nil {
 		t.Fatalf("やらない の取り消し: %v", err)
 	}
+	undone := body(t, s, "sample", "I-0002")
 	if _, err := s.Op(ctx, "sample", "I-0002", "wontdo", meta(who), OpInput{Reason: "要らない"}); err != nil {
 		t.Fatal(err)
 	}
 	if b := body(t, s, "sample", "I-0002"); !strings.Contains(b, "| 状態 | やらない |") || !strings.HasSuffix(strings.TrimRight(b, "\n"), "やらない理由: 要らない") {
 		t.Fatalf("やらない:\n%s", b)
+	}
+	// 取り消しは、やらない にした操作が足した理由の行を外す (繰り返しても理由が積み重ならない)
+	for _, reason := range []string{"", "別の理由"} {
+		if reason != "" {
+			if _, err := s.Op(ctx, "sample", "I-0002", "wontdo", meta(who), OpInput{Reason: reason}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := s.Op(ctx, "sample", "I-0002", "wontdo", meta(who), OpInput{Undo: true}); err != nil {
+			t.Fatal(err)
+		}
+		if b := body(t, s, "sample", "I-0002"); b != undone {
+			t.Fatalf("やらない の取り消しの後の本文が、やらない にする前と違う:\n%s\n--- want\n%s", b, undone)
+		}
 	}
 	consistent(t, s, "sample")
 }

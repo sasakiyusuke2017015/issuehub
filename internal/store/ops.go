@@ -130,11 +130,11 @@ func (s *Store) Op(ctx context.Context, project, id, op string, meta WriteMeta, 
 				case in.Undo && r.human == core.HumanNone:
 					return nil, nil, invalid("invalid", id+" は やらない でない", nil)
 				case in.Undo:
-					next = core.SetHumanValue(kind, text, "")
+					next = core.RemoveLastNote(core.SetHumanValue(kind, text, ""), wontdoReason)
 				case strings.TrimSpace(in.Reason) == "":
 					return nil, nil, invalid("invalid", "やらない には理由が要る", nil)
 				default:
-					next = core.AppendNote(core.SetHumanValue(kind, text, "やらない"), "やらない理由: "+strings.Join(strings.Fields(in.Reason), " "))
+					next = core.AppendNote(core.SetHumanValue(kind, text, "やらない"), wontdoReason+strings.Join(strings.Fields(in.Reason), " "))
 				}
 			}
 		case "priority":
@@ -210,6 +210,9 @@ func (s *Store) Op(ctx context.Context, project, id, op string, meta WriteMeta, 
 	}
 	return res, err
 }
+
+// wontdoReason は wontdo が本文に足す理由の行の頭 (取り消しはこの頭の最後の行を外す)。
+const wontdoReason = "やらない理由: "
 
 // errReuse は ng-issue が既にある起票を返すときに、何も書かずにトランザクションを終える印。
 var errReuse = errors.New("既にある起票を返す")

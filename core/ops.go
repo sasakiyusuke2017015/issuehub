@@ -376,6 +376,26 @@ func AppendNote(text, line string) string {
 	return trimmed + eol + eol + line + eol
 }
 
+// RemoveLastNote は AppendNote が足した形の行のうち、prefix で始まる最後の行と、その前の空行を外す (ほかの行は変えない)。無ければ text のまま。
+func RemoveLastNote(text, prefix string) string {
+	eol, lines := splitLines(text)
+	at := -1
+	for i, l := range lines {
+		if strings.HasPrefix(l, prefix) {
+			at = i
+		}
+	}
+	if at < 0 {
+		return text
+	}
+	from := at
+	if at > 0 && lines[at-1] == "" {
+		from = at - 1
+	}
+	out := append(append([]string{}, lines[:from]...), lines[at+1:]...)
+	return strings.TrimRight(strings.Join(out, eol), "\r\n") + eol
+}
+
 // SetIssueBody は起票の本文 (`## 系譜` の表より後ろ) を書き換える。
 func SetIssueBody(text, body string) (string, error) {
 	eol, lines := splitLines(text)
