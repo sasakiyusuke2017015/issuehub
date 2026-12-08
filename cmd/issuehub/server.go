@@ -51,9 +51,18 @@ func cmdServe(e env, args []string) error {
 	if len(pending) > 0 {
 		return fmt.Errorf("未適用の migration があるので起動しない (issuehub migrate を先に流す): %s", strings.Join(pending, ", "))
 	}
-	mux := http.NewServeMux()
-	mux.Handle("/api/", api.New(st, log))
-	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	apiHandler := api.New(st, log)
+	// 外側に ServeMux を置かない (置くとパスの正規化の 307 が API の誤りの形より先に返る)
+	handler := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if strings.HasPrefix(req.URL.Path, "/api/") {
+			apiHandler.ServeHTTP(w, req)
+			return
+		}
+		http.NotFound(w, req)
+	})
+	// 書き込みは 1 つのトランザクションで、export は作り終えてから送る。遅いクライアントに接続を握らせ続けない上限
+	srv := &http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 60 * time.Second,
+		WriteTimeout: 120 * time.Second, IdleTimeout: 120 * time.Second}
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return err

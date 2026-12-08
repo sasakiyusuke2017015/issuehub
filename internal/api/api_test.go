@@ -364,9 +364,14 @@ func TestErrorsHaveOneShape(t *testing.T) {
 		{"GET", "/api/v1/nothing", 404, "not_found"},
 		{"POST", "/api/v1/projects", 405, "method_not_allowed"},
 		{"GET", "/api/v1/projects/nothing/records", 404, "not_found"},
+		// 空の区切り・`.`・`..` のあるパスは転送 (307 と HTML) にせず、誤りの形の 404
+		{"GET", "/api/v1/projects//records", 404, "not_found"},
+		{"GET", "/api/v1/projects/sample/records/./P-0001", 404, "not_found"},
+		{"POST", "/api/v1/projects/sample/../sample/records", 404, "not_found"},
 	} {
 		req, _ := http.NewRequest(c.method, srv.URL+c.path, nil)
-		res, err := http.DefaultClient.Do(req)
+		noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		res, err := noRedirect.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}

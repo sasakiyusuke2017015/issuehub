@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -94,7 +95,26 @@ func New(st *store.Store, log *slog.Logger) http.Handler {
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, req *http.Request) {
 		s.fail(w, req, &store.Error{Status: 404, Code: "not_found", Message: "この口は無い: " + req.URL.Path})
 	})
-	return mux
+	// ServeMux は空の区切り・`.`・`..` のあるパスを 307 と HTML で正規化先へ転送する。API の口は転送せず、誤りの形の 404 にする
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if p := req.URL.Path; p != cleanPath(p) {
+			s.fail(w, req, &store.Error{Status: 404, Code: "not_found", Message: "この口は無い: " + p})
+			return
+		}
+		mux.ServeHTTP(w, req)
+	})
+}
+
+// cleanPath は ServeMux が転送先にする正規化したパス (末尾の / は残す)。
+func cleanPath(p string) string {
+	if p == "" {
+		return "/"
+	}
+	c := path.Clean(p)
+	if strings.HasSuffix(p, "/") && c != "/" {
+		c += "/"
+	}
+	return c
 }
 
 // errorBody は誤りの形 (どの状態の番号でも同じ)。
