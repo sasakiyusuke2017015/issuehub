@@ -106,3 +106,17 @@ PR 3 のコードの再レビューをしてください。
 - [x] 両方のコード差分で `git diff --check` は通過。D4 は issuehub に実行器がないため、ai_edu の読み取り専用の照合関数に issuehub の作業ツリーを渡し、両方の差分で当たり 0 件。Go の試験差分は手で確認し、過去の仕様の不在だけを固定する追加は見当たらなかった。
 
 BLOCKED
+
+## 対応
+
+取り込んだ側（Claude Code）が書く。B15〜B17 と N19 は、指摘の壊れ方を再現する試験を先に書いて落ちることを見てから直した（見送りなし）。
+
+| 指摘 | 対応 |
+|---|---|
+| B15 | 再現した（理由の後ろのコード例の中の行を外した・コード例だけの起票でも外した・末尾の空行を詰めた・系譜より前の同じ形の行も外した）。取り消しは、起票の本文（`## 系譜` の表より後ろ）のコードフェンスの外で `やらない理由: ` で始まる最後の行と、その直前の空行だけを外し、ほかは改行も含めて変えない（フェンスの判定は core の fencedLineIndexes）。付ける側も、今の本文を変えずに末尾へ空行と理由の行を足すようにした（前は末尾の空行を詰めていた）。足した行が本文のフェンスの外に来ない（`## 系譜` が無い・末尾のフェンスが閉じていない）ときは取り消しで外せないので 422 invalid にする。試験 core の TestRemoveLastIssueNoteKeepsSurroundings（理由の後ろにコード例・コード例だけ・途中の理由と末尾の空行・系譜より前の同じ形の行・付けて外すと元に戻る）・TestAppendIssueNoteKeepsTextAndRefusesFence、store の TestWontdoUndoKeepsFencedExample |
+| B15 の同じ見方 | 本文を書き換えるほかの操作を、フェンスの中の同じ形の行・表を対象にしないか、指定の箇所の外を変えないかで 1 つずつ読んだ。row・skip・due・decide の論点（setTableCell。見出しと行の両方でフェンスを除く）・step・steps・ng-issue の印（parseStepSections。フェンスを除く）・log-decision・decide の判断ログ（firstSectionTable。フェンスを除く）・confirm（mapTableRows。同じ）・issue-update の本文（lineageSectionOf。同じ）は、変えるのが指定の 1 行（判断ログは表の末尾への 1 行）だけ。priority・withdraw（ヘッダ表）と issue-update の題名（最初の `# ` の行）はフェンスを見ないが、読む側（ParsePlan・ParseIssue）と issueflow の仕様が同じ所を読むので、書く所と読む所は一致する（ヘッダ表と H1 は最初の見出しより前にある）。見つけて直したのは wontdo の付ける側（上の行）だけ。フェンスの中に同じ形の見出し・進捗の行・手順・判断ログ・論点の表を置いた Plan で、row・skip・due・step・steps・log-decision・decide・priority・withdraw がフェンスの中を変えず、フェンスを外した本文と同じ所だけを変えることを TestOpsSkipFencedLookalikes で固定した |
+| B16 | 再現した（応答を組む前に drop と作り直しを入れると、前の世代の起票 ID を新しい世代と版 1 の組で返した。通常と dryRun の両方）。起票済みの ng-issue は、既にある起票の ID と、同じロックの下で読んだ model の世代と版を返し、ロックを放してから読み直さない。試験 TestNgIssueReuseAnswersFromItsLock（書き込みのトランザクションを終えた直後に割り込むテスト用の継ぎ目 afterWriteTx で作り直す） |
+| B16 の同じ見方 | 書き込みの応答を組む所を全部読んだ。作る口（issues・notes・reviews new・changesets）と操作の口は writer.commit がロックの下のプロジェクトの行から世代と版を組む。dryRun も同じ結果を戻す。op_results の再送は保存した結果にロックの下の世代を付ける。ロックを放してから読み直していたのは起票済みの ng-issue だけで、ほかに無かった。review-kit は 1 つのスナップショットで組む読み出しで、書き込みの応答ではない |
+| B17 | 再現した（下書きを確かめた後、Plan を読む前に作り直すと、Plan の 404 で止まり 409 を受けなかった）。対象の Plan を読めなかったときもプロジェクトの世代を読み直し、kit.json と違うと確かめられたら計画行を組まずに下書きだけを kit.json の世代で送り、サーバの 409 generation_mismatch を受ける。同じ世代か確かめられないときは何も送らずに止まる。Plan を読めても世代が違えば計画行を組まない。試験 TestKitPushWhenRecreatedBeforePlanRead（同じ世代で Plan を読めないと止まって版が進まない・Plan を読む GET で作り直すと 409） |
+| B17 の同じ見方 | push の確かめてから送るまでの継ぎ目を全部洗った。通常の置き場: 控えと手元のファイルだけで組み、base（送る記録の取り出した版の最小）と baseGeneration（控えの世代）で送るので、送る前の drop・作り直しは generation_mismatch、別の人の変更は送る記録の base_conflict でサーバが止める。一式: 下書きの確認 → Plan の取得 → 送る、の間の作り直しは generation_mismatch、下書きか Plan の別の人の変更は同じ変更のまとまりの base_conflict で止まる（Plan の改訂が対象版と違えば計画行を入れない）。checkout は全記録が同じ世代と版になるまで取り直し、一式は 1 つのスナップショット。見つけて直したもの: 通常の push が送った後に記録を取り出し直す所は世代を見ておらず、送った後に作り直されると、新しい世代の本文と版を控えの世代と組にして置き場に書いていた（次の push はサーバが止めるが、置き場が世代をまたぐ組になる）。取り出し直す記録の世代が控えと違えば、置き場と控えを書かずに止まって取り出し直しを案内する。試験 TestPushDoesNotTakeBackFromOtherGeneration（直す前は落ちることを見た） |
+| N19 | 直した（images を受けない操作が空のオブジェクトの images で 201 になった）。images は欄の有無で決め、受けない操作と起票済みの ng-issue は空のオブジェクトでも 422 invalid_image_ref。`null` は欄が無いのと同じに扱う。OpenAPI の操作の説明を合わせた。コマンドは空の images を送らない（omitempty）。試験 TestWritesMatchOpenAPI と TestOpImagesAreChecked に足した |
