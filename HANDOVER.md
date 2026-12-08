@@ -30,7 +30,7 @@ ai_edu のセッションで進めていた issuehub の計画を、このリポ
 
 ブランチ `feature/extract-issueflow-pr3`（main の上）。書き込み・番号・検査・人が書く状態・版・操作の口・token・メモ・Review の対象版・review-kit・backlog（P-0001 の実装計画の 3）。マージの前に人の確認（認証と書き込みの口）。
 
-- 計画レビューの取り直し待ち（計画 v35。人の `/ask-codex plan`）: Codex の v31〜v34 と Claude Code の途中のレビュー 3 回（R-new4〜R-new6）の NEEDS WORK を直した（検証の手順・切り戻し・`parity` の終了コード・`drop` の振る舞い・プロジェクトの世代）
+- 計画レビューの取り直し待ち（計画 v36。人の `/ask-codex plan`）: Codex の v31〜v35 と Claude Code の途中のレビュー 3 回（R-new4〜R-new6）の NEEDS WORK を直した（検証の手順・切り戻し・`parity` の終了コード・`drop` の振る舞い・プロジェクトの世代）
 
 ### 2. PR 2（マージ済み）
 
