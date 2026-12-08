@@ -49,3 +49,15 @@
 - CI の DB は `postgres:16`（`gen_random_uuid()` が使える）
 
 NEEDS WORK
+
+## 対応
+
+取り込む側（Claude Code）の対応。すべて反映した（見送りなし）。
+
+- B1: 「記録の持ち方」の「世代」に、運ぶ所（版を返す所はすべて世代も返す: プロジェクトの GET の `generation`・記録の GET と一覧・版の一覧・`get_record`・`records get --json`・`manifest.json`・`kit.json`・`state.json`・`board.json`）と照らし方（`base` を付けて `baseGeneration` が無ければ 422 `generation_required`、違えば 409 `generation_mismatch`）を書いた。文書の書き込みの 3・操作の口・`kit.json` と `records push`・`state.json`・MCP の案内を合わせた。PR 3 の自動テストに「消す前の `kit.json` で push すると 409・`baseGeneration` の無い `base` は 422」を足した
+- B2: `backups restore` は「復元済み」の印を書く前に戻した全プロジェクトに新しい世代を振り、`restore-snapshot` も新しい世代で作る。今の版より大きい `base` は 409（`base_ahead`）。検証 1d の復元の後の行は、`generation` のほかは同じで `generation` は変わること、前の世代の `base` を付けた書き込みが 409 `generation_mismatch` になることを見る
+- N1: API の決まりに 409 の `code`（`base_conflict`・`generation_mismatch`・`base_ahead`・`duplicate_id`）を並べ、`details` の中身を書き分けた。MCP も同じ `code`
+- N2: 棚の自動の更新は `generation` も見て、`generation_mismatch` を受けたら読み直して知らせる
+- N3: 読む口も要求ごとに DB の世代と版（1 行）と照らし、違えば読み直す
+- N4: PR 3 の migration（0002）の中身を並べた（`projects.generation` は今ある行に `gen_random_uuid()` で振る）
+- N5: `manifest.json` に世代を入れ、一覧の `cursor` も世代を含んで違えば 400
