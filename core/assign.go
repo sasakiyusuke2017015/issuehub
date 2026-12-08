@@ -95,25 +95,30 @@ func mapTableRows(text, heading string, fn func(cells []string, i int) []string)
 // appendTableRows は見出しの節の表の末尾に行を足す。表が無ければ見出しの直後に、見出しも無ければ before の見出しの前
 // (before が無ければ after の節の表の後ろ) に節ごと足す。見出しの下に読めない表があれば誤り。
 func appendTableRows(text, heading string, header []string, rows [][]string, before, after string) (string, error) {
-	eol, lines := splitLines(text)
+	d := newLineDoc(text)
+	lines := d.lines
 	body := []string{}
 	for _, r := range rows {
 		body = append(body, tableRowOf(r))
 	}
+	insert := func(at int, add ...string) (string, error) {
+		d.insert(at, add...)
+		return d.String(), nil
+	}
 	if t := firstSectionTable(lines, heading); t != nil {
-		return strings.Join(insertLines(lines, t.end+1, body...), eol), nil
+		return insert(t.end+1, body...)
 	}
 	table := append([]string{tableRowOf(header), separatorOf(header)}, body...)
 	if at := headingAt(lines, heading); at >= 0 {
 		if tables, _ := sectionTables(lines, heading); len(tables) > 0 {
 			return "", fmt.Errorf("%s の表が読めない (見出し行と区切り行をそろえてから回収する)", heading)
 		}
-		return strings.Join(insertLines(lines, at+1, append([]string{""}, table...)...), eol), nil
+		return insert(at+1, append([]string{""}, table...)...)
 	}
 	if before != "" {
 		if at := headingAt(lines, before); at >= 0 {
 			add := append(append([]string{heading, ""}, table...), "")
-			return strings.Join(insertLines(lines, at, add...), eol), nil
+			return insert(at, add...)
 		}
 	}
 	anchor := (*sectionTable)(nil)
@@ -128,7 +133,7 @@ func appendTableRows(text, heading string, header []string, rows [][]string, bef
 		return "", fmt.Errorf("%s が無い", name)
 	}
 	add := append([]string{"", heading, ""}, table...)
-	return strings.Join(insertLines(lines, anchor.end+1, add...), eol), nil
+	return insert(anchor.end+1, add...)
 }
 
 func unionList(a, b []string) []string {

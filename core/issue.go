@@ -30,7 +30,7 @@ type Issue struct {
 
 // ParseIssue は起票 1 本 (`# <ID>: <課題>` + ヘッダ表 + `## 系譜`) を読む。id は記録の ID。
 func ParseIssue(id, text string) *Issue {
-	_, lines := splitLines(text)
+	lines := splitLineBreaks(text)
 	h1 := ""
 	for _, l := range lines {
 		if strings.HasPrefix(l, "# ") {

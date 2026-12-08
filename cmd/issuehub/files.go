@@ -461,6 +461,12 @@ func cmdRecordsPush(e env, args []string) error {
 	if err := printWrite(e, res, *asJSON); err != nil {
 		return err
 	}
+	// 更新は {{id}}・{{new:…}} を置き換えないので、コードの外に語のある記録を知らせる (前の改訂からある語かは見分けない)
+	for _, r := range changed {
+		if _, tokens := core.ReplacePlaceholders(bodies[r.ID], func(string) (string, bool) { return "", false }); len(tokens) > 0 {
+			fmt.Fprintf(e.stderr, "%s (%s) の %s は置き換えていない (置き換えるのは作る記録だけで、更新は送った文字のまま保存する)\n", r.ID, r.Path, strings.Join(slices.Compact(slices.Sorted(slices.Values(tokens))), "・"))
+		}
+	}
 	if *dryRun {
 		return nil
 	}
@@ -475,6 +481,13 @@ func cmdRecordsPush(e env, args []string) error {
 	// (2) ファイルを 1 つずつ、置き換える直前に読み直して送った本文と比べ、同じなら取り出した本文で置き換え、違えば残す
 	// (3) 控えを最後に 1 回書く。控えの本文と版はいつも同じ改訂の組にする (置き換えた記録は取り出した本文・その版・その改訂、
 	// 残した記録は送った本文・送った版・その改訂。取り出した版は送った後に別の人が変えた後の版でありうるので、送った本文とは組にしない)
+	// 途中で止まったら控えは送る前のまま (置き場のファイルは一部だけ置き換わっていることがある)。次の push は 409 で止まるので、取り出し直しを案内する
+	stopped := func(err error) error {
+		if errors.Is(err, errRecreatedAfterPush) {
+			return err
+		}
+		return fmt.Errorf("送った分は版 %d に入ったが、取り出し直しの途中で止まった (控えは送る前のまま。records checkout で取り出し直す): %w", res.Version, err)
+	}
 	type fetched struct {
 		doc  store.RecordDoc
 		sent int
@@ -486,14 +499,14 @@ func cmdRecordsPush(e env, args []string) error {
 		}
 		var doc store.RecordDoc
 		if err := getJSON(projectPath(base, st.Project, "records", r.ID), &doc); err != nil {
-			return err
+			return stopped(err)
 		}
 		if doc.Generation != res.Generation {
 			return errRecreatedAfterPush
 		}
 		sent, err := revisionAt(base, st.Project, r.ID, res.Version, res.Generation)
 		if err != nil {
-			return err
+			return stopped(err)
 		}
 		got[r.ID] = fetched{doc, sent}
 	}
@@ -504,12 +517,12 @@ func cmdRecordsPush(e env, args []string) error {
 		}
 		now, err := readFileIn(root, r.Path)
 		if err != nil {
-			return err
+			return stopped(err)
 		}
 		body, revision, version := f.doc.Body, f.doc.Revision, f.doc.Version
 		if string(now) == bodies[r.ID] {
 			if err := writeFileIn(root, r.Path, []byte(body)); err != nil {
-				return err
+				return stopped(err)
 			}
 		} else {
 			body, revision, version = bodies[r.ID], f.sent, res.Version
@@ -519,7 +532,10 @@ func cmdRecordsPush(e env, args []string) error {
 		st.Version = max(st.Version, version)
 	}
 	// 送らなかった記録は、取り出した版のまま残す
-	return saveState(root, stateFile, st)
+	if err := saveState(root, stateFile, st); err != nil {
+		return stopped(err)
+	}
+	return nil
 }
 
 var errRecreatedAfterPush = errors.New("送った後にプロジェクトが作り直された (送った変更は前の世代に入った。置き場は書き換えていない。records checkout で取り出し直す)")

@@ -71,15 +71,16 @@ func SetTitle(kind Kind, text, id, title string) string {
 	default:
 		h1 = "# " + oneLine(title)
 	}
-	eol, lines := splitLines(text)
-	marks := fenceMarks(lines)
-	for i, l := range lines {
+	d := newLineDoc(text)
+	marks := fenceMarks(d.lines)
+	for i, l := range d.lines {
 		if marks[i] == FenceNone && strings.HasPrefix(l, "# ") {
-			lines[i] = h1
-			return strings.Join(lines, eol)
+			d.lines[i] = h1
+			return d.String()
 		}
 	}
-	return h1 + eol + eol + text
+	d.insert(0, h1, "")
+	return d.String()
 }
 
 // EnsureCreatedAt は、ヘッダ表があって 作成日時 の行が無ければ createdAt で足す (作る記録の 作成日時 はサーバが入れる)。

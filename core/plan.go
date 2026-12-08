@@ -120,7 +120,7 @@ var planTitlePrefixRe = regexp.MustCompile(`^#` + reS + `*(Plan:` + reS + `*)?`)
 // ParsePlan は Plan の本文を構造にする。name はファイル名から `.md` を外したもの (`P-0028-deps-modernization`)。
 func ParsePlan(text, name string) *Plan {
 	file := ParseFileName(name + ".md")
-	_, lines := splitLines(text)
+	lines := splitLineBreaks(text)
 	header := map[string]string{}
 	headerLine := -1
 	limit := len(lines)
@@ -322,7 +322,7 @@ func validateDecisions(plan *Plan) []string {
 
 // validateDecisionLog は、決まった形の論点の表を持つ Plan で、判断ログの表がフェンスの外に 1 つかを見る。
 func validateDecisionLog(plan *Plan, text string) []string {
-	_, lines := splitLines(text)
+	lines := splitLineBreaks(text)
 	if _, _, ok := decisionTableOf(lines); !ok {
 		return []string{}
 	}
@@ -372,7 +372,7 @@ var ledgerIDCellRe = regexp.MustCompile(`^V-\d{3,}$`)
 
 // ParseLedger は検証台帳 (`| ID | 内容 | 担当 | 期限 / トリガー | 状態 | 実施記録 |`) を読む。
 func ParseLedger(text string) *Ledger {
-	_, lines := splitLines(text)
+	lines := splitLineBreaks(text)
 	l := newLedger()
 	for _, line := range lines {
 		if !startsWithPipe(line) || isSeparatorRow(line) {

@@ -12,7 +12,7 @@ const KindNote Kind = "note"
 
 // NoteTitle はメモの題名 (最初の `# ` の行、無ければ本文の最初の空でない行)。
 func NoteTitle(text string) string {
-	_, lines := splitLines(text)
+	lines := splitLineBreaks(text)
 	for _, l := range lines {
 		if strings.HasPrefix(l, "# ") {
 			return oneLine(strings.TrimLeft(l, "# "))
@@ -239,7 +239,7 @@ var shotRefRe = regexp.MustCompile(`\.\./shots/([^/\s)>"'\]]*)/([^\s)>"'\]]*)`)
 
 // ShotRefs はコードの外の `../shots/…` の参照を並べる。
 func ShotRefs(text string) []ShotRef {
-	_, lines := splitLines(text)
+	lines := splitLineBreaks(text)
 	marks := fenceMarks(lines)
 	out := []ShotRef{}
 	for i, line := range lines {

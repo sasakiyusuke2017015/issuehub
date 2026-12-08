@@ -189,13 +189,20 @@ func (s *Store) Op(ctx context.Context, project, id, op string, meta WriteMeta, 
 			if id == ledgerID {
 				from = ""
 			}
-			issue := core.NewIssueText("{{id}}", title, "", createdAt(), from)
+			// 題名とヘッダは起票の口と同じく head で番号を振った後に書き、置き換えに通さない (人が書いた題名をそのまま持つ)。
+			// 置き換えるのは本文だけ
+			at := createdAt()
+			head := func(id string) string { return core.NewIssueText(id, title, "", at, from) }
+			issue := ""
 			if in.Body != nil {
-				if issue, err = core.SetIssueBody(issue, *in.Body); err != nil {
-					break
+				skeleton := head("{{id}}")
+				full, err := core.SetIssueBody(skeleton, *in.Body)
+				if err != nil {
+					return nil, nil, opError(err)
 				}
+				issue = strings.TrimPrefix(full, skeleton)
 			}
-			extra = append(extra, Change{Op: "create", Kind: "issue", Key: "issue", Slug: core.MemoSlug(title, "issue"), Body: &issue})
+			extra = append(extra, Change{Op: "create", Kind: "issue", Key: "issue", Slug: core.MemoSlug(title, "issue"), Body: &issue, head: head})
 			// 本文の画像 (../shots/{{id}}/<名前>) の対応は、起票の口と同じく作る起票を指す ({{id}} か {{new:issue}})
 			maps.Copy(images, in.Images)
 			// 印は、番号を振った後に作った起票の ID をこの 1 か所に書く (本文のほかの所の {{...}} は置き換えない)

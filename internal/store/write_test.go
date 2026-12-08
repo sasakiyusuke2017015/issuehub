@@ -349,31 +349,65 @@ func TestUpdateKeepsPlaceholders(t *testing.T) {
 	consistent(t, s, "sample")
 }
 
-// 大きな本文の更新は置き換えを通らず、行数に比例する時間で済む (行の組み合わせを比べない)。
+// 生成物 (ステータス・系譜の生成行・状態) を持つ記録の全文の更新も、改行の混ざった本文を送ったとおりの改行で保存して返す。
+func TestUpdateKeepsMixedLineEndings(t *testing.T) {
+	s := newStore(t)
+	importSample(t, s)
+	who, _ := writerOf(t, s, "sample")
+	for _, id := range []string{"P-0001", "I-0001", "F-0001"} {
+		p, err := s.GetRecord(ctx, "sample", id, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// 前半を CRLF、後半を LF にする (生成物の行は前半にも後半にもある)
+		lines := strings.SplitAfter(strings.ReplaceAll(p.Body, "\r\n", "\n"), "\n")
+		for i := range lines[:len(lines)/2] {
+			lines[i] = strings.TrimSuffix(lines[i], "\n") + "\r\n"
+		}
+		mixed := strings.Join(lines, "") + "混ざった改行の後ろ。\n"
+		if _, err := s.Submit(ctx, "sample", meta(who), ChangesetInput{Base: &p.Version, BaseGeneration: p.Generation,
+			Changes: []Change{{Op: "update", ID: id, Body: &mixed}}}); err != nil {
+			t.Fatalf("%s: %v", id, err)
+		}
+		if b := body(t, s, "sample", id); b != mixed {
+			t.Fatalf("%s の改行が変わった:\n%q\n--- want\n%q", id, b, mixed)
+		}
+	}
+	consistent(t, s, "sample")
+}
+
+// 大きな本文の更新は置き換えを通らず、行数に比例する時間で済む (行の組み合わせを比べない)。時間は同じ試験の中で
+// 1 MiB の更新と比べる (行の組み合わせを比べると 5 倍の本文で 25 倍かかる。機械の速さと -race に左右されない)。
 func TestLargeUpdateIsLinear(t *testing.T) {
 	s := newStore(t)
 	importSample(t, s)
 	who, _ := writerOf(t, s, "sample")
-	p, err := s.GetRecord(ctx, "sample", "I-0001", 0)
-	if err != nil {
-		t.Fatal(err)
+	update := func(size int) time.Duration {
+		t.Helper()
+		p, err := s.GetRecord(ctx, "sample", "I-0001", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var b strings.Builder
+		b.WriteString(p.Body)
+		for i := 0; b.Len() < size-64; i++ {
+			fmt.Fprintf(&b, "\n行 %d の {{id}} と {{new:k%d}}", i, i)
+		}
+		text := b.String() + "\n"
+		start := time.Now()
+		if _, err := s.Submit(ctx, "sample", meta(who), ChangesetInput{Base: &p.Version, BaseGeneration: p.Generation,
+			Changes: []Change{{Op: "update", ID: "I-0001", Body: &text}}}); err != nil {
+			t.Fatal(err)
+		}
+		d := time.Since(start)
+		if body(t, s, "sample", "I-0001") != text {
+			t.Fatalf("%d バイトの本文の更新が変わった", size)
+		}
+		return d
 	}
-	var b strings.Builder
-	b.WriteString(p.Body)
-	for i := 0; b.Len() < 5<<20-64; i++ {
-		fmt.Fprintf(&b, "\n行 %d の {{id}} と {{new:k%d}}", i, i)
-	}
-	big := b.String() + "\n"
-	start := time.Now()
-	if _, err := s.Submit(ctx, "sample", meta(who), ChangesetInput{Base: &p.Version, BaseGeneration: p.Generation,
-		Changes: []Change{{Op: "update", ID: "I-0001", Body: &big}}}); err != nil {
-		t.Fatal(err)
-	}
-	if d := time.Since(start); d > 20*time.Second {
-		t.Fatalf("5 MiB の更新に %v かかった", d)
-	}
-	if body(t, s, "sample", "I-0001") != big {
-		t.Fatal("大きな本文の更新が変わった")
+	small := update(1 << 20)
+	if big := update(MaxChangeBytes); big > max(12*small, 2*time.Second) {
+		t.Fatalf("5 MiB の更新に %v かかった (1 MiB は %v)", big, small)
 	}
 }
 

@@ -61,7 +61,8 @@ func HumanStateOf(r Record) HumanState {
 
 // blankHeaderValue はヘッダ表の key の行の値を空にする (行は残す)。key の行が 1 行だけで、sync の書く形のときだけ空にする。
 func blankHeaderValue(text, key string) string {
-	eol, lines := splitLines(text)
+	d := newLineDoc(text)
+	lines := d.lines
 	first, last, _ := headerBounds(lines)
 	if first < 0 {
 		return text
@@ -84,7 +85,7 @@ func blankHeaderValue(text, key string) string {
 		return text
 	}
 	lines[at] = "| " + key + " |  |"
-	return strings.Join(lines, eol)
+	return d.String()
 }
 
 // blankMergedRef は進捗表の `統合` 行の参照を空にする。行が sync の書く形でなければ何もしない (空にして戻すと元に戻る行だけを空にする)。
@@ -170,7 +171,8 @@ func placeholder(r Record) Record {
 
 // fillHeaderValue は空の値の行にだけ値を入れる。
 func fillHeaderValue(text, key, value string) string {
-	eol, lines := splitLines(text)
+	d := newLineDoc(text)
+	lines := d.lines
 	first, last, _ := headerBounds(lines)
 	if first < 0 {
 		return text
@@ -179,7 +181,7 @@ func fillHeaderValue(text, key, value string) string {
 		cells := splitTableRow(lines[i])
 		if cellAt(cells, 0) == key && cellAt(cells, 1) == "" {
 			lines[i] = "| " + key + " | " + escCell(value) + " |"
-			return strings.Join(lines, eol)
+			return d.String()
 		}
 	}
 	return text

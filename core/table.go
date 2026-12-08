@@ -373,10 +373,3 @@ func writeHeaderStatus(text, status string) string {
 	d.insert(h1+1, "", "| 項目 | 値 |", "|---|---|", line)
 	return d.String()
 }
-
-func insertLines(lines []string, at int, add ...string) []string {
-	out := make([]string, 0, len(lines)+len(add))
-	out = append(out, lines[:at]...)
-	out = append(out, add...)
-	return append(out, lines[at:]...)
-}

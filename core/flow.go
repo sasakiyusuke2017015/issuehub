@@ -251,7 +251,7 @@ func parseFlowTarget(cell string) (string, string) {
 
 // ParseFlow はフロー 1 本を読む。name は `<ID>-<slug>` か仮の ID。
 func ParseFlow(text, name string) *Flow {
-	_, lines := splitLines(text)
+	lines := splitLineBreaks(text)
 	base := ParsePlan(text, name)
 	h1 := ""
 	for _, l := range lines {

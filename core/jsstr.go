@@ -50,15 +50,6 @@ func leadingSpace(s string) string { return s[:len(s)-len(jsTrimStart(s))] }
 
 var lineBreak = regexp.MustCompile(`\r?\n`)
 
-// splitLines は改行コードを保ったまま行に分ける (`text.split(/\r?\n/)` と、`\r\n` を含めば `\r\n`・それ以外は `\n`)。
-func splitLines(text string) (eol string, lines []string) {
-	eol = "\n"
-	if strings.Contains(text, "\r\n") {
-		eol = "\r\n"
-	}
-	return eol, splitLineBreaks(text)
-}
-
 // splitLineEnds は行の中身と、行ごとの改行 (`\r\n`・`\n`、最後の行は空) に分ける。
 func splitLineEnds(text string) (lines, ends []string) {
 	for {
@@ -75,7 +66,7 @@ func splitLineEnds(text string) (lines, ends []string) {
 	}
 }
 
-// lineDoc は本文を、行の中身 (lines。splitLines と同じ分け方) と行ごとの改行 (ends。最後の行は空) に分けて持つ。
+// lineDoc は本文を、行の中身 (lines。splitLineBreaks と同じ分け方) と行ごとの改行 (ends。最後の行は空) に分けて持つ。
 // 書き換える関数は lines を変え、行を足すのは insert、消すのは remove で行う。触らない行の中身と改行は、元のバイト列のまま継ぐ。
 type lineDoc struct {
 	lines, ends []string
@@ -143,6 +134,18 @@ func (d *lineDoc) remove(from, to int) {
 	}
 	d.lines = slices.Concat(d.lines[:from], d.lines[to:])
 	d.ends = slices.Concat(d.ends[:from], d.ends[to:])
+}
+
+// replace は from から to の前までの行を add に置き換える。前から同じ位置の行は元の改行を継ぎ、増えた行は insert、
+// 減った行は remove と同じ決まりで足し引きする。
+func (d *lineDoc) replace(from, to int, add ...string) {
+	n := min(to-from, len(add))
+	copy(d.lines[from:from+n], add[:n])
+	if n < len(add) {
+		d.insert(from+n, add[n:]...)
+	} else if from+n < to {
+		d.remove(from+n, to)
+	}
 }
 
 // splitLineBreaks は JavaScript の text.split(/\r?\n/)。

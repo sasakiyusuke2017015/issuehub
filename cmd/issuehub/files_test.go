@@ -829,6 +829,7 @@ func TestKitPushWhenRecreatedBeforePlanRead(t *testing.T) {
 }
 
 // 取り込んだ記録の地の文の {{id}}・{{new:<key>}} は、records push で送っても置き換わらず、422 にもならない。
+// 置き換えなかった語は、記録ごとに 1 行で知らせる。
 func TestPushKeepsPlaceholdersInProse(t *testing.T) {
 	client, vars, _ := clientFixture(t)
 	src := t.TempDir()
@@ -851,7 +852,9 @@ func TestPushKeepsPlaceholdersInProse(t *testing.T) {
 	mustRun(t, via, "records", "checkout", "prose", "P-0001", "--dir", dir)
 	plan := filepath.Join(dir, "plans", "P-0001-sample.md")
 	writeFile(t, plan, strings.Replace(readFile(t, plan), "手元で行う。", "手元で行う (直した)。", 1))
-	mustRun(t, via, "records", "push", dir, "-m", "直す")
+	if r := mustRun(t, via, "records", "push", dir, "-m", "直す"); !strings.Contains(r.stderr, "P-0001 (plans/P-0001-sample.md) の {{id}}・{{new:k}} は置き換えていない") {
+		t.Fatalf("置き換えない語の案内が無い: %+v", r)
+	}
 	got := mustRun(t, via, "records", "get", "prose", "P-0001").stdout
 	if !strings.Contains(got, prose) || !strings.Contains(got, "手元で行う (直した)。") {
 		t.Fatalf("push の後の P-0001:\n%s", got)
@@ -937,6 +940,42 @@ func TestPushStopsWhenRecreatedBeforeRevisions(t *testing.T) {
 	}
 	if readFile(t, plan) != edited || readFile(t, statePath) != state {
 		t.Fatal("ほかの世代の本文か版を置き場に書いた")
+	}
+}
+
+// 送った後の取り出し直しが途中で止まったら、送った版と records checkout での取り出し直しを誤りの文で知らせ、控えは変えない。
+func TestPushTellsCheckoutWhenTakeBackStops(t *testing.T) {
+	client, _, _ := clientFixture(t)
+	dir := t.TempDir()
+	mustRun(t, client, "records", "checkout", "sample", "P-0001", "--dir", dir)
+	plan := filepath.Join(dir, "plans", "P-0001-sample.md")
+	writeFile(t, plan, strings.Replace(readFile(t, plan), "試しの Plan。", "試しの Plan。送る。", 1))
+	statePath := filepath.Join(dir, filepath.FromSlash(stateFile))
+	state := readFile(t, statePath)
+	sent := projectVersion(t, client) + 1
+	target, err := url.Parse(client["ISSUEHUB_URL"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	pushed := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method == "POST" && strings.HasSuffix(req.URL.Path, "/changesets") {
+			pushed = true
+		} else if pushed && req.Method == "GET" && req.URL.Path == "/api/v1/projects/sample/records/P-0001/revisions" {
+			http.Error(w, `{"code":"internal","message":"止めた"}`, http.StatusInternalServerError)
+			return
+		}
+		proxy.ServeHTTP(w, req)
+	}))
+	defer srv.Close()
+	via := map[string]string{"ISSUEHUB_URL": srv.URL, "ISSUEHUB_TOKEN": client["ISSUEHUB_TOKEN"]}
+	r := runWith(via, "records", "push", dir, "-m", "送る")
+	if r.code == 0 || !strings.Contains(r.stderr, fmt.Sprintf("送った分は版 %d に入ったが、取り出し直しの途中で止まった", sent)) || !strings.Contains(r.stderr, "records checkout で取り出し直す") {
+		t.Fatalf("取り出し直しが止まった push = %+v", r)
+	}
+	if readFile(t, statePath) != state {
+		t.Fatal("止まった取り出し直しで控えが変わった")
 	}
 }
 

@@ -239,7 +239,7 @@ func partialDoneProblem(steps []*Step, ref string) string {
 // unclosedStepFence は heading の節の中で開いたまま閉じないフェンスの行番号 (1 から。無ければ 0)。
 // 閉じないフェンスは後ろの `### <ID>` の節と `##` の節まで、手順の続きの行として飲み込む。
 func unclosedStepFence(text, heading string) int {
-	_, lines := splitLines(text)
+	lines := splitLineBreaks(text)
 	marks := fenceMarks(lines)
 	if len(lines) == 0 {
 		return 0
@@ -282,7 +282,7 @@ func validateStepFence(text, heading, where string) []string {
 
 // parseStepSections は heading (`## 検証` / `## 手順`) の節にある `### <ID>` の見出しを、前提・手順・続きの行に分ける。
 func parseStepSections(text, heading string) []*StepSection {
-	_, lines := splitLines(text)
+	lines := splitLineBreaks(text)
 	marks := fenceMarks(lines)
 	at := -1
 	for i, l := range lines {

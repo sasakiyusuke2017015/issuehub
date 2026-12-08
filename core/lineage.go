@@ -173,7 +173,7 @@ func (r LineageRow) hasRow() bool { return r.Row != nil && *r.Row != "" }
 
 // ParseLineage は `## 系譜` の表を読む。見出しが無ければ Found = false (コードフェンス内の例は拾わない)。
 func ParseLineage(text string) Lineage {
-	_, lines := splitLines(text)
+	lines := splitLineBreaks(text)
 	sec := lineageSectionOf(lines)
 	if sec == nil {
 		return Lineage{HeadOK: true, Rows: []LineageRow{}}
@@ -427,7 +427,8 @@ type currentLineageRow struct {
 }
 
 func replaceLineageRows(text string, build func([]currentLineageRow) []currentLineageRow) string {
-	eol, lines := splitLines(text)
+	d := newLineDoc(text)
+	lines := d.lines
 	sec := lineageSectionOf(lines)
 	render := func(rows []currentLineageRow) []string {
 		out := []string{}
@@ -447,7 +448,8 @@ func replaceLineageRows(text string, build func([]currentLineageRow) []currentLi
 		if at < len(lines) && jsTrim(lines[at]) != "" {
 			block = append(block, "")
 		}
-		return strings.Join(insertLines(lines, at, block...), eol)
+		d.insert(at, block...)
+		return d.String()
 	}
 	if sec.tableStart < 0 {
 		block := append([]string{""}, lineageTableHead[0], lineageTableHead[1])
@@ -455,7 +457,8 @@ func replaceLineageRows(text string, build func([]currentLineageRow) []currentLi
 		if sec.start+1 < len(lines) && jsTrim(lines[sec.start+1]) != "" {
 			block = append(block, "")
 		}
-		return strings.Join(insertLines(lines, sec.start+1, block...), eol)
+		d.insert(sec.start+1, block...)
+		return d.String()
 	}
 	current := []currentLineageRow{}
 	for i := sec.tableStart + 2; i < sec.tableEnd; i++ {
@@ -475,11 +478,8 @@ func replaceLineageRows(text string, build func([]currentLineageRow) []currentLi
 			return text
 		}
 	}
-	out := make([]string, 0, len(lines)-len(before)+len(replaced))
-	out = append(out, lines[:sec.tableStart+2]...)
-	out = append(out, replaced...)
-	out = append(out, lines[sec.tableEnd:]...)
-	return strings.Join(out, eol)
+	d.replace(sec.tableStart+2, sec.tableEnd, replaced...)
+	return d.String()
 }
 
 // writeLineage は生成行だけを差し替える。人の行は書いたまま残す。

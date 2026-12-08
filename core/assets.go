@@ -208,7 +208,7 @@ type assetLine struct {
 }
 
 func assetSectionLines(text, heading string) []assetLine {
-	_, lines := splitLines(text)
+	lines := splitLineBreaks(text)
 	marks := fenceMarks(lines)
 	at := -1
 	for i, l := range lines {

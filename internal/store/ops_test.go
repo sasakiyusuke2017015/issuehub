@@ -247,7 +247,7 @@ func repoLine(t *testing.T, path, want string) string {
 }
 
 // 取り込んだ記録の地の文 (コードの外) にある {{id}}・{{new:<key>}} は、操作の口・全文の更新で置き換えず、
-// 解決できない語にも数えない。全文の更新が置き換えるのは、前の改訂に無く新しく足された語だけ。メモの本文は置き換えない。
+// 解決できない語にも数えない。全文の更新は新しく足した語も置き換えず、送った文字のまま保存する。メモの本文は置き換えない。
 func TestPlaceholdersInProseAreKept(t *testing.T) {
 	s := newStore(t)
 	in, _, sha := sample(t)
@@ -314,7 +314,7 @@ func TestPlaceholdersInProseAreKept(t *testing.T) {
 		}
 		keeps("I-0001", issueProse, c.op)
 	}
-	// 全文の更新: 今の本文をそのまま送り直すと 1 バイトも変わらない。新しく足した {{id}} だけを置き換え、新しく足した解決できない語は 422
+	// 全文の更新: 今の本文をそのまま送り直すと 1 バイトも変わらない
 	update := func(text string) (WriteResult, error) {
 		doc, err := s.GetRecord(ctx, "sample", "P-0001", 0)
 		if err != nil {
@@ -558,6 +558,27 @@ func TestNgIssueImages(t *testing.T) {
 	}
 	if b := body(t, s, "sample", res.Created["issue"]); !strings.Contains(b, "画面が白くなる。") {
 		t.Fatalf("起票:\n%s", b)
+	}
+	consistent(t, s, "sample")
+}
+
+// ng-issue の題名は起票の口と同じく書かれたまま持つ ({{id}}・{{new:…}} を置き換えず、422 にしない)。本文は作る記録として置き換える。
+func TestNgIssueKeepsTitle(t *testing.T) {
+	s := newStore(t)
+	importSample(t, s)
+	who, _ := writerOf(t, s, "sample")
+	for no, title := range map[int]string{1: "{{id}} が壊れる", 2: "{{new:zz}} が壊れる"} {
+		if _, err := s.Op(ctx, "sample", "P-0001", "step", meta(who), OpInput{Row: "検証 1", No: no, Mark: "ng", Note: "落ちる"}); err != nil {
+			t.Fatal(err)
+		}
+		res, err := s.Op(ctx, "sample", "P-0001", "ng-issue", meta(who), OpInput{Row: "検証 1", No: no, Title: str(title), Body: str("本文の {{id}}。\n")})
+		if err != nil {
+			t.Fatalf("%s: %v", title, err)
+		}
+		id := res.Created["issue"]
+		if b := body(t, s, "sample", id); !strings.HasPrefix(b, "# "+id+": "+title+"\n") || !strings.Contains(b, "\n本文の "+id+"。\n") {
+			t.Fatalf("%s:\n%s", title, b)
+		}
 	}
 	consistent(t, s, "sample")
 }
