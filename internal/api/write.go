@@ -194,3 +194,20 @@ func (s *server) recordOp(w http.ResponseWriter, req *http.Request) error {
 	writeResult(w, res)
 	return nil
 }
+
+func (s *server) createReview(w http.ResponseWriter, req *http.Request) error {
+	meta, body, err := s.readWrite(req)
+	if err != nil {
+		return err
+	}
+	var in store.ReviewInput
+	if err := decodeStrict(body, &in); err != nil {
+		return err
+	}
+	res, err := s.store.CreateReview(req.Context(), req.PathValue("project"), meta, in)
+	if err != nil {
+		return err
+	}
+	writeResult(w, res)
+	return nil
+}

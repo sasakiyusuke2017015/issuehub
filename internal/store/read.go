@@ -346,6 +346,14 @@ func getRecord(ctx context.Context, q Querier, project, id string, at int) (Reco
 	}
 	err = q.QueryRow(ctx, "SELECT body FROM record_revisions WHERE project = $1 AND record_id = $2 AND revision = $3", project, id, at).Scan(&doc.Body)
 	if errors.Is(err, pgx.ErrNoRows) {
+		var floor int
+		if ferr := q.QueryRow(ctx, "SELECT history_floor FROM records WHERE project = $1 AND id = $2", project, id).Scan(&floor); ferr != nil {
+			return doc, ferr
+		}
+		if at >= 1 && at <= floor {
+			// 写しから戻した記録の、本文を持たない改訂 (今の本文を代わりに返さない)
+			return doc, &Error{Status: 410, Code: "revision_unavailable", Message: fmt.Sprintf("改訂は履歴なし: %s/%s@%d (写しから戻した記録は改訂 %d までの本文を持たない)", project, id, at, floor)}
+		}
 		return doc, notFound("改訂が無い: %s/%s@%d", project, id, at)
 	}
 	doc.At = at

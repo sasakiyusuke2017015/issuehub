@@ -73,6 +73,8 @@ func TestWritesMatchOpenAPI(t *testing.T) {
 		{"操作の口の語彙の外", "/api/v1/projects/sample/records/P-0001/ops/priority", ops, w, `{"priority":"P9"}`, 422, "invalid"},
 		{"操作の口の行が無い", "/api/v1/projects/sample/records/P-0001/ops/row", ops, w, `{"row":"PR 9","state":"実装中"}`, 404, "not_found"},
 		{"知らない操作", "/api/v1/projects/sample/records/P-0001/ops/nothing", ops, w, `{}`, 404, "not_found"},
+		{"Review の下書き", "/api/v1/projects/sample/reviews", "/api/v1/projects/{project}/reviews", w, `{"target":"P-0001@1"}`, 201, ""},
+		{"無い改訂の Review", "/api/v1/projects/sample/reviews", "/api/v1/projects/{project}/reviews", w, `{"target":"P-0001@99"}`, 422, "invalid"},
 		{"添付付きのメモ", "/api/v1/projects/sample/notes", "/api/v1/projects/{project}/notes", w, `{"body":"# メモ","attachments":[{"name":"a.txt"}]}`, 400, "bad_request"},
 	} {
 		t.Run(c.name, func(t *testing.T) {

@@ -269,7 +269,8 @@ func validateTargetVersions(reviews []*Review, since string) []string {
 		}
 		if r.TargetVersion == nil {
 			errs = append(errs, fmt.Sprintf("%s: 対象版 が無い (%s 以降の Review はヘッダに | 対象版 | <40 桁の sha> | を書く)", r.ID, since))
-		} else if !targetVersionRe.MatchString(*r.TargetVersion) {
+		} else if !targetVersionRe.MatchString(*r.TargetVersion) && !revisionTargetRe.MatchString(*r.TargetVersion) {
+			// issuehub の計画レビューの対象版は記録の改訂 `<ID>@<改訂>` (改訂があるかは書き込みの口が見る)
 			v := *r.TargetVersion
 			if v == "" {
 				v = "空"

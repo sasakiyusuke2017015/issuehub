@@ -36,6 +36,8 @@ type Change struct {
 	Key  string  `json:"key,omitempty"`
 	Slug string  `json:"slug,omitempty"`
 	Body *string `json:"body,omitempty"`
+	// open は reviews new で作った依頼中の Review (API の要求からは付かない)
+	open bool
 }
 
 // ChangesetInput は変更のまとまりの要求。Images は `<ID か {{...}}>/<名前>` → storage のキー。
@@ -169,7 +171,6 @@ type writeOp struct {
 	baseGeneration string
 	message        string
 	build          func(m *model) ([]Change, map[string]string, error)
-	// beforeLock はテストが、認証の後・ロックの前で書き込みを待たせるためのもの
 }
 
 // beforeWriteLock はテストが、1 の認証の後・2 のロックの前に書き込みを止めるためのもの。
@@ -539,6 +540,11 @@ func (w *writer) apply(changes []Change, images map[string]string) error {
 				return err
 			}
 		}
+		if rec.kind == "review" && c.Body != nil {
+			if err := w.checkReview(pd, prev, c.open); err != nil {
+				return err
+			}
+		}
 		w.touch(c.ID, pd)
 	}
 	if err := w.checkImages(images); err != nil {
@@ -905,14 +911,14 @@ func (w *writer) commit() (WriteResult, *model, error) {
 		case pd.created:
 			prefix, number, _ := idParts(id)
 			rec.revision = 1
-			if _, err := tx.Exec(ctx, `INSERT INTO records (project, id, kind, prefix, number, slug, current_revision, human_state)
-				VALUES ($1, $2, $3, $4, $5, $6, 1, $7)`, project, id, rec.kind, prefix, number, rec.slug, string(rec.human)); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO records (project, id, kind, prefix, number, slug, current_revision, human_state, review_open)
+				VALUES ($1, $2, $3, $4, $5, $6, 1, $7, $8)`, project, id, rec.kind, prefix, number, rec.slug, string(rec.human), rec.reviewOpen); err != nil {
 				return WriteResult{}, nil, err
 			}
 		case pd.touched:
 			rec.revision++
-			if _, err := tx.Exec(ctx, "UPDATE records SET current_revision = $3, slug = $4, human_state = $5 WHERE project = $1 AND id = $2",
-				project, id, rec.revision, rec.slug, string(rec.human)); err != nil {
+			if _, err := tx.Exec(ctx, "UPDATE records SET current_revision = $3, slug = $4, human_state = $5, review_open = $6 WHERE project = $1 AND id = $2",
+				project, id, rec.revision, rec.slug, string(rec.human), rec.reviewOpen); err != nil {
 				return WriteResult{}, nil, err
 			}
 		}
@@ -946,4 +952,51 @@ func (w *writer) commit() (WriteResult, *model, error) {
 		}
 	}
 	return res, next, nil
+}
+
+// checkReview は Review の対象版と固定の項目を見る。作るときは対象版の改訂に本文があること、
+// 作った後は 対象・対象版・比較元・関連 PR を変えないこと (変えなければ、履歴なしの改訂を指していても通す)。
+// 依頼中の印は reviews new で作ったときに付き、判定が入ると外れる (戻らない)。
+func (w *writer) checkReview(pd *pending, prev *modelRec, open bool) error {
+	id := pd.rec.id
+	next := core.ReviewFixedOf(pd.rec.stored)
+	if prev != nil {
+		if was := core.ReviewFixedOf(prev.stored); was != next {
+			return invalid("target_fixed", id+": 対象・対象版・比較元・関連 PR は作った後に変えられない (別の対象・改訂を見てほしいときは新しい依頼を作る)",
+				map[string]any{"before": was, "after": next})
+		}
+		if pd.rec.reviewOpen && core.HasVerdict(pd.rec.stored) {
+			pd.rec.reviewOpen = false
+		}
+		return nil
+	}
+	pd.rec.reviewOpen = open && !core.HasVerdict(pd.rec.stored)
+	target, revision, ok := core.RevisionTarget(next.TargetVersion)
+	if !ok {
+		return nil
+	}
+	if target != next.Target {
+		return invalid("invalid", fmt.Sprintf("%s: 対象版 %s の記録が 系譜 の 対象 (%s) と違う", id, next.TargetVersion, next.Target), nil)
+	}
+	return w.revisionReadable(target, revision)
+}
+
+// revisionReadable は記録の改訂に本文があるかを見る (無い改訂は 422、履歴なしの改訂は 422 revision_unavailable)。
+func (w *writer) revisionReadable(target string, revision int) error {
+	rec := w.m.recs[target]
+	if rec == nil || (rec.kind != "plan" && rec.kind != "audit") {
+		return invalid("invalid", "計画レビューの対象は Plan か Audit: "+target, nil)
+	}
+	if revision > rec.revision {
+		return invalid("invalid", fmt.Sprintf("%s に改訂 %d が無い (今の改訂は %d)", target, revision, rec.revision), nil)
+	}
+	var n int
+	if err := w.tx.QueryRow(w.ctx, "SELECT count(*) FROM record_revisions WHERE project = $1 AND record_id = $2 AND revision = $3",
+		w.p.ID, target, revision).Scan(&n); err != nil {
+		return err
+	}
+	if n == 0 {
+		return invalid("revision_unavailable", fmt.Sprintf("%s の改訂 %d は履歴なし (写しから戻した記録の、本文の無い改訂)", target, revision), nil)
+	}
+	return nil
 }

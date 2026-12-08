@@ -485,7 +485,43 @@ func init() {
 	commands["plans new"] = cmdRecordNew("plan")
 	commands["audits new"] = cmdRecordNew("audit")
 	commands["flows new"] = cmdRecordNew("flow")
+	commands["reviews new"] = cmdReviewsNew
 	commands["notes add"] = cmdNotesAdd
 	commands["notes promote"] = cmdNotesPromote
 	commands["notes rm"] = cmdNotesRm
+}
+
+// cmdReviewsNew は `reviews new <project> (--target <ID>@<改訂> | --target-sha <40 桁> --base-sha <40 桁> [--pr <番号>] [--plan <ID>]) [--kind review|code-review] [--slug <slug>] [--from <ファイル>]`。
+func cmdReviewsNew(e env, args []string) error {
+	fs := flag.NewFlagSet("reviews new", flag.ContinueOnError)
+	var in store.ReviewInput
+	fs.StringVar(&in.Target, "target", "", "")
+	fs.StringVar(&in.TargetSHA, "target-sha", "", "")
+	fs.StringVar(&in.BaseSHA, "base-sha", "", "")
+	fs.IntVar(&in.PR, "pr", 0, "")
+	fs.StringVar(&in.Plan, "plan", "", "")
+	fs.StringVar(&in.Kind, "kind", "", "")
+	fs.StringVar(&in.Slug, "slug", "", "")
+	from := fs.String("from", "", "")
+	asJSON := fs.Bool("json", false, "")
+	pos, err := parseArgs(fs, args, 1)
+	if err != nil {
+		return err
+	}
+	body, err := readFrom(*from)
+	if err != nil {
+		return err
+	}
+	if body != nil {
+		in.Body = *body
+	}
+	u, err := apiBase(e)
+	if err != nil {
+		return err
+	}
+	res, err := postJSON(e, projectPath(u, pos[0], "reviews"), in)
+	if err != nil {
+		return err
+	}
+	return printWrite(e, res, *asJSON)
 }

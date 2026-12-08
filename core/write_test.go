@@ -92,3 +92,37 @@ func TestAssignFlowsCreatesFlowAndCopiesRecovery(t *testing.T) {
 		t.Fatalf("手書きの回収が残る:\n%s", res.Writes["P-0003"])
 	}
 }
+
+func TestReviewDraftAndFixed(t *testing.T) {
+	text, err := ReviewDraft("", ReviewDraftFields{Title: "P-0001 の計画レビュー", Created: "2026-12-08 10:00 JST", Target: "P-0001", TargetVersion: "P-0001@3"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := ReviewFixedOf(text)
+	if f != (ReviewFixed{Target: "P-0001", TargetVersion: "P-0001@3"}) || HasVerdict(text) {
+		t.Fatalf("%+v\n%s", f, text)
+	}
+	if id, n, ok := RevisionTarget("P-0001@3"); !ok || id != "P-0001" || n != 3 {
+		t.Fatal(id, n, ok)
+	}
+	for _, v := range []string{"P-0001@0", "P-0001", "I-0001@1", "P-1@2"} {
+		if _, _, ok := RevisionTarget(v); ok {
+			t.Errorf("%s を受けた", v)
+		}
+	}
+	sha := strings.Repeat("a", 40)
+	code, err := ReviewDraft(text, ReviewDraftFields{TargetVersion: sha, BaseSHA: strings.Repeat("b", 40), PR: "#12"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f := ReviewFixedOf(code); f != (ReviewFixed{TargetVersion: sha, BaseSHA: strings.Repeat("b", 40), PR: "#12"}) {
+		t.Fatalf("%+v\n%s", f, code)
+	}
+	if v := validateTargetVersions([]*Review{ParseReview("R-0001", "R-0001-a", text)}, "2026-01-01"); len(v) != 0 {
+		t.Fatal(v)
+	}
+	judged := strings.Replace(text, "| 最終判定 | APPROVE / NEEDS WORK / BLOCKED |", "| 最終判定 | APPROVE |", 1)
+	if !HasVerdict(judged) {
+		t.Fatal("判定が読めない")
+	}
+}
