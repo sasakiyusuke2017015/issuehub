@@ -155,8 +155,14 @@ func invalidRecords(records []core.Record) []string {
 		}
 		names[id] = r.Name
 		// 次の番号 (最大 + 1) も number_counters の int4 に入る範囲
-		if _, number, ok := idParts(id); !ok || number >= math.MaxInt32 {
+		if core.IsProvisional(r.ID) {
+			out = append(out, r.ID+": 仮の名前のまま。取り込む前に issueflow assign で番号を振る")
+		} else if _, number, ok := idParts(id); !ok || number >= math.MaxInt32 {
 			out = append(out, r.ID+": 記録の ID が読めないか、番号が大きすぎる")
+		}
+		// 見出しの ID とファイル名の一致は、ファイル名のある取り込みでだけ見られる (core は ID を鍵にして見ない)
+		if title := titleIDOf(r); title != nil && *title != r.ID {
+			out = append(out, fmt.Sprintf("%s: 見出しの ID (%s) がファイル名と違う", r.ID, *title))
 		}
 		for what, text := range map[string]string{"本文": r.Text, "名前": r.Name} {
 			if !utf8.ValidString(text) || strings.ContainsRune(text, 0) {
@@ -166,6 +172,17 @@ func invalidRecords(records []core.Record) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// titleIDOf は起票とフローの見出しの ID (読めなければ nil。見出しの形は core の検査が見る)。
+func titleIDOf(r core.Record) *string {
+	switch r.Kind {
+	case core.KindIssue:
+		return core.ParseIssue(r.ID, r.Text).TitleID
+	case core.KindFlow:
+		return core.ParseFlow(r.Text, r.Name).TitleID
+	}
+	return nil
 }
 
 // afterImportWrite はテストが、取り込みの書き込みの後・一致の検査の前に DB を変えるためのもの (取り戻しの確かめ)。

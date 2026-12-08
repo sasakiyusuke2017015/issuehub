@@ -379,10 +379,20 @@ func TestImportRefusesRecordsTheDBCannotHold(t *testing.T) {
 	}
 	dup.Name = "P-0002-dup"
 	in.Records = append(in.Records, dup, core.Record{ID: "I-99999999999", Name: "I-99999999999-x", Kind: core.KindIssue, Text: "# I-99999999999: x\n"})
+	in.Records = append(in.Records, core.Record{ID: "R-new-x-review", Name: "R-new-x-review", Kind: core.KindReview, Text: "# Review: x\n"})
+	retitled := map[core.Kind]string{}
 	for i, r := range in.Records {
 		if r.ID == "R-0001" {
 			in.Records[i].Text = r.Text + "\x00"
 		}
+		// 起票とフローの見出しの ID をファイル名と違う ID にする (issueflow の check の入力エラー)
+		if (r.Kind == core.KindIssue || r.Kind == core.KindFlow) && retitled[r.Kind] == "" && strings.HasPrefix(r.Text, "# "+r.ID+":") {
+			in.Records[i].Text = "# " + r.ID[:2] + "0099:" + strings.TrimPrefix(r.Text, "# "+r.ID+":")
+			retitled[r.Kind] = r.ID
+		}
+	}
+	if retitled[core.KindIssue] == "" || retitled[core.KindFlow] == "" {
+		t.Fatalf("見出しを変える起票とフローが sample に無い: %v", retitled)
 	}
 	_, err := s.Import(ctx, ProjectSpec{ID: "sample"}, in, sha)
 	e := storeError(t, err)
@@ -390,7 +400,9 @@ func TestImportRefusesRecordsTheDBCannotHold(t *testing.T) {
 		t.Fatalf("入らない記録の取り込み = %+v", e)
 	}
 	got := fmt.Sprint(e.Details)
-	for _, want := range []string{"P-0002: 同じ ID の記録が 2 本ある", "I-99999999999: 記録の ID が読めないか、番号が大きすぎる", "R-0001: 本文が UTF-8 でないか NUL を含む"} {
+	for _, want := range []string{"P-0002: 同じ ID の記録が 2 本ある", "I-99999999999: 記録の ID が読めないか、番号が大きすぎる", "R-0001: 本文が UTF-8 でないか NUL を含む",
+		"R-new-x-review: 仮の名前のまま。取り込む前に issueflow assign で番号を振る",
+		retitled[core.KindIssue] + ": 見出しの ID (I-0099) がファイル名と違う", retitled[core.KindFlow] + ": 見出しの ID (F-0099) がファイル名と違う"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("%q が無い:\n%s", want, got)
 		}

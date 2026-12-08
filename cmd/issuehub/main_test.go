@@ -106,9 +106,18 @@ func TestImportStopsOnBadRecordNames(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// 記録の位置の symlink は、issueflow は先を読むが、取り込みは commit の木の外を読めない
+	plan := filepath.Join(src, "outputs", "plans", "P-0002-withdrawn.md")
+	if err := os.Rename(plan, filepath.Join(src, "elsewhere.md")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../../elsewhere.md", plan); err != nil {
+		t.Fatal(err)
+	}
 	repo, sha := gitRepo(t, src)
 	r := runWith(map[string]string{"ISSUEHUB_DATABASE_URL": "postgres://unused"}, "projects", "import", "sample", repo, sha)
-	if r.code != 2 || !strings.Contains(r.stderr, "形でない (2 本)") || !strings.Contains(r.stderr, "plans/notes.md") || !strings.Contains(r.stderr, "flows/P-0009-wrong-dir.md") {
+	if r.code != 2 || !strings.Contains(r.stderr, "読めないファイルがある (3 本") || !strings.Contains(r.stderr, "plans/notes.md") || !strings.Contains(r.stderr, "flows/P-0009-wrong-dir.md") ||
+		!strings.Contains(r.stderr, "plans/P-0002-withdrawn.md (symlink)") {
 		t.Fatalf("記録の名前でないファイルのある取り込み = %+v", r)
 	}
 }
@@ -128,6 +137,18 @@ func TestImportExportParityAndReadCommands(t *testing.T) {
 	}
 	if r := runWith(vars, "projects", "parity", "sample", repo, sha); r.code != 0 || !strings.HasSuffix(r.stdout, "違い 0 件\n") {
 		t.Fatalf("parity = %+v", r)
+	}
+	// 記録として読めなかったファイルがあれば、DB の記録と照らせていないので違い 0 件でも 1 を返す
+	if err := os.WriteFile(filepath.Join(repo, "outputs", "plans", "notes.md"), []byte("# x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"add", "outputs/plans/notes.md"}, {"commit", "-qm", "x"}} {
+		if out, err := exec.Command("git", append([]string{"-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+	}
+	if r := runWith(vars, "projects", "parity", "sample", repo, "HEAD"); r.code != 1 || !strings.Contains(r.stdout, "記録として読めなかったファイル 1 本") || !strings.HasSuffix(r.stdout, "違い 0 件\n") {
+		t.Fatalf("読めないファイルのある parity = %+v", r)
 	}
 	out := filepath.Join(t.TempDir(), "export")
 	if r := runWith(vars, "projects", "export", "sample", out, "--legacy"); r.code != 0 {

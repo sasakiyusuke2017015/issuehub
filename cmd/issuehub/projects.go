@@ -111,8 +111,8 @@ func cmdProjectsImport(e env, args []string) error {
 		return err
 	}
 	if len(badNames) > 0 {
-		// issueflow の check も入力エラーにする (種類のディレクトリの .md は、どれも記録の名前でなければならない)
-		return fmt.Errorf("ファイル名が <接頭辞>-<4 桁の番号>-<slug>.md の形でない (%d 本): %s", len(badNames), strings.Join(badNames, ", "))
+		// 名前の形の違いは issueflow の check も入力エラーにする。記録の位置の symlink は、ここでは先を読めない
+		return fmt.Errorf("記録として読めないファイルがある (%d 本。ファイル名が <接頭辞>-<4 桁の番号>-<slug>.md の形でないか symlink): %s", len(badNames), strings.Join(badNames, ", "))
 	}
 	images, others := notImported(in)
 	if len(images) > 0 {
@@ -188,7 +188,8 @@ func cmdProjectsParity(e env, args []string) error {
 		return err
 	}
 	parity.Print(e.stdout, parity.Report{Spec: parity.SpecVersion, Commit: sha, Counts: counts, Skipped: skipped, Differences: diffs})
-	if len(diffs) > 0 {
+	// 読めなかった記録は DB の記録と照らせていないので、違い 0 件でも一致とは言えない
+	if len(diffs) > 0 || len(skipped) > 0 {
 		return exitError(1)
 	}
 	return nil

@@ -268,7 +268,18 @@ func readBlobs(clone string, oids []string) ([][]byte, error) {
 	return bodies, nil
 }
 
-// Load は clone の commit の記録を読む。作業ツリーは触らず、commit の木と blob を直接読む
+// isRecordPath は置き場の中の rel が記録の位置 (種類のディレクトリそのもの・その直下の .md・検証台帳) か。
+func isRecordPath(rel string) bool {
+	if _, ok := kindByDir[rel]; ok || rel == "verification-ledger.md" {
+		return true
+	}
+	dir, name := path.Split(rel)
+	_, ok := kindByDir[strings.TrimSuffix(dir, "/")]
+	return ok && strings.HasSuffix(name, ".md") && !strings.HasPrefix(name, "_")
+}
+
+// Load は clone の commit の記録を読む。3 つ目の値は、記録の位置にあって記録として読めなかったファイル
+// (名前の形が違う・symlink)。作業ツリーは触らず、commit の木と blob を直接読む
 // (`git archive` は export-ignore・export-subst の属性で、記録を落としたり本文を書き換えたりする)。
 func Load(clone, commit string) (core.Input, string, []string, error) {
 	full, err := git(clone, "rev-parse", "--verify", commit+"^{commit}")
@@ -307,6 +318,10 @@ func Load(clone, commit string) (core.Input, string, []string, error) {
 			continue
 		case e.mode == "120000":
 			files[rel] = core.FileInfo{Exists: true, Symlink: true}
+			// 記録の位置の symlink は、issueflow は先を読むが、ここは commit の木の外を読めない。黙って捨てずに読めないファイルに出す
+			if isRecordPath(rel) {
+				skipped = append(skipped, rel+" (symlink)")
+			}
 			continue
 		}
 		files[rel] = core.FileInfo{Exists: true, Regular: true, Size: e.size}
@@ -433,7 +448,7 @@ func Print(w io.Writer, r Report) {
 	fmt.Fprintf(w, "読んだ記録: %s\n", strings.Join(parts, "・"))
 	if len(r.Skipped) > 0 {
 		sort.Strings(r.Skipped)
-		fmt.Fprintf(w, "記録の名前でないので読まなかったファイル %d 本: %s\n", len(r.Skipped), strings.Join(r.Skipped, ", "))
+		fmt.Fprintf(w, "記録として読めなかったファイル %d 本 (名前の形が違うか symlink): %s\n", len(r.Skipped), strings.Join(r.Skipped, ", "))
 	}
 	for _, d := range r.Differences {
 		fmt.Fprintf(w, "%s: %s\n", d.Record, d.What)
