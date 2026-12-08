@@ -17,6 +17,7 @@
 | 関係 | 相手 | 備考 |
 |---|---|---|
 | 対象 | P-0001 | PR 3 の途中のレビュー（Claude Code の 8 回目）。前回は R-new12-extract-issueflow-code-review（Codex v5・BLOCKED・対象版 b7ff20cc・B26〜B28・N33）。見たコードの差分は 51c71ed8..52f5369c と、その前の 10fef586..51c71ed8（N27〜N32 の直し）。HEAD c946f5e3 と対象版の差は outputs/ の 2 ファイルだけ（`git diff --name-only 52f5369c HEAD` で確かめた） |
+| 派生先 | I-new-shot-refs-code-check-unify | 生成 |
 
 ## 依頼
 
@@ -93,3 +94,24 @@ issuehub の P-0001 の PR 3 の直しを、Claude Code のコードレビュー
 - [ ] TestCodeRangesAreLinear が前の作りで落ちることは確かめていない（R-new12 の対応の 14 倍を信じた）。windows と別のファイルシステムの rename（N37 の (3)(4)）は流していない（コードを読んで判断）
 
 NEEDS WORK
+
+## 対応
+
+取り込んだ側（Claude Code）が書く。B29・N34・N37 は、指摘の壊れ方を再現する試験を先に書き、直す前の版で落ちることを見てから直した（N37 は直した後に試験を書き、直す前の版 aaa69144 を写した一時の作業ツリーで落ちることを見た）。N36・N38 は案内の文を直し、試験の期待に足した。N35 は見送り、起票した（I-new-shot-refs-code-check-unify）。直したコードは 7cb03192d1975bdd810654726ca4fd5c60955d76（試験を除くコードは +133 −52）。
+
+| 指摘 | 対応 |
+|---|---|
+| B29 | 直した。records checkout は書く前に、取り出す記録の今のパスに加えて、この checkout で控えから外れる記録（同じ ID でパスが変わる記録の前のファイル）も照らし、ファイルがあって控えの SHA-256 と違えば何も書かずに止まる（ファイルが無ければ通す）。控えのままの前のファイルは、新しい本文と控えを書いた後に消す（消せなければ警告を出して続ける）。別のプロジェクトか別の世代（作り直し）の控えがある置き場への checkout は、ファイルの中身によらず常に止め、別の置き場に checkout して要る差分を移すよう案内する（前の控えの全記録を照らして外す道は作らない。どの記録が送り済みかを前の世代の控えだけでは決められないため）。試験 cmd の TestCheckoutDoesNotDropTakenRecords（slug を変えた記録の前のファイルを編集した置き場への取り出し直しは止まって何も書かない・編集の無い置き場では前のファイルが消えて控えが新しいパスになる・drop と取り込み直しの後に前の世代の置き場への checkout は止まって控えが変わらない） |
+| N34 | 直した。段落の区切りを 1 つの関数 `blockBreak`（[core/write.go](../../core/write.go)）にまとめた。行の前で段落が終わるのは、空行・箇条書きの行と、1 行で 1 つのブロックの行（見出し・表の行・引用の行（`>` だけの行を含む）・HTML のブロックの始まり（`<`）・区切り線（`*`・`_`・`-` の 3 つ以上。間の空白を許す）・setext の下線（`=` か `-` の連なり））。1 行で 1 つのブロックの行は後ろでも段落を終える。字下げは 0〜3 文字に限り、見出しの判定は前後とも同じ正規表現にした。引用の中と HTML のブロックの中は段落として読まず行ごとに閉じる（行をまたぐコードにしない側。前の行ごとの判定と同じ結果）。関数の説明の「CommonMark のとおり」は区切りの一覧に言い換えた。試験 core の TestCodeRangesAcrossLines に、Review の a〜c の入力（区切り線の `---`・`***`・`_ _ _`・setext の `===`・引用の 2 つ・HTML のコメント）を足し、どれも前の版のとおり `{{id}}` を置き換える。区切り線の前の `{{new:zz}}` は解決できない語として返る（422 になる）。字下げ 4 文字の `#` は見出しにしない |
+| N35 | 見送り、起票した（I-new-shot-refs-code-check-unify）。PR 3 では画像の参照のある本文を書き込みが必ず 422 にするので起きない。PR 4 で画像を受けるときに、書き込みの照合（ShotRefs）と検証の画像の検査（assets.go）を同じ判定にそろえる |
+| N36 | 直した。送った後にプロジェクトが作り直されたときの案内を「置き場は書き換えていない。別の置き場に records checkout して、この置き場の差分を移す」にした。試験 cmd の作り直しの push の試験で文を確かめる |
+| N37 | 直した。一時ファイルは書く先と同じディレクトリに作る（名前は `.issuehub-tmp-` のまま。記録の置き場が別のマウントでも rename できる）。書く先が symlink か通常のファイルでなければ、指す先が置き場の中でも書かずに止まる（checkout は書く前の照らし合わせで止めるので、ほかの記録も書かない）。元のファイルがあればそのモードを継ぐ（umask で削られないように付け直す）。所有者とハードリンクは継がない（関数の説明に書いた）。残った一時ファイルの掃除はロックの後に置き場のすべてのディレクトリをたどり（symlink のディレクトリは辿らない）、reviews kit の空の判定は空のディレクトリ・ロック・一時ファイルを数えない。records status はディレクトリを読まないので一時ファイルを数えない。Windows の rename の失敗（ほかのプロセスが削除の共有なしに開いている）は、今の作りで一時ファイルを消して誤りを返し、元のファイルは元のまま残るので、これで足りると判断した（Windows では流していない）。試験 cmd の TestWorkdirWriteInPlace（置き換える直前に一時ファイルが書く先のディレクトリにある・0600 のモードが残る・置き場の中を指す symlink への checkout は止まって symlink・指す先・控えが変わらない）、TestCheckoutKeepsUnsentEdits（置き場の直下・記録のディレクトリ・控えのディレクトリに残った一時ファイルが次のロックで消える） |
+| N38 | 直した。止まったときの案内に 3 つ目として「編集を捨てるならそのファイルを消してから流し直す」を足した |
+
+残る制約:
+
+- エディタとの競り合いは、置き換える直前の比較までしか防げない（R-new12 の対応と同じ）
+- 段落の区切りは CommonMark の全部ではない。段落を割り込めない `2.` の行・インデントのコードブロック・バックスラッシュで外したバッククォート・引用の中の段落は、前の行ごとの判定と同じ結果になる側に倒した
+- symlink の書く先は止まるだけで、symlink を辿って書く道は作らない
+
+検査: `go build ./...`・`go vet ./...`・`gofmt -l .`（出力なし）。`go test -count=1 ./...`（`ISSUEHUB_TEST_DATABASE_URL` と `ISSUEHUB_AIEDU_CLONE`・`ISSUEHUB_AIEDU_SHA`・`ISSUEHUB_ISSUEFLOW_BIN` を付けた）は全 package が ok（store 319 秒・cmd 161 秒・api 50 秒・db 46 秒・core 10 秒・parity 7 秒）。ai_edu の記録の 2 件（TestBacklogMatchesIssueflowOnAIEdu・TestIssueCreateWithin3sOnAIEdu）は PASS。飛んだのは子プロセス用の入口 TestServeSigtermChild だけ。`-race -count=1` は `./core` 全体と、`./cmd/issuehub` の `TestCheckout|TestPush|TestWorkdir|TestKit|TestReviewKit` が ok。直す前の版で、TestCheckoutDoesNotDropTakenRecords（終了コード 0）・TestCodeRangesAcrossLines（追加した 8 件と `{{new:zz}}`）・TestWorkdirWriteInPlace（一時ファイルの場所）・TestCheckoutKeepsUnsentEdits（サブディレクトリの一時ファイル）が落ちることを見た。
