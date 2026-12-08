@@ -108,6 +108,16 @@ func TestHistoryFloor(t *testing.T) {
 	if _, err := s.CreateReview(ctx, "sample", meta(who), ReviewInput{Target: "P-0001@1"}); storeError(t, err).Code != "revision_unavailable" {
 		t.Fatalf("履歴なしの改訂への新しい依頼: %v", err)
 	}
+	// 一式は履歴なしの改訂を入れず (今の本文を代わりにしない)、履歴なしと書く
+	kit, err := s.ReviewKit(ctx, "sample", id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range kit.Records {
+		if r.ID == "P-0001" && (!r.Unavailable || r.Body != "" || r.SHA256 != "" || r.Revision != 1 || r.Role != KitTarget) {
+			t.Fatalf("履歴なしの対象: %+v", r)
+		}
+	}
 	// 対象版を変えない更新 (判定を入れる) は通る
 	b := body(t, s, "sample", id)
 	judged := strings.Replace(b, "| 最終判定 | APPROVE / NEEDS WORK / BLOCKED |", "| 最終判定 | NEEDS WORK |", 1)

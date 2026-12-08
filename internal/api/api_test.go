@@ -310,6 +310,8 @@ func TestResponsesMatchOpenAPI(t *testing.T) {
 		{"GET", "/api/v1/projects/sample/records?kind=plan&target=P-0001", "/api/v1/projects/{project}/records", 400},
 		{"GET", "/api/v1/projects/sample/records/I-0001/line", "/api/v1/projects/{project}/records/{id}/line", 200},
 		{"GET", "/api/v1/projects/sample/records/V/line", "/api/v1/projects/{project}/records/{id}/line", 404},
+		{"GET", "/api/v1/projects/sample/records/R-0001/kit", "/api/v1/projects/{project}/records/{id}/kit", 422},
+		{"GET", "/api/v1/projects/sample/records/R-0009/kit", "/api/v1/projects/{project}/records/{id}/kit", 404},
 		{"GET", "/api/v1/projects/sample/backlog", "/api/v1/projects/{project}/backlog", 200},
 		{"GET", "/api/v1/projects/sample/backlog?by=flow", "/api/v1/projects/{project}/backlog", 200},
 		{"GET", "/api/v1/projects/sample/backlog?by=plan", "/api/v1/projects/{project}/backlog", 400},

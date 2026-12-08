@@ -27,6 +27,11 @@ const usage = `使い方:
     issuehub audit list <project> [--json]  棚卸しの報告 (期限超過・保留のトリガー。何も書かない)
     issuehub records get <project> <ID> [--at <改訂>] [--json]
     issuehub changesets list <project> [--json]
+    issuehub records checkout <project> <ID>... [--dir <dir>]
+                                       記録を <dir>/<置き場>/<ID>-<slug>.md に取り出す (控えは <dir>/.issuehub/state.json)
+    issuehub records status [<dir>]    取り出した本文の SHA-256 と比べて変わったファイルを出す
+    issuehub reviews kit <project> <Review の ID> --dir <dir>
+                                       ネットワークの無いレビュアーに渡す一式を取り出す (控えは <dir>/kit.json)
 
   API に書く (ISSUEHUB_URL・ISSUEHUB_TOKEN。--json で結果を JSON で出す。操作は --base <版> --base-generation <世代> を付けられる):
     issuehub issues new <project> <slug> [--title <題名>] [--from <ファイル>]
@@ -34,6 +39,9 @@ const usage = `使い方:
                                        本文を省くと題名だけの形、題名を省くと slug を題名にする (本文の ID は {{id}})
     issuehub reviews new <project> (--target <ID>@<改訂> | --target-sha <40 桁> --base-sha <40 桁> [--pr <番号>] [--plan <Plan の ID>])
                          [--kind review|code-review] [--slug <slug>] [--from <ファイル>]   依頼中の下書きを作る
+    issuehub records push [<dir>] -m <メッセージ> [--dry-run]
+                                       取り出したファイルの変更を 1 つの変更のまとまりで送る (一式からは下書きの Review だけ。
+                                       計画レビューの判定は、対象版が Plan の今の改訂のときだけ計画行に写す)
     issuehub notes add <project> (<本文> | --from <ファイル>)
     issuehub notes promote <project> <N-ID>   メモの題名で起票を作る (メモは残す)
     issuehub notes rm <project> <N-ID>
@@ -96,6 +104,10 @@ var commands = map[string]command{
 	"reviews list":      cmdReviewsList,
 	"records line":      cmdRecordsLine,
 	"backlog list":      cmdBacklogList,
+	"records checkout":  cmdRecordsCheckout,
+	"records status":    cmdRecordsStatus,
+	"records push":      cmdRecordsPush,
+	"reviews kit":       cmdReviewsKit,
 	"turn list":         cmdTurnList,
 	"audit list":        cmdAuditList,
 	"issues list":       cmdRecordsList("issue"),

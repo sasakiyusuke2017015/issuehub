@@ -497,6 +497,9 @@ func (ctx *LineContext) flowIDOfIssue(issueID string) string {
 	return ""
 }
 
+// FlowOfIssue は起票の入っている現行のフロー (2 本以上なら ID の若い 1 本)。無ければ空。
+func (ctx *LineContext) FlowOfIssue(issueID string) string { return ctx.flowIDOfIssue(issueID) }
+
 // LineResult は線を引いた結果。見つからないのは失敗にせず Notice を返す。
 type LineResult struct {
 	Lines  []*Line `json:"lines"`

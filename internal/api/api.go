@@ -52,6 +52,7 @@ var routes = []route{
 	{"POST", "/api/v1/projects/{project}/issues", (*server).createIssue},
 	{"POST", "/api/v1/projects/{project}/notes", (*server).createNote},
 	{"GET", "/api/v1/projects/{project}/records/{id}/line", (*server).line},
+	{"GET", "/api/v1/projects/{project}/records/{id}/kit", (*server).kit},
 	{"POST", "/api/v1/projects/{project}/records/{id}/ops/{op}", (*server).recordOp},
 	{"GET", "/api/v1/projects/{project}/backlog", (*server).backlog},
 	{"GET", "/api/v1/projects/{project}/turn", (*server).turn},
@@ -273,6 +274,15 @@ func (s *server) record(w http.ResponseWriter, req *http.Request) error {
 
 func (s *server) line(w http.ResponseWriter, req *http.Request) error {
 	res, err := s.store.Line(req.Context(), req.PathValue("project"), req.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 200, res)
+	return nil
+}
+
+func (s *server) kit(w http.ResponseWriter, req *http.Request) error {
+	res, err := s.store.ReviewKit(req.Context(), req.PathValue("project"), req.PathValue("id"))
 	if err != nil {
 		return err
 	}

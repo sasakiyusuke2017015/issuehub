@@ -1,0 +1,254 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+
+	"issuehub/internal/api"
+	"issuehub/internal/dbtest"
+	"issuehub/internal/store"
+)
+
+// clientFixture は sample を取り込んだサーバと、書ける token を持つコマンドの環境 (DB の環境も返す)。
+func clientFixture(t *testing.T) (client, vars map[string]string, newToken func() string) {
+	t.Helper()
+	vars = map[string]string{"ISSUEHUB_DATABASE_URL": dbtest.URL(t), "ISSUEHUB_BACKUP_DIR": t.TempDir()}
+	if r := runWith(vars, "migrate"); r.code != 0 {
+		t.Fatalf("migrate = %+v", r)
+	}
+	repo, sha := gitRepo(t, filepath.Join("..", "..", "internal", "store", "testdata"))
+	if r := runWith(vars, "projects", "import", "sample", repo, sha); r.code != 0 {
+		t.Fatalf("import = %+v", r)
+	}
+	st, err := store.Open(context.Background(), vars["ISSUEHUB_DATABASE_URL"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	srv := httptest.NewServer(api.New(st, slog.New(slog.NewTextHandler(io.Discard, nil))))
+	t.Cleanup(srv.Close)
+	newToken = func() string {
+		r := runWith(vars, "tokens", "create", "--project", "sample", "--scope", "write", "--name", "t/cli-"+strings.ReplaceAll(t.Name(), "/", "-")+"-"+randomSuffix(t))
+		if r.code != 0 {
+			t.Fatalf("tokens create (code %d)", r.code)
+		}
+		return strings.TrimSpace(r.stdout)
+	}
+	client = map[string]string{"ISSUEHUB_URL": srv.URL, "ISSUEHUB_TOKEN": newToken()}
+	return client, vars, newToken
+}
+
+var tokenCount int
+
+func randomSuffix(*testing.T) string {
+	tokenCount++
+	return strconv.Itoa(tokenCount)
+}
+
+func mustRun(t *testing.T, vars map[string]string, args ...string) result {
+	t.Helper()
+	r := runWith(vars, args...)
+	if r.code != 0 {
+		t.Fatalf("%v = %+v", args, r)
+	}
+	return r
+}
+
+func readFile(t *testing.T, path string) string {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+func writeFile(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func projectVersion(t *testing.T, client map[string]string) int64 {
+	t.Helper()
+	var p struct{ Version int64 }
+	raw := mustRun(t, client, "records", "get", "sample", "P-0001", "--json").stdout
+	if err := json.Unmarshal([]byte(raw), &p); err != nil {
+		t.Fatal(err)
+	}
+	return p.Version
+}
+
+func setVerdict(t *testing.T, path, verdict string) {
+	t.Helper()
+	body := readFile(t, path)
+	next := strings.Replace(body, "| 最終判定 | APPROVE / NEEDS WORK / BLOCKED |", "| 最終判定 | "+verdict+" |", 1)
+	if next == body {
+		t.Fatalf("下書きに判定の行が無い:\n%s", body)
+	}
+	writeFile(t, path, next+"\n指摘なし。\n")
+}
+
+// 取り出し → 編集 → status → push で 1 つの版が入り、控えが新しい版になる。
+func TestCheckoutStatusPush(t *testing.T) {
+	client, _, _ := clientFixture(t)
+	dir := t.TempDir()
+	if r := mustRun(t, client, "records", "checkout", "sample", "P-0001", "I-0001", "--dir", dir); r.stdout != "plans/P-0001-sample.md\nissues/I-0001-sample.md\n" {
+		t.Fatalf("checkout = %+v", r)
+	}
+	if r := mustRun(t, client, "records", "status", dir); strings.Contains(r.stdout, "M  ") {
+		t.Fatalf("変えていないのに status = %+v", r)
+	}
+	plan := filepath.Join(dir, "plans", "P-0001-sample.md")
+	writeFile(t, plan, strings.Replace(readFile(t, plan), "試しの Plan。", "試しの Plan。手元で書き足した。", 1))
+	if r := mustRun(t, client, "records", "status", dir); !strings.Contains(r.stdout, "M  P-0001  plans/P-0001-sample.md") || strings.Contains(r.stdout, "I-0001") {
+		t.Fatalf("status = %+v", r)
+	}
+	before := projectVersion(t, client)
+	mustRun(t, client, "records", "push", dir, "-m", "目的を書き足す", "--dry-run")
+	if projectVersion(t, client) != before {
+		t.Fatal("dry-run で版が進んだ")
+	}
+	mustRun(t, client, "records", "push", dir, "-m", "目的を書き足す")
+	if v := projectVersion(t, client); v != before+1 {
+		t.Fatalf("版 = %d, want %d", v, before+1)
+	}
+	if got := mustRun(t, client, "records", "get", "sample", "P-0001").stdout; !strings.Contains(got, "手元で書き足した。") {
+		t.Fatalf("P-0001:\n%s", got)
+	}
+	if r := mustRun(t, client, "records", "status", dir); strings.Contains(r.stdout, "M  ") || !strings.Contains(r.stdout, "の版 "+itoa(before+1)) {
+		t.Fatalf("push の後の status = %+v", r)
+	}
+	// 控えの版の後に別の所で同じ記録が変われば 409
+	writeFile(t, plan, strings.Replace(readFile(t, plan), "手元で書き足した。", "手元でもう一度書いた。", 1))
+	mustRun(t, client, "records", "priority", "sample", "P-0001", "P1")
+	if r := runWith(client, "records", "push", dir, "-m", "もう一度"); r.code == 0 || !strings.Contains(r.stderr, "409") {
+		t.Fatalf("競合した push = %+v", r)
+	}
+}
+
+func itoa(n int64) string { return strconv.FormatInt(n, 10) }
+
+// review-kit: 対象の指定の改訂と関係する記録と kit.json を出す。一式から push すると下書きの Review だけが入り、
+// 対象の今の改訂は変わらない。下書きでないファイルを変えた push は何も送らない。
+func TestReviewKitAndPush(t *testing.T) {
+	client, _, _ := clientFixture(t)
+	if r := mustRun(t, client, "reviews", "new", "sample", "--target", "P-0001@1"); r.stdout != "R-0002\n" {
+		t.Fatalf("reviews new = %+v", r)
+	}
+	// 依頼の後に Plan が進む (対象版は古い改訂になる)
+	mustRun(t, client, "records", "priority", "sample", "P-0001", "P1")
+	current := mustRun(t, client, "records", "get", "sample", "P-0001").stdout
+	old := mustRun(t, client, "records", "get", "sample", "P-0001", "--at", "1").stdout
+
+	dir := filepath.Join(t.TempDir(), ".issuehub-review", "R-0002")
+	r := mustRun(t, client, "reviews", "kit", "sample", "R-0002", "--dir", dir)
+	for _, want := range []string{"draft  reviews/R-0002-", "target  plans/P-0001-sample.md", "issue  issues/I-0001-sample.md", "flow  flows/F-0001-sample.md", "review  reviews/R-0001-sample-review.md"} {
+		if !strings.Contains(r.stdout, want) {
+			t.Fatalf("kit に %q が無い:\n%s", want, r.stdout)
+		}
+	}
+	if got := readFile(t, filepath.Join(dir, "plans", "P-0001-sample.md")); got != old || got == current {
+		t.Fatalf("対象は指定の改訂 (1) の本文でない:\n%s", got)
+	}
+	var kit fileState
+	if err := json.Unmarshal([]byte(readFile(t, filepath.Join(dir, "kit.json"))), &kit); err != nil {
+		t.Fatal(err)
+	}
+	if kit.Draft != "R-0002" || kit.Generation == "" || kit.Version == 0 || len(kit.Records) != 5 {
+		t.Fatalf("kit.json = %+v", kit)
+	}
+	for _, rec := range kit.Records {
+		if rec.SHA256 != sha256Of([]byte(readFile(t, filepath.Join(dir, rec.Path)))) {
+			t.Fatalf("%s の SHA-256 が取り出した本文と違う", rec.ID)
+		}
+		if rec.ID == "P-0001" && rec.Revision != 1 {
+			t.Fatalf("対象の改訂 = %d", rec.Revision)
+		}
+	}
+	draft := ""
+	for _, rec := range kit.Records {
+		if rec.ID == "R-0002" {
+			draft = filepath.Join(dir, rec.Path)
+		}
+	}
+
+	// 下書きでないファイルを書き換えた push は何も送らない
+	before := projectVersion(t, client)
+	plan := filepath.Join(dir, "plans", "P-0001-sample.md")
+	writeFile(t, plan, old+"\n書き換えた\n")
+	setVerdict(t, draft, "NEEDS WORK")
+	if r := runWith(client, "records", "push", dir, "-m", "判定"); r.code == 0 || !strings.Contains(r.stderr, "下書きでないファイルが変わっている") || !strings.Contains(r.stderr, "P-0001") {
+		t.Fatalf("下書きでないファイルを変えた push = %+v", r)
+	}
+	if projectVersion(t, client) != before {
+		t.Fatal("止まった push で版が進んだ")
+	}
+
+	// 戻して送ると下書きの Review だけが入り、対象の今の改訂と本文は変わらず、古い改訂なので計画行も変えない
+	writeFile(t, plan, old)
+	r = mustRun(t, client, "records", "push", dir, "-m", "判定")
+	if !strings.Contains(r.stdout, "計画行は変えていない") {
+		t.Fatalf("push = %+v", r)
+	}
+	if got := mustRun(t, client, "records", "get", "sample", "P-0001").stdout; got != current {
+		t.Fatalf("対象の本文が変わった:\n%s", got)
+	}
+	var doc store.RecordDoc
+	if err := json.Unmarshal([]byte(mustRun(t, client, "records", "get", "sample", "P-0001", "--json").stdout), &doc); err != nil || doc.Revision != 2 {
+		t.Fatalf("対象の今の改訂 = %d (%v)", doc.Revision, err)
+	}
+	if got := mustRun(t, client, "records", "get", "sample", "R-0002").stdout; !strings.Contains(got, "| 最終判定 | NEEDS WORK |") {
+		t.Fatalf("R-0002:\n%s", got)
+	}
+	if r := mustRun(t, client, "reviews", "list", "sample", "--target", "P-0001", "--no-verdict"); strings.Contains(r.stdout, "R-0002") {
+		t.Fatalf("判定の入った下書きが待ちに残る: %+v", r)
+	}
+
+	// 今の改訂を対象にした計画レビューの判定は計画行に写る
+	mustRun(t, client, "reviews", "new", "sample", "--target", "P-0001@2")
+	dir2 := t.TempDir()
+	mustRun(t, client, "reviews", "kit", "sample", "R-0003", "--dir", dir2)
+	matches, _ := filepath.Glob(filepath.Join(dir2, "reviews", "R-0003-*.md"))
+	if len(matches) != 1 {
+		t.Fatalf("下書きのファイル: %v", matches)
+	}
+	setVerdict(t, matches[0], "NEEDS WORK")
+	if r := mustRun(t, client, "records", "push", dir2, "-m", "判定"); !strings.Contains(r.stdout, "P-0001 の計画行を 差し戻し にした") {
+		t.Fatalf("push = %+v", r)
+	}
+	if got := mustRun(t, client, "records", "get", "sample", "P-0001").stdout; !strings.Contains(got, "| 計画 | 計画 | 計画レビュー | 差し戻し |") {
+		t.Fatalf("P-0001:\n%s", got)
+	}
+	if r := runWith(client, "reviews", "kit", "sample", "R-0003", "--dir", t.TempDir()); r.code == 0 || !strings.Contains(r.stderr, "下書きの Review でない") {
+		t.Fatalf("判定の入った Review の kit = %+v", r)
+	}
+}
+
+// 消す前に取り出した kit.json の版と世代で push すると 409 (同じ ID に取り込み直した後でも)。
+func TestKitAfterDropIsConflict(t *testing.T) {
+	client, vars, newToken := clientFixture(t)
+	mustRun(t, client, "reviews", "new", "sample", "--target", "P-0001@1")
+	dir := t.TempDir()
+	mustRun(t, client, "reviews", "kit", "sample", "R-0002", "--dir", dir)
+	matches, _ := filepath.Glob(filepath.Join(dir, "reviews", "R-0002-*.md"))
+	setVerdict(t, matches[0], "APPROVE")
+
+	mustRun(t, vars, "projects", "drop", "sample", "--confirm", "sample")
+	repo, sha := gitRepo(t, filepath.Join("..", "..", "internal", "store", "testdata"))
+	mustRun(t, vars, "projects", "import", "sample", repo, sha)
+	mustRun(t, client, "records", "get", "sample", "P-0001") // 読む口は token なしで通る
+	client["ISSUEHUB_TOKEN"] = newToken()
+	if r := runWith(client, "records", "push", dir, "-m", "判定"); r.code == 0 || !strings.Contains(r.stderr, "409 generation_mismatch") {
+		t.Fatalf("消す前の kit の push = %+v", r)
+	}
+}

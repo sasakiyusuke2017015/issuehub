@@ -288,6 +288,20 @@
         }
       }
     },
+    "/api/v1/projects/{project}/records/{id}/kit": {
+      "get": {
+        "operationId": "getReviewKit",
+        "summary": "下書きの Review の一式 (対象の記録の指定の改訂・対象が回収する起票とそのフロー・同じ対象の判定付きの Review・対象の系譜の相手・下書き)。履歴なしの改訂は本文を入れず unavailable。下書きでなければ 422",
+        "parameters": [{ "$ref": "#/components/parameters/project" }, { "$ref": "#/components/parameters/id" }],
+        "responses": {
+          "200": { "description": "一式", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Kit" } } } },
+          "404": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" },
+          "500": { "$ref": "#/components/responses/Error" },
+          "405": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
     "/api/v1/projects/{project}/backlog": {
       "get": {
         "operationId": "getBacklog",
@@ -571,6 +585,35 @@
           "body": { "type": "string", "description": "issue-update: 系譜の表より後ろの本文" },
           "images": { "$ref": "#/components/schemas/Images" },
           "due": { "type": "string", "format": "date" }
+        }
+      },
+      "Kit": {
+        "type": "object",
+        "required": ["project", "generation", "version", "draft", "takenAt", "records"],
+        "properties": {
+          "project": { "type": "string" },
+          "generation": { "type": "string" },
+          "version": { "type": "integer" },
+          "draft": { "type": "string" },
+          "takenAt": { "type": "string", "format": "date-time" },
+          "records": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["id", "kind", "slug", "revision", "role", "path"],
+              "properties": {
+                "id": { "type": "string" },
+                "kind": { "$ref": "#/components/schemas/Kind" },
+                "slug": { "type": "string" },
+                "revision": { "type": "integer" },
+                "role": { "type": "string", "enum": ["draft", "target", "issue", "flow", "review", "lineage"] },
+                "path": { "type": "string", "description": "一式のディレクトリからの相対パス (記録の置き場と同じ形)" },
+                "sha256": { "type": "string", "description": "body の SHA-256 (履歴なしの改訂には無い)" },
+                "unavailable": { "type": "boolean", "description": "写しから戻した履歴なしの改訂 (本文を入れない)" },
+                "body": { "type": "string" }
+              }
+            }
+          }
         }
       },
       "BacklogResult": {
