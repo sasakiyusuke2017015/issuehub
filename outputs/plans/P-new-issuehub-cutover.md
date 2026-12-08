@@ -96,7 +96,7 @@ ai_edu の記録を `ai-edu` プロジェクトへ移し、ai_edu のリポジ�
 5. 戻したことを知らせる。issuehub の `ai-edu` は凍結のまま残す（消さない）
 - 戻した後に残らないもの: 改訂の履歴（git には書き出した 1 つの commit として入る）・版の「書いた人」・メモ（リポジトリに入れない）。どれも issuehub の凍結したプロジェクトで読める
 
-- **片付け（PR 8。ai_edu の PR）**: PR 8 をマージした後、ai_edu の P-0440 と issuehub のこの Plan の `PR 8` の行を `マージ済み` にし、`issuehub records line ai-edu F-0732 --json` と F-0001 の線で、c1〜c4 に「当て方」の表の検証の行の根拠が揃い、`implRows` に `done` が `false` の行が無くなり、両フローの `状態` が `解決済み` になることを確かめる。
+- **片付け（PR 8。ai_edu の PR）**: PR 8 をマージした後、ai_edu の P-0440 と issuehub のこの Plan の `PR 8` の行を `マージ済み` にし、`issuehub records line ai-edu F-0732 --json` と F-0001 の線で、c1〜c4 に「当て方」の表の検証の行の根拠が揃い、`implRows` に `done` が `false` の行が無くなり（F-0001 では、この Plan の PR 8 が終端になったことで P-0001 の `統合` の PR 7・PR 8 の行も `done` が `true` になる）、両フローの `状態` が `解決済み` になることを確かめる。
   中身は、切り替えから 14 日、戻す必要が無ければ、`packages/issueflow`（画面のソースは PR 5 で issuehub に移し済み）・`publish-issueflow.yml`・`scripts/issueflow-publish.mjs`・stg の棚の compose と Dockerfile と nginx と volume・`docs:issueflow-assets`・戻すための PR のブランチを消す
 
 ## 実装計画
@@ -199,7 +199,7 @@ ai_edu の記録を `ai-edu` プロジェクトへ移し、ai_edu のリポジ�
 - [ ] 計画の承認を揃える: `<切替の Plan>` の今の改訂で `issuehub reviews new ai-edu --target <切替の Plan>@<今の改訂> --kind review` の下書きを作り、`/ask-codex plan --review <その ID>` を流す。APPROVE でなければ指摘を直して、今の改訂で同じことを流し直す。`issuehub records get ai-edu <切替の Plan>` で計画行が `承認` になり、`line` のフローの待ちに計画レビューが無いことを見てから続ける。
   続けて、検証 3a の 4 行目の起票のフローを `issuehub records checkout ai-edu <そのフロー>` で取り出し、`## 完了条件` に `| c1 | 切り替えの確認の起票を <切替の Plan> の検証で確かめる | 実装不要: 確かめるだけ |`、`## 起票の対応` の行の条件に `c1` と確認（今日の日付と自分）、`## 実施の対応` の `<切替の Plan>` の行の条件に `c1`・行に `検証 1`・役割に `検証` を書いて `issuehub records push -m "切り替えの確認の条件"` で送る。
   棚で `<切替の Plan>` の `検証 1` の手順を OK にして保存し、`issuehub records line ai-edu <その起票> --json` を流す → 同じ ID の起票の `状態` が `解決済み`、フローの `状態` が `解決済み` で、線に `<切替の Plan>`・5 行目と 6 行目の Review・`検証 1`（`済み`）が並ぶ（作ってから計画・レビュー・検証を経て解決するまでを記録だけで辿れる）
-- [ ] 3b の 1〜12 行目が済んだ後、ai_edu の P-0440 の `検証 3b` の行と issuehub のこの Plan の `検証 3b` の行を `済み` にし、`issuehub records line ai-edu F-0732 --json` と、issuehub のリポジトリで F-0001 の線を引く → 両フローの `状態` が `対応中` で、c1〜c4 のそれぞれに「当て方」の表の検証の行の `済み` が根拠として出て、`flow.conditions[].implRows` で `done` が `false` の行が c1 の PR 8（切り替えから 14 日後）だけ（両フローの `解決済み` は PR 8 の後に「片付け」で確かめる）
+- [ ] 3b の 1〜12 行目が済んだ後、ai_edu の P-0440 の `検証 3b` の行と issuehub のこの Plan の `検証 3b` の行を `済み` にし、`issuehub records line ai-edu F-0732 --json` と、issuehub のリポジトリで F-0001 の線を引く → 両フローの `状態` が `対応中` で、c1〜c4 のそれぞれに「当て方」の表の検証の行の `済み` が根拠として出て、`flow.conditions[].implRows` で `done` が `false` の行が、F-0732 では c1 の P-0440 の PR 8（切り替えから 14 日後）だけ、F-0001 では c1 のこの Plan の PR 8 と、それが終端になるまで未完了に出る P-0001 の `統合` の PR 7・PR 8 の 3 行だけ（未完了の実作業はどちらも PR 8 だけ。両フローの `解決済み` と、F-0001 の `統合` の行が完了になることは、PR 8 の後に「片付け」で確かめる）
 
 ## リスク
 
