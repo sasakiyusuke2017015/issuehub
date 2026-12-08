@@ -304,9 +304,10 @@ func TestResponsesMatchOpenAPI(t *testing.T) {
 		{"GET", "/api/v1/projects/sample/changesets", "/api/v1/projects/{project}/changesets", 200},
 		{"GET", "/api/v1/projects/sample/changesets?cursor=%21", "/api/v1/projects/{project}/changesets", 400},
 		{"GET", "/api/v1/projects/nothing/export", "/api/v1/projects/{project}/export", 404},
-		{"GET", "/api/v1/projects/sample/reviews", "/api/v1/projects/{project}/reviews", 200},
-		{"GET", "/api/v1/projects/sample/reviews?target=P-0001&noVerdict=1", "/api/v1/projects/{project}/reviews", 200},
-		{"GET", "/api/v1/projects/sample/reviews?noVerdict=x", "/api/v1/projects/{project}/reviews", 400},
+		{"GET", "/api/v1/projects/sample/records?kind=review", "/api/v1/projects/{project}/records", 200},
+		{"GET", "/api/v1/projects/sample/records?kind=review&target=P-0001&noVerdict=1&limit=1", "/api/v1/projects/{project}/records", 200},
+		{"GET", "/api/v1/projects/sample/records?kind=review&noVerdict=x", "/api/v1/projects/{project}/records", 400},
+		{"GET", "/api/v1/projects/sample/records?kind=plan&target=P-0001", "/api/v1/projects/{project}/records", 400},
 		{"GET", "/api/v1/projects/sample/records/I-0001/line", "/api/v1/projects/{project}/records/{id}/line", 200},
 		{"GET", "/api/v1/projects/sample/records/V/line", "/api/v1/projects/{project}/records/{id}/line", 404},
 		// クライアントが送った形の違う値は、DB に渡さずに 400 か 404 にする

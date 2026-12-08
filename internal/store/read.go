@@ -33,6 +33,8 @@ type RecordMeta struct {
 	Status     string `json:"status"`
 	State      string `json:"state"`
 	SHA256     string `json:"-"`
+	// Review は Review の一覧 (kind=review) で付く固定の項目・判定・依頼中の印
+	Review *ReviewInfo `json:"review,omitempty"`
 }
 
 const recordColumns = `r.id, r.kind, r.slug, d.title, r.current_revision, r.human_state, d.status, d.state`

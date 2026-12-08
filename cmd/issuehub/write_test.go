@@ -108,4 +108,10 @@ func TestWriteCommands(t *testing.T) {
 	if r := ok("plans", "new", "sample", "closed", "--from", plan); r.stdout != "P-0003\n" {
 		t.Fatalf("plans new = %+v", r)
 	}
+	if r := ok("audits", "new", "sample", "comment-audit", "--title", "コメントの棚卸し"); r.stdout != "A-0001\n" {
+		t.Fatalf("audits new = %+v", r)
+	}
+	if a := get("A-0001"); !strings.HasPrefix(a, "# コメントの棚卸し\n") {
+		t.Fatalf("A-0001:\n%s", a)
+	}
 }

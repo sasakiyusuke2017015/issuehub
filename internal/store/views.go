@@ -2,21 +2,21 @@ package store
 
 import (
 	"context"
+	"strconv"
 
 	"issuehub/core"
 )
 
 // 読む口のうち、記録の集まりから導くもの (線・Review の絞り込み)。何も書かない。
 
-// ReviewMeta は Review の一覧の 1 行 (固定の項目・判定・依頼中の印)。
-type ReviewMeta struct {
-	RecordMeta
+// ReviewInfo は Review の固定の項目・判定・依頼中の印。
+type ReviewInfo struct {
 	Target        string `json:"target"`
 	TargetVersion string `json:"targetVersion"`
 	BaseSHA       string `json:"baseSha"`
 	PR            string `json:"pr"`
 	Verdict       string `json:"verdict"`
-	ReviewOpen    bool   `json:"reviewOpen"`
+	Open          bool   `json:"open"`
 }
 
 // ReviewFilter は Review の絞り込み (空の欄は絞らない)。
@@ -26,43 +26,63 @@ type ReviewFilter struct {
 	NoVerdict bool
 }
 
-// ListReviews は Review を絞り込んで ID の順に返す。
-func (s *Store) ListReviews(ctx context.Context, project string, f ReviewFilter) (Paged[ReviewMeta], error) {
-	return readTx(ctx, s, func(q Querier) (Paged[ReviewMeta], error) {
-		out := Paged[ReviewMeta]{Items: []ReviewMeta{}}
-		cur, err := loadCurrent(ctx, q, project)
+// ListReviews は Review を絞り込んで ID の順に返す (records の一覧の kind=review。行に review の欄が付く)。
+func (s *Store) ListReviews(ctx context.Context, project string, f ReviewFilter, page Page) (Paged[RecordMeta], error) {
+	return readTx(ctx, s, func(q Querier) (Paged[RecordMeta], error) {
+		out := Paged[RecordMeta]{Items: []RecordMeta{}}
+		p, err := loadProject(ctx, q, project, false)
 		if err != nil {
 			return out, err
 		}
-		out.Generation = cur.Project.Generation
-		open := map[string]bool{}
-		rows, err := q.Query(ctx, "SELECT id FROM records WHERE project = $1 AND review_open AND NOT deleted", project)
-		if err != nil {
-			return out, err
-		}
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				rows.Close()
+		out.Generation = p.Generation
+		after := -1
+		if page.Cursor != "" {
+			parts, err := generationCursor(page.Cursor, p.Generation, 2)
+			if err != nil {
 				return out, err
 			}
-			open[id] = true
+			n, err := atoi32(parts[1])
+			if err != nil || parts[0] != "R" {
+				return out, badCursor()
+			}
+			after = n
 		}
-		rows.Close()
-		for i, m := range cur.Records {
-			if m.Kind != "review" {
+		rows, err := q.Query(ctx, `SELECT `+recordColumns+`, r.number, r.review_open, d.body FROM records r
+			JOIN derived d ON d.project = r.project AND d.record_id = r.id
+			WHERE r.project = $1 AND NOT r.deleted AND r.kind = 'review' ORDER BY r.number`, project)
+		if err != nil {
+			return out, err
+		}
+		defer rows.Close()
+		lastNumber := 0
+		for rows.Next() {
+			var number int
+			var open bool
+			var body string
+			m, err := scanMeta(rows, &number, &open, &body)
+			if err != nil {
+				return out, err
+			}
+			fx := core.ReviewFixedOf(body)
+			info := &ReviewInfo{Target: fx.Target, TargetVersion: fx.TargetVersion, BaseSHA: fx.BaseSHA, PR: fx.PR, Verdict: core.ParseVerdict(body), Open: open}
+			if (f.Target != "" && info.Target != f.Target) || (f.TargetSHA != "" && info.TargetVersion != f.TargetSHA) || (f.NoVerdict && info.Verdict != "") {
 				continue
 			}
-			text := cur.Rendered[i].Text
-			fx := core.ReviewFixedOf(text)
-			r := ReviewMeta{RecordMeta: m, Target: fx.Target, TargetVersion: fx.TargetVersion, BaseSHA: fx.BaseSHA, PR: fx.PR, Verdict: core.ParseVerdict(text), ReviewOpen: open[m.ID]}
-			if (f.Target != "" && r.Target != f.Target) || (f.TargetSHA != "" && r.TargetVersion != f.TargetSHA) || (f.NoVerdict && r.Verdict != "") {
+			out.Total++
+			if number <= after {
 				continue
 			}
-			out.Items = append(out.Items, r)
+			if len(out.Items) == page.Limit {
+				if out.NextCursor == nil {
+					out.NextCursor = encodeCursor(p.Generation, "R", strconv.Itoa(lastNumber))
+				}
+				continue
+			}
+			m.Review = info
+			out.Items = append(out.Items, m)
+			lastNumber = number
 		}
-		out.Total = len(out.Items)
-		return out, nil
+		return out, rows.Err()
 	})
 }
 

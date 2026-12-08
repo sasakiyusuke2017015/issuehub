@@ -62,6 +62,9 @@
         "parameters": [
           { "$ref": "#/components/parameters/project" },
           { "name": "kind", "in": "query", "required": false, "schema": { "$ref": "#/components/schemas/Kind" } },
+          { "name": "target", "in": "query", "required": false, "schema": { "type": "string" }, "description": "kind=review だけ: 系譜の 対象 (Plan か Audit の ID)" },
+          { "name": "targetSha", "in": "query", "required": false, "schema": { "type": "string" }, "description": "kind=review だけ: 対象版 (コードレビューの 40 桁)" },
+          { "name": "noVerdict", "in": "query", "required": false, "schema": { "type": "string", "enum": ["1", "true", "0", "false"] }, "description": "kind=review だけ: 判定の無い (下書きの) Review" },
           { "$ref": "#/components/parameters/limit" },
           { "$ref": "#/components/parameters/cursor" }
         ],
@@ -70,6 +73,32 @@
           "400": { "$ref": "#/components/responses/Error" },
           "404": { "$ref": "#/components/responses/Error" },
           "500": { "$ref": "#/components/responses/Error" },
+          "405": { "$ref": "#/components/responses/Error" }
+        }
+      },
+      "post": {
+        "operationId": "createRecord",
+        "summary": "記録を 1 件作る (<種類> new・MCP の create_record)。本文を省くと題名だけの形、題名を省くと slug を題名にする。Review は対象版の入った下書きで、依頼中の印が付く (target (<ID>@<改訂>) か targetSha のどちらか 1 つ)",
+        "security": [{ "bearer": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/project" },
+          { "$ref": "#/components/parameters/dryRun" }
+        ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RecordInput" } } } },
+        "responses": {
+          "201": { "description": "入れた", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/WriteResult" } } } },
+          "200": { "description": "dryRun の結果 (入れていない)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/WriteResult" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" },
+          "423": { "$ref": "#/components/responses/Error" },
+          "429": { "$ref": "#/components/responses/Error" },
+          "500": { "$ref": "#/components/responses/Error" },
+          "503": { "$ref": "#/components/responses/Error" },
           "405": { "$ref": "#/components/responses/Error" }
         }
       }
@@ -194,51 +223,6 @@
           { "$ref": "#/components/parameters/dryRun" }
         ],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/NoteInput" } } } },
-        "responses": {
-          "201": { "description": "入れた", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/WriteResult" } } } },
-          "200": { "description": "dryRun の結果 (入れていない)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/WriteResult" } } } },
-          "400": { "$ref": "#/components/responses/Error" },
-          "401": { "$ref": "#/components/responses/Error" },
-          "403": { "$ref": "#/components/responses/Error" },
-          "404": { "$ref": "#/components/responses/Error" },
-          "409": { "$ref": "#/components/responses/Error" },
-          "413": { "$ref": "#/components/responses/Error" },
-          "422": { "$ref": "#/components/responses/Error" },
-          "423": { "$ref": "#/components/responses/Error" },
-          "429": { "$ref": "#/components/responses/Error" },
-          "500": { "$ref": "#/components/responses/Error" },
-          "503": { "$ref": "#/components/responses/Error" },
-          "405": { "$ref": "#/components/responses/Error" }
-        }
-      }
-    },
-    "/api/v1/projects/{project}/reviews": {
-      "get": {
-        "operationId": "listReviews",
-        "summary": "Review を絞り込んで ID の順に全部返す (固定の項目・判定・依頼中の印つき)",
-        "parameters": [
-          { "$ref": "#/components/parameters/project" },
-          { "name": "target", "in": "query", "required": false, "schema": { "type": "string" }, "description": "系譜の 対象 (Plan か Audit の ID)" },
-          { "name": "targetSha", "in": "query", "required": false, "schema": { "type": "string" }, "description": "対象版 (コードレビューの 40 桁)" },
-          { "name": "noVerdict", "in": "query", "required": false, "schema": { "type": "string", "enum": ["1", "true", "0", "false"] }, "description": "判定の無い (下書きの) Review だけ" }
-        ],
-        "responses": {
-          "200": { "description": "Review の一覧", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ReviewPage" } } } },
-          "400": { "$ref": "#/components/responses/Error" },
-          "404": { "$ref": "#/components/responses/Error" },
-          "500": { "$ref": "#/components/responses/Error" },
-          "405": { "$ref": "#/components/responses/Error" }
-        }
-      },
-      "post": {
-        "operationId": "createReview",
-        "summary": "対象版の入った Review の下書きを作る (依頼中の印が付く)。target (<ID>@<改訂>) か targetSha のどちらか 1 つ",
-        "security": [{ "bearer": [] }],
-        "parameters": [
-          { "$ref": "#/components/parameters/project" },
-          { "$ref": "#/components/parameters/dryRun" }
-        ],
-        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ReviewInput" } } } },
         "responses": {
           "201": { "description": "入れた", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/WriteResult" } } } },
           "200": { "description": "dryRun の結果 (入れていない)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/WriteResult" } } } },
@@ -396,7 +380,21 @@
           "revision": { "type": "integer", "description": "今の改訂の番号" },
           "humanState": { "type": "string", "enum": ["", "withdrawn", "wontdo"] },
           "status": { "type": "string", "description": "Plan のステータス (ほかの種類は空)" },
-          "state": { "type": "string", "description": "起票とフローの状態 (ほかの種類は空)" }
+          "state": { "type": "string", "description": "起票とフローの状態 (ほかの種類は空)" },
+          "review": { "$ref": "#/components/schemas/ReviewInfo" }
+        }
+      },
+      "ReviewInfo": {
+        "type": "object",
+        "description": "kind=review の一覧で付く",
+        "required": ["target", "targetVersion", "baseSha", "pr", "verdict", "open"],
+        "properties": {
+          "target": { "type": "string" },
+          "targetVersion": { "type": "string" },
+          "baseSha": { "type": "string" },
+          "pr": { "type": "string" },
+          "verdict": { "type": "string" },
+          "open": { "type": "boolean", "description": "依頼中 (reviews new で作り、まだ判定の入っていない依頼)" }
         }
       },
       "RecordPage": {
@@ -534,36 +532,6 @@
           "due": { "type": "string", "format": "date" }
         }
       },
-      "ReviewPage": {
-        "type": "object",
-        "required": ["items", "total", "nextCursor", "generation"],
-        "properties": {
-          "items": { "type": "array", "items": { "$ref": "#/components/schemas/ReviewMeta" } },
-          "total": { "type": "integer" },
-          "nextCursor": { "type": ["string", "null"], "description": "いつも null (全部を返す)" },
-          "generation": { "$ref": "#/components/schemas/Generation" }
-        }
-      },
-      "ReviewMeta": {
-        "type": "object",
-        "required": ["id", "kind", "slug", "title", "revision", "humanState", "status", "state", "target", "targetVersion", "baseSha", "pr", "verdict", "reviewOpen"],
-        "properties": {
-          "id": { "type": "string" },
-          "kind": { "$ref": "#/components/schemas/Kind" },
-          "slug": { "type": "string" },
-          "title": { "type": "string" },
-          "revision": { "type": "integer" },
-          "humanState": { "type": "string" },
-          "status": { "type": "string" },
-          "state": { "type": "string" },
-          "target": { "type": "string" },
-          "targetVersion": { "type": "string" },
-          "baseSha": { "type": "string" },
-          "pr": { "type": "string" },
-          "verdict": { "type": "string" },
-          "reviewOpen": { "type": "boolean", "description": "reviews new で作り、まだ判定の入っていない依頼" }
-        }
-      },
       "LineResult": {
         "type": "object",
         "required": ["lines"],
@@ -572,18 +540,21 @@
           "notice": { "type": "string" }
         }
       },
-      "ReviewInput": {
+      "RecordInput": {
         "type": "object",
+        "required": ["kind"],
         "properties": {
           "opId": { "type": "string", "format": "uuid" },
-          "target": { "type": "string", "description": "計画レビューの対象版 <Plan か Audit の ID>@<改訂> (本文のある改訂だけ。履歴なしは 422 revision_unavailable)" },
-          "targetSha": { "type": "string", "description": "コードレビューの対象版 (40 桁)" },
-          "baseSha": { "type": "string", "description": "コードレビューの比較元 (40 桁。targetSha と一緒に要る)" },
-          "pr": { "type": "integer", "minimum": 1, "description": "関連 PR の番号 (targetSha と一緒にだけ)" },
-          "plan": { "type": "string", "description": "PR が回収する Plan の ID (targetSha と一緒にだけ。系譜の 対象 に入る)" },
-          "kind": { "type": "string", "enum": ["review", "code-review"], "description": "省くと target は review、targetSha は code-review" },
-          "slug": { "type": "string", "description": "省くと <対象の slug>-<kind> (コードレビューは code-review-<sha の先頭 8 桁>)" },
-          "body": { "type": "string", "description": "下書きの本文 (省くとテンプレート)。対象版・比較元・関連 PR・系譜の 対象 はサーバが書く" }
+          "kind": { "type": "string", "enum": ["plan", "issue", "audit", "flow", "review"] },
+          "slug": { "type": "string", "description": "plan・audit・flow は要る。Review は省くと <対象の slug>-<種類> (コードレビューは code-review-<sha の先頭 8 桁>)" },
+          "title": { "type": "string", "description": "省くと slug を題名にする (本文を渡したときは本文の H1 のまま)" },
+          "body": { "type": "string", "description": "省くと題名だけの形で作る。本文の ID は {{id}}" },
+          "target": { "type": "string", "description": "Review: 計画レビューの対象版 <Plan か Audit の ID>@<改訂> (本文のある改訂だけ。履歴なしは 422 revision_unavailable)" },
+          "targetSha": { "type": "string", "description": "Review: コードレビューの対象版 (40 桁)" },
+          "baseSha": { "type": "string", "description": "Review: コードレビューの比較元 (40 桁。targetSha と一緒に要る)" },
+          "pr": { "type": "integer", "minimum": 1, "description": "Review: 関連 PR の番号 (targetSha と一緒にだけ)" },
+          "plan": { "type": "string", "description": "Review: PR が回収する Plan の ID (targetSha と一緒にだけ。系譜の 対象 に入る)" },
+          "reviewKind": { "type": "string", "enum": ["review", "code-review"], "description": "Review の種類。省くと target は review、targetSha は code-review (targetSha には code-review だけ)" }
         }
       },
       "WriteResult": {

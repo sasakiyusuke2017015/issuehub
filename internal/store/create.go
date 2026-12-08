@@ -95,8 +95,8 @@ func (s *Store) CreateReview(ctx context.Context, project string, meta WriteMeta
 	if kind == "" {
 		kind = map[bool]string{true: "review", false: "code-review"}[in.Target != ""]
 	}
-	if (in.Target != "" && kind != "review") || (in.TargetSHA != "" && kind != "code-review") {
-		return bad("種類と対象が合わない (--target は review、--target-sha は code-review)")
+	if (kind != "review" && kind != "code-review") || (in.TargetSHA != "" && kind != "code-review") {
+		return bad("種類は review か code-review (--target-sha には code-review だけ)")
 	}
 	if in.Slug != "" && !core.SlugOK(in.Slug) {
 		return WriteResult{}, invalid("invalid_slug", "slug は英数字の語をハイフンでつなぐ (60 文字まで): "+in.Slug, nil)
@@ -144,4 +144,64 @@ func (s *Store) CreateReview(ctx context.Context, project string, meta WriteMeta
 		return []Change{{Op: "create", Kind: "review", Key: "review", Slug: slug, Body: &text, open: true}}, nil, nil
 	}
 	return s.write(ctx, project, w)
+}
+
+// RecordInput は記録 1 件の作成 (`<plans|issues|audits|flows|reviews> new`・MCP の create_record)。
+// Body を省くと題名だけの本文で作り、Title を省くと slug を題名にする。Review は対象版の欄 (ReviewInput と同じ) を使う。
+type RecordInput struct {
+	OpID       string `json:"opId,omitempty"`
+	Kind       string `json:"kind"`
+	Slug       string `json:"slug,omitempty"`
+	Title      string `json:"title,omitempty"`
+	Body       string `json:"body,omitempty"`
+	Target     string `json:"target,omitempty"`
+	TargetSHA  string `json:"targetSha,omitempty"`
+	BaseSHA    string `json:"baseSha,omitempty"`
+	PR         int    `json:"pr,omitempty"`
+	Plan       string `json:"plan,omitempty"`
+	ReviewKind string `json:"reviewKind,omitempty"`
+}
+
+// CreateRecord は記録を 1 件作る。Created の key は記録の種類 (plan・issue・audit・flow・review)。
+func (s *Store) CreateRecord(ctx context.Context, project string, meta WriteMeta, in RecordInput) (WriteResult, error) {
+	if in.Kind != "review" && (in.Target != "" || in.TargetSHA != "" || in.BaseSHA != "" || in.PR != 0 || in.Plan != "" || in.ReviewKind != "") {
+		return WriteResult{}, invalid("invalid", "target・targetSha・baseSha・pr・plan・reviewKind は Review を作るときだけ", nil)
+	}
+	switch in.Kind {
+	case "review":
+		return s.CreateReview(ctx, project, meta, ReviewInput{OpID: in.OpID, Target: in.Target, TargetSHA: in.TargetSHA, BaseSHA: in.BaseSHA,
+			PR: in.PR, Plan: in.Plan, Kind: in.ReviewKind, Slug: in.Slug, Body: in.Body})
+	case "issue":
+		title := in.Title
+		if title == "" {
+			title = in.Slug
+		}
+		return s.CreateIssue(ctx, project, meta, IssueInput{OpID: in.OpID, Slug: in.Slug, Title: title, Body: in.Body})
+	case "plan", "audit", "flow":
+	default:
+		return WriteResult{}, invalid("invalid", "作れる種類は plan・issue・audit・flow・review (メモは notes): "+in.Kind, nil)
+	}
+	if in.Slug == "" {
+		return WriteResult{}, invalid("invalid_slug", "slug が要る", nil)
+	}
+	title := strings.Join(strings.Fields(in.Title), " ")
+	if title == "" && strings.TrimSpace(in.Body) == "" {
+		title = in.Slug
+	}
+	kind := core.Kind(in.Kind)
+	text := in.Body
+	if strings.TrimSpace(text) == "" {
+		switch kind {
+		case core.KindPlan:
+			text = core.NewPlanText(title, createdAt())
+		case core.KindAudit:
+			text = core.NewAuditText(title, createdAt())
+		default:
+			text = core.NewFlowText("{{id}}", title, "", createdAt(), "")
+		}
+	} else if title != "" {
+		text = core.SetTitle(kind, text, "{{id}}", title)
+	}
+	return s.Submit(ctx, project, meta, ChangesetInput{OpID: in.OpID, Message: in.Kind + " new " + in.Slug,
+		Changes: []Change{{Op: "create", Kind: in.Kind, Key: in.Kind, Slug: in.Slug, Body: &text}}})
 }

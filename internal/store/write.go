@@ -512,6 +512,9 @@ func (w *writer) apply(changes []Change, images map[string]string) error {
 			pd.sent, pd.touched = text, true
 			if pd.created {
 				text = core.EnsureStateRow(core.Kind(c.Kind), text)
+				if c.Kind != "note" && c.Kind != "ledger" {
+					text = core.EnsureCreatedAt(text, createdAt())
+				}
 			}
 			rec.stored = text
 		}

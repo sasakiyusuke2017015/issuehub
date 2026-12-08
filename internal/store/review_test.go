@@ -52,7 +52,8 @@ func TestReviewsNew(t *testing.T) {
 		{ReviewInput{TargetSHA: sha}, "invalid"},
 		{ReviewInput{Target: "P-0001@1", Plan: "P-0001"}, "invalid"},
 		{ReviewInput{TargetSHA: sha, BaseSHA: base, Plan: "I-0001"}, "invalid"},
-		{ReviewInput{Target: "P-0001@1", Kind: "code-review"}, "invalid"},
+		{ReviewInput{TargetSHA: sha, BaseSHA: base, Kind: "review"}, "invalid"},
+		{ReviewInput{Target: "P-0001@1", Kind: "security-review"}, "invalid"},
 		{ReviewInput{Target: "P-0001@1", Slug: "日本語"}, "invalid_slug"},
 	} {
 		if _, err := s.CreateReview(ctx, "sample", meta(who), c.in); storeError(t, err).Code != c.code {
@@ -145,7 +146,7 @@ func TestListReviewsAndLine(t *testing.T) {
 	}
 	ids := func(f ReviewFilter) string {
 		t.Helper()
-		page, err := s.ListReviews(ctx, "sample", f)
+		page, err := s.ListReviews(ctx, "sample", f, Page{Limit: 50})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -164,6 +165,15 @@ func TestListReviewsAndLine(t *testing.T) {
 	if got := ids(ReviewFilter{TargetSHA: sha}); got != "R-0003" {
 		t.Fatalf("対象版: %s", got)
 	}
+	// ページ分け: 1 件ずつ辿っても同じ並び
+	first, err := s.ListReviews(ctx, "sample", ReviewFilter{}, Page{Limit: 1})
+	if err != nil || len(first.Items) != 1 || first.Total != 3 || first.NextCursor == nil || first.Items[0].Review == nil {
+		t.Fatalf("1 ページ目: %+v %v", first, err)
+	}
+	second, err := s.ListReviews(ctx, "sample", ReviewFilter{}, Page{Limit: 1, Cursor: *first.NextCursor})
+	if err != nil || len(second.Items) != 1 || second.Items[0].ID != "R-0002" || !second.Items[0].Review.Open {
+		t.Fatalf("2 ページ目: %+v %v", second, err)
+	}
 	line, err := s.Line(ctx, "sample", "I-0001")
 	if err != nil || len(line.Lines) != 1 || line.Lines[0].ID != "F-0001" {
 		t.Fatalf("線: %+v %v", line, err)
@@ -171,4 +181,41 @@ func TestListReviewsAndLine(t *testing.T) {
 	if _, err := s.Line(ctx, "sample", "N-0009"); storeError(t, err).Status != 404 {
 		t.Fatalf("無い記録の線: %v", err)
 	}
+}
+
+func TestCreateRecordTitleOnly(t *testing.T) {
+	s := newStore(t)
+	importSample(t, s)
+	who, _ := writerOf(t, s, "sample")
+	res, err := s.CreateRecord(ctx, "sample", meta(who), RecordInput{Kind: "audit", Slug: "comment-audit"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := body(t, s, "sample", res.Created["audit"])
+	if !strings.HasPrefix(a, "# comment-audit\n") || !strings.Contains(a, "| 作成日時 | ") {
+		t.Fatalf("Audit:\n%s", a)
+	}
+	// 本文を渡して題名を変える。作成日時 が無ければサーバが入れる
+	from := "# 古い題名\n\n| 項目 | 値 |\n|---|---|\n\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n\n## 結果\n"
+	res, err = s.CreateRecord(ctx, "sample", meta(who), RecordInput{Kind: "audit", Slug: "second", Title: "新しい題名", Body: from})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := body(t, s, "sample", res.Created["audit"]); !strings.HasPrefix(a, "# 新しい題名\n") || !strings.Contains(a, "| 作成日時 | ") {
+		t.Fatalf("本文つき Audit:\n%s", a)
+	}
+	// 題名だけの Plan はどのフローにも属さない開いた Plan なので、検査で 422 (回収 を書いた本文で作る)
+	if _, err := s.CreateRecord(ctx, "sample", meta(who), RecordInput{Kind: "plan", Slug: "lonely"}); storeError(t, err).Code != "check_failed" {
+		t.Fatalf("題名だけの Plan: %v", err)
+	}
+	if _, err := s.CreateRecord(ctx, "sample", meta(who), RecordInput{Kind: "flow", Slug: "x", Title: "x"}); err == nil {
+		t.Fatal("起票の無いフローが通った")
+	}
+	if _, err := s.CreateRecord(ctx, "sample", meta(who), RecordInput{Kind: "note", Slug: "x"}); storeError(t, err).Code != "invalid" {
+		t.Fatalf("メモ: %v", err)
+	}
+	if _, err := s.CreateRecord(ctx, "sample", meta(who), RecordInput{Kind: "audit", Slug: "x", Target: "P-0001@1"}); storeError(t, err).Code != "invalid" {
+		t.Fatalf("Review でない target: %v", err)
+	}
+	consistent(t, s, "sample")
 }

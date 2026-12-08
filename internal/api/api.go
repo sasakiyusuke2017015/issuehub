@@ -43,14 +43,13 @@ var routes = []route{
 	{"GET", "/api/v1/projects", (*server).projects},
 	{"GET", "/api/v1/projects/{project}", (*server).project},
 	{"GET", "/api/v1/projects/{project}/records", (*server).records},
+	{"POST", "/api/v1/projects/{project}/records", (*server).createRecord},
 	{"GET", "/api/v1/projects/{project}/records/{id}", (*server).record},
 	{"GET", "/api/v1/projects/{project}/records/{id}/revisions", (*server).revisions},
 	{"GET", "/api/v1/projects/{project}/changesets", (*server).changesets},
 	{"POST", "/api/v1/projects/{project}/changesets", (*server).submitChangeset},
 	{"POST", "/api/v1/projects/{project}/issues", (*server).createIssue},
 	{"POST", "/api/v1/projects/{project}/notes", (*server).createNote},
-	{"POST", "/api/v1/projects/{project}/reviews", (*server).createReview},
-	{"GET", "/api/v1/projects/{project}/reviews", (*server).reviews},
 	{"GET", "/api/v1/projects/{project}/records/{id}/line", (*server).line},
 	{"POST", "/api/v1/projects/{project}/records/{id}/ops/{op}", (*server).recordOp},
 	{"GET", "/api/v1/projects/{project}/export", (*server).export},
@@ -201,6 +200,25 @@ func (s *server) records(w http.ResponseWriter, req *http.Request) error {
 	if kind != "" && !slices.Contains(store.Kinds, kind) {
 		return badRequest("kind は %v のどれか: %q", store.Kinds, kind)
 	}
+	f := store.ReviewFilter{Target: q.Get("target"), TargetSHA: q.Get("targetSha")}
+	switch v := q.Get("noVerdict"); v {
+	case "", "0", "false":
+	case "1", "true":
+		f.NoVerdict = true
+	default:
+		return badRequest("noVerdict は 1 か true: %q", v)
+	}
+	if kind == "review" {
+		list, err := s.store.ListReviews(req.Context(), req.PathValue("project"), f, pg)
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, list)
+		return nil
+	}
+	if f != (store.ReviewFilter{}) {
+		return badRequest("target・targetSha・noVerdict は kind=review と一緒にだけ使う")
+	}
 	list, err := s.store.ListRecords(req.Context(), req.PathValue("project"), kind, pg)
 	if err != nil {
 		return err
@@ -227,27 +245,6 @@ func (s *server) record(w http.ResponseWriter, req *http.Request) error {
 		return err
 	}
 	writeJSON(w, 200, doc)
-	return nil
-}
-
-func (s *server) reviews(w http.ResponseWriter, req *http.Request) error {
-	q, err := query(req)
-	if err != nil {
-		return err
-	}
-	f := store.ReviewFilter{Target: q.Get("target"), TargetSHA: q.Get("targetSha")}
-	switch v := q.Get("noVerdict"); v {
-	case "", "0", "false":
-	case "1", "true":
-		f.NoVerdict = true
-	default:
-		return badRequest("noVerdict は 1 か true: %q", v)
-	}
-	list, err := s.store.ListReviews(req.Context(), req.PathValue("project"), f)
-	if err != nil {
-		return err
-	}
-	writeJSON(w, 200, list)
 	return nil
 }
 

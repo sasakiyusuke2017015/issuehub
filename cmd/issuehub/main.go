@@ -26,7 +26,8 @@ const usage = `使い方:
 
   API に書く (ISSUEHUB_URL・ISSUEHUB_TOKEN。--json で結果を JSON で出す。操作は --base <版> --base-generation <世代> を付けられる):
     issuehub issues new <project> <slug> [--title <題名>] [--from <ファイル>]
-    issuehub <plans|audits|flows> new <project> <slug> --from <ファイル>   本文の ID は {{id}} と書く
+    issuehub <plans|audits|flows> new <project> <slug> [--title <題名>] [--from <ファイル>]
+                                       本文を省くと題名だけの形、題名を省くと slug を題名にする (本文の ID は {{id}})
     issuehub reviews new <project> (--target <ID>@<改訂> | --target-sha <40 桁> --base-sha <40 桁> [--pr <番号>] [--plan <Plan の ID>])
                          [--kind review|code-review] [--slug <slug>] [--from <ファイル>]   依頼中の下書きを作る
     issuehub notes add <project> (<本文> | --from <ファイル>)

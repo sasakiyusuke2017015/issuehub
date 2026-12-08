@@ -176,33 +176,49 @@ func cmdReviewsList(e env, args []string) error {
 	if err != nil {
 		return err
 	}
-	q := url.Values{}
-	if *target != "" {
-		q.Set("target", *target)
-	}
-	if *targetSHA != "" {
-		q.Set("targetSha", *targetSHA)
-	}
-	if *noVerdict {
-		q.Set("noVerdict", "1")
-	}
-	var page store.Paged[store.ReviewMeta]
-	if err := getJSON(projectPath(base, pos[0], "reviews")+"?"+q.Encode(), &page); err != nil {
-		return err
+	items := []store.RecordMeta{}
+	cursor := ""
+	for {
+		q := url.Values{"kind": {"review"}, "limit": {"100"}}
+		if *target != "" {
+			q.Set("target", *target)
+		}
+		if *targetSHA != "" {
+			q.Set("targetSha", *targetSHA)
+		}
+		if *noVerdict {
+			q.Set("noVerdict", "1")
+		}
+		if cursor != "" {
+			q.Set("cursor", cursor)
+		}
+		var page store.Paged[store.RecordMeta]
+		if err := getJSON(projectPath(base, pos[0], "records")+"?"+q.Encode(), &page); err != nil {
+			return err
+		}
+		items = append(items, page.Items...)
+		if page.NextCursor == nil {
+			break
+		}
+		cursor = *page.NextCursor
 	}
 	if *asJSON {
-		return printJSON(e, page.Items)
+		return printJSON(e, items)
 	}
 	w := tabwriter.NewWriter(e.stdout, 0, 4, 2, ' ', 0)
-	for _, r := range page.Items {
-		verdict := r.Verdict
+	for _, r := range items {
+		info := r.Review
+		if info == nil {
+			info = &store.ReviewInfo{}
+		}
+		verdict := info.Verdict
 		if verdict == "" {
 			verdict = "判定なし"
 		}
-		if r.ReviewOpen {
+		if info.Open {
 			verdict += " (依頼中)"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", r.ID, verdict, r.Target, r.TargetVersion, r.Title)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", r.ID, verdict, info.Target, info.TargetVersion, r.Title)
 	}
 	return w.Flush()
 }

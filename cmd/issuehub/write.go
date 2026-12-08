@@ -352,7 +352,8 @@ func cmdIssuesNew(e env, args []string) error {
 	return printWrite(e, res, *asJSON)
 }
 
-// cmdRecordNew は `<plans|audits|flows> new <project> <slug> --from <ファイル>`。本文の ID は `{{id}}` と書く (サーバが振る)。
+// cmdRecordNew は `<plans|audits|flows> new <project> <slug> [--title <題名>] [--from <ファイル>]`。
+// 本文を省くと題名だけの形で作り、題名を省くと slug を題名にする。本文の ID は `{{id}}` と書く (サーバが振る)。
 func cmdRecordNew(kind string) command {
 	return func(e env, args []string) error {
 		fs := flag.NewFlagSet(kind+" new", flag.ContinueOnError)
@@ -363,25 +364,19 @@ func cmdRecordNew(kind string) command {
 		if err != nil {
 			return err
 		}
-		if *from == "" {
-			return fmt.Errorf("%w: %s new は --from <ファイル> で本文を渡す (本文の ID は {{id}})", errUsage, kind)
-		}
+		in := store.RecordInput{Kind: kind, Slug: pos[1], Title: *title}
 		body, err := readFrom(*from)
 		if err != nil {
 			return err
 		}
-		if *title != "" {
-			// 題名は H1 の ID の後ろ (`# {{id}}: <題名>`・Plan は `# Plan: <題名>`) なので、本文に書いたものを使う
-			return fmt.Errorf("%w: %s new の題名は本文の H1 に書く", errUsage, kind)
+		if body != nil {
+			in.Body = *body
 		}
 		u, err := apiBase(e)
 		if err != nil {
 			return err
 		}
-		res, err := postJSON(e, projectPath(u, pos[0], "changesets"), store.ChangesetInput{
-			Message: kind + " new " + pos[1],
-			Changes: []store.Change{{Op: "create", Kind: kind, Key: kind, Slug: pos[1], Body: body}},
-		})
+		res, err := postJSON(e, projectPath(u, pos[0], "records"), in)
 		if err != nil {
 			return err
 		}
@@ -494,13 +489,13 @@ func init() {
 // cmdReviewsNew は `reviews new <project> (--target <ID>@<改訂> | --target-sha <40 桁> --base-sha <40 桁> [--pr <番号>] [--plan <ID>]) [--kind review|code-review] [--slug <slug>] [--from <ファイル>]`。
 func cmdReviewsNew(e env, args []string) error {
 	fs := flag.NewFlagSet("reviews new", flag.ContinueOnError)
-	var in store.ReviewInput
+	in := store.RecordInput{Kind: "review"}
 	fs.StringVar(&in.Target, "target", "", "")
 	fs.StringVar(&in.TargetSHA, "target-sha", "", "")
 	fs.StringVar(&in.BaseSHA, "base-sha", "", "")
 	fs.IntVar(&in.PR, "pr", 0, "")
 	fs.StringVar(&in.Plan, "plan", "", "")
-	fs.StringVar(&in.Kind, "kind", "", "")
+	fs.StringVar(&in.ReviewKind, "kind", "", "")
 	fs.StringVar(&in.Slug, "slug", "", "")
 	from := fs.String("from", "", "")
 	asJSON := fs.Bool("json", false, "")
@@ -519,7 +514,7 @@ func cmdReviewsNew(e env, args []string) error {
 	if err != nil {
 		return err
 	}
-	res, err := postJSON(e, projectPath(u, pos[0], "reviews"), in)
+	res, err := postJSON(e, projectPath(u, pos[0], "records"), in)
 	if err != nil {
 		return err
 	}
