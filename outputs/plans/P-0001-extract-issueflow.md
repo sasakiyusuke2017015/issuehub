@@ -74,6 +74,7 @@
 | レビュー | R-new3-extract-issueflow-review | 生成 |
 | レビュー | R-new4-extract-issueflow-review | 生成 |
 | レビュー | R-new5-extract-issueflow-review | 生成 |
+| レビュー | R-new6-extract-issueflow-review | 生成 |
 | 回収 | I-0001 | 生成 · F-0001 |
 
 ## 目的
