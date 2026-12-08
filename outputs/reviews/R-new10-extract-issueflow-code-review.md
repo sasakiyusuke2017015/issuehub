@@ -92,3 +92,12 @@
 - H1 の修正後、同名 DB を持つ複数の接続先で、dump の中身と migration 適用先を照合する。
 
 verdict: BLOCKED
+
+## 対応
+
+取り込む側（Claude Code）の対応。直した版は 49f2175。見送った指摘は無い。
+
+- H1: [migrate.go](../../internal/db/migrate.go) の `connectedServerOf` が、advisory lock を持つ migration のセッションの相手のアドレスから、繋いだサーバを決める（pgx は候補のどれに繋いだかを外に出さない）。TCP は IP と port、`host` は TLS ならサーバ名、そうでなければ同じ port の候補のうち IP が合う 1 つ（決まらなければ適用の前に止める）。unix ソケットはソケットのディレクトリと port。`pinServer` は pg_dump に渡す指定の末尾に `host`（1 つ）・`hostaddr`・`port`・`dbname`・`user`・`target_session_attrs=any` を足すので、libpq は候補を選び直さない
+- 回帰テスト: [migrate_test.go](../../internal/db/migrate_test.go) の `TestMigrateDumpsTheServerItMigrates` は、起動時の DB 名を書き換える中継を 2 つ立てて、同じ DB 名で中身（印の表）の違う 2 台にする。1 台目を既定で読み取り専用にし、service の節に host を 2 つと `target_session_attrs` を `any`・`read-write` の順で書く。migration は 2 台目に当たり、dump（本物の pg_dump 16）の中身が 2 台目の印の表を持ち 1 台目の印を持たないことを確かめる。v7 の固定（候補を並べて渡す）に戻すと 1 台目を dump して落ちる。pg_dump はダンプの見出しの DB 名に頼んだ名前を書くので、中身の印で見分ける。`TestServerOfAddr` は unix ソケット・TLS のサーバ名・port と IP による決め方・決まらないときに止めることを確かめる
+
+`go test ./...`（Postgres 16 の DB を使うテストを含む）が緑。`issuehub dev parity` は違い 0 件。ai_edu の 243759e4 を作り直した DB に `issuehub migrate`（dump あり）から取り込み直し（42 秒）、`projects parity` 違い 0 件。
