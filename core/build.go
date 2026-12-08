@@ -136,10 +136,10 @@ func flowOf(r Record) *Flow {
 func parseDocs(byKind map[Kind][]Record) (reviews, audits []*Review, issues *Issues, flows *Flows) {
 	reviews, audits = []*Review{}, []*Review{}
 	for _, r := range byKind[KindReview] {
-		reviews = append(reviews, ParseReview(r.ID, r.Name, r.Text))
+		reviews = append(reviews, cachedReview(r.ID, r.Name, r.Text))
 	}
 	for _, r := range byKind[KindAudit] {
-		audits = append(audits, ParseReview(r.ID, r.Name, r.Text))
+		audits = append(audits, cachedReview(r.ID, r.Name, r.Text))
 	}
 	issues = NewIssues()
 	for _, r := range byKind[KindIssue] {

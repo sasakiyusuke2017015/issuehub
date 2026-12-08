@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 )
 
 // Review の判定 (verdict) と依頼文 (`## 依頼`)・対象版。判定の無い Review が下書き。仕様: issueflow の review-draft.mjs。
@@ -279,4 +280,31 @@ func validateTargetVersions(reviews []*Review, since string) []string {
 		}
 	}
 	return errs
+}
+
+// reviewCache は読んだ Review を ID・名前・本文で引く (書き込みのたびに全記録を検査し直すので、変わらない Review を読み直さない)。
+// 読んだ *Review は読むだけで書き換えない前提で共有する。上限を超えたら捨てて読み直す。
+var reviewCache = struct {
+	sync.Mutex
+	m map[[3]string]*Review
+}{m: map[[3]string]*Review{}}
+
+const reviewCacheMax = 20000
+
+func cachedReview(id, name, text string) *Review {
+	key := [3]string{id, name, text}
+	reviewCache.Lock()
+	r, ok := reviewCache.m[key]
+	reviewCache.Unlock()
+	if ok {
+		return r
+	}
+	r = ParseReview(id, name, text)
+	reviewCache.Lock()
+	if len(reviewCache.m) >= reviewCacheMax {
+		reviewCache.m = map[[3]string]*Review{}
+	}
+	reviewCache.m[key] = r
+	reviewCache.Unlock()
+	return r
 }
