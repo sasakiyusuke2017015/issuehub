@@ -89,3 +89,16 @@
 - [x] ai_edu の D4 を issuehub の差分に読み取り専用で適用して当たり 0 件。Go テストは対象外のため差分を直接確認した。
 
 verdict: BLOCKED
+
+## 対応
+
+取り込む側（Claude Code）の対応。直した版は f70b6d2。見送った指摘は無い。
+
+- H1 残件: [migrate.go](../../internal/db/migrate.go) の `pinServer` は、末尾に項目を足した指定を pgx で読み直し、`host`・`port`・`hostaddr`・`dbname`・`user` が固定した値で、`target_session_attrs` が `any`、fallback がどれも同じ host・port であることを確かめる。外れたら dump の前に止める。元の指定の末尾が足した項目を値として呑み込む形（末尾の `\`・値の無い `key=`）は、足した後の指定を pgx も libpq も同じに読むので、この読み直しで見つかる
+- I1: dump の DB と利用者は、接続の指定を読み直さず、migration のセッションの `conn.Config()`（接続した時に pgx が読んだ値）から取り、繋いだサーバと一緒に `connectedServer` で渡す
+- 回帰テスト: [migrate_test.go](../../internal/db/migrate_test.go)
+  - `TestDumpTargetKeepsSecretsOutOfDSN` は、unix ソケット 2 つの指定の末尾が `application_name=example\`・`application_name=`・`application_name=  ` のときに止めることと、ふつうの指定では 1 つのソケットに固定することを確かめる
+  - `TestMigrateDumpsTheDatabaseItConnectedTo` は、migration が繋ぐ DB で advisory lock を先に取って待たせ、待っている間に service の節の DB を別の DB に書き換えてから lock を外す。migration を当てた DB の印の表が dump にあり、書き換えた先の印が無いことを確かめる
+  - どちらも、直しを外すと落ちる（I1 は書き換えた先の DB を dump し、H1 は呑み込まれる指定を止めない）
+
+`go test ./...`（Postgres 16 の DB を使うテストを含む）が緑。ai_edu の 243759e4 を作り直した DB に `issuehub migrate`（dump あり）から取り込み直し（42 秒）、`projects parity` 違い 0 件。
