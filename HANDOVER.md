@@ -30,9 +30,9 @@ ai_edu のセッションで進めていた issuehub の計画を、このリポ
 
 ブランチ `feature/extract-issueflow-pr3`（main の上）。書き込み・番号・検査・人が書く状態・版・操作の口・token・メモ・Review の対象版・review-kit・backlog（P-0001 の実装計画の 3）。マージの前に人の確認（認証と書き込みの口）。
 
-- 計画レビューの取り直し待ち（計画 v41。人の `/ask-codex plan`）: Codex の v31〜v40 と Claude Code の途中のレビュー 9 回（R-new4〜R-new6・R-new13〜R-new16・R-new18・R-new19）の NEEDS WORK を直した（検証の手順・切り戻し・`parity` の終了コード・`drop` の振る舞い・プロジェクトの世代・変更ファイルの照会の期間と基準ブランチ・照会の結果を保存するときの世代の照合・復元の手順・branch protection の当て直し・棚の保存の操作・画像の口と本文の書き方・`opId`・slug の形）
+- 計画レビューの取り直し待ち（計画 v41。人の `/ask-codex plan`）: Codex の v31〜v40 と Claude Code の途中のレビュー 9 回（R-0057〜R-0059・R-0066〜R-0069・R-0071・R-0072）の NEEDS WORK を直した（検証の手順・切り戻し・`parity` の終了コード・`drop` の振る舞い・プロジェクトの世代・変更ファイルの照会の期間と基準ブランチ・照会の結果を保存するときの世代の照合・復元の手順・branch protection の当て直し・棚の保存の操作・画像の口と本文の書き方・`opId`・slug の形）
   - v41 は一度起動したが、Codex のクレジット切れで判定が出なかった（下書きは消した。判断ログに記録）。クレジットが戻ったら `/ask-codex plan` で取り直す
-  - 計画のレビューは、まだ仮の名前の記録（`R-new*`）のまま。前回の Codex の判定付き Review は R-new17（v40・対象版 `458c5ba0`）。v41 の依頼文では、v40 の対象版からの差分（`git diff 458c5ba09aa58983bbbded6a19aa896564533f88 HEAD -- outputs`）と、R-new17 の `## 対応`・R-new18・R-new19 の `## 対応` を読むよう書く
+  - 前回の Codex の判定付き Review は R-0070（v40・対象版 `458c5ba0`）。v41 の依頼文では、v40 の対象版からの差分（`git diff 458c5ba09aa58983bbbded6a19aa896564533f88 HEAD -- outputs`）と、R-0070 の `## 対応`・R-0071・R-0072 の `## 対応` を読むよう書く
   - 計画レビューが APPROVE になったら、PR 3 の実装に入る
 
 ### 2. PR 2（マージ済み）
