@@ -922,3 +922,30 @@ func TestInterruptedWriteLeavesNothing(t *testing.T) {
 	}
 	consistent(t, s, "sample")
 }
+
+// 検証台帳: 台帳の無いプロジェクトで V の行を変えると 404。ID を書かずに作ると ID は V になり、2 つ目は 409 (duplicate_id)。
+func TestLedgerCreateAndMissingLedger(t *testing.T) {
+	s := newStore(t)
+	if err := s.CreateProject(ctx, ProjectSpec{ID: "empty"}); err != nil {
+		t.Fatal(err)
+	}
+	who, _ := writerOf(t, s, "empty")
+	if _, err := s.Op(ctx, "empty", "V", "row", meta(who), OpInput{Row: "V-001", State: "済み", Ref: str("2026-12-10 test 確認")}); storeError(t, err).Status != 404 {
+		t.Fatalf("台帳の無いプロジェクトの V の行: %v", err)
+	}
+	ledger := "# 検証台帳\n\n| ID | 内容 | 担当 | 期限 / トリガー | 状態 | 実施記録 |\n|---|---|---|---|---|---|\n| V-001 | 共有の検証 | test | 2026-12-31 | 未 | |\n"
+	res, err := s.Submit(ctx, "empty", meta(who), ChangesetInput{Message: "台帳を作る", Changes: []Change{{Op: "create", Kind: "ledger", Body: &ledger}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.GetRecord(ctx, "empty", "V", 0)
+	if err != nil || got.Kind != "ledger" || got.Slug != ledgerSlug || got.Version != res.Version {
+		t.Fatalf("ID を書かずに作った台帳: %+v %v", got, err)
+	}
+	if _, err := s.Submit(ctx, "empty", meta(who), ChangesetInput{Message: "2 つ目の台帳", Changes: []Change{{Op: "create", Kind: "ledger", Body: &ledger}}}); storeError(t, err).Status != 409 || storeError(t, err).Code != "duplicate_id" {
+		t.Fatalf("2 つ目の台帳: %v", err)
+	}
+	if _, err := s.Op(ctx, "empty", "V", "row", meta(who), OpInput{Row: "V-001", State: "スキップ", Ref: str("試し")}); err != nil {
+		t.Fatalf("作った台帳の行: %v", err)
+	}
+}
