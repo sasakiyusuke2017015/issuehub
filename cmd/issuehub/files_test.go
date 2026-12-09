@@ -414,7 +414,7 @@ func TestReviewKitAndPush(t *testing.T) {
 }
 
 // 一式の push は --draft で渡した下書きだけを送る。kit.json の下書きを別の判定の無い Review に替え、その控えを足しても
-// (R-new8 の再現の手順)、その Review にも、その対象の Plan の計画行にも書かない。
+// その Review にも、その対象の Plan の計画行にも書かない。
 func TestKitPushOnlyTheRequestedDraft(t *testing.T) {
 	client, _, _ := clientFixture(t)
 	editPlan(t, client, func(body string) string {

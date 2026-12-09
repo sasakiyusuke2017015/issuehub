@@ -298,7 +298,7 @@ func (s *server) createNote(w http.ResponseWriter, req *http.Request) error {
 	}
 	var in store.NoteInput
 	if err := decodeStrict(body, &in); err != nil {
-		// images と添付の欄は受けない (添付は PR 4 から)
+		// images と添付の欄は受けない (メモの添付は、画像と添付の置き場ができるまで受けない)
 		return err
 	}
 	res, err := s.store.CreateNote(req.Context(), req.PathValue("project"), meta, in)

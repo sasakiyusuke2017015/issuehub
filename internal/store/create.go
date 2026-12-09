@@ -44,7 +44,7 @@ func (s *Store) CreateIssue(ctx context.Context, project string, meta WriteMeta,
 		Changes: []Change{{Op: "create", Kind: "issue", Key: "issue", Slug: slug, Body: &text, head: head}}})
 }
 
-// NoteInput はメモ (本文だけ。添付は PR 4 から)。
+// NoteInput はメモ (本文だけ。添付は、画像と添付の置き場ができるまで受けない)。
 type NoteInput struct {
 	OpID string `json:"opId,omitempty"`
 	Body string `json:"body"`

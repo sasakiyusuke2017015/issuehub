@@ -705,7 +705,7 @@ func (w *writer) apply(changes []Change, images map[string]string) error {
 		return err
 	}
 	if len(images) > 0 {
-		// storage_keys は PR 4 で作るので、今はどのキーも行が無い
+		// 画像の置き場 (storage_keys) がまだ無いので、今はどのキーも行が無い
 		ks := []string{}
 		for _, k := range images {
 			ks = append(ks, k)

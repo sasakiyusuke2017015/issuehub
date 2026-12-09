@@ -123,7 +123,7 @@ func (s *Store) Op(ctx context.Context, project, id, op string, meta WriteMeta, 
 		case "confirm":
 			if err = wantKind(r, "flow"); err == nil {
 				if m.forge != "" {
-					// forge のあるプロジェクトは PR がマージ済みかを確かめてから確認する (PR の状態の写しは PR 3b)
+					// forge のあるプロジェクトは PR がマージ済みかを確かめてから確認する (PR の状態の写しはまだ持たないので、今は確認しない)
 					return nil, nil, invalid("invalid", "forge のあるプロジェクトの確認待ちの行は、PR の状態を確かめられるまで確認できない", nil)
 				}
 				next, err = core.ConfirmPR(text, in.PR, today(), owner, in.Note)

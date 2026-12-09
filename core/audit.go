@@ -9,7 +9,7 @@ import (
 
 // 棚卸しの報告 (進捗表と台帳の期限超過・保留のトリガーの到達と到達先の消失・長期保留・統合の付け替え候補・台帳化の候補)。
 // 何も書かない。仕様: issueflow の audit.mjs の inspect。PR の状態を見る指摘 (drift・pr-missing・PR の保留の到達・確認待ちのマージ) は
-// PR の状態の写し (PR 3b) が入るまで出さない。
+// PR の状態の写しが無いので出さない。
 
 const longHoldDays = 90
 
