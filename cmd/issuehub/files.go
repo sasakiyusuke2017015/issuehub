@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -362,7 +363,8 @@ func changedFiles(root *os.Root, st fileState) (changed []fileRecord, missing []
 		if err != nil {
 			return nil, nil, err
 		}
-		if sha256Of(raw) != r.SHA256 {
+		// 先頭の BOM は送るときに取り除くので、BOM だけを足したファイルは変わっていないとして読む
+		if sha256Of(bytes.TrimPrefix(raw, []byte(bom))) != r.SHA256 {
 			changed = append(changed, r)
 		}
 	}
@@ -680,7 +682,10 @@ func cmdRecordsPush(e env, args []string) error {
 		if err != nil {
 			return err
 		}
-		body := string(raw)
+		body, err := readText(r.ID+" ("+r.Path+")", raw)
+		if err != nil {
+			return err
+		}
 		bodies[r.ID] = body
 		in.Changes = append(in.Changes, store.Change{Op: "update", ID: r.ID, Body: &body})
 	}

@@ -864,6 +864,67 @@ func TestPushKeepsPlaceholdersInProse(t *testing.T) {
 	}
 }
 
+// 送る本文と引数は UTF-8 に限る。UTF-8 でないファイル (CP932 で保存したものを含む) と引数は、何も送らずに止まる
+// (encoding/json が U+FFFD に置き換えて送るのを防ぐ)。先頭の BOM は取り除いて送り、BOM だけを足したファイルは変わっていないとして読む。
+func TestWritesStopOnInvalidUTF8(t *testing.T) {
+	client, _, _ := clientFixture(t)
+	target, err := url.Parse(client["ISSUEHUB_URL"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	posts := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method == "POST" {
+			posts++
+		}
+		proxy.ServeHTTP(w, req)
+	}))
+	defer srv.Close()
+	via := map[string]string{"ISSUEHUB_URL": srv.URL, "ISSUEHUB_TOKEN": client["ISSUEHUB_TOKEN"]}
+	dir := t.TempDir()
+	mustRun(t, via, "records", "checkout", "sample", "P-0001", "--dir", dir)
+	plan := filepath.Join(dir, "plans", "P-0001-sample.md")
+	original := readFile(t, plan)
+	before := projectVersion(t, via)
+	bad := filepath.Join(t.TempDir(), "bad.md")
+	cp932 := "# \x83\x81\x83\x82\n\n\x93\xfa\x96\x7b\x8c\xea\n" // 「メモ」「日本語」を CP932 で
+	for name, c := range map[string]struct {
+		setup func()
+		args  []string
+		want  string
+	}{
+		"push (不正なバイト)": {func() { writeFile(t, plan, original+"\n# bad \xff\xfe utf8\n") }, []string{"records", "push", dir, "-m", "x"}, "P-0001 (plans/P-0001-sample.md) が UTF-8 でない"},
+		"push (CP932)":  {func() { writeFile(t, plan, original+cp932) }, []string{"records", "push", dir, "-m", "x"}, "P-0001 (plans/P-0001-sample.md) が UTF-8 でない"},
+		"起票の --from":    {func() { writeFile(t, bad, cp932) }, []string{"issues", "new", "sample", "utf8-from", "--from", bad}, bad + " が UTF-8 でない"},
+		"起票の題名":         {func() {}, []string{"issues", "new", "sample", "utf8-title", "--title", "題名 \xff"}, "が UTF-8 でない"},
+		"メモの --from":    {func() { writeFile(t, bad, cp932) }, []string{"notes", "add", "sample", "--from", bad}, bad + " が UTF-8 でない"},
+		"--body-file":   {func() { writeFile(t, bad, cp932) }, []string{"records", "issue-update", "sample", "I-0001", "--body-file", bad}, bad + " が UTF-8 でない"},
+		"操作の引数":         {func() {}, []string{"records", "skip", "sample", "P-0001", "V-1", "理由 \x83\x81"}, "が UTF-8 でない"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c.setup()
+			r := runWith(via, c.args...)
+			if r.code == 0 || !strings.Contains(r.stderr, c.want) || !strings.Contains(r.stderr, "何も送っていない") {
+				t.Fatalf("%v = %+v", c.args, r)
+			}
+			if posts != 0 || projectVersion(t, via) != before {
+				t.Fatalf("送った (POST %d 回・版 %d → %d)", posts, before, projectVersion(t, via))
+			}
+		})
+	}
+	// BOM だけを足したファイルは変わっていない。BOM と編集は BOM を取り除いて送る
+	writeFile(t, plan, "\xef\xbb\xbf"+original)
+	if r := mustRun(t, via, "records", "push", dir, "-m", "BOM だけ"); !strings.Contains(r.stderr, "変わったファイルが無い") || posts != 0 {
+		t.Fatalf("BOM だけの push = %+v", r)
+	}
+	writeFile(t, plan, "\xef\xbb\xbf"+strings.Replace(original, "試しの Plan。", "試しの Plan。BOM の後。", 1))
+	mustRun(t, via, "records", "push", dir, "-m", "BOM と編集")
+	if got := mustRun(t, via, "records", "get", "sample", "P-0001").stdout; strings.Contains(got, "\xef\xbb\xbf") || !strings.Contains(got, "BOM の後。") {
+		t.Fatalf("P-0001:\n%q", got)
+	}
+}
+
 // 送った後、取り出し直す前に作り直されたら、ほかの世代の本文と版を置き場に書かない (控えも変えない)。
 func TestPushDoesNotTakeBackFromOtherGeneration(t *testing.T) {
 	client, vars, _ := clientFixture(t)

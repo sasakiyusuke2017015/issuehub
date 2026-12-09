@@ -10,10 +10,12 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"issuehub/internal/store"
 )
@@ -51,8 +53,70 @@ const postAttempts = 3
 
 var postRetryWait = time.Second
 
-// withOpID は要求の JSON に opId が無ければ新しい UUID を足す。
+// checkUTF8 は送る文字列が UTF-8 かを確かめる。encoding/json は不正な UTF-8 を U+FFFD に置き換えて送るので、
+// 置き換わった文字を黙って保存させないよう、送る前に止める。ファイルから読んだ本文・引数・要求の全部の欄がここを通る。
+func checkUTF8(what, s string) error {
+	if !utf8.ValidString(s) {
+		return fmt.Errorf("%s が UTF-8 でない (何も送っていない。UTF-8 で保存し直す)", what)
+	}
+	return nil
+}
+
+// bom は UTF-8 の BOM (U+FEFF)。
+const bom = "\xef\xbb\xbf"
+
+// readText はファイルから読んだ本文の先頭の BOM を 1 つ取り除き、UTF-8 かを確かめる (サーバも先頭の BOM を取り除いて読む)。
+func readText(what string, raw []byte) (string, error) {
+	s := strings.TrimPrefix(string(raw), bom)
+	return s, checkUTF8(what, s)
+}
+
+// checkStrings は要求の値の中の文字列 (構造体の欄・ポインタ・map のキーと値・slice) をすべて checkUTF8 に通す。
+func checkStrings(v reflect.Value) error {
+	switch v.Kind() {
+	case reflect.String:
+		s := v.String()
+		head := s
+		if len(head) > 40 {
+			head = head[:40] + "…"
+		}
+		return checkUTF8("送る値 "+strconv.Quote(head), s)
+	case reflect.Pointer, reflect.Interface:
+		if !v.IsNil() {
+			return checkStrings(v.Elem())
+		}
+	case reflect.Struct:
+		for i := range v.NumField() {
+			if v.Type().Field(i).IsExported() {
+				if err := checkStrings(v.Field(i)); err != nil {
+					return err
+				}
+			}
+		}
+	case reflect.Map:
+		for it := v.MapRange(); it.Next(); {
+			if err := checkStrings(it.Key()); err != nil {
+				return err
+			}
+			if err := checkStrings(it.Value()); err != nil {
+				return err
+			}
+		}
+	case reflect.Slice, reflect.Array:
+		for i := range v.Len() {
+			if err := checkStrings(v.Index(i)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// withOpID は要求の JSON に opId が無ければ新しい UUID を足す。要求の文字列が UTF-8 でなければ送らずに止める。
 func withOpID(in any) ([]byte, error) {
+	if err := checkStrings(reflect.ValueOf(in)); err != nil {
+		return nil, err
+	}
 	raw, err := json.Marshal(in)
 	if err != nil {
 		return nil, err
@@ -265,14 +329,11 @@ var opCommands = map[string]command{
 			if isSet(fs, "title") {
 				in.Title = title
 			}
-			if *bodyFile != "" {
-				b, err := os.ReadFile(*bodyFile)
-				if err != nil {
-					return err
-				}
-				s := string(b)
-				in.Body = &s
+			body, err := readFrom(*bodyFile)
+			if err != nil {
+				return err
 			}
+			in.Body = body
 			if in.Title == nil && in.Body == nil {
 				return errUsage
 			}
@@ -384,7 +445,10 @@ func readFrom(path string) (*string, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := string(b)
+	s, err := readText(path, b)
+	if err != nil {
+		return nil, err
+	}
 	return &s, nil
 }
 
