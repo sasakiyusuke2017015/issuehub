@@ -173,9 +173,10 @@ NEEDS WORK
 
 8ab6364442d0c293e0ab6740fe2604829d1dd561 で、推奨の (a) と (b) の両方を入れた。
 
-- **(a) サーバの入口**: 記録の本文を受ける口は、本文の先頭の U+FEFF を 422（`invalid`。「本文の先頭に BOM (U+FEFF) がある」）で断る。取り除いて保存はしない。全部の書く口（全文の更新・作る口・起票・メモ・Review・操作の口の本文）は `writer.apply` を通るのでそこで照らし、取り込みは `invalidRecords` で照らす（ai_edu の 243759e4 の記録には BOM で始まる本文は無い）。CLI は置き場のファイルの先頭の BOM を 1 つ取り除いて送るので、BOM が 2 つのファイルの push は、この文の 422 で何も送らずに止まる
+- **(a) サーバの入口**: 記録の本文を受ける書く口は、本文の先頭の U+FEFF を 422（`invalid`。「本文の先頭に BOM (U+FEFF) がある」）で断る。取り除いて保存はしない。全部の書く口（全文の更新・作る口・起票・メモ・Review・操作の口の本文）は `writer.apply` を通るのでそこで照らす。CLI は置き場のファイルの先頭の BOM を 1 つ取り除いて送るので、BOM が 2 つのファイルの push は、この文の 422 で何も送らずに止まる
+- **取り込みは断らない（指示と違う所）**: はじめ取り込み（`invalidRecords`）でも断ったが、ai_edu の 243759e4 の記録に本文が BOM で始まる Review が 19 本あり、取り込み全体が止まった（ai_edu の 2 つの試験が落ちた）。取り込みは git の記録をバイト列のまま入れて書き出しと往復させる決まりなので、61f4b55a5fed52afff727c44b9e68da57efba21c で取り込みの照らしを外した。DB に入った BOM で始まる本文は (b) が受ける
 - **(b) 置き場**: DB に BOM で始まる本文が既にある場合に備え、サーバから受けた本文も先頭の BOM を除いた中身にしてから書き・比べ・控えのハッシュを取る（`serverContent`。checkout の本文・push の取り出し直し・一式の本文と控えのハッシュ。一式の控えはサーバの `sha256` を使わず中身から取る）
-- **試験**: `TestServerBodyWithBOM`（cmd）。サーバは全文の更新・変更のまとまりのメモ・メモの口で 422、BOM が 2 つの Plan のファイルの push は BOM の文で止まって版が変わらない。DB に直接 BOM を入れた Plan とメモは、checkout → status に `M` が無い → 同じ置き場への checkout が通る。その Plan を対象にした一式で、下書きの判定の push が通る。store に `TestInvalidRecordsBOM`（取り込み）
+- **試験**: `TestServerBodyWithBOM`（cmd）。サーバは全文の更新・変更のまとまりのメモ・メモの口で 422、BOM が 2 つの Plan のファイルの push は BOM の文で止まって版が変わらない。DB に直接 BOM を入れた Plan とメモは、checkout → status に `M` が無い → 同じ置き場への checkout が通る。その Plan を対象にした一式で、下書きの判定の push が通る。store の `TestInvalidRecordsBOM` は、取り込みが BOM で始まる記録を断らないことを固定する。ai_edu の記録の取り込みは `TestBacklogMatchesIssueflowOnAIEdu` が通す
 - **Plan の文**: P-0001 の「サーバと `records push` は先頭の BOM を取り除いてから読む」は要求の JSON とファイルの先頭の話で、本文の欄の 422 と食い違いはしないが書き足しが要る。P-0001 の本文は変えず、起票 I-new-plan-text-write-api-audit-lines に足した
 
 ### R-new32 の N66（送り直しの最後の 503 と、入ったか分からない先の試行）
