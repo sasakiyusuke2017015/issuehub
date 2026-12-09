@@ -142,3 +142,40 @@ BOM: `readWrite` は先頭の BOM を 1 つ取り除いた `body` を、`utf8.Va
 - [ ] N24 は任意。見送るなら起票する
 
 NEEDS WORK
+
+## 対応
+
+取り込んだ側（Claude Code）が書く。この Review の N24 は前の Review の番号と重なるので、ここでは「R-new30 の N24」と呼ぶ。
+B48 は 38ff40deae36822f2e4f7b4349e32c39fcc12a9c、B49 は c556bfe5fb0c84df5d438438f5bf2ae8a3720bf9（R-new31 の N65 と同じ commit。どちらも重い読む口の順番の取り方を変える）、R-new30 の N24 は baa630ed34d6a462fabf003d35d16a17ff679d30 で直した。
+B48・B49 は試験を先に書き、直す前の版で落ちることを確かめてから直した。見送りは無い。
+
+### B48（クエリを受けない 7 つの口の 400 が OpenAPI に無い）
+
+- **直し**: `GET /version`・`GET /openapi.json`・`GET /projects/{project}`・`GET .../records/{id}/kit`・`GET .../turn`・`GET .../audit`・`GET .../export` の `responses` に 400（誤りの形）を足した
+- **試験**: `TestQueryKeysOutsideRouteAreRejected` が、全部の route に受けない欄（`?zzz=1`）を付けて送り、400 であること・`responseSchema(pattern, method, 400)` が定義を返すこと・本文がそのスキーマに合うことを照らす（口を足したときの漏れも拾う）。直す前は、ちょうどこの 7 つの口で「定義に 400 が無い」と落ちた。ほかの直しで増えた応答も同じ仕組みで照らした: B46 の 400 と R-new27 の N20・N21・N23（OpFields）の 400・401 は `TestWritesMatchOpenAPI`・`TestOpFieldsMatchOpenAPI` が定義と照らしていて、R-new27 の N21 の方式の名前の行（`bearer`・`BEARER`・`Basic`・区切りの無い `Bearer<token>`）は、状態だけでなく本文を定義のスキーマと照らす形にした。R-new31 の N65 で読む口に足した 503 は `TestShuttingDownMatchesOpenAPI` が照らす（R-new31 の対応）
+
+### B49（Review の一覧が接続を持ったまま全部の Review の本文を解析する）
+
+- **直し**: Review の行を読むだけの `reviewRows` と、本文を解析する `parseReviews` に分けた。`ListReviews` は `heavyRead` を通す（読み込みはプロジェクトと Review の行だけをトランザクションの中で読み、解析・絞り込み・ページ分けは接続を返してから行う。同時の数は重い読む口の枠）。同じ形が残っていた 2 つの口も直した: `Turn` は読み込みの中で全部の Review を解析していた（枠の中だが接続を持ったまま）ので行だけを読み、依頼中の印のある Review だけを外で解析する。`ReviewKit` は 1 つ目の読み取り（枠の外）で全部の Review を解析していたので、解析した Review（と要るときだけ線の文脈）を `heavyRead` で先に作り、一式を組む読み取りの中では版と世代が同じときだけそれを使う（違えば作り直す。書き込みが続いて 6 回そろわなければ、枠を取ったうえで 1 つの読み取りの中で作る。前からの線の文脈の作り方と同じ）
+- **`readTx` の呼び出し（全部）**:
+
+| 呼び出し | トランザクションの中で行うこと | 扱い |
+|---|---|---|
+| read.go の `ListProjects`・`GetProject`・`ListRecords`・`GetRecord`・`ListRevisions`・`ListChangesets` | 1 ページか 1 件の読み込み（本文の解析・全件の計算なし） | そのまま |
+| views.go の `heavyRead`（`Line`・`Backlog`・`Turn`・`Audit`・`ListReviews` の load） | 読み込みだけ（`loadCurrent` は本文ごとの SHA-256 を取るだけで解析しない・`reviewRows`） | 計算は外。`ListReviews` は今回 `heavyRead` に入れた。`Turn` の load の Review の解析は今回外に出した |
+| kit.go の `ReviewKit` の一式を組む読み取り | 下書きと一式の記録の読み込み。全部の Review の解析をしていた | 解析は `heavyRead` に移した（今回） |
+| kit.go の `ReviewKit` の最後の手 | 版が 6 回そろわないときだけ、全部の Review の解析と線の文脈 | 残す。枠を取ったうえでだけ流す（書き込みが続くときの止め所） |
+| export.go の `snapshot`（`GET .../export` と管理の書き出し） | 全部の記録の読み込み（計算はもとから外） | 今回 `heavyRead` に入れて枠を通した（全部の本文を読む口の同時の数を抑える） |
+| parity.go の `Parity` | 導き直し（`core.Render`）と比べ | 残す。管理のコマンド `projects parity` だけが呼ぶ（API の口でない）。中の `compareStored` は取り込みのトランザクションの中でも使う |
+| warm.go の `Warm` | プロジェクトごとのモデルの読み込みと導き（`core.Render`） | 残す。serve が受け付けを始める前だけに流す（待たせる要求が無い） |
+
+- **試験**: `TestReviewParsingDoesNotHoldConnections`（レビュアーの測り方。接続 4 本のプールで Review の一覧と一式をそれぞれ 8 本並べ、解析の継ぎ目 `reviewParseHook` で止めた間に、`Pool.Acquire` と書き込みの認証が 3 秒以内に取れること・同時に解析している数が 4 未満）。直す前の版（継ぎ目を前の解析の中に置いた）では、一覧も一式も「4 本が解析中・3.0 秒待って Acquire が deadline exceeded・認証も deadline exceeded」で落ちた。既存の `TestHeavyReadsDoNotHoldConnections`・`TestListReviewsAndLine`・一式の試験も通る
+
+### R-new30 の N24（-race の下で 3 秒の試験が落ちる）
+
+- **直し**: 試験だけのビルドタグの定数 `raceEnabled`（`race_test.go` と `norace_test.go`）を store と core に置き、-race のビルドでは時間の上限を照らさない（値は出す）。対象は `TestIssueCreateWithin3sOnAIEdu`（温めた後の起票 3 秒）と core の `TestCodeRangesFastOnBlockStarts`（5 秒）。-race で DATA RACE が出ないことはほかの試験が見る。比で見る試験（`TestCodeRangesAreLinear`・`TestLargeUpdateIsLinear`）は機械の速さに左右されないので変えない
+- **確かめ**: 直す前は store を -race で流すと `TestIssueCreateWithin3sOnAIEdu` が約 10 秒で落ちた（前の回の検査）。直した後は `go test -race -count=1` で store（760 秒）・cmd/issuehub（299 秒）・internal/api（157 秒）が ok、core は `-race -short` で ok（143 秒。どれも DB と ai_edu の環境変数あり）
+
+### 検査（bfb80a17 の版）
+
+`gofmt -l .` は出力なし。`go build ./...`・`go vet ./...`・`GOOS=windows go vet ./cmd/issuehub/`・`GOOS=darwin go vet ./cmd/issuehub/` が通った。`go test -count=1 -timeout 40m ./...`（DB と ai_edu の環境変数あり）は全部 ok（store 503 秒・cmd/issuehub 349 秒）。-race は上のとおり全部 ok

@@ -65,6 +65,7 @@ P-0001 の PR 6（Dockerfile・compose・migrate・README・コマンドのバ�
 
 - issuehub の image は、画面をビルドしてから Go のバイナリ（サーバ用と、配る 3 つの OS 用）を作る多段の Dockerfile で（実行の段は `pg_dump` と shell の道具（`sh`・`rm`）を持つ image にし、distroless にしない。検証と止める経路の手順が `docker compose exec issuehub rm -rf ...` を使う）、開発 PC で焼いて、Gitea の Registry（`sasaki_yusuke/issuehub:<版>`）に push する。stg サーバでは pull して起動する（stg サーバでは build しない）
 - stg サーバでは、ai_edu とは別の compose のプロジェクト（`issuehub`）として立てる。ai_edu の compose・env・network・DB・storage は変えない。コンテナごとにメモリの上限を付ける
+- compose の `issuehub` サービスに `stop_grace_period: 35s` を書く。`issuehub serve` は SIGTERM を受けると、走っている書き込みと要求の終わりを 30 秒まで待ってから止まる（新しい書き込みと重い読む口の順番を待つ要求は 503）。compose の既定の 10 秒では、待っている途中で SIGKILL になる（書き込みは 1 つのトランザクションなので半端な版は残らないが、待っていた書き込みが失敗する）
 - **stg サーバでは、はじめは埋め込みのサービスを起動しない**（メモリが 3.5GB）。検証 2a の値を見て、動かすかを人が決める
 - 入口の TLS は、PR 6（stg に立てる）の前に決めて判断ログに書く（ブラウザのログインと token が平文で流れないようにする。決まるまで stg には `trial` だけを置く）。TLS を終える前置きの本文の上限（添付の 20MB を超える値）と時間切れの値も同じ判断ログに書く
 - compose・`.env` の例・起動と停止・バックアップと復元・書き出しの写しの取り方・token と MCP の設定・Gitea の OAuth2 と webhook の登録・GitHub の OAuth App と読むだけの token・`down -v` で消える範囲は、issuehub のリポジトリの README に書く
@@ -161,6 +162,7 @@ stg の issuehub を Gitea の OAuth2 のアプリとして登録し（リダイ
 | 日付 | 判断 | 理由 |
 |---|---|---|
 | 2026-12-08 | P-0001 の PR 6 を切り出した。2026-12-08 | P-0001 の判断ログ（2026-12-08 の PR 6 の切り出しの行） |
+| 2026-12-10 | 「image と置き場」に compose の `stop_grace_period: 35s` を足した | PR 3 の Claude Code のコードレビュー 24（R-new31 の N64）。serve が止まるときに待つ上限（30 秒）より短い既定の 10 秒では、待っている途中で SIGKILL になる |
 
 ## 進捗
 

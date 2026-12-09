@@ -109,3 +109,29 @@ PR 3 の Claude Code のコードレビュー 22 回目。19〜21 の指摘を�
 検査（d8ed3c54 を写した木で）: `gofmt -l .` は出力なし。`go build ./...`・`go vet ./...`・`GOOS=windows go vet ./cmd/issuehub/`・`GOOS=darwin go vet ./cmd/issuehub/` は通った。`go test -count=1 -timeout 40m ./cmd/...`（`ISSUEHUB_TEST_DATABASE_URL` あり）は ok（402 秒）。
 
 NEEDS WORK
+
+## 対応
+
+取り込んだ側（Claude Code）が書く。この Review の N63 は R-new31 の N63 と番号が重なる（意味は別）ので、ここでは「R-new29 の N63」と呼ぶ。
+B47（R-new31 の B47 と同じ穴）と R-new29 の N63 は 6aa05ab50a7003ce8fe7fb1bb92be08e5c42535e で直した。どちらも試験を先に書き、直す前の版で落ちることを確かめてから直した。
+
+### B47（BOM の扱いが比べる所ごとに違う）
+
+- **直し**: 置き場のファイルの「中身」を 1 つに決めた。中身は先頭の BOM を 1 つ取り除いたバイト列（`contentOf`）で、控え（`.issuehub/`）に持つ SHA-256 は今までどおりサーバの本文（BOM なし）のもの。ファイルと控え・サーバの本文を比べる所はすべて中身で比べ（`contentSum`）、書く直前の「読んだときから変わっていないか」の照らしだけは生のバイト列（BOM 込み）で比べる。比べる所の一覧:
+
+| 比べる所 | 比べるもの | 読み方 |
+|---|---|---|
+| `changedFiles`（`records status` と `records push` の送るものの選び） | 置き場のファイルと控え | `contentSum(raw)` と控えの SHA-256 |
+| checkout の事前の確かめ（`check`） | 置き場のファイルとサーバの本文・控え | `contentOf(raw)` とサーバの本文、`contentSum(raw)` と控え。どちらかが同じなら未送信の編集ではない |
+| checkout の書く直前（`writeFileIn` の `want`） | 書く直前のファイルが、事前の確かめで読んだファイルと同じか | 生のバイト列の SHA-256（事前の確かめで読んだもの） |
+| push の取り出し直し（`writeFileIn` の `want`） | 書く直前のファイルが、送る前に読んだファイルと同じか | 送る前に読んだ生のバイト列の SHA-256。同じなら「書き換えられていない」と読み、サーバの本文（BOM なし）で書き直す |
+| `kit`（一式を置く） | 置く先にファイルが無いこと | `want` は空（あれば書かない） |
+| 送る本文（`readText`。`records push`・`--from`・`--body-file`） | — | `contentOf` で読む |
+
+- **残る制約（案内）**: 取り出し直しはサーバの本文で置き換えるので、BOM を付けて保存したファイルは BOM なしになる（コメントにも書いた）。中身は変わらない
+- **試験**: `TestWorkdirBOMReadsTheSameEverywhere`（DB あり）。表の行は「変えていない・BOM だけを足した・BOM と編集・編集だけ・BOM が 2 つ・BOM だけのファイル・空のファイル」。行ごとに、status・checkout・push の 3 つが「変わっていない」を同じに読むこと、「書き換えられていた」の注意が出ないこと、送った行は置き場のファイルがサーバの本文になり、その後の status が空で checkout が通ることを見る。BOM が 2 つ・BOM だけ・空のファイルは、3 つの口とも「変わった」と読み（BOM が 2 つなら 2 つ目は中身に残る）、push は誤りで終わって版を進めない。直す前の版では「BOM だけを足した」（checkout が止まる）と「BOM と編集」（誤った「書き換えられていた」の注意）の 2 行で落ちた
+
+### R-new29 の N63（`placeNew` が link のどの誤りでも rename に戻る）
+
+- **直し**: rename に戻すのは、ハードリンクを作れない誤り（`errors.ErrUnsupported`・EPERM・EXDEV・Windows の ERROR_INVALID_FUNCTION と ERROR_NOT_SUPPORTED）のときだけにした（`linkUnsupported`）。ほかの誤り（EMLINK・EIO など）はそのまま返し、一時ファイルを消す。rename に戻した置き場では、確かめから rename までの窓（確かめた後に同じ名前で保存されたファイルを置き換える）が戻ることをコメントの残る制約に書いた
+- **試験**: `TestPlaceNewFallsBackOnlyWhenLinksUnsupported`（DB なし。link の継ぎ目 `rootLink` で誤りを返す）。ErrUnsupported と EPERM は書けて、EMLINK と EIO は誤りで書かず、どれも一時ファイルが残らない。直す前の版（継ぎ目だけを足した）では EMLINK と EIO の行で落ちた（rename に戻って書いた）

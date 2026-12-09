@@ -1,0 +1,19 @@
+# I-new-plan-text-write-api-audit-lines: P-0001 の本文の 3 つの文が実装と食い違う（書く口の DELETE・audit list の論点・compose の stop_grace_period の置き場）
+
+| 項目 | 値 |
+|---|---|
+| 優先度 | P3 |
+| 状態 | 未着手 |
+| 作成日時 | 2026-12-10 02:10 JST |
+
+## 系譜
+
+| 関係 | 相手 | 備考 |
+|---|---|---|
+| 派生元 | R-new31-extract-issueflow-code-review | P-0001 の PR 3 の Claude Code のコードレビュー 24 の N64 |
+
+[P-0001](../plans/P-0001-extract-issueflow.md) の本文に、受けの無い文が 3 つある。コードはどれも正しく、文だけが違う。次に P-0001 の本文を変えるとき（計画レビューを取り直すとき）にまとめて直す。
+
+- 「書き込みの口: `/api/v1/` の `POST` と `DELETE`」: DELETE の口は無い（削除は変更のまとまりの `op: delete`）。`POST` だけにする
+- 実装計画 3 の「`audit list`（期限を過ぎた検証・保留の到達・論点。…）」: 棚卸しは論点を出さない（論点は `turn` が出す）。コマンドの表と実装に合わせて「論点」を外す
+- 「compose の issuehub に `stop_grace_period: 35s` を書く」: compose は PR 6 の [P-new-issuehub-deploy-backup](../plans/P-new-issuehub-deploy-backup.md) に移り、そちらの「image と置き場」に書き足した。P-0001 の文は PR 6 の Plan を指す形にする

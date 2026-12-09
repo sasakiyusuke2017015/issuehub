@@ -14,6 +14,7 @@
 | 関係 | 相手 | 備考 |
 |---|---|---|
 | 対象 | P-0001 | PR 3 の全体（`git diff origin/main...d8ed3c54 -- . :!outputs`）を、Codex の指摘の型と領域の境目で横断して見た。重点は 663f69f8..d8ed3c54 の新しい仕組み。HEAD e02d8f31 と対象版の差は outputs/ だけ（`git diff --name-only d8ed3c54 e02d8f31` で確かめた） |
+| 派生先 | I-new-plan-text-write-api-audit-lines | 生成 |
 
 ## 依頼
 
@@ -144,3 +145,43 @@ PR 3 の Claude Code のコードレビュー 24 回目をお願いします。c
 - [ ] N65（任意）: 止まるときに重い読む口の待ちを切る・Warm の途中の SIGTERM で受け付けずに終わる
 
 NEEDS WORK
+
+## 対応
+
+取り込んだ側（Claude Code）が書く。この Review の N63 は R-new29 の N63 と番号が重なる（意味は別）ので、ここでは「R-new31 の N63」のように呼ぶ。
+B47 は R-new29 の B47 と同じ穴で、6aa05ab50a7003ce8fe7fb1bb92be08e5c42535e で直した（比べる所の一覧と試験は R-new29-extract-issueflow-code-review の「対応」）。この Review の再現（BOM だけを足したファイルの status → checkout・BOM と編集の push の後の注意と次の checkout）は、`TestWorkdirBOMReadsTheSameEverywhere` の「BOM だけを足した」「BOM と編集」の行が受ける。
+R-new31 の N63 は 054d7c4cc8b5bd62110afa9fbd588dd6a4e8c7e5、R-new31 の N65 は c556bfe5fb0c84df5d438438f5bf2ae8a3720bf9（R-new30 の B49 と同じ commit）、試験の無かった台帳の文は bfb80a1769a5ee7dd655bd037e7371a6548daa34 で受けた。
+R-new31 の N63・N65 は試験を先に書き、直す前の版で落ちることを確かめてから直した。R-new31 の N64 は起票 I-new-plan-text-write-api-audit-lines と子 Plan への書き足し。
+
+### R-new31 の N63（token の名前の検査が DB の制約と食い違う）
+
+- **直し**: DB の制約（`~ '^[^/\s]+/[^/\s]+$'`）を正にし、store の検査を同じか狭くした。`twoPart` が `<前>/<後>`（どちらも空でなく `/` を含まない）を確かめ、Unicode の空白（`unicode.IsSpace`。`\v`・`\f`・全角の空白・U+2028・U+2029・U+1680・U+200A に加えて、DB の `\s` が含まない NBSP・U+0085 も弾く）と、DB に渡せない UTF-8 でない並び・NUL を 422 で断る。同じ形の制約を持つプロジェクトの `--repo` も同じ関数にした（同じ食い違いがあった）
+- **試験**: `TestTokenNameCheckIsNoWiderThanDB`。名前ごとに、token の作成と `--repo` の検査の結果、弾いたものは 422 で「token の名前は」の案内、通したものは DB の `SELECT $1 ~ '^[^/\s]+/[^/\s]+$'` も真であることを見る。直す前の版では DB の生のエラー（SQLSTATE 23514）で落ちた
+- **migration と store の検査の組**:
+
+| DB の制約 | store の側 | 結果 |
+|---|---|---|
+| `projects.id ~ '^[a-z0-9][a-z0-9-]{0,62}$'` | `projectIDRe`（同じ式。ASCII の範囲だけなので Go と PostgreSQL で同じ集合） | 同じ |
+| `projects.forge IN ('gitea','github')`・`(forge IS NULL) = (repo IS NULL)` | `ProjectSpec.validate` の switch | 同じ |
+| `projects.repo ~ '^[^/\s]+/[^/\s]+$'` | `validate` の正規表現（Go の `\s`） | 食い違っていた → `twoPart` で直した |
+| `api_tokens.name`（同じ式） | `tokenNameRe` | 食い違っていた → `twoPart` で直した |
+| `api_tokens.scope IN ('read','write')` | `CreateToken` の検査 | 同じ |
+| `api_tokens.hash`・`record_revisions.sha256`・`op_results.fingerprint` の `^[0-9a-f]{64}$` | SHA-256 の 16 進を store が作る | 入力を受けない |
+| `records.kind`・`number_counters.prefix`・`records.human_state`・`changesets.channel`・導出の表の `section`・`mark` | 型付きの定数と導出から作る（利用者の文字列を入れない） | 入力を受けない |
+| `version`・`revision`・`next`・`number`・`history_floor`・`deleted_version` の下限 | store が数える | 入力を受けない |
+| `users.forge`・`user_id > 0`・`user_grants.scope` | store はまだ書かない（ログインの口は後の PR） | 対象なし |
+
+### R-new31 の N64（Plan の文で受けの無い 3 つ）
+
+P-0001 の本文は変えない。DELETE の口の記載と audit list の論点の記載は、起票 I-new-plan-text-write-api-audit-lines（次に P-0001 の本文を変えるときに直す）。compose の `stop_grace_period: 35s` は、計画レビューの前の子 Plan [P-new-issuehub-deploy-backup](../plans/P-new-issuehub-deploy-backup.md) の「image と置き場」に理由と一緒に書き足し、その判断ログに 1 行足した（P-0001 の文を PR 6 の Plan を指す形にするのも同じ起票）。
+
+### R-new31 の N65（止まるときの重い読む口の枠・温めの間の SIGTERM）
+
+- **直し (1)**: `Drain` が止まる印（チャネル）を閉じ、重い読む口の順番を取る `takeHeavy`（`heavyRead` と `ReviewKit` の最後の手が使う）は、待つ間に印が閉じたら 503（`shutting_down`）でやめる。止まった後に来た要求も待たずに 503。走っている計算と書き込みは今までどおり最後まで流す。BaseContext で要求の context を切る形にしなかったのは、Drain が待つ書き込みまで切れるため。503 を返しうる読む口（`GET .../records`（`kind=review`）・`line`・`kit`・`backlog`・`turn`・`audit`・`export`）の OpenAPI に 503 を足した
+- **直し (2)**: serve は温め（`serveWarm`）の後に止める指示が来ていれば、受け付けを始めずに（Listen せずに）終了コード 0 で止まる
+- **試験**: `TestHeavyReadWaitStopsOnDrain`（接続 2 本・枠 1 本で計算を止め、順番を待つ `Turn` と止まった後の `Backlog` が 503 `shutting_down`、計算していた呼び出しは最後まで流れる）。直す前の版では待つ要求が上限の 3 秒まで待って deadline exceeded で落ちた。`TestServeSigtermWhileWarming`（子のプロセスの serve の温めを継ぎ目で止めて SIGTERM を送り、終了コード 0 で、起動のログ（`issuehub を起動した`）が出ないこと）。直す前の版（継ぎ目だけを足した）では「温められなかった」の後に起動して落ちた。`TestShuttingDownMatchesOpenAPI`（Drain の後の 7 つの読む口が 503 で、定義にあり、本文が定義のスキーマに合う）。既存の `TestServeSigterm` も通る
+- **子 Plan**: 止まるときの 503 と 30 秒の待ちは、P-new-issuehub-deploy-backup に書き足した `stop_grace_period` の理由に入れた
+
+### 実装はあるが試験が無い文（「番号」の節）
+
+`TestLedgerCreateAndMissingLedger`（台帳の無いプロジェクトで V の行を変えると 404・ID を書かずに作る台帳は ID が V で slug が `verification-ledger`・2 つ目は 409 `duplicate_id`・作った台帳の行は変えられる）。実装は前からあり、試験は足した時点で通った
