@@ -17,6 +17,7 @@
 | 関係 | 相手 | 備考 |
 |---|---|---|
 | 対象 | P-0001 | PR 3 の途中のレビュー（Claude Code の 12 回目）。前回は R-new18-extract-issueflow-code-review（Claude Code・対象版 c1765d18・NEEDS WORK・B35・N49・N50）。見たコードの差分は c1765d18..d3b7724a（core/write.go と core/write_test.go だけ）。HEAD c7d0a7b7 と対象版の差は outputs/ の 2 ファイルだけ（`git diff --name-only d3b7724a HEAD` で確かめた） |
+| 派生先 | I-new-cross-line-code-after-inline-html | 生成 |
 
 ## 依頼
 
@@ -94,3 +95,23 @@ PR 3 の Claude Code のコードレビュー 12 回目（11 の指摘への対�
 検査（d3b7724a を写した木で）: `gofmt -l .` は出力なし。`go build ./...`・`go vet ./...` は通った。`go test -count=1 ./...`（`ISSUEHUB_TEST_DATABASE_URL` あり。`ISSUEHUB_AIEDU_*` は付けていないので ai_edu の実データの 2 件は飛ぶ）は全 package が ok（store 363 秒・cmd 283 秒・api 87 秒・db 78 秒・core 66 秒・parity 9 秒）。`-race -short -count=1 ./core` は ok（234 秒）。
 
 NEEDS WORK
+
+## 対応
+
+取り込んだ側（Claude Code）が書く。R-new20 と同じ ID の B36 があるので、ここでは R-new19 の B36（遅さ）と呼ぶ。同じ commit で、行をまたぐコードの組の判定を許す側の形に替えた（中身は R-new20 の ## 対応）。試験を先に書き、直す前の版 d3b7724a を写した一時の作業ツリーで、時間の上限の試験が落ちることを見た（容器の中のフェンスと引用の中のチルダのフェンスの繰り返しがそれぞれ 49.9 秒と 47.5 秒で、上限 15 秒を超えた）。直したコードは 8793323a5d06d25be8a6ad3f10eebc435a5612c0。
+
+| 指摘 | 対応 |
+|---|---|
+| R-new19 の B36（遅さ） | 直した。fenceOpen は正規表現を組まず、容器の印と字下げを除いた中身の頭の同じ文字の連なりを手で数える（閉じの印を追わなくなったので、閉じの正規表現も要らない）。eachOutsideCode は、探す語がどの行にも無ければ codeRanges を求めない（ShotRefs と push の注意の大半の本文で走らない）。試験 core の TestCodeRangesFastOnBlockStarts を足した: Review の 4 つの本文（容器の中のフェンス・引用の中のチルダのフェンス・`<pre>` と `</pre>` の交互・地の文）の 5 MiB の繰り返しを ReplacePlaceholders と ShotRefs に通し、それぞれ 15 秒以内（手元の 30 倍以上の余裕。-short では 1 MiB） |
+| N51 | 見送る。起票 I-new-cross-line-code-after-inline-html。許す側の形にしたので、1 行のインラインのコードの中の `<pre>`・`<!--` があると、その行から文書の終わりまで組を作らない（前の版より範囲が広がる）。`<`・`|`・`\`・`]:` がコードの中にある行も普通の行でないので、空行の前まで組を作らない。どれも組を作らない側（422 か置き換え）で、黙って保存になる側ではない |
+
+5 MiB の本文を ReplacePlaceholders に通した時間（手元。d3b7724a と直した版を同じ機械で測った）:
+
+| 本文（5 MiB の繰り返し） | d3b7724a | 直した版 |
+|---|---|---|
+| 容器の中のフェンス（`- ` の後ろにバッククォート 3 つ） | 25.53 秒 | 0.91 秒 |
+| 引用の中のチルダのフェンス（`> ~~~`） | 24.01 秒 | 0.63 秒 |
+| `<pre>` と `</pre>` の交互 | 0.99 秒 | 0.40 秒 |
+| 地の文（`` a `b` {{id}} ``） | 3.16 秒 | 1.67 秒 |
+
+検査は R-new20 の ## 対応に書いた。
