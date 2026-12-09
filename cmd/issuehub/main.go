@@ -28,7 +28,9 @@ const usage = `使い方:
     issuehub records get <project> <ID> [--at <改訂>] [--json]
     issuehub changesets list <project> [--json]
     issuehub records checkout <project> <ID>... [--dir <dir>]
-                                       記録を <dir>/<置き場>/<ID>-<slug>.md に取り出す (控えは <dir>/.issuehub/state.json。一式の置き場には書かない)
+                                       記録を <dir>/<置き場>/<ID>-<slug>.md に取り出す (控えは <dir>/.issuehub/state.json。一式の置き場には書かない。
+                                       別のプロジェクトか別の世代 (作り直した後) の控えがある置き場には書かないので、別の <dir> に取り出す。
+                                       控えと違うファイルがあれば何も書かずに止まる。slug が変わった記録の前のファイルは消さずに残す)
     issuehub records status [<dir>]    取り出した本文の SHA-256 と比べて変わったファイルを出す
     issuehub reviews kit <project> <Review の ID> --dir <dir>
                                        ネットワークの無いレビュアーに渡す一式を、空か無い <dir> に取り出す (控えは <dir>/kit.json)

@@ -126,7 +126,8 @@ func isTempName(name string) bool { return tempNameRe.MatchString(name) }
 var beforeWorkdirRename func(rel string) error
 
 // writeTarget は置き場の rel に書いてよいかを、書く前に確かめる。無ければ nil、通常のファイルならその情報を返す。
-// symlink か通常のファイルでなければ、指す先が置き場の中でも誤り (rename は symlink を置き換えてしまう)。
+// symlink か通常のファイルでなければ、指す先が置き場の中でも誤り (rename は symlink を置き換えてしまう)。誤りの文は
+// 読む口でも使うので、何をしなかったか (書いていない・送っていない) は呼ぶ側が足す。
 func writeTarget(root *os.Root, rel string) (os.FileInfo, error) {
 	p, err := localPath(rel)
 	if err != nil {
@@ -140,7 +141,7 @@ func writeTarget(root *os.Root, rel string) (os.FileInfo, error) {
 		return nil, err
 	}
 	if !fi.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s は symlink か通常のファイルでないので書かない (何も書いていない)。通常のファイルに置き換えてから流し直す", rel)
+		return nil, fmt.Errorf("%s は symlink か通常のファイルでない。通常のファイルに置き換えてから流し直す", rel)
 	}
 	return fi, nil
 }
@@ -384,8 +385,9 @@ func cmdRecordsCheckout(e env, args []string) error {
 	// 照らす (書き先の種類は writeFileIn も確かめるが、ほかの記録を書き終えた後になる。控えの書き先は loadState が確かめた)。
 	// 上書きするファイルは控えの本文のままか取り出す本文と同じ、外れるファイルは控えの本文のままでなければ、何も書かずに
 	// 止まる。外れるファイルは消さずに残して知らせる (issuehub は置き場のファイルを消さない)
-	kept, left := []string{}, []string{}
-	// check は path のファイルが控えの本文のまま (か、body が空でなく body と同じ) か。ファイルが無ければ空文字を返す
+	edited, untracked, left := []string{}, []string{}, []string{}
+	// check は path のファイルが控えの本文のまま (か、body が空でなく body と同じ) か。違えば、控えにあるファイル (未送信の
+	// 編集。push で送れる) と控えに無いファイル (push では送れない) に分けて控える。ファイルが無ければ空文字を返す
 	check := func(id, path, body string) (string, error) {
 		fi, err := writeTarget(root, path)
 		if err != nil || fi == nil {
@@ -396,7 +398,11 @@ func cmdRecordsCheckout(e env, args []string) error {
 			return "", err
 		}
 		if (body == "" || string(raw) != body) && sha256Of(raw) != taken[path] {
-			kept = append(kept, id+" ("+path+")")
+			if _, ok := taken[path]; ok {
+				edited = append(edited, id+" ("+path+")")
+			} else {
+				untracked = append(untracked, id+" ("+path+")")
+			}
 		}
 		return path, nil
 	}
@@ -404,22 +410,29 @@ func cmdRecordsCheckout(e env, args []string) error {
 	for _, d := range docs {
 		paths[d.ID] = recordFilePath(d.ID, d.Slug)
 		if _, err := check(d.ID, paths[d.ID], d.Body); err != nil {
-			return err
+			return fmt.Errorf("%v (何も書いていない)", err)
 		}
 	}
 	for _, r := range old.Records {
 		if p, ok := paths[r.ID]; ok && p != r.Path && !kit && oldErr == nil {
 			there, err := check(r.ID, r.Path, "")
 			if err != nil {
-				return err
+				return fmt.Errorf("%v (何も書いていない)", err)
 			}
 			if there != "" {
 				left = append(left, there)
 			}
 		}
 	}
-	if len(kept) > 0 {
-		return fmt.Errorf("控えと違うファイルがある (未送信の編集か、控えに無いファイル。何も書いていない): %s。送るなら records push、手元を残したまま取り出すなら別の置き場に records checkout して差分を移す、編集を捨てるならそのファイルを消してから流し直す", strings.Join(kept, "・"))
+	stops := []string{}
+	if len(edited) > 0 {
+		stops = append(stops, fmt.Sprintf("控えと違うファイル (未送信の編集) がある: %s。送るなら records push、手元を残したまま取り出すなら別の置き場に records checkout して差分を移す、編集を捨てるならそのファイルを消してから流し直す", strings.Join(edited, "・")))
+	}
+	if len(untracked) > 0 {
+		stops = append(stops, fmt.Sprintf("控えに無いファイルがある (records push では送れない): %s。手元を残したまま取り出すなら別の置き場に records checkout して差分を移す、要らなければそのファイルを消してから流し直す", strings.Join(untracked, "・")))
+	}
+	if len(stops) > 0 {
+		return fmt.Errorf("何も書いていない。%s", strings.Join(stops, "。"))
 	}
 	if oldErr == nil && !kit {
 		// 前に取り出した記録の控えを、取り出した版のまま残す (同じ記録は今の版で置き換える)
@@ -527,11 +540,17 @@ func cmdRecordsPush(e env, args []string) error {
 	defer unlock()
 	st, kit, err := loadState(root)
 	if err != nil {
-		return err
+		return fmt.Errorf("%v (何も送っていない)", err)
 	}
 	changed, missing, err := changedFiles(root, st)
 	if err != nil {
 		return err
+	}
+	// 送った記録は取り出し直して書くので、書き先を送る前に確かめる (送った後の取り出し直しで止まらない)
+	for _, r := range changed {
+		if _, err := writeTarget(root, r.Path); err != nil {
+			return fmt.Errorf("%v (何も送っていない)", err)
+		}
 	}
 	if len(missing) > 0 {
 		ids := []string{}
@@ -863,7 +882,7 @@ func cmdReviewsKit(e env, args []string) error {
 	}
 	// 控えの書き先 (空のディレクトリは空と数えるので、同じ名前のディレクトリがありうる) を本文より先に確かめる
 	if _, err := writeTarget(root, kitFile); err != nil {
-		return err
+		return fmt.Errorf("%v (何も書いていない)", err)
 	}
 	if afterWorkdirCheck != nil {
 		afterWorkdirCheck("kit")

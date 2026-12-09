@@ -1078,7 +1078,7 @@ func TestCheckoutKeepsUnsentEdits(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFile(t, filepath.Join(other, "plans", "P-0001-sample.md"), "控えに無いファイル\n")
-	if r := runWith(client, "records", "checkout", "sample", "P-0001", "--dir", other); r.code == 0 || !strings.Contains(r.stderr, "控えと違う") {
+	if r := runWith(client, "records", "checkout", "sample", "P-0001", "--dir", other); r.code == 0 || !strings.Contains(r.stderr, "控えに無い") || strings.Contains(r.stderr, "送るなら records push") {
 		t.Fatalf("控えに無いファイルのある置き場への checkout = %+v", r)
 	}
 }
@@ -1225,14 +1225,18 @@ func TestStateTargetCheckedBeforeWriting(t *testing.T) {
 		t.Skipf("symlink を作れない: %v", err)
 	}
 	renameSlug(t, client, "P-0001", "renamed")
-	if r := runWith(client, "records", "checkout", "sample", "P-0001", "--dir", dir); r.code == 0 || !strings.Contains(r.stderr, "symlink") {
+	// 誤りの文は口ごとに 1 回だけ、何をしなかったかを添える (読むだけの status は書く話をしない)
+	if r := runWith(client, "records", "checkout", "sample", "P-0001", "--dir", dir); r.code == 0 || !strings.Contains(r.stderr, "symlink") || strings.Count(r.stderr, "何も書いていない") != 1 {
 		t.Fatalf("控えが symlink の置き場への checkout = %+v", r)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "plans", "P-0001-renamed.md")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("止まった checkout が本文を書いた: %v", err)
 	}
+	if r := runWith(client, "records", "status", dir); r.code == 0 || !strings.Contains(r.stderr, "symlink") || strings.Contains(r.stderr, "書") {
+		t.Fatalf("控えが symlink の置き場の status = %+v", r)
+	}
 	writeFile(t, plan, body+"\n送る。\n")
-	if r := runWith(client, "records", "push", dir, "-m", "送る"); r.code == 0 || !strings.Contains(r.stderr, "symlink") {
+	if r := runWith(client, "records", "push", dir, "-m", "送る"); r.code == 0 || !strings.Contains(r.stderr, "symlink") || strings.Count(r.stderr, "何も送っていない") != 1 {
 		t.Fatalf("控えが symlink の置き場からの push = %+v", r)
 	}
 	if readFile(t, plan) != body+"\n送る。\n" || readFile(t, stateCopy) != state {
@@ -1248,6 +1252,35 @@ func TestStateTargetCheckedBeforeWriting(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(broken, "plans")); !errors.Is(err, os.ErrNotExist) || readFile(t, brokenState) != "{壊れた" {
 		t.Fatalf("止まった checkout が書いた: %v", err)
+	}
+}
+
+// push は送る前に、送る記録のファイルの書き先を確かめる。symlink にした記録のファイルは、何も送らずに止まる
+// (送った後の取り出し直しで止まらない)。
+func TestPushChecksRecordTargetsBeforeSending(t *testing.T) {
+	client, _, _ := clientFixture(t)
+	dir := t.TempDir()
+	mustRun(t, client, "records", "checkout", "sample", "I-0001", "--dir", dir)
+	issue := filepath.Join(dir, "issues", "I-0001-sample.md")
+	target := filepath.Join(dir, "real.md")
+	writeFile(t, target, readFile(t, issue)+"\n送る。\n")
+	if err := os.Remove(issue); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("..", "real.md"), issue); err != nil {
+		t.Skipf("symlink を作れない: %v", err)
+	}
+	version := projectVersion(t, client)
+	statePath := filepath.Join(dir, filepath.FromSlash(stateFile))
+	state := readFile(t, statePath)
+	for _, extra := range [][]string{{"--dry-run"}, {}} {
+		args := append([]string{"records", "push", dir, "-m", "送る"}, extra...)
+		if r := runWith(client, args...); r.code == 0 || !strings.Contains(r.stderr, "symlink") || !strings.Contains(r.stderr, "何も送っていない") || strings.Contains(r.stderr, "版") {
+			t.Fatalf("記録のファイルが symlink の push %v = %+v", extra, r)
+		}
+	}
+	if projectVersion(t, client) != version || readFile(t, statePath) != state {
+		t.Fatal("止まった push が送ったか控えを書いた")
 	}
 }
 
@@ -1315,6 +1348,15 @@ func TestCheckoutDoesNotDropTakenRecords(t *testing.T) {
 	}
 	if st := readFile(t, filepath.Join(clean, filepath.FromSlash(stateFile))); !strings.Contains(st, "plans/P-0001-third.md") || strings.Contains(st, "plans/P-0001-again.md") {
 		t.Fatalf("控えが今のパスに付け替わらない: %s", st)
+	}
+	// slug が元に戻ると、残った前のファイル (控えに無い) で止まる。push では送れないので、push を案内しない
+	writeFile(t, cleanOld, cleanBody+"\n残ったファイルへの編集。\n")
+	renameSlug(t, client, "P-0001", "again")
+	if r := runWith(client, "records", "checkout", "sample", "P-0001", "--dir", clean); r.code == 0 || !strings.Contains(r.stderr, "控えに無い") || !strings.Contains(r.stderr, "plans/P-0001-again.md") || strings.Contains(r.stderr, "送るなら records push") {
+		t.Fatalf("slug が元に戻った置き場への checkout = %+v", r)
+	}
+	if readFile(t, cleanOld) != cleanBody+"\n残ったファイルへの編集。\n" {
+		t.Fatal("止まった checkout が書いた")
 	}
 	// 作り直した後は、前の世代の控えがある置き場に取り出さない (別の置き場を使う)
 	if r := runWith(vars, "projects", "drop", "sample", "--confirm", "sample"); r.code != 0 {

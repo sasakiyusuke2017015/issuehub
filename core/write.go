@@ -47,34 +47,37 @@ var (
 	// 1 行で 1 つのブロック: 見出し・表の行・引用の行・区切り線・setext の下線。
 	oneLineBlockRe = regexp.MustCompile(`^ {0,3}(#{1,6}(\s|$)|\||>|(\*[ \t]*){3,}$|(_[ \t]*){3,}$|(-[ \t]*){3,}$|-+[ \t]*$|=+[ \t]*$)`)
 	listItemRe     = regexp.MustCompile(`^ {0,3}([-*+]|\d+[.)])(\s|$)`)
-	htmlStartRe    = regexp.MustCompile(`^ {0,3}<`)
-	commentStartRe = regexp.MustCompile(`^ {0,3}<!--`)
+	// コードのスパンより強く結ぶ要素 (バックスラッシュの打ち消し・生の HTML・自動リンク。後ろ 2 つは `<` で始まる) と、
+	// リンクの参照の定義の形 (題名が行をまたげる)。
+	strongRe = regexp.MustCompile(`[\\<]|^ {0,3}\[[^\]]*\]:`)
 )
 
-// htmlBlock は blockBreak が行をまたいで持つ、HTML のかたまりの中にいるか。
-type htmlBlock int
+// pairing は blockBreak が行をまたいで持つ、行をまたぐコードの組を作ってよいか。
+type pairing int
 
 const (
-	outsideHTML htmlBlock = iota
-	inComment             // `<!--` の行から `-->` を含む行まで
-	inHTML                // `<` で始まるほかの行から空行の前まで
+	canPair   pairing = iota
+	inComment         // 閉じない `<!--` の行から `-->` を含む行まで。その後は noPair
+	noPair            // strongRe に当たる行から空行の前まで
 )
 
 // blockBreak は、行の前で段落が終わるか (before) と、行が 1 行で 1 つのブロックで後ろでも終わるか (alone)。state は
-// 前の行までの HTML のかたまりで、この行の後の値に進める。前で終わるのは空行・箇条書きの行と、1 行で 1 つのブロックの行。
-// 引用の行・HTML のかたまりの行 (複数行のコメントと HTML のブロックの始まりから終わりまで) は段落として読まず、行ごとに
-// 閉じる (行をまたぐコードにしない側に倒す)。フェンスの行は呼ぶ側が扱う (state は変えない)。
-func blockBreak(line string, state *htmlBlock) (before, alone bool) {
+// 前の行までの組の作り方で、この行の後の値に進める。前で終わるのは空行・箇条書きの行と、1 行で 1 つのブロックの行。
+// 行をまたぐコードの組は、CommonMark でコードのスパンより強く結ぶ要素が無い段落の中だけで作る: strongRe に当たる行
+// (行の途中から始まって行をまたぐ生の HTML がありうる) から空行の前まで、閉じない HTML コメントは `-->` の行の後の空行の
+// 前までを、1 行で 1 つのブロックとして行ごとに判定する (前の行ごとの判定と同じ結果になる側に倒す)。
+// フェンスの行は呼ぶ側が扱う (state は変えない)。
+func blockBreak(line string, state *pairing) (before, alone bool) {
 	blank := jsTrim(line) == ""
 	switch *state {
 	case inComment:
 		if strings.Contains(line, "-->") {
-			*state = outsideHTML
+			*state = noPair
 		}
 		return true, true
-	case inHTML:
+	case noPair:
 		if blank {
-			*state = outsideHTML
+			*state = canPair
 			return true, false
 		}
 		return true, true
@@ -82,13 +85,11 @@ func blockBreak(line string, state *htmlBlock) (before, alone bool) {
 	switch {
 	case blank:
 		return true, false
-	case commentStartRe.MatchString(line):
-		if !strings.Contains(line[strings.Index(line, "<!--")+4:], "-->") {
+	case strongRe.MatchString(line):
+		*state = noPair
+		if at := strings.LastIndex(line, "<!--"); at >= 0 && !strings.Contains(line[at+4:], "-->") {
 			*state = inComment
 		}
-		return true, true
-	case htmlStartRe.MatchString(line):
-		*state = inHTML
 		return true, true
 	case oneLineBlockRe.MatchString(line):
 		return true, true
@@ -105,7 +106,7 @@ func codeRanges(lines []string) [][][2]int {
 	marks := fenceMarks(lines)
 	type run struct{ line, at, n int }
 	var runs []run
-	html := outsideHTML
+	pair := canPair
 	flush := func() {
 		next := make([]int, len(runs))
 		last := map[int]int{}
@@ -143,7 +144,7 @@ func codeRanges(lines []string) [][][2]int {
 			out[i] = [][2]int{{0, len(line)}}
 			continue
 		}
-		before, alone := blockBreak(line, &html)
+		before, alone := blockBreak(line, &pair)
 		if before {
 			flush()
 		}
