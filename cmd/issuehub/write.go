@@ -36,20 +36,35 @@ func postJSON(e env, url string, in any) (store.WriteResult, error) {
 		return res, err
 	}
 	var last error
+	unknown := false
 	for attempt := range postAttempts {
 		if attempt > 0 {
 			time.Sleep(postRetryWait * time.Duration(attempt))
 		}
-		res, retry, err := postOnce(url, token, body)
-		if err == nil || !retry {
+		res, outcome, err := postOnce(url, token, body)
+		if err == nil || outcome == postFinal {
 			return res, err
 		}
+		unknown = unknown || outcome == postUnknown
 		last = err
+	}
+	if unknown {
+		// 送り直しを使い切った。先の試行が入っていれば、同じコマンドを流し直すと別の opId で二重に入る
+		return res, fmt.Errorf("%w (先の送信は応答の前に切れたので、入っているかもしれない。流し直す前に changesets list か記録の一覧で確かめる)", last)
 	}
 	return res, last
 }
 
 const postAttempts = 3
+
+// postOutcome は 1 回の送信の失敗の種類。
+type postOutcome int
+
+const (
+	postFinal   postOutcome = iota // 送り直さない (成功・断られた)
+	postRefused                    // 入れる前に断られた (503)。同じ opId で送り直す
+	postUnknown                    // 入ったか分からない (応答の前に切れた・成功の本文が途中で切れた)。同じ opId で送り直す
+)
 
 var postRetryWait = time.Second
 
@@ -147,44 +162,47 @@ func newUUID() (string, error) {
 	return h[0:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:], nil
 }
 
-// postOnce は 1 回送る。retry は同じ opId で送り直してよい失敗か。
-func postOnce(url, token string, body []byte) (store.WriteResult, bool, error) {
+// postOnce は 1 回送る。失敗の種類で、同じ opId で送り直すかと、入ったか分からないかを返す。
+func postOnce(url, token string, body []byte) (store.WriteResult, postOutcome, error) {
 	var res store.WriteResult
 	req, err := http.NewRequest("POST", url, bytes.NewReader(body))
 	if err != nil {
-		return res, false, err
+		return res, postFinal, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+token)
 	r, err := httpClient.Do(req)
 	if err != nil {
-		return res, true, err
+		return res, postUnknown, err
 	}
 	defer r.Body.Close()
 	if r.StatusCode != 200 && r.StatusCode != 201 {
+		outcome := postFinal
+		if r.StatusCode == 503 {
+			outcome = postRefused
+		}
 		var e struct {
 			Error, Code string
 			Details     any
 		}
 		if json.NewDecoder(r.Body).Decode(&e) == nil && e.Error != "" {
-			retry := r.StatusCode == 503
 			if e.Details != nil {
 				d, _ := json.Marshal(e.Details)
-				return res, retry, fmt.Errorf("%s (%d %s) %s", e.Error, r.StatusCode, e.Code, d)
+				return res, outcome, fmt.Errorf("%s (%d %s) %s", e.Error, r.StatusCode, e.Code, d)
 			}
-			return res, retry, fmt.Errorf("%s (%d %s)", e.Error, r.StatusCode, e.Code)
+			return res, outcome, fmt.Errorf("%s (%d %s)", e.Error, r.StatusCode, e.Code)
 		}
-		return res, r.StatusCode == 503, fmt.Errorf("%s: %s", url, r.Status)
+		return res, outcome, fmt.Errorf("%s: %s", url, r.Status)
 	}
 	// 成功の状態の後に本文が途中で切れたら、入ったかが分からないので同じ opId で送り直す (保存済みの結果が返る)
 	raw, err := io.ReadAll(r.Body)
 	if err != nil {
-		return res, true, fmt.Errorf("書き込みの応答が途中で切れた: %v", err)
+		return res, postUnknown, fmt.Errorf("書き込みの応答が途中で切れた: %v", err)
 	}
 	if err := json.Unmarshal(raw, &res); err != nil {
-		return res, true, fmt.Errorf("書き込みの応答が読めない: %v", err)
+		return res, postUnknown, fmt.Errorf("書き込みの応答が読めない: %v", err)
 	}
-	return res, false, nil
+	return res, postFinal, nil
 }
 
 // printWrite は書き込みの結果を出す (作った記録の ID を 1 行ずつ・版)。
