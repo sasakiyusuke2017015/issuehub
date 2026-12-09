@@ -151,6 +151,22 @@ func TestCodeRangesAcrossLines(t *testing.T) {
 		"a `x {{new:zz}}\r\r\nb`\n",
 		"a `x {{new:zz}}\n\r \nb`\n",
 		"\xef\xbb\xbf# h `x {{new:zz}}\nb ` c\n",
+		// fenceMarks がフェンスと読む行にも、空行で終わらない生の HTML の始まりを当てる (CommonMark では字下げ 4 文字の
+		// 行はインデントのコード、空行で終わる HTML のブロックの中の行は HTML で、どちらもフェンスを開かない)
+		"    ```\n\n<pre>\n```\n\nx `x {{new:zz}}\ny`\n\n</pre>\n",
+		"<div>\n```\n\n<pre>\n```\n\nx `x {{new:zz}}\ny`\n\n</pre>\n",
+		// 本当のフェンスの中の行でも、生の HTML の始まりと容器の印の後ろのフェンスがあれば組にしない (安全側。CommonMark では
+		// 次の 2 つの最後の段落の組はコード)
+		"```\n<!-- c\n```\n\nx `x {{new:zz}}\ny`\n\n-->\n",
+		"````\n- ```\n````\n\nx `x {{new:zz}}\ny`\n",
+		// fenceMarks の開閉の読みと CommonMark の読みが違いうる行 (字下げが 4 文字以上・タブ・空白とタブでない空白の文字、
+		// 閉じる行の後ろの空白とタブでない空白の文字) からは、文書の終わりまで組にしない (安全側。次の 5 つは CommonMark
+		// では最後の段落もフェンスかインデントのコードの中)
+		"    ```\n\n```\n\nx `x {{new:zz}}\ny`\n",
+		"\t~~~\n\n~~~\n\nx `x {{new:zz}}\ny`\n",
+		"　```\n\n```\n\nx `x {{new:zz}}\ny`\n",
+		"```\nz\n    ```\n\nx `x {{new:zz}}\ny`\n",
+		"```\nz\n```　\n\nx `x {{new:zz}}\ny`\n",
 	} {
 		if _, unresolved := ReplacePlaceholders(text, resolve); !reflect.DeepEqual(unresolved, []string{"{{new:zz}}"}) {
 			t.Errorf("%q: 解決できない語を返さない: %v", text, unresolved)
@@ -207,8 +223,8 @@ func inlineRanges(line string) [][2]int {
 // 行をまたぐインラインのコードが無い本文では、コードの範囲は行ごとの判定と同じ。決まった行の組み合わせの全部の並びで
 // 比べ、行ごとの判定と違う所は、どれも段落の中で続く行にまたがるコードでなければならない。通してよい差は、実装の
 // 関数を呼ばずに、試験の中で行の種類から決める (許す側): 組にしてよいのは、空行で区切った塊の全部の行が普通の
-// 地の文の種類で、空行で終わらないかたまり (生の HTML・容器の中のフェンス) の始まりより後でもない塊の、隣り合う
-// 2 行だけ。組の端の行も、組の外の部分は行ごとの判定と同じ範囲でなければならない。
+// 地の文の種類で、空行で終わらないかたまり (生の HTML・容器の中のフェンス。フェンスの中と読んだ行も) の始まりと、
+// CommonMark と読みの違いうるフェンスの開き・閉じより後でもない塊の、隣り合う 2 行だけ。組の端の行も、組の外の部分は行ごとの判定と同じ範囲でなければならない。
 func TestCodeRangesMatchPerLineWithoutCrossLineCode(t *testing.T) {
 	const (
 		other = iota // 普通の地の文でない行 (見出し・区切り・引用・表・箇条書き・字下げ・強く結ぶ要素など)。その塊は組にしない
@@ -261,7 +277,15 @@ func TestCodeRangesMatchPerLineWithoutCrossLineCode(t *testing.T) {
 		{"\t", blank},
 		{"```", fence},
 		{"~~~", fence},
+		{"<pre>", raw},
+		{"    ```", fence},
+		{"\t~~~", fence},
+		{"```　", fence},
 	}
+	// specFence はフェンスの行のうち、fenceMarks の開く・閉じる読みを CommonMark も同じに読む形 (字下げが空白 3 文字まで・
+	// 閉じる行の後ろは空白とタブだけ)。ほかの行で fenceMarks が開くか閉じると読んだら、文書の終わりまで組にしない
+	specOpen := map[string]bool{"```": true, "~~~": true, "```　": true}
+	specClose := map[string]bool{"```": true, "~~~": true}
 	const size = 4
 	n := len(kinds)
 	total := 1
@@ -296,6 +320,16 @@ func TestCodeRangesMatchPerLineWithoutCrossLineCode(t *testing.T) {
 		}
 		for i, k := range seq {
 			kind := kinds[k].kind
+			// fenceMarks がフェンスと読んだ行も、空行で終わらないかたまりの始まり (生の HTML と、中の行の容器の印の後ろの
+			// フェンスやフェンスの記号で始まる行) と、CommonMark と読みの違いうる開き・閉じは、文書の終わりまで組にしない
+			switch {
+			case marks[i] == FenceOpen && !specOpen[lines[i]], marks[i] == FenceClose && !specClose[lines[i]]:
+				never = true
+			case marks[i] == FenceInside && (kind == raw || kind == fence):
+				never = true
+			case marks[i] != FenceNone && kind == raw:
+				never = true
+			}
 			if marks[i] != FenceNone {
 				kind = fence
 			}

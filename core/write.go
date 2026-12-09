@@ -135,8 +135,8 @@ func rawOpen(line string) bool {
 // 塊に分け、塊の全部の行が普通の地の文の行 (plainLine) の塊だけで組を作る。そうした塊は CommonMark と GFM で 1 つの
 // 段落になる。1 行でも普通でない行 (フェンスの行を含む) のある塊は、後ろの行が前の行の読み方を決める形 (表の見出しの
 // 行・複数行のリンクの参照の定義のラベル) もあるので、全部の行を行ごとに判定する。空行で終わらないかたまり (同じ行で
-// 閉じない生の HTML・容器の印の後ろのフェンス) の始まりから文書の終わりまでは組を作らない: 中の行は空行をまたいで普通の
-// 行の形で続く。終わりの印は追わない (追い違えると黙って組を作る側に倒れる)。
+// 閉じない生の HTML・容器の印の後ろのフェンス) の始まりと、fenceMarks の開閉の読みが CommonMark と違いうる行から文書の
+// 終わりまでは組を作らない (stopsPairing。フェンスの中と読んだ行も見る): 中の行は空行をまたいで普通の行の形で続く。終わりの印は追わない (追い違えると黙って組を作る側に倒れる)。
 func pairable(lines []string, marks []FenceMark) []bool {
 	out := make([]bool, len(lines))
 	start, plain := 0, true
@@ -152,7 +152,7 @@ func pairable(lines []string, marks []FenceMark) []bool {
 			start, plain = i+1, true
 			continue
 		}
-		if !fenced && (rawOpen(line) || fenceOpen(line)) {
+		if stopsPairing(line, marks[i]) {
 			// この行の塊から文書の終わりまで組を作らない (out は偽のまま)
 			return out
 		}
@@ -160,6 +160,44 @@ func pairable(lines []string, marks []FenceMark) []bool {
 	}
 	closeBlock(len(lines))
 	return out
+}
+
+// stopsPairing は、その行から文書の終わりまで行をまたぐ組を作らない行か。fenceMarks がフェンスと読んだ行も見る
+// (fenceMarks の読みが CommonMark と違えば、フェンスの中と読んだ行は実は生の HTML の中かもしれない):
+//   - どの行でも、同じ行で閉じない生の HTML の始まり
+//   - フェンスの中の行と外の行で、容器の印の後ろのフェンス (fenceOpen。フェンスの記号で始まる行も当たる)
+//   - fenceMarks が開く・閉じると読んだ行のうち、CommonMark も同じに読むと言えない形 (specFence)
+//
+// 組を作るのは、それより前の全部の行について fenceMarks の読みと仕様の読みが一致すると言える所だけにする。
+func stopsPairing(line string, mark FenceMark) bool {
+	if rawOpen(line) {
+		return true
+	}
+	if mark == FenceOpen || mark == FenceClose {
+		return !specFence(line, mark)
+	}
+	return fenceOpen(line)
+}
+
+// specFence は fenceMarks が開く・閉じると読んだ行を、CommonMark も同じに読むと言える形か: 字下げが空白 3 文字まで
+// (タブ・ほかの空白の文字なし。fenceMarks は JavaScript の空白をいくつでも読み飛ばす)、閉じる行は記号の後ろが空白と
+// タブだけ (fenceMarks は JavaScript の空白を許す)。
+func specFence(line string, mark FenceMark) bool {
+	at := 0
+	for at < len(line) && line[at] == ' ' {
+		at++
+	}
+	if at > 3 || at >= len(line) || line[at] != '`' && line[at] != '~' {
+		return false
+	}
+	if mark != FenceClose {
+		return true
+	}
+	end := at
+	for end < len(line) && line[end] == line[at] {
+		end++
+	}
+	return strings.Trim(line[end:], " \t") == ""
 }
 
 // codeRanges は行ごとの、コードのバイトの範囲 (前から並ぶ [始まり, 終わり))。フェンスの行は行全体。インラインのコードは
