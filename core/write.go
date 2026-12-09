@@ -2,7 +2,7 @@ package core
 
 import (
 	"regexp"
-	"strconv"
+	"slices"
 	"strings"
 
 	"golang.org/x/text/unicode/norm"
@@ -44,24 +44,7 @@ func NoteMentions(text string) []string {
 
 var placeholderTokenRe = regexp.MustCompile(`\{\{(id|new:[^{}\s]*)\}\}`)
 
-// 行の頭の形 (見出し・区切り線・表・箇条書き・フェンス) は、字下げと容器の印 (引用の `>`・箇条書きの印) を
-// いくつでも除いた中身の頭で当てる (CommonMark では箇条書きや引用の中でもブロックが始まる。深い字下げの段落の続きの
-// 行も当たるが、組を作らない側に倒れるだけ)。
-const containerPrefix = `^(?:[ \t]*(?:>|(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)))*[ \t]*`
-
 var (
-	// 1 行で 1 つのブロック: 見出し・表の行・引用の行・区切り線・setext の下線。
-	oneLineBlockRe = regexp.MustCompile(`^ {0,3}(#{1,6}(\s|$)|\||>|(\*[ \t]*){3,}$|(_[ \t]*){3,}$|(-[ \t]*){3,}$|-+[ \t]*$|=+[ \t]*$)`)
-	listItemRe     = regexp.MustCompile(`^[ \t]*([-*+]|\d+[.)])(\s|$)`)
-	// コードのスパンより強く結ぶ要素 (バックスラッシュの打ち消し・生の HTML・自動リンク。後ろ 2 つは `<` で始まる) と、
-	// リンクの参照の定義の形 (題名が行をまたげる。行のどこにあっても当てる)。
-	strongRe = regexp.MustCompile(`[\\<]|\]:`)
-	// インデントのコードブロックの行 (段落の続きでないときだけ)。
-	indentedCodeRe = regexp.MustCompile(`^( {4}| {0,3}\t)`)
-	// GFM の表の区切りの行 (`|`・`:`・`-` と空白だけで、`|` と `-` を含む)。
-	tableDelimRe = regexp.MustCompile(`^[|:-][|:\- \t]*$`)
-	// 中身の頭のフェンスの始まり (fenceMarks は容器の印の後ろのフェンスを見ない)。
-	fenceStartRe = regexp.MustCompile("^(`{3,}|~{3,})")
 	// 空行で終わらない生の HTML の始まり (行のどこにあっても当てる): コメントと、CommonMark の HTML のブロックの
 	// 種類 1 (pre・script・style・textarea)・3 (処理命令)・4 (宣言)・5 (CDATA)。
 	rawStartRe = regexp.MustCompile(`(?i)<!--|<(?:pre|script|style|textarea)(?:\s|>|$)|<\?|<!\[cdata\[|<![a-z]`)
@@ -74,59 +57,54 @@ var (
 	}
 )
 
-// blockContent は字下げと容器の印を除いた行の中身 (containerPrefix に当たる所の後ろ。正規表現は遅いので手で読む)。
-func blockContent(line string) string {
+// plainLine は行をまたぐコードの組の端になれる普通の地の文の行: 字下げが空白 3 文字まで (タブなし) で、中身の
+// 最初の文字がブロックの印になりうる文字 (# > | - * + = _ ~) でなく、番号の印 (数字の後ろに . か )) で始まらず、
+// 行のどこにも \ と < と | と ]: が無い。当たらない行は全部、行ごとに判定する (迷う形は組にしない側)。
+func plainLine(line string) bool {
 	at := 0
-	for {
-		c := at
-		for c < len(line) && (line[c] == ' ' || line[c] == '\t') {
-			c++
-		}
-		k := c
-		switch {
-		case k < len(line) && line[k] == '>':
-			at = k + 1
-			continue
-		case k < len(line) && (line[k] == '-' || line[k] == '*' || line[k] == '+'):
-			k++
-		default:
-			for k < len(line) && k-c < 9 && line[k] >= '0' && line[k] <= '9' {
-				k++
-			}
-			if k == c || k == len(line) || line[k] != '.' && line[k] != ')' {
-				return line[c:]
-			}
-			k++
-		}
-		switch {
-		case k == len(line):
-			at = k
-		case line[k] == ' ' || line[k] == '\t':
-			at = k + 1
-		default:
-			return line[c:]
-		}
+	for at < len(line) && line[at] == ' ' {
+		at++
 	}
-}
-
-func isTableDelim(line string) bool {
-	if !strings.Contains(line, "|") {
+	if at > 3 || at < len(line) && (line[at] == '\t' || strings.IndexByte("#>|-*+=_~", line[at]) >= 0) {
 		return false
 	}
-	c := blockContent(line)
-	return tableDelimRe.MatchString(c) && strings.Contains(c, "|") && strings.Contains(c, "-")
+	digits := at
+	for digits < len(line) && line[digits] >= '0' && line[digits] <= '9' {
+		digits++
+	}
+	if digits > at && digits < len(line) && (line[digits] == '.' || line[digits] == ')') {
+		return false
+	}
+	return !strings.ContainsAny(line, `\<|`) && !strings.Contains(line, "]:")
 }
 
-// rawOpen は、行を左から読んで、空行で終わらない生の HTML が行の終わりで開いたままなら、その終わりの印を返す。
-// 始まりの後ろに同じ行で終わりの印があれば閉じて続きを読む。
-func rawOpen(line string) *regexp.Regexp {
+// fenceOpen は、容器の印 (引用の >・箇条書きの印と番号) の後ろでフェンスが始まる行 (fenceMarks は見ない) か。
+func fenceOpen(line string) bool {
+	if !strings.Contains(line, "```") && !strings.Contains(line, "~~~") {
+		return false
+	}
+	c := strings.TrimLeft(line, " \t>-*+.)0123456789")
+	if len(c) < 3 || c[0] != '`' && c[0] != '~' {
+		return false
+	}
+	n := 0
+	for n < len(c) && c[n] == c[0] {
+		n++
+	}
+	// バッククォートのフェンスの情報文字列にはバッククォートを書けない (インラインのコードと見分ける)
+	return n >= 3 && (c[0] == '~' || strings.IndexByte(c[n:], '`') < 0)
+}
+
+// rawOpen は、行を左から読んで、空行で終わらない生の HTML が行の終わりで開いたままか。始まりの後ろに同じ行で
+// 終わりの印があれば閉じて続きを読む。
+func rawOpen(line string) bool {
 	if !strings.Contains(line, "<") {
-		return nil
+		return false
 	}
 	for at := 0; ; {
 		m := rawStartRe.FindStringIndex(line[at:])
 		if m == nil {
-			return nil
+			return false
 		}
 		start := line[at+m[0] : at+m[1]]
 		var end *regexp.Regexp
@@ -145,99 +123,47 @@ func rawOpen(line string) *regexp.Regexp {
 		at += m[1]
 		loc := end.FindStringIndex(line[at:])
 		if loc == nil {
-			return end
+			return true
 		}
 		at += loc[1]
 	}
 }
 
-// fenceOpen は、中身の頭がフェンスの始まりなら、それを閉じる行の形を返す。
-func fenceOpen(line string) *regexp.Regexp {
-	if !strings.Contains(line, "```") && !strings.Contains(line, "~~~") {
-		return nil
-	}
-	c := blockContent(line)
-	run := fenceStartRe.FindString(c)
-	// バッククォートのフェンスの情報文字列にはバッククォートを書けない (インラインのコードと見分ける)
-	if run == "" || run[0] == '`' && strings.Contains(c[len(run):], "`") {
-		return nil
-	}
-	return regexp.MustCompile(containerPrefix + regexp.QuoteMeta(run[:1]) + "{" + strconv.Itoa(len(run)) + ",}[ \t]*$")
-}
-
-// blockOpen は、行で空行で終わらないかたまりが開いたままなら、その終わりの形を返す。
-func blockOpen(line string) *regexp.Regexp {
-	if end := fenceOpen(line); end != nil {
-		return end
-	}
-	return rawOpen(line)
-}
-
-// pairing は blockBreak が行をまたいで持つ、行をまたぐコードの組を作ってよいか。
-type pairing struct {
-	mode int            // canPair・inRaw (blockOpen が開いたかたまりの終わりの行まで)・noPair (空行の前まで)
-	end  *regexp.Regexp // inRaw の終わりの印
-	open bool           // 段落か箇条書きの項目が続いている (字下げの行が段落の続きになる)
-}
-
+// 行をまたぐコードの組の作り方。
 const (
 	canPair = iota
-	inRaw
-	noPair
+	noPair  // 空行の前まで組を作らない
+	never   // 文書の終わりまで組を作らない
 )
 
-// blockBreak は、行の前で段落が終わるか (before) と、行が 1 行で 1 つのブロックで後ろでも終わるか (alone)。next は
-// 次の行 (表の見出しの行を見分ける)。state は前の行までの組の作り方で、この行の後の値に進める。
-// 行をまたぐコードの組は、中がインラインとして読まれ、空行で終わる段落の中だけで作る。次の行からは組にせず、1 行で
-// 1 つのブロックとして行ごとに判定する (前の行ごとの判定と同じ結果になる側に倒す):
-//   - blockOpen が開いた行 (生の HTML の始まりは行のどこでも、フェンスは中身の頭) から終わりの行まで、その後は空行の前まで
-//     (組にしない間も、空行の前でも、次の始まりを読む)
-//   - strongRe に当たる行・GFM の表の区切りの行とその前の見出しの行・インデントのコードブロックの行から空行の前まで
+// joins は、行が前後の行と行をまたぐコードの組を作れるか。作れない行の前と後ろで段落を切る。mode は前の行までの
+// 組の作り方で、この行の後の値に進める。組を作れるのは canPair の普通の地の文の行 (plainLine) だけ。普通の行の後ろにも
+// 効かせる所だけ状態で持つ:
+//   - 普通でない行から空行の前まで (noPair): 普通でない行で切った段落の残り (左から読む組がずれる)・行をまたぐ HTML の
+//     属性の値は、普通の行の形で続く
+//   - 空行で終わらないかたまり (同じ行で閉じない生の HTML・容器の印の後ろのフェンス) の始まりから文書の終わりまで
+//     (never): 中の行は空行をまたいで普通の行の形で続く。終わりの印を追わない (追い違えると黙って組を作る側に倒れる)
 //
-// 前で終わるのは空行・箇条書きの行と、1 行で 1 つのブロックの行。フェンスの行は呼ぶ側が扱う。
-func blockBreak(line, next string, state *pairing) (before, alone bool) {
-	blank := jsTrim(line) == ""
-	switch state.mode {
-	case inRaw:
-		if loc := state.end.FindStringIndex(line); loc != nil {
-			state.mode = noPair
-			if end := rawOpen(line[loc[1]:]); end != nil {
-				state.mode, state.end = inRaw, end
-			}
-		}
-		return true, true
-	case noPair:
-		if blank {
-			state.mode, state.open = canPair, false
-			return true, false
-		}
-		if end := blockOpen(line); end != nil {
-			state.mode, state.end = inRaw, end
-		}
-		return true, true
+// フェンスの行 (fenceMarks) は呼ぶ側が扱う。
+func joins(line string, mode *int) bool {
+	switch {
+	case *mode == never:
+		return false
+	case jsTrim(line) == "":
+		*mode = canPair
+		return false
+	case rawOpen(line) || fenceOpen(line):
+		*mode = never
+		return false
+	case *mode == noPair || !plainLine(line):
+		*mode = noPair
+		return false
 	}
-	open := state.open
-	state.open = false
-	if blank {
-		return true, false
-	}
-	if end := blockOpen(line); end != nil {
-		state.mode, state.end = inRaw, end
-		return true, true
-	}
-	if strongRe.MatchString(line) || isTableDelim(line) || isTableDelim(next) || (!open && indentedCodeRe.MatchString(line)) {
-		state.mode = noPair
-		return true, true
-	}
-	if oneLineBlockRe.MatchString(line) || oneLineBlockRe.MatchString(blockContent(line)) {
-		return true, true
-	}
-	state.open = true
-	return listItemRe.MatchString(line), false
+	return true
 }
 
 // codeRanges は行ごとの、コードのバイトの範囲 (前から並ぶ [始まり, 終わり))。フェンスの行は行全体。インラインのコードは
-// 同じ長さのバッククォートの連なりで閉じ、同じ段落の中なら行をまたぐ。段落の区切りは blockBreak とフェンスの行で、
+// 同じ長さのバッククォートの連なりで閉じ、同じ段落の中なら行をまたぐ。段落の区切りは joins とフェンスの行で、
 // 終わりまで閉じない連なりはコードにしない。
 // 本文を 1 回たどる: 段落ごとに連なりを並べ、同じ長さの次の連なりを後ろから引いておく。
 func codeRanges(lines []string) [][][2]int {
@@ -245,10 +171,15 @@ func codeRanges(lines []string) [][][2]int {
 	marks := fenceMarks(lines)
 	type run struct{ line, at, n int }
 	var runs []run
-	var pair pairing
+	mode := canPair
+	var next []int
+	last := map[int]int{}
 	flush := func() {
-		next := make([]int, len(runs))
-		last := map[int]int{}
+		if len(runs) == 0 {
+			return
+		}
+		next = slices.Grow(next[:0], len(runs))[:len(runs)]
+		clear(last)
 		for i := len(runs) - 1; i >= 0; i-- {
 			next[i] = -1
 			if j, ok := last[runs[i].n]; ok {
@@ -281,15 +212,10 @@ func codeRanges(lines []string) [][][2]int {
 		if marks[i] != FenceNone {
 			flush()
 			out[i] = [][2]int{{0, len(line)}}
-			pair.open = false
 			continue
 		}
-		next := ""
-		if i+1 < len(lines) {
-			next = lines[i+1]
-		}
-		before, alone := blockBreak(line, next, &pair)
-		if before {
+		join := joins(line, &mode)
+		if !join {
 			flush()
 		}
 		for at := 0; at < len(line); {
@@ -304,7 +230,7 @@ func codeRanges(lines []string) [][][2]int {
 			runs = append(runs, run{i, at, end - at})
 			at = end
 		}
-		if alone {
+		if !join {
 			flush()
 		}
 	}
@@ -314,7 +240,11 @@ func codeRanges(lines []string) [][][2]int {
 
 // eachOutsideCode は、コードの外で始まる re の当たりを、出てくる順に fn に渡す (行の添字と当たりの位置)。
 // 当たりとコードの範囲はどちらも前から並ぶので、行ごとに 1 回ずつたどる。
+// needle がどの行にも無ければ、コードの範囲を求めない。
 func eachOutsideCode(lines []string, needle string, re *regexp.Regexp, fn func(i int, m []int)) {
+	if !slices.ContainsFunc(lines, func(l string) bool { return strings.Contains(l, needle) }) {
+		return
+	}
 	ranges := codeRanges(lines)
 	for i, line := range lines {
 		if !strings.Contains(line, needle) {
