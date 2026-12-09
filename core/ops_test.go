@@ -163,6 +163,32 @@ func TestAppendIssueNoteKeepsTextAndRefusesFence(t *testing.T) {
 	}
 }
 
+// 取り込んだ記録は本文が BOM で始まりうる。表の行 (一覧の題名・ヘッダの項目) は BOM の無い本文と同じに読む。
+func TestFactsOfReadsBOMStartedRecords(t *testing.T) {
+	review, err := ReviewDraft("", ReviewDraftFields{Title: "P-0001 の計画レビュー", Created: "2026-12-08 10:00 JST", Target: "P-0001", TargetVersion: "P-0001@3"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []Record{
+		{ID: "P-0001", Name: "P-0001-x", Kind: KindPlan, Text: opsPlan},
+		{ID: "R-0001", Name: "R-0001-x-review", Kind: KindReview, Text: review},
+		{ID: "I-0001", Name: "I-0001-x", Kind: KindIssue, Text: NewIssueText("I-0001", "課題の題名", "P2", "2026-12-08 10:00 JST", "")},
+		{ID: "F-0001", Name: "F-0001-x", Kind: KindFlow, Text: NewFlowText("F-0001", "フローの題名", "", "2026-12-08 10:00 JST", "I-0001")},
+		{ID: "N-0001", Name: "N-0001-x", Kind: KindNote, Text: "# メモの題名\n\n本文\n"},
+	} {
+		want := FactsOf(r)
+		if want.Title == "" {
+			t.Fatalf("%s: BOM の無い本文の題名が空 (試験の前提)", r.ID)
+		}
+		bom := r
+		bom.Text = "\xef\xbb\xbf" + r.Text
+		got := FactsOf(bom)
+		if got.Title != want.Title || len(got.Fields) != len(want.Fields) || len(got.Links) != len(want.Links) {
+			t.Errorf("%s: BOM で始まる本文の題名 %q・項目 %d・系譜 %d (BOM なしは %q・%d・%d)", r.ID, got.Title, len(got.Fields), len(got.Links), want.Title, len(want.Fields), len(want.Links))
+		}
+	}
+}
+
 // 操作が書く 1 行の値に行の終わりの文字 (単独の \r・U+0085・U+2028・U+2029) があると、書いた行を読む側が別の行に
 // 切る。どの操作も、断る (OpError) か、空白に潰して読める 1 行を書く。手順の備考は断る。
 func TestOpsKeepOneLineValues(t *testing.T) {
