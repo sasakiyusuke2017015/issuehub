@@ -67,11 +67,159 @@ func TestCodeRangesAcrossLines(t *testing.T) {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
 		}
 	}
-	if _, unresolved := ReplacePlaceholders("a `x {{new:zz}}\n---\ny`\n", resolve); !reflect.DeepEqual(unresolved, []string{"{{new:zz}}"}) {
-		t.Fatalf("区切り線の前の置き換えが解決を求めない: %v", unresolved)
+	for _, text := range []string{
+		"a `x {{new:zz}}\n---\ny`\n",
+		"<!--\n`c\n-->\n{{new:zz}} y`\n",
+		"<!-- `c\nd\n{{new:zz}} y`\n",
+		"<div>\n`a\n{{new:zz}}`\n",
+	} {
+		if _, unresolved := ReplacePlaceholders(text, resolve); !reflect.DeepEqual(unresolved, []string{"{{new:zz}}"}) {
+			t.Errorf("%q: 解決できない語を返さない: %v", text, unresolved)
+		}
 	}
 	if got := ShotRefs("`a\n../shots/P-0001/a.png` ../shots/P-0002/b.png\n"); !reflect.DeepEqual(got, []ShotRef{{"P-0002", "b.png"}}) {
 		t.Fatalf("行をまたぐコードの中の画像: %v", got)
+	}
+}
+
+// perLineRanges は行ごとの判定 (行をまたぐインラインのコードを読まない) の参照: フェンスの行は行全体、ほかの行は
+// その行の中だけで、同じ長さのバッククォートの連なりで閉じた範囲。
+func perLineRanges(lines []string) [][][2]int {
+	out := make([][][2]int, len(lines))
+	marks := fenceMarks(lines)
+	for i, line := range lines {
+		if marks[i] != FenceNone {
+			out[i] = [][2]int{{0, len(line)}}
+			continue
+		}
+		for at := 0; at < len(line); {
+			if line[at] != '`' {
+				at++
+				continue
+			}
+			end := at
+			for end < len(line) && line[end] == '`' {
+				end++
+			}
+			closeAt := findBacktickRun(line, end, end-at)
+			if closeAt < 0 {
+				at = end
+				continue
+			}
+			out[i] = append(out[i], [2]int{at, closeAt + end - at})
+			at = closeAt + end - at
+		}
+	}
+	return out
+}
+
+// 行をまたぐインラインのコードが無い本文では、コードの範囲は行ごとの判定と同じ。決まった行の組み合わせの全部の並びで
+// 比べ、差が出るのは、段落の中で続く 2 行 (前の行が地の文か箇条書き、後ろの行が地の文で、複数行の HTML コメントか
+// HTML のブロックの中でない) にまたがるコードがあるときだけ。
+func TestCodeRangesMatchPerLineWithoutCrossLineCode(t *testing.T) {
+	const (
+		never   = iota // 段落に入らない行 (区切り・1 行で 1 つのブロック)
+		text           // 段落の地の文 (前とも後ろともつながる)
+		item           // 箇条書きの行 (後ろの地の文とだけつながる)
+		comment        // 閉じない HTML コメントの始まり (--> の行まで段落に入らない)
+		html           // HTML のブロックの始まり (空行まで段落に入らない)
+		blank          // 空行
+		fence          // フェンスの行
+	)
+	kinds := []struct {
+		line string
+		kind int
+	}{
+		{"a `x {{new:k}}", text},
+		{"b ``y`` {{new:k}}", text},
+		{"c` y {{new:k}}", text},
+		{"#1 `h {{new:k}}", text},
+		{"    # `i {{new:k}}", text},
+		{"d` --> {{new:k}}", text},
+		{"", blank},
+		{"---", never},
+		{"***", never},
+		{"_ _ _", never},
+		{"===", never},
+		{"> `q {{new:k}}", never},
+		{">", never},
+		{"| `t {{new:k}} |", never},
+		{"# `h {{new:k}}", never},
+		{"<!-- `x --> {{new:k}}", never},
+		{"<!-- `c {{new:k}}", comment},
+		{"<div> `v {{new:k}}", html},
+		{"- `l {{new:k}}", item},
+		{"1. `n {{new:k}}", item},
+		{"```", fence},
+	}
+	n := len(kinds)
+	checked, crossed := 0, 0
+	for a := range n {
+		for b := range n {
+			for c := range n {
+				for d := range n {
+					seq := []int{a, b, c, d}
+					lines := make([]string, len(seq))
+					for i, k := range seq {
+						lines[i] = kinds[k].line
+					}
+					// 段落に入れる行か (コメントと HTML のブロックの中・フェンスの中は入らない)
+					joinable := make([]int, len(seq))
+					inComment, inHTML, inFence := false, false, false
+					for i, k := range seq {
+						kind := kinds[k].kind
+						switch {
+						case inFence:
+							joinable[i] = never
+							if kind == fence {
+								inFence = false
+							}
+						case inComment:
+							joinable[i] = never
+							if strings.Contains(lines[i], "-->") {
+								inComment = false
+							}
+						case inHTML:
+							joinable[i] = never
+							if kind == blank {
+								inHTML = false
+							}
+						default:
+							joinable[i] = kind
+							switch kind {
+							case comment:
+								inComment = true
+							case html:
+								inHTML = true
+							case fence:
+								inFence = true
+							}
+						}
+					}
+					got, want := codeRanges(lines), perLineRanges(lines)
+					checked++
+					if reflect.DeepEqual(got, want) {
+						continue
+					}
+					ok := false
+					for i := 0; i+1 < len(lines); i++ {
+						crosses := len(got[i]) > 0 && got[i][len(got[i])-1][1] == len(lines[i]) && len(got[i+1]) > 0 && got[i+1][0][0] == 0 &&
+							!reflect.DeepEqual(got[i], want[i])
+						if crosses && (joinable[i] == text || joinable[i] == item) && joinable[i+1] == text {
+							ok = true
+						}
+					}
+					if !ok {
+						t.Fatalf("行をまたぐコードの無い差: %q\n今 %v\n行ごと %v", lines, got, want)
+					}
+					crossed++
+				}
+			}
+		}
+	}
+	t.Logf("比べた %d 件・行をまたぐコードの差 %d 件", checked, crossed)
+	if crossed == 0 || crossed == checked {
+		t.Fatalf("比べた %d 件のうち行をまたぐ差が %d 件", checked, crossed)
 	}
 }
 

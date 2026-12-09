@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -84,12 +85,7 @@ func lockWorkdir(root *os.Root) (func(), error) {
 	}
 	fmt.Fprintf(f, "pid %d %s\n", os.Getpid(), time.Now().UTC().Format(time.RFC3339))
 	f.Close()
-	unlock := func() { root.Remove(lockFile) }
-	if err := removeTempFiles(root); err != nil {
-		unlock()
-		return nil, err
-	}
-	return unlock, nil
+	return func() { root.Remove(lockFile) }, nil
 }
 
 // afterWorkdirCheck は試験の継ぎ目: 置き場の種別を確かめた直後 (書き始める前) に呼ぶ。
@@ -112,18 +108,47 @@ func readFileIn(root *os.Root, rel string) ([]byte, error) {
 	return root.ReadFile(p)
 }
 
-// tempPrefix は置き場の書き込みの一時ファイルの名前の頭。一時ファイルは書く先と同じディレクトリに置き (別のマウントでも
-// rename できる)、記録の ID の形にも控えの名前にも当たらない。
-const tempPrefix = ".issuehub-tmp-"
+// 置き場の書き込みの一時ファイルの名前は tempPrefix + crypto/rand.Text() (base32 の 26 文字) + tempSuffix。
+// 一時ファイルは書く先と同じディレクトリに置く (別のマウントでも rename できる)。
+const (
+	tempPrefix = ".issuehub-tmp-"
+	tempSuffix = ".tmp"
+)
+
+var tempNameRe = regexp.MustCompile(`^` + regexp.QuoteMeta(tempPrefix) + `[A-Z2-7]{26}` + regexp.QuoteMeta(tempSuffix) + `$`)
+
+func tempName() string { return tempPrefix + rand.Text() + tempSuffix }
+
+// isTempName は issuehub が作る一時ファイルの名前の完全な形か (同じ接頭辞で始まる利用者のファイルと分ける)。
+func isTempName(name string) bool { return tempNameRe.MatchString(name) }
 
 // beforeWorkdirRename は試験の継ぎ目: 一時ファイルを書き終えて、置き換える前に呼ぶ (誤りを返すと書き込みが失敗する)。
 var beforeWorkdirRename func(rel string) error
 
+// writeTarget は置き場の rel に書いてよいかを、書く前に確かめる。無ければ nil、通常のファイルならその情報を返す。
+// symlink か通常のファイルでなければ、指す先が置き場の中でも誤り (rename は symlink を置き換えてしまう)。
+func writeTarget(root *os.Root, rel string) (os.FileInfo, error) {
+	p, err := localPath(rel)
+	if err != nil {
+		return nil, err
+	}
+	fi, err := root.Lstat(p)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s は symlink か通常のファイルでないので書かない (何も書いていない)。通常のファイルに置き換えてから流し直す", rel)
+	}
+	return fi, nil
+}
+
 // writeFileIn は置き場の rel を body にする。同じディレクトリの一時ファイルに書き終えてから rename で置き換えるので、途中で
-// 失敗しても元のファイルは元のまま残る (置き場の書き込みはすべてここを通る)。元のファイルがあればそのモードを継ぐ。
-// rel が symlink か通常のファイルでなければ、指す先が置き場の中でも書かずに止まる (rename は symlink を置き換えてしまう)。
-// 失敗した一時ファイルは消す (Windows で rename が失敗したときも同じ)。rename の前にプロセスが落ちて残った一時ファイルは、
-// 次にロックを取ったときに消す (removeTempFiles)。
+// 失敗しても元のファイルは元のまま残る (置き場の書き込みはすべてここを通る)。元のファイルがあればそのモードを継ぐ
+// (所有者とハードリンクは継がない)。書く先は writeTarget で確かめる。失敗したときは、自分が作った一時ファイルだけを消す
+// (Windows で rename が失敗したときも同じ)。rename の前にプロセスが落ちると一時ファイルは残る (issuehub は消さない)。
 func writeFileIn(root *os.Root, rel string, body []byte) error {
 	p, err := localPath(rel)
 	if err != nil {
@@ -132,19 +157,15 @@ func writeFileIn(root *os.Root, rel string, body []byte) error {
 	if err := root.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return err
 	}
-	mode, keepMode := os.FileMode(0o644), false
-	switch fi, err := root.Lstat(p); {
-	case errors.Is(err, os.ErrNotExist):
-	case err != nil:
+	fi, err := writeTarget(root, rel)
+	if err != nil {
 		return err
-	case fi.Mode()&os.ModeSymlink != 0:
-		return fmt.Errorf("%s は symlink なので書かない (何も書いていない)。symlink を通常のファイルに置き換えてから流し直す", rel)
-	case !fi.Mode().IsRegular():
-		return fmt.Errorf("%s は通常のファイルでないので書かない (何も書いていない)", rel)
-	default:
-		mode, keepMode = fi.Mode().Perm(), true
 	}
-	tmp := filepath.Join(filepath.Dir(p), tempPrefix+rand.Text())
+	mode, keepMode := os.FileMode(0o644), fi != nil
+	if keepMode {
+		mode = fi.Mode().Perm()
+	}
+	tmp := filepath.Join(filepath.Dir(p), tempName())
 	w, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
 		return err
@@ -181,20 +202,6 @@ func writeFileIn(root *os.Root, rel string, body []byte) error {
 	return err
 }
 
-// removeTempFiles は置き場のすべてのディレクトリに残った一時ファイルを消す (ロックを取った後に呼ぶ。ほかの issuehub は
-// 書いていない)。symlink のディレクトリは辿らない。
-func removeTempFiles(root *os.Root) error {
-	return fs.WalkDir(root.FS(), ".", func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() || !strings.HasPrefix(d.Name(), tempPrefix) {
-			return nil
-		}
-		return root.Remove(filepath.FromSlash(path))
-	})
-}
-
 func saveState(root *os.Root, rel string, st fileState) error {
 	raw, err := json.MarshalIndent(st, "", "  ")
 	if err != nil {
@@ -212,15 +219,15 @@ func exists(root *os.Root, rel string) (bool, error) {
 	return err == nil, err
 }
 
-// emptyWorkdir は置き場にファイルが無いか (空のディレクトリ・自分が取ったロックのファイル・一時ファイルは数えない。
-// 途中で止まった一式の書き込みが残した空のディレクトリで、書き直しを止めない)。
+// emptyWorkdir は置き場にファイルが無いか (空のディレクトリ・自分が取ったロックのファイル・issuehub が作る名前の完全な形の
+// 一時ファイルは数えない。途中で止まった一式の書き込みが残したもので、書き直しを止めない)。
 func emptyWorkdir(root *os.Root) (bool, error) {
 	errFound := errors.New("found")
 	err := fs.WalkDir(root.FS(), ".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if d.IsDir() || path == lockFile || strings.HasPrefix(d.Name(), tempPrefix) {
+		if d.IsDir() || path == lockFile || isTempName(d.Name()) {
 			return nil
 		}
 		return errFound
@@ -231,18 +238,23 @@ func emptyWorkdir(root *os.Root) (bool, error) {
 	return err == nil, err
 }
 
-// loadState は置き場の控えを読む (kit.json なら一式、state.json なら取り出した記録)。
-// 両方がある置き場は読まない (一式の本文を checkout の控えの変更として送らない)。
+// errNoState は置き場に控えが無いこと (読めない控えと分ける)。
+var errNoState = errors.New("取り出した記録が無い")
+
+// loadState は置き場の控えを読む (kit.json なら一式、state.json なら取り出した記録)。控えが無ければ errNoState。
+// 両方がある置き場は読まない (一式の本文を checkout の控えの変更として送らない)。控えの書き先が symlink か通常のファイルで
+// なければ誤り (本文を書いた後に控えを書けずに止まらないよう、読む時点で止める)。
 func loadState(root *os.Root) (fileState, bool, error) {
 	var st fileState
-	kitThere, err := exists(root, kitFile)
+	kitInfo, err := writeTarget(root, kitFile)
 	if err != nil {
 		return st, false, err
 	}
-	stateThere, err := exists(root, stateFile)
+	stateInfo, err := writeTarget(root, stateFile)
 	if err != nil {
 		return st, false, err
 	}
+	kitThere, stateThere := kitInfo != nil, stateInfo != nil
 	if kitThere && stateThere {
 		return st, false, fmt.Errorf("%s に %s と %s の両方がある (一式と取り出した記録の置き場を混ぜない。どちらかの置き場を作り直す)", root.Name(), kitFile, stateFile)
 	}
@@ -265,7 +277,7 @@ func loadState(root *os.Root) (fileState, bool, error) {
 		}
 		return st, c.kit, nil
 	}
-	return st, false, fmt.Errorf("%s に取り出した記録が無い (%s も %s も無い)", root.Name(), stateFile, kitFile)
+	return st, false, fmt.Errorf("%s に%w (%s も %s も無い)", root.Name(), errNoState, stateFile, kitFile)
 }
 
 // changedFiles は控えと違う記録 (消したファイルは消えたとして返す)。
@@ -355,6 +367,9 @@ func cmdRecordsCheckout(e env, args []string) error {
 	}
 	st := fileState{Project: project, Generation: docs[0].Generation, Version: docs[0].Version, TakenAt: time.Now().UTC(), Records: []fileRecord{}}
 	old, kit, oldErr := loadState(root)
+	if oldErr != nil && !errors.Is(oldErr, errNoState) {
+		return fmt.Errorf("%v (何も書いていない)", oldErr)
+	}
 	taken := map[string]string{}
 	if oldErr == nil && !kit {
 		// 別のプロジェクト・別の世代 (作り直した後) の控えがある置き場には取り出さない (前の控えの記録を黙って外さない)
@@ -366,47 +381,41 @@ func cmdRecordsCheckout(e env, args []string) error {
 		}
 	}
 	// 書く前に、上書きするファイルと、この checkout で控えから外れるファイル (同じ ID でパスが変わる記録の前のファイル) を
-	// 照らす。控えの本文のまま (か、取り出す本文と同じ) でないファイルがあれば、何も書かずに止まる。外れるファイルは控えの
-	// 本文のままなら消す (控えに無いファイルを置き場に残さない)
-	kept, dropped := []string{}, []string{}
-	check := func(id, path, body string) error {
-		lp, err := localPath(path)
+	// 照らす (書き先の種類は writeFileIn も確かめるが、ほかの記録を書き終えた後になる。控えの書き先は loadState が確かめた)。
+	// 上書きするファイルは控えの本文のままか取り出す本文と同じ、外れるファイルは控えの本文のままでなければ、何も書かずに
+	// 止まる。外れるファイルは消さずに残して知らせる (issuehub は置き場のファイルを消さない)
+	kept, left := []string{}, []string{}
+	// check は path のファイルが控えの本文のまま (か、body が空でなく body と同じ) か。ファイルが無ければ空文字を返す
+	check := func(id, path, body string) (string, error) {
+		fi, err := writeTarget(root, path)
+		if err != nil || fi == nil {
+			return "", err
+		}
+		raw, err := readFileIn(root, path)
 		if err != nil {
-			return err
+			return "", err
 		}
-		fi, err := root.Lstat(lp)
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		// 書く前に止める (writeFileIn も止めるが、ほかの記録を書き終えた後になる)
-		if !fi.Mode().IsRegular() {
-			return fmt.Errorf("%s は symlink か通常のファイルでないので書かない (何も書いていない)。通常のファイルに置き換えてから流し直す", path)
-		}
-		raw, err := root.ReadFile(lp)
-		if err != nil {
-			return err
-		}
-		if string(raw) != body && sha256Of(raw) != taken[path] {
+		if (body == "" || string(raw) != body) && sha256Of(raw) != taken[path] {
 			kept = append(kept, id+" ("+path+")")
 		}
-		return nil
+		return path, nil
 	}
 	paths := map[string]string{}
 	for _, d := range docs {
 		paths[d.ID] = recordFilePath(d.ID, d.Slug)
-		if err := check(d.ID, paths[d.ID], d.Body); err != nil {
+		if _, err := check(d.ID, paths[d.ID], d.Body); err != nil {
 			return err
 		}
 	}
 	for _, r := range old.Records {
 		if p, ok := paths[r.ID]; ok && p != r.Path && !kit && oldErr == nil {
-			if err := check(r.ID, r.Path, ""); err != nil {
+			there, err := check(r.ID, r.Path, "")
+			if err != nil {
 				return err
 			}
-			dropped = append(dropped, r.Path)
+			if there != "" {
+				left = append(left, there)
+			}
 		}
 	}
 	if len(kept) > 0 {
@@ -432,12 +441,8 @@ func cmdRecordsCheckout(e env, args []string) error {
 	if err := saveState(root, stateFile, st); err != nil {
 		return err
 	}
-	for _, p := range dropped {
-		if lp, err := localPath(p); err == nil {
-			if err := root.Remove(lp); err != nil && !errors.Is(err, os.ErrNotExist) {
-				fmt.Fprintf(e.stderr, "控えから外した %s を消せなかった (控えの本文のまま。手で消してよい): %v\n", p, err)
-			}
-		}
+	for _, p := range left {
+		fmt.Fprintf(e.stderr, "古い名前のファイルが残っている (%s)。要らなければ消す\n", p)
 	}
 	return nil
 }
@@ -855,6 +860,10 @@ func cmdReviewsKit(e env, args []string) error {
 			return err
 		}
 		return fmt.Errorf("一式は空か無い置き場にだけ書く: %s に何かある (何も書いていない)", *dir)
+	}
+	// 控えの書き先 (空のディレクトリは空と数えるので、同じ名前のディレクトリがありうる) を本文より先に確かめる
+	if _, err := writeTarget(root, kitFile); err != nil {
+		return err
 	}
 	if afterWorkdirCheck != nil {
 		afterWorkdirCheck("kit")

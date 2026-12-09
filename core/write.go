@@ -44,19 +44,53 @@ func NoteMentions(text string) []string {
 var placeholderTokenRe = regexp.MustCompile(`\{\{(id|new:[^{}\s]*)\}\}`)
 
 var (
-	// 1 行で 1 つのブロック: 見出し・表の行・引用の行・HTML のブロックの始まり・区切り線・setext の下線。
-	oneLineBlockRe = regexp.MustCompile(`^ {0,3}(#{1,6}(\s|$)|\||>|<|(\*[ \t]*){3,}$|(_[ \t]*){3,}$|(-[ \t]*){3,}$|-+[ \t]*$|=+[ \t]*$)`)
+	// 1 行で 1 つのブロック: 見出し・表の行・引用の行・区切り線・setext の下線。
+	oneLineBlockRe = regexp.MustCompile(`^ {0,3}(#{1,6}(\s|$)|\||>|(\*[ \t]*){3,}$|(_[ \t]*){3,}$|(-[ \t]*){3,}$|-+[ \t]*$|=+[ \t]*$)`)
 	listItemRe     = regexp.MustCompile(`^ {0,3}([-*+]|\d+[.)])(\s|$)`)
+	htmlStartRe    = regexp.MustCompile(`^ {0,3}<`)
+	commentStartRe = regexp.MustCompile(`^ {0,3}<!--`)
 )
 
-// blockBreak は、行の前で段落が終わるか (before) と、行が 1 行で 1 つのブロックで後ろでも終わるか (alone)。
-// 前で終わるのは空行・箇条書きの行と、1 行で 1 つのブロックの行。フェンスの行は呼ぶ側が扱う。
-// 引用の中と HTML のブロックの中は段落として読まず、行ごとに閉じる (行をまたぐコードにしない側に倒す)。
-func blockBreak(line string) (before, alone bool) {
-	if jsTrim(line) == "" {
-		return true, false
+// htmlBlock は blockBreak が行をまたいで持つ、HTML のかたまりの中にいるか。
+type htmlBlock int
+
+const (
+	outsideHTML htmlBlock = iota
+	inComment             // `<!--` の行から `-->` を含む行まで
+	inHTML                // `<` で始まるほかの行から空行の前まで
+)
+
+// blockBreak は、行の前で段落が終わるか (before) と、行が 1 行で 1 つのブロックで後ろでも終わるか (alone)。state は
+// 前の行までの HTML のかたまりで、この行の後の値に進める。前で終わるのは空行・箇条書きの行と、1 行で 1 つのブロックの行。
+// 引用の行・HTML のかたまりの行 (複数行のコメントと HTML のブロックの始まりから終わりまで) は段落として読まず、行ごとに
+// 閉じる (行をまたぐコードにしない側に倒す)。フェンスの行は呼ぶ側が扱う (state は変えない)。
+func blockBreak(line string, state *htmlBlock) (before, alone bool) {
+	blank := jsTrim(line) == ""
+	switch *state {
+	case inComment:
+		if strings.Contains(line, "-->") {
+			*state = outsideHTML
+		}
+		return true, true
+	case inHTML:
+		if blank {
+			*state = outsideHTML
+			return true, false
+		}
+		return true, true
 	}
-	if oneLineBlockRe.MatchString(line) {
+	switch {
+	case blank:
+		return true, false
+	case commentStartRe.MatchString(line):
+		if !strings.Contains(line[strings.Index(line, "<!--")+4:], "-->") {
+			*state = inComment
+		}
+		return true, true
+	case htmlStartRe.MatchString(line):
+		*state = inHTML
+		return true, true
+	case oneLineBlockRe.MatchString(line):
 		return true, true
 	}
 	return listItemRe.MatchString(line), false
@@ -71,6 +105,7 @@ func codeRanges(lines []string) [][][2]int {
 	marks := fenceMarks(lines)
 	type run struct{ line, at, n int }
 	var runs []run
+	html := outsideHTML
 	flush := func() {
 		next := make([]int, len(runs))
 		last := map[int]int{}
@@ -108,7 +143,7 @@ func codeRanges(lines []string) [][][2]int {
 			out[i] = [][2]int{{0, len(line)}}
 			continue
 		}
-		before, alone := blockBreak(line)
+		before, alone := blockBreak(line, &html)
 		if before {
 			flush()
 		}
