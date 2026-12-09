@@ -127,3 +127,35 @@ PR 3 のコードの再レビューをしてください。
 - [x] 3 つの比較元からの `git diff --check` が通った。D4 はこのリポジトリに実行器が無いため、隣接する ai_edu の読み取り専用の照合関数に同じ比較元を渡し、各 0 件だった。Go の試験差分も確認し、削除済み実装の不在だけを固定する追加は見つからなかった。
 
 BLOCKED
+
+## 対応
+
+取り込んだ側（Claude Code）が書く。B30・B31 は前回の直しで足した「消す」動き（slug が変わった記録の古いファイルの削除・残った一時ファイルの掃除）から出たので、issuehub が利用者の置き場のファイルを消す動きをやめる方向で直した（消さなければ、消す前の確かめも競り合いも要らない）。B30〜B32・N39 は、指摘の壊れ方を再現する試験を先に書き、直す前の版で落ちることを見てから直した。N40 は起票の本文に追記した。直したコードは a845bff585a61dfd4a53f5f79c5eb12b5cd28f17（試験を除くコードは +133 −89）。
+
+| 指摘 | 対応 |
+|---|---|
+| B30 | 直した。records checkout は slug が変わった記録の古いパスのファイルを消さない。古いパスにファイルがあるときは、控えの SHA-256 との一致だけで判定する（空のファイル・新しい本文との一致では通さない）。控えと違えば何も書かずに止まる。控えと同じなら、新しいパスに書き、控えを新しいパスに付け替え、古いファイルは残して「古い名前のファイルが残っている (<パス>)。要らなければ消す」と 1 行知らせる。消さないので、比較から削除までの間の競り合いは無くなった。試験 cmd の TestCheckoutDoesNotDropTakenRecords（古いファイルを空にした未送信の編集で止まって何も書かない・控えと同じ古いファイルは残り、知らせが出て、控えが新しいパスに付け替わる） |
+| B31 | 直した。残った一時ファイルを走査して消す掃除（removeTempFiles）を消した。一時ファイルは、書き込みが失敗したときに自分が作った 1 つを消すだけで、プロセスが落ちて残った一時ファイルは消さずに残る。一時ファイルの名前は `.issuehub-tmp-` + crypto/rand.Text()（base32 の 26 文字）+ `.tmp` にし、reviews kit の空の判定が数えないのは、この完全な形に当たる名前だけにした（それ以外の `.issuehub-tmp-` で始まるファイルは普通のファイルとして数える）。試験 cmd の TestWorkdirKeepsFilesWithTempPrefix（`notes/.issuehub-tmp-draft.md` と完全な形の残った一時ファイルが、checkout・止まった checkout・push --dry-run・push の後も残る。利用者のファイルのある置き場への一式は空でないとして止まり、ファイルは残る。完全な形の一時ファイルだけの置き場への一式は通り、一時ファイルは残る）・TestTempName（作った名前は完全な形に当たり、同じ接頭辞の利用者の名前は当たらない） |
+| B32 | 直した。blockBreak が行をまたいで HTML のかたまりを持つようにした: `<!--` の行から `-->` を含む行までの複数行のコメントと、`<` で始まるほかの行（HTML のブロックの始まり）から空行の前までを、1 行で 1 つのブロックとして扱う。かたまりの中の各行はその行の中だけでコードを判定する（前の行ごとの判定と同じ結果）。コメントが閉じないまま文書が終わると、終わりまで行ごとに判定する。試験 core の TestCodeRangesAcrossLines に、Review の入力（複数行のコメントの直後の地の文の `{{new:zz}}` が解決できない語になる）・閉じないコメント・HTML のブロックを足した。あわせて TestCodeRangesMatchPerLineWithoutCrossLineCode を足した（下の「行ごとの判定との比べ」） |
+| N39 | 直した。loadState は、控え（state.json・kit.json）の書き先が symlink か通常のファイルでなければ読む時点で止まり、控えが無いことは errNoState で返す。records checkout は控えが読めない（壊れている・symlink）と何も書かずに止まり、控えが無いときだけ新しい置き場として書く。push は控えを読む時点で止まる。reviews kit は本文を書く前に kit.json の書き先を確かめる（空のディレクトリは空と数えるので、同じ名前のディレクトリがありうる）。書き先の確かめは 1 つの関数 writeTarget にまとめ、writeFileIn・checkout の照らし合わせ・loadState が使う。試験 cmd の TestStateTargetCheckedBeforeWriting（state.json が置き場の中の通常のファイルを指す symlink なら、checkout は本文を書かずに止まり、push も書かずに止まる。壊れた state.json の置き場への checkout は「読めない」で止まって何も書かない） |
+| N40 | 起票 I-new-shot-refs-code-check-unify の本文に、PR 3 でも検証の手順の複数行にまたがるインラインのコードの中の画像の記法が check_failed の 422 で保存を妨げる条件と、1 行で閉じるコードかコードフェンスに書けば保存できることを足し、PR 4 の試験に例示だけの本文を含めると書いた |
+
+消したコード: removeTempFiles（置き場の全階層の `.issuehub-tmp-` で始まるファイルの削除）と lockWorkdir の中のその呼び出し、checkout の古い名前のファイルの削除（root.Remove）とその失敗の警告。
+
+置き場の経路に残るファイルを消すコード（`root.Remove`）は 2 つだけ:
+
+- writeFileIn の失敗のとき、自分が今作った一時ファイル（O_EXCL で作った乱数の名前）を消す
+- lockWorkdir が返す unlock で、自分が O_EXCL で作ったロックのファイル（`.issuehub.lock`）を消す（ロックを外すために要る。依頼の「一時ファイルの後始末だけ」の例外として残した）
+
+行ごとの判定との比べ: 試験の中に行ごとの判定（51c71ed8 の codeSpans と同じ。フェンスの行は行全体）を参照の実装として持ち、21 種の行（地の文・バッククォートの連なり・解決の要る語・区切り線・setext・引用・表・見出し・箇条書き・1 行のコメント・閉じないコメント・HTML のブロック・空行・フェンス・字下げ 4 文字の `#`・空白の無い `#`）の 4 行の全部の並び（194481 件）を今の codeRanges と比べる。差が出てよいのは、段落の中で続く 2 行（前が地の文か箇条書き、後ろが地の文で、コメント・HTML のブロック・フェンスの中でない）にまたがるコードがあるときだけ（今の版で 34020 件。意図した差）。直す前の版（7cb03192）では、行をまたぐコードで説明できない差が 3765 件出た。全部が次の 2 種で、どちらも不具合として直した:
+
+- 閉じない HTML コメントの始まり（`<!-- \`c`）の後の行: コメントの中と `-->` の行を段落として読み、中のバッククォートが外の地の文と組になった（B32）
+- HTML のブロックの始まり（`<div> \`v`）の後の行: 始まりの行だけを独立させ、続く行を段落として読んだ（B32 と同じ直しで、空行までを行ごとに判定する）
+
+残る制約:
+
+- プロセスが落ちて残った一時ファイル（完全な形の名前）は置き場に残る。records status は数えず、reviews kit の空の判定も数えない。消すのは利用者
+- slug が変わった記録の古いファイルは、控えと同じなら置き場に残る（控えには載らず、知らせだけが出る）
+- 段落の区切りは CommonMark の全部ではない（段落を割り込めない `2.` の行・インデントのコードブロック・バックスラッシュで外したバッククォート・HTML のブロックの種類の細かい終わり方は、前の行ごとの判定と同じ結果になる側に倒した）
+
+検査: `go build ./...`・`go vet ./...`・`gofmt -l .`（出力なし）。`go test -count=1 ./...`（`ISSUEHUB_TEST_DATABASE_URL` と `ISSUEHUB_AIEDU_CLONE`・`ISSUEHUB_AIEDU_SHA`・`ISSUEHUB_ISSUEFLOW_BIN` を付けた）は全 package が ok（store 526 秒・cmd 322 秒・db 88 秒・api 73 秒・core 11 秒・parity 10 秒）。ai_edu の記録の 2 件（TestBacklogMatchesIssueflowOnAIEdu・TestIssueCreateWithin3sOnAIEdu）は PASS。飛んだのは子プロセス用の入口 TestServeSigtermChild だけ。全体を流している間に checkout の重複した確かめ（loadState が確かめる控えの書き先）を 1 行消したので、その後の版で `./cmd/issuehub` を通しで流し直して ok。`-race -count=1` は `./core` 全体と、`./cmd/issuehub` の `TestCheckout|TestPush|TestWorkdir|TestKit|TestReviewKit|TestStateTarget|TestTempName` が ok。直す前の版で、TestWorkdirKeepsFilesWithTempPrefix（checkout の後に利用者のファイルが消える）・TestStateTargetCheckedBeforeWriting（本文を書いた）・TestCheckoutDoesNotDropTakenRecords（空にした古いファイルで終了コード 0）・TestCodeRangesAcrossLines（複数行のコメントと HTML のブロック）・TestCodeRangesMatchPerLineWithoutCrossLineCode（閉じないコメント）が落ちることを見た。
