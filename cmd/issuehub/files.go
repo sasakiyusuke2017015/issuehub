@@ -15,8 +15,10 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"issuehub/core"
@@ -61,6 +63,15 @@ func sha256Of(b []byte) string {
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
 }
+
+// 置き場の記録のファイルの比べ方は 2 つだけ:
+//   - 中身 (contentOf・contentSum): 先頭の BOM を 1 つ取り除いたもの。控えの SHA-256 とサーバの本文はこの形 (BOM なし) で、
+//     ファイルが控えやサーバの本文と同じか (status・push の送る判定・checkout の事前の確かめ) はどこでも中身で比べる。
+//     push が送る本文も中身 (readText)
+//   - 生のバイト列 (sha256Of(raw)): 書く直前に、読んだときから利用者が書き換えていないか (writeFileIn の want) だけに使う
+func contentOf(raw []byte) []byte { return bytes.TrimPrefix(raw, []byte(bom)) }
+
+func contentSum(raw []byte) string { return sha256Of(contentOf(raw)) }
 
 // openWorkdir は置き場のディレクトリを開く (create なら無ければ作る)。置き場の中の読み書きはすべてこの root からの相対で行い、
 // 置き場の外を指す symlink (ディレクトリもファイルも) を辿らない。
@@ -289,20 +300,38 @@ func writeFileIn(root *os.Root, rel string, body []byte, want string) error {
 }
 
 // placeNew は無かったはずの p に一時ファイルを置く。rename は確かめた後に利用者が同じ名前で保存したファイルを黙って置き換えるので、
-// 既にあれば失敗するハードリンクで付けてから一時ファイルの名前を消す (既にあれば errChanged)。ハードリンクを作れないファイルシステムでは rename に戻す。
+// 既にあれば失敗するハードリンクで付けてから一時ファイルの名前を消す (既にあれば errChanged)。ハードリンクを作れないファイルシステム
+// (linkUnsupported の誤り) では rename に戻す。そのときは、最後の確かめから rename までに同じ名前で保存されたファイルを置き換えうる。
+// ほかの誤り (EMLINK・EIO など) はそのまま返す (一時ファイルは呼び出し元が消す)。
 func placeNew(root *os.Root, tmp, p, rel string) error {
 	if beforeWorkdirPlace != nil {
 		beforeWorkdirPlace(rel)
 	}
-	err := root.Link(tmp, p)
+	err := rootLink(root, tmp, p)
 	switch {
 	case err == nil:
 		root.Remove(tmp)
 		return nil
 	case errors.Is(err, os.ErrExist):
 		return fmt.Errorf("%s: %w", rel, errChanged)
+	case linkUnsupported(err):
+		return root.Rename(tmp, p)
 	}
-	return root.Rename(tmp, p)
+	return err
+}
+
+// rootLink は試験の継ぎ目 (ハードリンクの誤りを作る)。
+var rootLink = func(root *os.Root, oldname, newname string) error { return root.Link(oldname, newname) }
+
+// linkUnsupported は、置き場のファイルシステムがハードリンクを作れないときの誤りか (FAT・一部のネットワークのファイルシステムは
+// EPERM・ENOTSUP・EOPNOTSUPP、Windows は ERROR_NOT_SUPPORTED など。ENOTSUP などは errors.ErrUnsupported に当たる)。
+func linkUnsupported(err error) bool {
+	if errors.Is(err, errors.ErrUnsupported) || errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EXDEV) {
+		return true
+	}
+	// Windows の FAT・exFAT の CreateHardLink は ERROR_INVALID_FUNCTION (1) か ERROR_NOT_SUPPORTED (50) を返す
+	var en syscall.Errno
+	return runtime.GOOS == "windows" && errors.As(err, &en) && (en == 1 || en == 50)
 }
 
 // saveState は控えを書く。控えも置き換える直前に、読んだときのままか (読んだ控えが無ければ無いままか) を確かめる。
@@ -406,8 +435,7 @@ func changedFiles(root *os.Root, st fileState) (changed []fileRecord, missing []
 		if err != nil {
 			return nil, nil, err
 		}
-		// 先頭の BOM は送るときに取り除くので、BOM だけを足したファイルは変わっていないとして読む
-		if sha256Of(bytes.TrimPrefix(raw, []byte(bom))) != r.SHA256 {
+		if contentSum(raw) != r.SHA256 {
 			changed = append(changed, r)
 		}
 	}
@@ -518,7 +546,7 @@ func cmdRecordsCheckout(e env, args []string) error {
 			return "", err
 		}
 		seen[path] = sha256Of(raw)
-		if (body == "" || string(raw) != body) && sha256Of(raw) != taken[path] {
+		if (body == "" || string(contentOf(raw)) != body) && contentSum(raw) != taken[path] {
 			if _, ok := taken[path]; ok {
 				edited = append(edited, id+" ("+path+")")
 			} else {
@@ -745,7 +773,9 @@ func cmdRecordsPush(e env, args []string) error {
 		baseVersion = min(baseVersion, r.Version)
 	}
 	in := store.ChangesetInput{Base: &baseVersion, BaseGeneration: st.Generation, Message: *message, Changes: []store.Change{}}
-	bodies := map[string]string{}
+	// bodies は送る本文 (中身)、rawSums は送る前に読んだファイルの生のバイト列の SHA-256 (取り出し直しの直前に、利用者が
+	// 書き換えていないかを照らす。BOM 付きのファイルも、読んだときのままならサーバの本文 (BOM なし) で書き直す)
+	bodies, rawSums := map[string]string{}, map[string]string{}
 	for _, r := range changed {
 		raw, err := readFileIn(root, r.Path)
 		if err != nil {
@@ -755,7 +785,7 @@ func cmdRecordsPush(e env, args []string) error {
 		if err != nil {
 			return err
 		}
-		bodies[r.ID] = body
+		bodies[r.ID], rawSums[r.ID] = body, sha256Of(raw)
 		in.Changes = append(in.Changes, store.Change{Op: "update", ID: r.ID, Body: &body})
 	}
 	base, err := apiBase(e)
@@ -817,7 +847,8 @@ func cmdRecordsPush(e env, args []string) error {
 	// (3) 控えを最後に 1 回書く。控えの本文と版はいつも同じ改訂の組にする (置き換えた記録は取り出した本文・その版・その改訂、
 	// 残した記録は送った本文・送った版・その改訂。取り出した版は送った後に別の人が変えた後の版でありうるので、送った本文とは組にしない)
 	// 途中で止まったら控えは送る前のまま (置き場のファイルは一部だけ置き換わっていることがある)。次の push は 409 で止まる。
-	// 送った後の手元の編集を残せるよう、同じ置き場への checkout ではなく、別の置き場に取り出して差分を移す形を案内する
+	// 送った後の手元の編集を残せるよう、同じ置き場への checkout ではなく、別の置き場に取り出して差分を移す形を案内する。
+	// 取り出し直したファイルはサーバの本文 (BOM なし) になる (BOM 付きで書いたファイルの BOM は外れる)
 	stopped := func(err error) error {
 		if errors.Is(err, errRecreatedAfterPush) {
 			return err
@@ -852,7 +883,7 @@ func cmdRecordsPush(e env, args []string) error {
 			continue
 		}
 		body, revision, version := f.doc.Body, f.doc.Revision, f.doc.Version
-		err := writeFileIn(root, r.Path, []byte(body), sha256Of([]byte(bodies[r.ID])))
+		err := writeFileIn(root, r.Path, []byte(body), rawSums[r.ID])
 		if err != nil && !errors.Is(err, errChanged) {
 			return stopped(err)
 		}

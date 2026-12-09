@@ -67,7 +67,7 @@ const bom = "\xef\xbb\xbf"
 
 // readText はファイルから読んだ本文の先頭の BOM を 1 つ取り除き、UTF-8 かを確かめる (サーバも先頭の BOM を取り除いて読む)。
 func readText(what string, raw []byte) (string, error) {
-	s := strings.TrimPrefix(string(raw), bom)
+	s := string(contentOf(raw))
 	return s, checkUTF8(what, s)
 }
 

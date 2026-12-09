@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 
 	"issuehub/internal/api"
@@ -922,6 +923,105 @@ func TestWritesStopOnInvalidUTF8(t *testing.T) {
 	mustRun(t, via, "records", "push", dir, "-m", "BOM と編集")
 	if got := mustRun(t, via, "records", "get", "sample", "P-0001").stdout; strings.Contains(got, "\xef\xbb\xbf") || !strings.Contains(got, "BOM の後。") {
 		t.Fatalf("P-0001:\n%q", got)
+	}
+}
+
+// 無かったファイルをハードリンクで置けないとき、rename に戻すのはファイルシステムがハードリンクを作れない誤りのときだけ。
+// ほかの誤りは書かずに返し、一時ファイルも残さない。
+func TestPlaceNewFallsBackOnlyWhenLinksUnsupported(t *testing.T) {
+	defer func() { rootLink = func(root *os.Root, o, n string) error { return root.Link(o, n) } }()
+	for _, c := range []struct {
+		name    string
+		err     error
+		written bool
+	}{
+		{"使えない (ErrUnsupported)", &os.LinkError{Op: "link", Err: errors.ErrUnsupported}, true},
+		{"使えない (EPERM)", &os.LinkError{Op: "link", Err: syscall.EPERM}, true},
+		{"ほかの誤り (EMLINK)", &os.LinkError{Op: "link", Err: syscall.EMLINK}, false},
+		{"ほかの誤り (EIO)", &os.LinkError{Op: "link", Err: syscall.EIO}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			root, err := os.OpenRoot(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer root.Close()
+			rootLink = func(*os.Root, string, string) error { return c.err }
+			err = writeFileIn(root, "plans/P-0001-a.md", []byte("本文\n"), "")
+			_, statErr := os.Stat(filepath.Join(dir, "plans", "P-0001-a.md"))
+			if c.written != (err == nil) || c.written != (statErr == nil) || !c.written && !errors.Is(err, c.err.(*os.LinkError).Err) {
+				t.Fatalf("err = %v, stat = %v", err, statErr)
+			}
+			entries, _ := os.ReadDir(filepath.Join(dir, "plans"))
+			for _, en := range entries {
+				if strings.HasPrefix(en.Name(), tempPrefix) {
+					t.Fatalf("一時ファイルが残った: %s", en.Name())
+				}
+			}
+		})
+	}
+}
+
+// 置き場のファイルが控えと同じかは、どの口でも同じに読む (先頭の BOM を 1 つ取り除いた中身で比べる)。status が変わって
+// いないと言うファイルは、push も「変わったファイルが無い」と言い、同じ置き場への checkout も止まらない。変わったと言うファイルは、
+// push が送るか (サーバが断れば) 止まり、checkout は未送信の編集として止まる。BOM と編集の push は、送った後の書き換えと
+// 取り違えずにサーバの本文 (BOM なし) で取り出し直し、次の checkout も止まらない。
+func TestWorkdirBOMReadsTheSameEverywhere(t *testing.T) {
+	client, _, _ := clientFixture(t)
+	const b = "\xef\xbb\xbf"
+	for _, c := range []struct {
+		name      string
+		edit      func(original string) string
+		unchanged bool
+		sent      bool // push がサーバに入る (変わったファイルのうち)
+	}{
+		{"変えていない", func(o string) string { return o }, true, false},
+		{"BOM だけを足した", func(o string) string { return b + o }, true, false},
+		{"BOM と編集", func(o string) string { return b + o + "\nBOM と編集。\n" }, false, true},
+		{"編集だけ", func(o string) string { return o + "\n編集だけ。\n" }, false, true},
+		{"BOM が 2 つ", func(o string) string { return b + b + o }, false, false},
+		{"BOM だけのファイル", func(string) string { return b }, false, false},
+		{"空のファイル", func(string) string { return "" }, false, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dirs := [2]string{t.TempDir(), t.TempDir()}
+			for _, d := range dirs {
+				mustRun(t, client, "records", "checkout", "sample", "I-0001", "--dir", d)
+			}
+			paths := [2]string{filepath.Join(dirs[0], "issues", "I-0001-sample.md"), filepath.Join(dirs[1], "issues", "I-0001-sample.md")}
+			for _, p := range paths {
+				writeFile(t, p, c.edit(readFile(t, p)))
+			}
+			// status と checkout は 1 つ目の置き場、push は 2 つ目の置き場で読む
+			status := mustRun(t, client, "records", "status", dirs[0])
+			if strings.Contains(status.stdout, "M  I-0001") == c.unchanged {
+				t.Fatalf("status = %+v", status)
+			}
+			co := runWith(client, "records", "checkout", "sample", "I-0001", "--dir", dirs[0])
+			if (co.code == 0) != c.unchanged || !c.unchanged && !strings.Contains(co.stderr, "控えと違うファイル (未送信の編集) がある: I-0001") {
+				t.Fatalf("checkout = %+v", co)
+			}
+			before := projectVersion(t, client)
+			push := runWith(client, "records", "push", dirs[1], "-m", c.name)
+			noChange := push.code == 0 && strings.Contains(push.stderr, "変わったファイルが無い")
+			if noChange != c.unchanged || c.sent != (projectVersion(t, client) == before+1) || !c.unchanged && !c.sent && push.code == 0 {
+				t.Fatalf("push = %+v", push)
+			}
+			if strings.Contains(push.stderr, "書き換えられていた") {
+				t.Fatalf("送った後に書き換えていないのに取り出し直していない: %+v", push)
+			}
+			if c.sent {
+				server := mustRun(t, client, "records", "get", "sample", "I-0001").stdout
+				if got := readFile(t, paths[1]); got+"\n" != server && got != server || strings.HasPrefix(got, b) {
+					t.Fatalf("取り出し直したファイルがサーバの本文でない:\n%q\nサーバ:\n%q", got, server)
+				}
+				if r := mustRun(t, client, "records", "status", dirs[1]); strings.Contains(r.stdout, "M  ") {
+					t.Fatalf("push の後の status = %+v", r)
+				}
+				mustRun(t, client, "records", "checkout", "sample", "I-0001", "--dir", dirs[1])
+			}
+		})
 	}
 }
 
