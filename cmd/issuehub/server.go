@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -146,7 +147,15 @@ func getJSON(url string, v any) error {
 		}
 		return fmt.Errorf("%s: %s", url, res.Status)
 	}
-	return json.NewDecoder(res.Body).Decode(v)
+	// 応答は JSON の値 1 つ (json.Unmarshal は後ろの空白でない余りを誤りにする。Decoder は最初の値の後ろを見ない)
+	raw, err := io.ReadAll(res.Body)
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(raw, v); err != nil {
+		return fmt.Errorf("%s の応答が読めない: %v", url, err)
+	}
+	return nil
 }
 
 // httpClient は転送を辿らない (`..` を含む ID などでサーバが別の口へ転送した応答を、頼んだ口の応答として読まない)。

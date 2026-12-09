@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"issuehub/internal/store"
 )
 
 // syncBuffer はサーバのログ (書き込みが並ぶので鍵をかける)。
@@ -68,6 +71,13 @@ func TestWritesMatchOpenAPI(t *testing.T) {
 		{"世代の無い base", "/api/v1/projects/sample/changesets", cs, w, `{"base":1,"changes":[{"op":"delete","id":"I-0001"}]}`, 422, "generation_required"},
 		{"起票", "/api/v1/projects/sample/issues", "/api/v1/projects/{project}/issues", w, `{"title":"題名だけの起票"}`, 201, ""},
 		{"メモ", "/api/v1/projects/sample/notes", "/api/v1/projects/{project}/notes", w, `{"body":"# メモ\n\n../shots/N-0001/a.png"}`, 201, ""},
+		{"JSON の後ろの閉じ括弧 (])", "/api/v1/projects/sample/notes", "/api/v1/projects/{project}/notes", w, `{"body":"note"}]`, 400, "bad_request"},
+		{"JSON の後ろの閉じ括弧 (}) と文字", "/api/v1/projects/sample/notes", "/api/v1/projects/{project}/notes", w, `{"body":"note"}}garbage`, 400, "bad_request"},
+		{"2 つ目の値", "/api/v1/projects/sample/issues", "/api/v1/projects/{project}/issues", w, `{"title":"a"} {"title":"b"}`, 400, "bad_request"},
+		{"JSON の後ろの不正な文字", "/api/v1/projects/sample/records/P-0001/ops/priority", ops, w, `{"priority":"P1"}x`, 400, "bad_request"},
+		{"変更のまとまりの後ろの閉じ括弧", "/api/v1/projects/sample/changesets", cs, w, `{"changes":[]}]`, 400, "bad_request"},
+		{"記録を作る口の JSON の後ろの閉じ括弧", "/api/v1/projects/sample/records", "/api/v1/projects/{project}/records", w, `{"kind":"audit","slug":"audit-z"}}`, 400, "bad_request"},
+		{"JSON の後ろの空白と改行", "/api/v1/projects/sample/issues", "/api/v1/projects/{project}/issues", w, "{\"title\":\"後ろに空白のある起票\"} \r\n\t\n", 201, ""},
 		{"images 付きのメモ", "/api/v1/projects/sample/notes", "/api/v1/projects/{project}/notes", w, `{"body":"# メモ","images":{"x/a.png":"k"}}`, 400, "bad_request"},
 		{"操作の口", "/api/v1/projects/sample/records/P-0001/ops/priority", ops, w, `{"priority":"P1"}`, 201, ""},
 		{"操作の口の語彙の外", "/api/v1/projects/sample/records/P-0001/ops/priority", ops, w, `{"priority":"P9"}`, 422, "invalid"},
@@ -231,5 +241,25 @@ func TestRateLimit(t *testing.T) {
 	l.now = func() time.Time { return start.Add(rateWindow) }
 	if !l.allow(1) {
 		t.Fatal("次の 1 分で止めたまま")
+	}
+}
+
+// 書き込みの要求は JSON の値 1 つと、その後ろの空白だけ。閉じ括弧・2 つ目の値・不正な文字が後ろにあれば 400。
+func TestDecodeStrictRejectsTrailingData(t *testing.T) {
+	type note struct {
+		Body string `json:"body"`
+	}
+	for _, ok := range []string{`{"body":"note"}`, "{\"body\":\"note\"} \r\n\t\n"} {
+		var v note
+		if err := decodeStrict([]byte(ok), &v); err != nil || v.Body != "note" {
+			t.Errorf("%q: %v %+v", ok, err, v)
+		}
+	}
+	for _, bad := range []string{`{"body":"note"}]`, `{"body":"note"}}garbage`, `{"body":"note"}}`, `{"body":"a"} {"body":"b"}`, `{"body":"a"} 1`, `{"body":"a"}x`, `{"body":"a"} null`, `{"body":"a"}` + "\x00"} {
+		var v note
+		var se *store.Error
+		if err := decodeStrict([]byte(bad), &v); !errors.As(err, &se) || se.Status != 400 {
+			t.Errorf("%q: %v (400 でない)", bad, err)
+		}
 	}
 }

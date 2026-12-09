@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -198,5 +199,26 @@ func TestImportExportParityAndReadCommands(t *testing.T) {
 	}
 	if r := runWith(client, "version"); r.code != 0 || !strings.Contains(r.stdout, "サーバ dev") {
 		t.Fatalf("version = %+v", r)
+	}
+}
+
+// 読む口の応答は JSON の値 1 つと後ろの空白だけ。後ろに余りのある応答は読めない応答にする。
+func TestGetJSONRejectsTrailingData(t *testing.T) {
+	for body, ok := range map[string]bool{
+		`{"id":"I-0001"}`:          true,
+		"{\"id\":\"I-0001\"} \n":   true,
+		`{"id":"I-0001"}]`:         false,
+		`{"id":"I-0001"}}garbage`:  false,
+		`{"id":"I-0001"} {"id":2}`: false,
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			io.WriteString(w, body)
+		}))
+		var v struct{ ID string }
+		err := getJSON(srv.URL, &v)
+		srv.Close()
+		if (err == nil) != ok || ok && v.ID != "I-0001" {
+			t.Errorf("%q: %v %+v", body, err, v)
+		}
 	}
 }

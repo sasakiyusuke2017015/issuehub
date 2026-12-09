@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"slices"
@@ -145,14 +146,16 @@ func (s *server) readWrite(req *http.Request) (store.WriteMeta, []byte, error) {
 	return store.WriteMeta{Who: who, Channel: "api", Fingerprint: hex.EncodeToString(h.Sum(nil)), DryRun: dry}, body, nil
 }
 
-// decodeStrict は知らない欄を 400 にして JSON を読む。
+// decodeStrict は知らない欄を 400 にして JSON を読む。要求は JSON の値 1 つと後ろの空白だけで、後ろに何か (閉じ括弧・
+// 2 つ目の値・不正な文字) があれば 400 (dec.More は配列とオブジェクトの中の次の要素を見るので、閉じ括弧で偽になる)。
 func decodeStrict(body []byte, v any) error {
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
 		return badRequest("要求の JSON が読めない: %v", err)
 	}
-	if dec.More() {
+	var rest json.RawMessage
+	if err := dec.Decode(&rest); !errors.Is(err, io.EOF) {
 		return badRequest("要求の JSON の後ろに余りがある")
 	}
 	return nil
