@@ -159,6 +159,12 @@ func query(req *http.Request) (url.Values, error) {
 	if err != nil {
 		return nil, badRequest("query が読めない: %v", err)
 	}
+	// 口は欄を q.Get (先頭の値) で読むので、同じ名前の 2 つ目からの値を黙って捨てないよう 400 にする
+	for k, vs := range q {
+		if len(vs) > 1 {
+			return nil, badRequest("query の %s が %d 回ある (1 回だけ書く)", k, len(vs))
+		}
+	}
 	return q, nil
 }
 

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -77,6 +78,7 @@ func TestWritesMatchOpenAPI(t *testing.T) {
 		{"JSON の後ろの不正な文字", "/api/v1/projects/sample/records/P-0001/ops/priority", ops, w, `{"priority":"P1"}x`, 400, "bad_request"},
 		{"変更のまとまりの後ろの閉じ括弧", "/api/v1/projects/sample/changesets", cs, w, `{"changes":[]}]`, 400, "bad_request"},
 		{"記録を作る口の JSON の後ろの閉じ括弧", "/api/v1/projects/sample/records", "/api/v1/projects/{project}/records", w, `{"kind":"audit","slug":"audit-z"}}`, 400, "bad_request"},
+		{"dryRun の重複", "/api/v1/projects/sample/notes?dryRun=&dryRun=1", "/api/v1/projects/{project}/notes", w, `{"body":"note"}`, 400, "bad_request"},
 		{"JSON の後ろの空白と改行", "/api/v1/projects/sample/issues", "/api/v1/projects/{project}/issues", w, "{\"title\":\"後ろに空白のある起票\"} \r\n\t\n", 201, ""},
 		{"images 付きのメモ", "/api/v1/projects/sample/notes", "/api/v1/projects/{project}/notes", w, `{"body":"# メモ","images":{"x/a.png":"k"}}`, 400, "bad_request"},
 		{"操作の口", "/api/v1/projects/sample/records/P-0001/ops/priority", ops, w, `{"priority":"P1"}`, 201, ""},
@@ -241,6 +243,24 @@ func TestRateLimit(t *testing.T) {
 	l.now = func() time.Time { return start.Add(rateWindow) }
 	if !l.allow(1) {
 		t.Fatal("次の 1 分で止めたまま")
+	}
+}
+
+// query の欄は 1 つの名前に 1 つの値だけ (同じ名前を並べると、先頭の値だけを読んで残りを黙って捨てる)。
+func TestQueryRejectsRepeatedKeys(t *testing.T) {
+	for raw, ok := range map[string]bool{
+		"limit=2&cursor=abc":   true,
+		"":                     true,
+		"limit=1&limit=2":      false,
+		"dryRun=&dryRun=1":     false,
+		"kind=plan&kind=issue": false,
+	} {
+		req := httptest.NewRequest("GET", "/api/v1/projects/sample/records?"+raw, nil)
+		_, err := query(req)
+		var se *store.Error
+		if ok && err != nil || !ok && (!errors.As(err, &se) || se.Status != 400) {
+			t.Errorf("%q: %v", raw, err)
+		}
 	}
 }
 
