@@ -31,33 +31,61 @@ const (
 	maxLimit     = 100
 )
 
-// route は口 1 つ。Pattern は net/http の ServeMux の形 (`{name}` で値を取る)。
+// route は口 1 つ。Pattern は net/http の ServeMux の形 (`{name}` で値を取る)。Query は口が受ける query の欄
+// (ほかの欄は 400。openapi.json の query の parameters と同じことを試験が見る)。
 type route struct {
 	Method  string
 	Pattern string
 	Handle  func(*server, http.ResponseWriter, *http.Request) error
+	Query   []string
 }
 
+var (
+	pageKeys  = []string{"limit", "cursor"}
+	writeKeys = []string{"dryRun"}
+)
+
 var routes = []route{
-	{"GET", "/api/v1/version", (*server).version},
-	{"GET", "/api/v1/openapi.json", (*server).openapi},
-	{"GET", "/api/v1/projects", (*server).projects},
-	{"GET", "/api/v1/projects/{project}", (*server).project},
-	{"GET", "/api/v1/projects/{project}/records", (*server).records},
-	{"POST", "/api/v1/projects/{project}/records", (*server).createRecord},
-	{"GET", "/api/v1/projects/{project}/records/{id}", (*server).record},
-	{"GET", "/api/v1/projects/{project}/records/{id}/revisions", (*server).revisions},
-	{"GET", "/api/v1/projects/{project}/changesets", (*server).changesets},
-	{"POST", "/api/v1/projects/{project}/changesets", (*server).submitChangeset},
-	{"POST", "/api/v1/projects/{project}/issues", (*server).createIssue},
-	{"POST", "/api/v1/projects/{project}/notes", (*server).createNote},
-	{"GET", "/api/v1/projects/{project}/records/{id}/line", (*server).line},
-	{"GET", "/api/v1/projects/{project}/records/{id}/kit", (*server).kit},
-	{"POST", "/api/v1/projects/{project}/records/{id}/ops/{op}", (*server).recordOp},
-	{"GET", "/api/v1/projects/{project}/backlog", (*server).backlog},
-	{"GET", "/api/v1/projects/{project}/turn", (*server).turn},
-	{"GET", "/api/v1/projects/{project}/audit", (*server).audit},
-	{"GET", "/api/v1/projects/{project}/export", (*server).export},
+	{"GET", "/api/v1/version", (*server).version, nil},
+	{"GET", "/api/v1/openapi.json", (*server).openapi, nil},
+	{"GET", "/api/v1/projects", (*server).projects, pageKeys},
+	{"GET", "/api/v1/projects/{project}", (*server).project, nil},
+	{"GET", "/api/v1/projects/{project}/records", (*server).records, append([]string{"kind", "target", "targetSha", "noVerdict"}, pageKeys...)},
+	{"POST", "/api/v1/projects/{project}/records", (*server).createRecord, writeKeys},
+	{"GET", "/api/v1/projects/{project}/records/{id}", (*server).record, []string{"at"}},
+	{"GET", "/api/v1/projects/{project}/records/{id}/revisions", (*server).revisions, pageKeys},
+	{"GET", "/api/v1/projects/{project}/changesets", (*server).changesets, pageKeys},
+	{"POST", "/api/v1/projects/{project}/changesets", (*server).submitChangeset, writeKeys},
+	{"POST", "/api/v1/projects/{project}/issues", (*server).createIssue, writeKeys},
+	{"POST", "/api/v1/projects/{project}/notes", (*server).createNote, writeKeys},
+	{"GET", "/api/v1/projects/{project}/records/{id}/line", (*server).line, nil},
+	{"GET", "/api/v1/projects/{project}/records/{id}/kit", (*server).kit, nil},
+	{"POST", "/api/v1/projects/{project}/records/{id}/ops/{op}", (*server).recordOp, writeKeys},
+	{"GET", "/api/v1/projects/{project}/backlog", (*server).backlog, []string{"by"}},
+	{"GET", "/api/v1/projects/{project}/turn", (*server).turn, nil},
+	{"GET", "/api/v1/projects/{project}/audit", (*server).audit, nil},
+	{"GET", "/api/v1/projects/{project}/export", (*server).export, nil},
+}
+
+// checkQuery は要求の query を口の受ける欄に照らす: 形の崩れ・同じ欄の重複 (query)・受けない欄・値の空の欄 (`?dryRun`・
+// `?dryRun=`) は 400。打ち間違いの欄 (`?dryrun=1`) を黙って捨てて、予行のつもりの書き込みを保存しない。
+func checkQuery(req *http.Request, keys []string) error {
+	q, err := query(req)
+	if err != nil {
+		return err
+	}
+	for k, vs := range q {
+		if !slices.Contains(keys, k) {
+			if len(keys) == 0 {
+				return badRequest("この口は query を受けない: %q", k)
+			}
+			return badRequest("query の %q はこの口に無い (受けるのは %s)", k, strings.Join(keys, "・"))
+		}
+		if vs[0] == "" {
+			return badRequest("query の %s の値が空", k)
+		}
+	}
+	return nil
 }
 
 type server struct {
@@ -89,6 +117,10 @@ func New(st *store.Store, log *slog.Logger) http.Handler {
 				}
 				w.Header().Set("Allow", strings.Join(methods, ", "))
 				s.fail(w, req, &store.Error{Status: 405, Code: "method_not_allowed", Message: req.Method + " はこの口に無い"})
+				return
+			}
+			if err := checkQuery(req, rs[i].Query); err != nil {
+				s.fail(w, req, err)
 				return
 			}
 			if err := rs[i].Handle(s, w, req); err != nil {

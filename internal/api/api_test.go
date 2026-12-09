@@ -256,6 +256,62 @@ func TestRoutesMatchOpenAPI(t *testing.T) {
 	if !slices.Equal(enum, store.Kinds) {
 		t.Fatalf("kind の列挙が定義と違う: %v / %v", enum, store.Kinds)
 	}
+	// 口ごとに受ける query の欄は、定義の query の parameters と同じ
+	for _, r := range routes {
+		op := s.Paths[r.Pattern][strings.ToLower(r.Method)]
+		inSpec := []string{}
+		for _, p := range op.Parameters {
+			p = s.param(p)
+			if p.In == "query" {
+				inSpec = append(inSpec, p.Name)
+			}
+		}
+		keys := slices.Clone(r.Query)
+		sort.Strings(inSpec)
+		sort.Strings(keys)
+		if !slices.Equal(inSpec, keys) {
+			t.Errorf("%s %s の query の欄が定義と違う: 定義 %v / 口 %v", r.Method, r.Pattern, inSpec, keys)
+		}
+	}
+}
+
+// 口の受ける欄の外の query のキー (打ち間違い・大文字小文字の違い) と、値の空の欄は 400 (認証より前。何も保存しない)。
+func TestQueryKeysOutsideRouteAreRejected(t *testing.T) {
+	srv := httptest.NewServer(New(nil, slog.New(slog.NewTextHandler(io.Discard, nil))))
+	defer srv.Close()
+	for _, c := range []struct{ method, path string }{
+		{"GET", "/api/v1/version?x=1"},
+		{"GET", "/api/v1/projects?limit="},
+		{"GET", "/api/v1/projects/sample/records?Kind=plan"},
+		{"GET", "/api/v1/projects/sample/records?targetsha=abc"},
+		{"GET", "/api/v1/projects/sample/records?noVerdict="},
+		{"GET", "/api/v1/projects/sample/records?noVerdict"},
+		{"GET", "/api/v1/projects/sample/turn?by=flow"},
+		{"POST", "/api/v1/projects/sample/notes?dryrun=1"},
+		{"POST", "/api/v1/projects/sample/notes?dry-run=true"},
+		{"POST", "/api/v1/projects/sample/notes?dryRun"},
+		{"POST", "/api/v1/projects/sample/notes?dryRun="},
+		{"POST", "/api/v1/projects/sample/changesets?dryRun=1&x=1"},
+	} {
+		req, _ := http.NewRequest(c.method, srv.URL+c.path, strings.NewReader(`{"body":"note"}`))
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if res.StatusCode != 400 || !strings.Contains(string(raw), `"bad_request"`) {
+			t.Errorf("%s %s = %d %s", c.method, c.path, res.StatusCode, raw)
+		}
+	}
+	res, err := http.Get(srv.URL + "/api/v1/version")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != 200 {
+		t.Fatalf("query の無い version = %d", res.StatusCode)
+	}
 }
 
 // ── 動かして、応答が定義に合う ──
