@@ -127,3 +127,29 @@ markdown-it-py は `` [a `x a `x `e `` の 1 行でも、前に `x ` を置い�
 検査（3f7c68ff を写した木で）: `gofmt -l .` は出力なし。`go build ./...`・`go vet ./...` は通った。`go test -count=1 -timeout 40m ./...`（`ISSUEHUB_TEST_DATABASE_URL` あり。`ISSUEHUB_AIEDU_*` は付けていないので ai_edu の実データの 2 件は飛ぶ）は全 package が ok（cmd 500 秒・store 479 秒・db 158 秒・api 115 秒・core 35 秒・parity 15 秒）。`-race -short -count=1 ./core` は ok（105 秒）。
 
 NEEDS WORK
+
+## 対応
+
+取り込んだ側（Claude Code）が書く。R-new24 と同じ ID の N57 があるので、ここでは R-new23 の N57 と呼ぶ。作りは変えず、決まりを 1 つ足した。試験を先に書き、直す前の版 3f7c68ff を写した一時の作業ツリーで落ちることを見た（下の検査）。見送りなし（新しい起票なし）。直したコードは fd1db3532372307dbc40ab9183882fb7b28416fb（試験を除くコードは core/write.go の +9 −7 と core/jsstr.go の +3）。
+
+| 指摘 | 対応 |
+|---|---|
+| B39（単独の \r） | 直した。行の中に \r が残る行は普通の地の文の行でない（plainLine の「行のどこにも無い」文字に \r を足した）。\r だけの行も空行とは読まず、普通でない行なので、その行のある塊は全部が行ごとの判定になる。Review の案（空行の判定に \r を足し、plainLine でも \r を見る）は 2 か所を変えるが、こちらは 1 か所で、どちらも \r をまたぐ組を作らない（Review の案では \r だけの行の前後が別の塊になってそれぞれの中で組を作れ、こちらは前後を含む塊の全部が行ごとになる。こちらの方が組を作らない側に広いだけで、閉じる範囲は同じ）。Review の 2 つの入力（`\n\r\r\n` の形と行末の `\r\r\n`）と `\n\r \n` の形を TestCodeRangesAcrossLines の解決できない語の一覧に足した（51c71ed8 ではどれも 422、3f7c68ff では保存で落ちた）。比べの試験の行の種類に `\r` だけの行と末尾に `\r` が残る行を足した（40 種。4 行の全部の並び 2,560,000 件・手元で約 19 秒） |
+| R-new23 の N57（空行だけの 5 MiB が約 5 秒） | 直した。時間の大半は lineDoc を作る splitLineEnds が、行ごとに 2 つの slice を伸ばしていた所（伸ばすたびの写しと GC の走査）で、先に行の数を数えて取る 2 行にした。空行だけの 5 MiB の本文で、newLineDoc が 4.27 秒から 0.66 秒に、ReplacePlaceholders が 3.65 秒から 1.08 秒になり、ShotRefs と合わせて約 2 秒（直す前は 5.2 秒）。TestCodeRangesFastOnBlockStarts に空行だけの本文を足した（上限 5 秒。3f7c68ff では 5.2 秒で落ちた） |
+
+同じ型をもう一度洗った（行の分け方と空行の判定に関わる文字）。CommonMark 0.31 の行の終わりは \n・\r・\r\n の 3 つだけで、空行は空白とタブだけの行。手元の markdown-it-py 3.0.0 で、文字だけの行を普通の 2 行の間に挟んで描いて確かめた（BOM は cmark の動きを書いた）:
+
+| 文字 | CommonMark | 今の版（fd1db353） |
+|---|---|---|
+| \r（単独・行の中に残るもの） | 行の終わり。\r だけの行は空行 | 普通の行でない。塊は全部が行ごと（B39） |
+| \r\n | 行の終わり | 分けるときに行末として外す（前から） |
+| \f・\v | 行の終わりでも空行でもない（段落の続き。markdown-it でもコードの組の中） | 普通の行で、空行でない。同じ |
+| U+2028・U+2029・U+0085 | 同じ（段落の続き） | 同じ |
+| NUL | U+FFFD に置き換わる文字（段落の続き） | 普通の行で、空行でない。同じ |
+| BOM（U+FEFF） | 仕様は書いていないが、cmark・cmark-gfm（GitHub）は文書の頭の BOM を読み飛ばすので、BOM の後ろの `# h` は見出し。途中の BOM は文字（markdown-it は頭でも文字として残す） | 行のどこかに BOM のある行を普通の行でないことにした（文書の頭の BOM の後ろに `# h \`x {{new:zz}}`、次の行に `b \` c` の本文は 51c71ed8 で 422、3f7c68ff で保存だった。試験に足した） |
+
+ほかに CommonMark が行の終わりか空行と読むのに今の版が読まない文字は無かった。
+
+残る制約: 1 行の中に \r があっても、その行の中のインラインのコードは行の中で閉じる（`a \`x {{new:zz}}\r# h \` y` は保存。CommonMark では \r の後ろは見出し）。51c71ed8 も同じで、行をまたぐ組の変更の外（R-new24 の受け渡しの表）。前回の残る制約はそのまま。
+
+検査: `gofmt -l .`（出力なし）・`go build ./...`・`go vet ./...`。`go test -count=1 -timeout 40m ./...`（`ISSUEHUB_TEST_DATABASE_URL` と `ISSUEHUB_AIEDU_CLONE`・`ISSUEHUB_AIEDU_SHA`・`ISSUEHUB_ISSUEFLOW_BIN` を付けた。飛んだのは TestServeSigtermChild だけ）は全 package が ok（store 463 秒・cmd 285 秒・db 94 秒・api 69 秒・core 35 秒・parity 9 秒）。`-race -short -count=1 ./core` は ok（110 秒）。直す前の版 3f7c68ff を写した一時の作業ツリーで、TestCodeRangesAcrossLines の新しい 4 つの入力（ReplacePlaceholders と ShotRefs の両方）・TestCodeRangesMatchPerLineWithoutCrossLineCode（\r だけの行のある塊の組で説明できない差）・TestCodeRangesFastOnBlockStarts（空行だけの本文が 5.2 秒）が落ちることを見た。作業ツリーは消した。
