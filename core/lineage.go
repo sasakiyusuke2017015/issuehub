@@ -480,7 +480,7 @@ func replaceLineageRows(text string, build func([]currentLineageRow) []currentLi
 			return text
 		}
 	}
-	// 残す行 (人の行と、変わらない生成行) は元の行の改行を持ち、作り直した生成行は直前の行 (表の区切りか前の行) の改行に
+	// 残す行 (人の行と、変わらない生成行) は元の行の改行を持ち、作り直した生成行と足した行 (Line が -1) は直前の行 (表の区切りか前の行) の改行に
 	// そろえる (insert と同じ決まり)。表が本文の最後にあるときは、最後の行を改行なしにする
 	ends := make([]string, len(rows))
 	prev := d.ends[sec.tableStart+1]
@@ -488,7 +488,7 @@ func replaceLineageRows(text string, build func([]currentLineageRow) []currentLi
 		prev = d.firstEnd()
 	}
 	for i, r := range rows {
-		if r.raw != "" && d.ends[r.Line] != "" {
+		if r.raw != "" && r.Line >= 0 && d.ends[r.Line] != "" {
 			prev = d.ends[r.Line]
 		}
 		ends[i] = prev

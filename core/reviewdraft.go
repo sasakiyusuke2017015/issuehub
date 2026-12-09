@@ -101,7 +101,8 @@ func ReviewDraft(base string, f ReviewDraftFields) (string, error) {
 			out = append(out, r)
 		}
 		if f.Target != "" {
-			out = append([]currentLineageRow{{raw: "| 対象 | " + f.Target + " |  |"}}, out...)
+			// 足す行は元の文書の行でない (Line -1)。改行は直前の行にそろう
+			out = append([]currentLineageRow{{LineageRow: LineageRow{Line: -1}, raw: "| 対象 | " + f.Target + " |  |"}}, out...)
 		}
 		return out
 	})

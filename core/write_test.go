@@ -552,4 +552,13 @@ func TestReviewDraftAndFixed(t *testing.T) {
 	if !HasVerdict(judged) {
 		t.Fatal("判定が読めない")
 	}
+	// 足す `対象` の行の改行は直前の行 (表の区切り) にそろい、1 行目の改行を写さない
+	mixed := "# Review: x\r\n\n| 項目 | 値 |\n|---|---|\n\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n\n## 依頼\n"
+	got, err := ReviewDraft(mixed, ReviewDraftFields{Created: "2026-12-08 10:00 JST", Target: "P-0001", TargetVersion: "P-0001@3"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, "|---|---|---|\n| 対象 | P-0001 |  |\n\n## 依頼") {
+		t.Fatalf("足した行の改行: %q", got)
+	}
 }
