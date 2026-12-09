@@ -52,6 +52,9 @@ var lineBreak = regexp.MustCompile(`\r?\n`)
 
 // splitLineEnds は行の中身と、行ごとの改行 (`\r\n`・`\n`、最後の行は空) に分ける。
 func splitLineEnds(text string) (lines, ends []string) {
+	// 行の数で先に取る (行の多い本文で、伸ばすたびの写しと GC の走査が重い)
+	n := strings.Count(text, "\n") + 1
+	lines, ends = make([]string, 0, n), make([]string, 0, n)
 	for {
 		at := strings.IndexByte(text, '\n')
 		if at < 0 {

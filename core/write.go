@@ -59,8 +59,9 @@ var (
 
 // plainLine は行をまたぐコードの組を作れる塊の普通の地の文の行: 字下げが空白 3 文字まで (タブなし) で、中身の
 // 最初の文字がブロックの印になりうる文字 (# > - * + = _ ~ と、表の区切りの行の頭の :) でなく、番号の印 (数字の
-// 後ろに . か )) で始まらず、行のどこにも \ と < と | と ]: が無い。当たらない行のある塊は全部、行ごとに判定する
-// (迷う形は組にしない側)。
+// 後ろに . か )) で始まらず、行のどこにも \ と < と | と ]: が無い。行の中に残った \r (CommonMark では単独でも行の
+// 終わり。\r だけの行は空行) と BOM (cmark は文書の頭の BOM を読み飛ばす) のある行も普通でない。当たらない行のある
+// 塊は全部、行ごとに判定する (迷う形は組にしない側)。
 func plainLine(line string) bool {
 	at := 0
 	for at < len(line) && line[at] == ' ' {
@@ -76,7 +77,7 @@ func plainLine(line string) bool {
 	if digits > at && digits < len(line) && (line[digits] == '.' || line[digits] == ')') {
 		return false
 	}
-	return !strings.ContainsAny(line, `\<|`) && !strings.Contains(line, "]:")
+	return !strings.ContainsAny(line, "\\<|\r\uFEFF") && !strings.Contains(line, "]:")
 }
 
 // fenceOpen は、容器の印 (引用の >・箇条書きの印と番号) の後ろでフェンスが始まる行 (fenceMarks は見ない) か。
@@ -138,7 +139,7 @@ func rawOpen(line string) bool {
 // 行の形で続く。終わりの印は追わない (追い違えると黙って組を作る側に倒れる)。
 func pairable(lines []string, marks []FenceMark) []bool {
 	out := make([]bool, len(lines))
-	never, start, plain := false, 0, true
+	start, plain := 0, true
 	closeBlock := func(end int) {
 		for j := start; j < end; j++ {
 			out[j] = plain
@@ -151,10 +152,11 @@ func pairable(lines []string, marks []FenceMark) []bool {
 			start, plain = i+1, true
 			continue
 		}
-		if !fenced && !never && (rawOpen(line) || fenceOpen(line)) {
-			never = true
+		if !fenced && (rawOpen(line) || fenceOpen(line)) {
+			// この行の塊から文書の終わりまで組を作らない (out は偽のまま)
+			return out
 		}
-		plain = plain && !never && !fenced && plainLine(line)
+		plain = plain && !fenced && plainLine(line)
 	}
 	closeBlock(len(lines))
 	return out

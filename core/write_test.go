@@ -146,6 +146,11 @@ func TestCodeRangesAcrossLines(t *testing.T) {
 		"x `y {{new:zz}}\nabc ` d\n| --- |\n",
 		"x `y {{new:zz}}\nabc ` d\n:-:|\n",
 		"x `y {{new:zz}}\nabc ` d\n:-:\n",
+		// 単独の \r も行の終わり (\r だけの行は空行)。行の中に \r が残る行は普通の行でない。文書の頭の BOM は cmark が読み飛ばす
+		"a `x {{new:zz}}\n\r\r\nb`\n",
+		"a `x {{new:zz}}\r\r\nb`\n",
+		"a `x {{new:zz}}\n\r \nb`\n",
+		"\xef\xbb\xbf# h `x {{new:zz}}\nb ` c\n",
 	} {
 		if _, unresolved := ReplacePlaceholders(text, resolve); !reflect.DeepEqual(unresolved, []string{"{{new:zz}}"}) {
 			t.Errorf("%q: 解決できない語を返さない: %v", text, unresolved)
@@ -234,6 +239,8 @@ func TestCodeRangesMatchPerLineWithoutCrossLineCode(t *testing.T) {
 		{"|---|", other},
 		{":-:", other},
 		{"c]: /u", other},
+		{"\r", other},
+		{"a `x {{new:k}}\r", other},
 		{"x \\`a {{new:k}}", other},
 		{"<div> `v {{new:k}}", other},
 		{"- [a]: /u \"`\"", other},
@@ -384,7 +391,8 @@ func TestCodeRangesFastOnBlockStarts(t *testing.T) {
 		size = 256 << 10
 	}
 	resolve := func(string) (string, bool) { return "I-0005", true }
-	for _, unit := range []string{"- ```\n", "> ~~~\n", "<pre>\n</pre>\n", "a `b` {{id}}\n"} {
+	// 空行だけの本文は行の数が一番多い (5 MiB で 500 万行)
+	for _, unit := range []string{"- ```\n", "> ~~~\n", "<pre>\n</pre>\n", "a `b` {{id}}\n", "\n"} {
 		text := strings.Repeat(unit, size/len(unit)) + "{{id}} ../shots/P-0001/a.png\n"
 		start := time.Now()
 		ReplacePlaceholders(text, resolve)
