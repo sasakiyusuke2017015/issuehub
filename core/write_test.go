@@ -62,8 +62,11 @@ func TestCodeRangesAcrossLines(t *testing.T) {
 		{"引用の行をまたがない", "> `a {{id}}\n>\n> b`\n", "> `a I-0005\n>\n> b`\n"},
 		{"引用の始まりで閉じない", "a `x {{id}}\n> b`\n", "a `x I-0005\n> b`\n"},
 		{"HTML のブロックの始まりで閉じない", "<!-- `x -->\n{{id}} y`\n", "<!-- `x -->\nI-0005 y`\n"},
-		{"字下げ 4 つの # は見出しでない", "`a\n    # {{id}}`\n", "`a\n    # {{id}}`\n"},
+		// 字下げ 4 つの # は CommonMark では段落の続きだが、行の頭の形は字下げを除いて当てるので組にしない (安全側)
+		{"字下げした # の行は組にしない", "`a\n    # {{id}}`\n", "`a\n    # I-0005`\n"},
 		{"空行で終わる HTML のブロックの後の段落", "<div>\n\n`a\n{{id}} b`\n", "<div>\n\n`a\n{{id}} b`\n"},
+		{"同じ行で開いて閉じる 2 つの生の HTML の後の段落", "<pre>x</pre><!-- c -->\n\n`a\n{{id}} b`\n", "<pre>x</pre><!-- c -->\n\n`a\n{{id}} b`\n"},
+		{"字下げ 2 つの続きの行", "- a `x\n  {{id}} y`\n", "- a `x\n  {{id}} y`\n"},
 		{"箇条書きの中の段落", "- a\n\n  `x\n  {{id}} y`\n", "- a\n\n  `x\n  {{id}} y`\n"},
 		{"段落の続きの字下げの行", "p `x\n    {{id}} y`\n", "p `x\n    {{id}} y`\n"},
 	} {
@@ -101,6 +104,23 @@ func TestCodeRangesAcrossLines(t *testing.T) {
 		"    `a {{new:zz}}\n    b`\n",
 		"# h\n    `a {{new:zz}}\n    b`\n",
 		"- a\n\n      `a {{new:zz}}\n      b`\n",
+		// 生の HTML の始まりは行のどこでも当て、同じ行で閉じなければ終わりの印の行まで組にしない
+		"- <pre>\n\n  `a {{new:zz}}\n  b`\n  </pre>\n",
+		"1. <script>\n\n   `a {{new:zz}}\n   b`\n   </script>\n",
+		"- <![CDATA[\n\n  `a {{new:zz}}\n  b`\n  ]]>\n",
+		"<pre><!-- c -->\n\n`a {{new:zz}}\nb`\n</pre>\n",
+		"> - <pre>\n\n`a {{new:zz}}\nb`\n",
+		"text <pre>\n\n`a {{new:zz}}\nb`\n",
+		"<!-- c --><pre>\n\n`a {{new:zz}}\nb`\n</pre>\n",
+		"</pre> <pre>\n\n`a {{new:zz}}\nb`\n",
+		"x \\`a\n<pre>\n\n`a {{new:zz}}\nb`\n",
+		// 行の頭の形は字下げと容器の印を除いた中身の頭で当てる
+		"- [a]: /u \"`x {{new:zz}}\n  y`\"\n",
+		"10. a `x {{new:zz}} | b\n    --- | ---\n    c` | d\n",
+		"- # `h {{new:zz}}\n  b`\n",
+		"- a `x {{new:zz}}\n    - b`\n",
+		"10. a `x {{new:zz}}\n    ---\n    b`\n",
+		"- ```\n  `a {{new:zz}}\n  b`\n  ```\n",
 	} {
 		if _, unresolved := ReplacePlaceholders(text, resolve); !reflect.DeepEqual(unresolved, []string{"{{new:zz}}"}) {
 			t.Errorf("%q: 解決できない語を返さない: %v", text, unresolved)
@@ -158,14 +178,15 @@ func inlineRanges(line string) [][2]int {
 // 比べ、行ごとの判定と違う所は、どれも段落の中で続く行にまたがるコードでなければならない。通してよい差は、実装の
 // 関数を呼ばずに、試験の中で行の種類から決める: 組にしてよいのは、前の行が地の文か箇条書きの行、後ろの行が地の文で、
 // 同じ段落にあり、どちらも空行で終わらないブロック (強く結ぶ要素の行・HTML のブロック・表・インデントのコード) の
-// 中でないとき。組の端の行も、組の外の部分は行ごとの判定と同じ範囲でなければならない。
+// 中でないとき。組の端の行も、組の外の部分は行ごとの判定と同じ範囲でなければならない。行の種類は、字下げや容器の
+// 印 (箇条書き・引用) の後ろで始まるブロックと、1 行に 2 つの始まりがある行を含む。
 func TestCodeRangesMatchPerLineWithoutCrossLineCode(t *testing.T) {
 	const (
-		never    = iota // 1 行で 1 つのブロック (区切り線・setext の下線・引用・表の行・見出し)。段落を閉じる
+		never    = iota // 1 行で 1 つのブロック (区切り線・setext の下線・引用・表の行・見出し。字下げや箇条書きの印の後ろも)。段落を閉じる
 		text            // 地の文 (段落を始めるか続ける)
 		item            // 箇条書きの行 (その中の段落を始める)
 		strong          // 強く結ぶ要素のある行。この行から空行の前まで組にしない
-		raw             // 終わりの印 (end) の来ない HTML のブロックの始まり。印の行の後の空行の前まで組にしない
+		raw             // 空行で終わらないかたまり (生の HTML・箇条書きの中のフェンス) が開いたままの行。終わりの印 (end) の行の後の空行の前まで組にしない。組にしない間に来ても開く
 		delim           // 表の区切りの行。前の行 (表の見出しの行) から空行の前まで組にしない
 		indented        // 4 文字以上の字下げ。段落の中では続きの行、段落の外ではコードで空行の前まで組にしない
 		blank           // 空行 (空白だけの行も)
@@ -183,8 +204,11 @@ func TestCodeRangesMatchPerLineWithoutCrossLineCode(t *testing.T) {
 		{"#1 `h {{new:k}}", text, ""},
 		{"d` --> {{new:k}}", text, ""},
 		{"e` ?> ]]> {{new:k}}", text, ""},
-		{"    # `i {{new:k}}", indented, ""},
-		{"\t- `t {{new:k}}", indented, ""},
+		{"    i `x {{new:k}}", indented, ""},
+		{"  c` y {{new:k}}", text, ""},
+		{"    # `i {{new:k}}", never, ""},
+		{"- # `h {{new:k}}", never, ""},
+		{"\t- `t {{new:k}}", item, ""},
 		{"", blank, ""},
 		{"   ", blank, ""},
 		{"---", never, ""},
@@ -195,10 +219,18 @@ func TestCodeRangesMatchPerLineWithoutCrossLineCode(t *testing.T) {
 		{"<!-- `x --> {{new:k}}", strong, ""},
 		{"<div> `v {{new:k}}", strong, ""},
 		{"x \\`a {{new:k}}", strong, ""},
-		{"a <a title=\"`\">{{new:k}}</a>", strong, ""},
-		{"see <http://a/`> {{new:k}}", strong, ""},
-		{"[a]: /u \"`\"", strong, ""},
+		{"- [a]: /u \"`\"", strong, ""},
 		{"</pre> `e {{new:k}}", strong, ""},
+		{"</pre>", strong, ""},
+		{"<pre>x</pre><!-- c --> `p {{new:k}}", strong, ""},
+		{"- <pre> `p {{new:k}}", raw, "</pre>"},
+		{"> - <pre> `p {{new:k}}", raw, "</pre>"},
+		{"text <pre> `p {{new:k}}", raw, "</pre>"},
+		{"<pre><!-- c --> `p {{new:k}}", raw, "</pre>"},
+		{"<!-- c --><pre> `p {{new:k}}", raw, "</pre>"},
+		{"</pre> <pre> `p {{new:k}}", raw, "</pre>"},
+		{"- ```", raw, "```"},
+		{"    --- | ---", delim, ""},
 		{"<!-- `c {{new:k}}", raw, "-->"},
 		{"text <!-- `a", raw, "-->"},
 		{"<pre> `p {{new:k}}", raw, "</pre>"},
@@ -217,8 +249,14 @@ func TestCodeRangesMatchPerLineWithoutCrossLineCode(t *testing.T) {
 	for range size {
 		total *= n
 	}
+	// -short (-race で流すとき) は 7 件おきに比べる (全部の並びは 1 分ほどかかり、-race では 10 倍になる)
+	step, compared := 1, 0
+	if testing.Short() {
+		step = 7
+	}
 	crossed := 0
-	for code := range total {
+	for code := 0; code < total; code += step {
+		compared++
 		seq := make([]int, size)
 		for i, c := size-1, code; i >= 0; i, c = i-1, c/n {
 			seq[i] = c % n
@@ -235,6 +273,9 @@ func TestCodeRangesMatchPerLineWithoutCrossLineCode(t *testing.T) {
 			inPara         // 段落の中
 			inRaw
 			perLine // 空行の前まで組にしない
+			// 終わりの印の行が始まりも持つ (印と始まりのどちらが前かで、開き直すかが決まる)。組を作らない側に倒さず、
+			// 空行の前まで組にしないだけにする (通してよい差を広くとる側。開き直したときの方が組を作らない)
+			perLineAfterEnd
 		)
 		marks := fenceMarks(lines)
 		state, end := outside, ""
@@ -249,13 +290,24 @@ func TestCodeRangesMatchPerLineWithoutCrossLineCode(t *testing.T) {
 			}
 			switch state {
 			case inRaw:
-				if strings.Contains(lines[i], end) {
+				// フェンスは、容器の印と字下げの後ろが閉じのフェンスだけの行で閉じる。HTML は印のある行で閉じる
+				closes := strings.Contains(lines[i], end)
+				if end == "```" {
+					closes = strings.TrimLeft(lines[i], " \t-*+>") == end
+				}
+				if closes {
 					state = perLine
+					if kind == raw {
+						state = perLineAfterEnd
+					}
 				}
 				continue
-			case perLine:
-				if kind == blank {
+			case perLine, perLineAfterEnd:
+				switch {
+				case kind == blank:
 					state = outside
+				case kind == raw && state == perLine:
+					state, end = inRaw, kinds[k].end
 				}
 				continue
 			}
@@ -321,9 +373,9 @@ func TestCodeRangesMatchPerLineWithoutCrossLineCode(t *testing.T) {
 		}
 		crossed++
 	}
-	t.Logf("比べた %d 件・行をまたぐコードの差 %d 件", total, crossed)
-	if crossed == 0 || crossed == total {
-		t.Fatalf("比べた %d 件のうち行をまたぐ差が %d 件", total, crossed)
+	t.Logf("比べた %d 件・行をまたぐコードの差 %d 件", compared, crossed)
+	if crossed == 0 || crossed == compared {
+		t.Fatalf("比べた %d 件のうち行をまたぐ差が %d 件", compared, crossed)
 	}
 }
 

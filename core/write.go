@@ -2,6 +2,7 @@ package core
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 
 	"golang.org/x/text/unicode/norm"
@@ -43,36 +44,138 @@ func NoteMentions(text string) []string {
 
 var placeholderTokenRe = regexp.MustCompile(`\{\{(id|new:[^{}\s]*)\}\}`)
 
+// 行の頭の形 (見出し・区切り線・表・箇条書き・フェンス) は、字下げと容器の印 (引用の `>`・箇条書きの印) を
+// いくつでも除いた中身の頭で当てる (CommonMark では箇条書きや引用の中でもブロックが始まる。深い字下げの段落の続きの
+// 行も当たるが、組を作らない側に倒れるだけ)。
+const containerPrefix = `^(?:[ \t]*(?:>|(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)))*[ \t]*`
+
 var (
 	// 1 行で 1 つのブロック: 見出し・表の行・引用の行・区切り線・setext の下線。
 	oneLineBlockRe = regexp.MustCompile(`^ {0,3}(#{1,6}(\s|$)|\||>|(\*[ \t]*){3,}$|(_[ \t]*){3,}$|(-[ \t]*){3,}$|-+[ \t]*$|=+[ \t]*$)`)
-	listItemRe     = regexp.MustCompile(`^ {0,3}([-*+]|\d+[.)])(\s|$)`)
+	listItemRe     = regexp.MustCompile(`^[ \t]*([-*+]|\d+[.)])(\s|$)`)
 	// コードのスパンより強く結ぶ要素 (バックスラッシュの打ち消し・生の HTML・自動リンク。後ろ 2 つは `<` で始まる) と、
-	// リンクの参照の定義の形 (題名が行をまたげる)。
-	strongRe = regexp.MustCompile(`[\\<]|^ {0,3}\[[^\]]*\]:`)
+	// リンクの参照の定義の形 (題名が行をまたげる。行のどこにあっても当てる)。
+	strongRe = regexp.MustCompile(`[\\<]|\]:`)
 	// インデントのコードブロックの行 (段落の続きでないときだけ)。
 	indentedCodeRe = regexp.MustCompile(`^( {4}| {0,3}\t)`)
 	// GFM の表の区切りの行 (`|`・`:`・`-` と空白だけで、`|` と `-` を含む)。
-	tableDelimRe = regexp.MustCompile(`^ {0,3}[|:-][|:\- \t]*$`)
+	tableDelimRe = regexp.MustCompile(`^[|:-][|:\- \t]*$`)
+	// 中身の頭のフェンスの始まり (fenceMarks は容器の印の後ろのフェンスを見ない)。
+	fenceStartRe = regexp.MustCompile("^(`{3,}|~{3,})")
+	// 空行で終わらない生の HTML の始まり (行のどこにあっても当てる): コメントと、CommonMark の HTML のブロックの
+	// 種類 1 (pre・script・style・textarea)・3 (処理命令)・4 (宣言)・5 (CDATA)。
+	rawStartRe = regexp.MustCompile(`(?i)<!--|<(?:pre|script|style|textarea)(?:\s|>|$)|<\?|<!\[cdata\[|<![a-z]`)
+	rawEnds    = map[string]*regexp.Regexp{
+		"<!--": regexp.MustCompile(`-->`),
+		"<":    regexp.MustCompile(`(?i)</(?:pre|script|style|textarea)>`),
+		"<?":   regexp.MustCompile(`\?>`),
+		"<![":  regexp.MustCompile(`\]\]>`),
+		"<!":   regexp.MustCompile(`>`),
+	}
 )
 
-// rawBlocks は空行で終わらないかたまりの始まりと終わりの印: HTML コメント (行の途中からも) と、CommonMark の HTML の
-// ブロックの種類 1 (pre・script・style・textarea)・3 (処理命令)・4 (宣言)・5 (CDATA)。
-var rawBlocks = []struct{ start, end *regexp.Regexp }{
-	{regexp.MustCompile(`<!--`), regexp.MustCompile(`-->`)},
-	{regexp.MustCompile(`(?i)^ {0,3}<(pre|script|style|textarea)(\s|>|$)`), regexp.MustCompile(`(?i)</(pre|script|style|textarea)>`)},
-	{regexp.MustCompile(`^ {0,3}<\?`), regexp.MustCompile(`\?>`)},
-	{regexp.MustCompile(`^ {0,3}<![A-Za-z]`), regexp.MustCompile(`>`)},
-	{regexp.MustCompile(`^ {0,3}<!\[CDATA\[`), regexp.MustCompile(`\]\]>`)},
+// blockContent は字下げと容器の印を除いた行の中身 (containerPrefix に当たる所の後ろ。正規表現は遅いので手で読む)。
+func blockContent(line string) string {
+	at := 0
+	for {
+		c := at
+		for c < len(line) && (line[c] == ' ' || line[c] == '\t') {
+			c++
+		}
+		k := c
+		switch {
+		case k < len(line) && line[k] == '>':
+			at = k + 1
+			continue
+		case k < len(line) && (line[k] == '-' || line[k] == '*' || line[k] == '+'):
+			k++
+		default:
+			for k < len(line) && k-c < 9 && line[k] >= '0' && line[k] <= '9' {
+				k++
+			}
+			if k == c || k == len(line) || line[k] != '.' && line[k] != ')' {
+				return line[c:]
+			}
+			k++
+		}
+		switch {
+		case k == len(line):
+			at = k
+		case line[k] == ' ' || line[k] == '\t':
+			at = k + 1
+		default:
+			return line[c:]
+		}
+	}
 }
 
 func isTableDelim(line string) bool {
-	return tableDelimRe.MatchString(line) && strings.Contains(line, "|") && strings.Contains(line, "-")
+	if !strings.Contains(line, "|") {
+		return false
+	}
+	c := blockContent(line)
+	return tableDelimRe.MatchString(c) && strings.Contains(c, "|") && strings.Contains(c, "-")
+}
+
+// rawOpen は、行を左から読んで、空行で終わらない生の HTML が行の終わりで開いたままなら、その終わりの印を返す。
+// 始まりの後ろに同じ行で終わりの印があれば閉じて続きを読む。
+func rawOpen(line string) *regexp.Regexp {
+	if !strings.Contains(line, "<") {
+		return nil
+	}
+	for at := 0; ; {
+		m := rawStartRe.FindStringIndex(line[at:])
+		if m == nil {
+			return nil
+		}
+		start := line[at+m[0] : at+m[1]]
+		var end *regexp.Regexp
+		switch {
+		case start == "<!--":
+			end = rawEnds["<!--"]
+		case strings.HasPrefix(start, "<?"):
+			end = rawEnds["<?"]
+		case strings.HasPrefix(start, "<!["):
+			end = rawEnds["<!["]
+		case strings.HasPrefix(start, "<!"):
+			end = rawEnds["<!"]
+		default:
+			end = rawEnds["<"]
+		}
+		at += m[1]
+		loc := end.FindStringIndex(line[at:])
+		if loc == nil {
+			return end
+		}
+		at += loc[1]
+	}
+}
+
+// fenceOpen は、中身の頭がフェンスの始まりなら、それを閉じる行の形を返す。
+func fenceOpen(line string) *regexp.Regexp {
+	if !strings.Contains(line, "```") && !strings.Contains(line, "~~~") {
+		return nil
+	}
+	c := blockContent(line)
+	run := fenceStartRe.FindString(c)
+	// バッククォートのフェンスの情報文字列にはバッククォートを書けない (インラインのコードと見分ける)
+	if run == "" || run[0] == '`' && strings.Contains(c[len(run):], "`") {
+		return nil
+	}
+	return regexp.MustCompile(containerPrefix + regexp.QuoteMeta(run[:1]) + "{" + strconv.Itoa(len(run)) + ",}[ \t]*$")
+}
+
+// blockOpen は、行で空行で終わらないかたまりが開いたままなら、その終わりの形を返す。
+func blockOpen(line string) *regexp.Regexp {
+	if end := fenceOpen(line); end != nil {
+		return end
+	}
+	return rawOpen(line)
 }
 
 // pairing は blockBreak が行をまたいで持つ、行をまたぐコードの組を作ってよいか。
 type pairing struct {
-	mode int            // canPair・inRaw (rawBlocks の終わりの印の行まで)・noPair (空行の前まで)
+	mode int            // canPair・inRaw (blockOpen が開いたかたまりの終わりの行まで)・noPair (空行の前まで)
 	end  *regexp.Regexp // inRaw の終わりの印
 	open bool           // 段落か箇条書きの項目が続いている (字下げの行が段落の続きになる)
 }
@@ -87,7 +190,8 @@ const (
 // 次の行 (表の見出しの行を見分ける)。state は前の行までの組の作り方で、この行の後の値に進める。
 // 行をまたぐコードの組は、中がインラインとして読まれ、空行で終わる段落の中だけで作る。次の行からは組にせず、1 行で
 // 1 つのブロックとして行ごとに判定する (前の行ごとの判定と同じ結果になる側に倒す):
-//   - rawBlocks の始まりの行から終わりの印の行まで、その後は空行の前まで
+//   - blockOpen が開いた行 (生の HTML の始まりは行のどこでも、フェンスは中身の頭) から終わりの行まで、その後は空行の前まで
+//     (組にしない間も、空行の前でも、次の始まりを読む)
 //   - strongRe に当たる行・GFM の表の区切りの行とその前の見出しの行・インデントのコードブロックの行から空行の前まで
 //
 // 前で終わるのは空行・箇条書きの行と、1 行で 1 つのブロックの行。フェンスの行は呼ぶ側が扱う。
@@ -95,14 +199,20 @@ func blockBreak(line, next string, state *pairing) (before, alone bool) {
 	blank := jsTrim(line) == ""
 	switch state.mode {
 	case inRaw:
-		if state.end.MatchString(line) {
+		if loc := state.end.FindStringIndex(line); loc != nil {
 			state.mode = noPair
+			if end := rawOpen(line[loc[1]:]); end != nil {
+				state.mode, state.end = inRaw, end
+			}
 		}
 		return true, true
 	case noPair:
 		if blank {
 			state.mode, state.open = canPair, false
 			return true, false
+		}
+		if end := blockOpen(line); end != nil {
+			state.mode, state.end = inRaw, end
 		}
 		return true, true
 	}
@@ -111,21 +221,15 @@ func blockBreak(line, next string, state *pairing) (before, alone bool) {
 	if blank {
 		return true, false
 	}
-	for _, b := range rawBlocks {
-		if at := b.start.FindAllStringIndex(line, -1); at != nil {
-			state.mode = inRaw
-			if b.end.MatchString(line[at[len(at)-1][1]:]) {
-				state.mode = noPair
-			}
-			state.end = b.end
-			return true, true
-		}
+	if end := blockOpen(line); end != nil {
+		state.mode, state.end = inRaw, end
+		return true, true
 	}
 	if strongRe.MatchString(line) || isTableDelim(line) || isTableDelim(next) || (!open && indentedCodeRe.MatchString(line)) {
 		state.mode = noPair
 		return true, true
 	}
-	if oneLineBlockRe.MatchString(line) {
+	if oneLineBlockRe.MatchString(line) || oneLineBlockRe.MatchString(blockContent(line)) {
 		return true, true
 	}
 	state.open = true
