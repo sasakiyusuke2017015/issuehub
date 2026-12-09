@@ -63,6 +63,9 @@ func TestCodeRangesAcrossLines(t *testing.T) {
 		{"引用の始まりで閉じない", "a `x {{id}}\n> b`\n", "a `x I-0005\n> b`\n"},
 		{"HTML のブロックの始まりで閉じない", "<!-- `x -->\n{{id}} y`\n", "<!-- `x -->\nI-0005 y`\n"},
 		{"字下げ 4 つの # は見出しでない", "`a\n    # {{id}}`\n", "`a\n    # {{id}}`\n"},
+		{"空行で終わる HTML のブロックの後の段落", "<div>\n\n`a\n{{id}} b`\n", "<div>\n\n`a\n{{id}} b`\n"},
+		{"箇条書きの中の段落", "- a\n\n  `x\n  {{id}} y`\n", "- a\n\n  `x\n  {{id}} y`\n"},
+		{"段落の続きの字下げの行", "p `x\n    {{id}} y`\n", "p `x\n    {{id}} y`\n"},
 	} {
 		if got, _ := ReplacePlaceholders(c.text, resolve); got != c.want {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
@@ -82,6 +85,22 @@ func TestCodeRangesAcrossLines(t *testing.T) {
 		// 行の途中で始まって行をまたぐ生の HTML (コメント・属性の値) の後の行も組にしない
 		"text <!--\n`a\n-->\n{{new:zz}} b`\n",
 		"a <a title=\"\n`x\n\">\n{{new:zz}} b`\n",
+		// 空行で終わらない HTML のブロック (種類 1〜5) は終わりの印の行まで、その後は空行まで組にしない
+		"<pre>\n\n`a {{new:zz}}\nb`\n</pre>\n",
+		"<script>\n\nx `a {{new:zz}}\nb`\n</script>\n",
+		"<?php\n\n`a {{new:zz}}\nb`\n?>\n",
+		"<!DOCTYPE\n\n`a {{new:zz}}\nb`\n>\n",
+		"<![CDATA[\n\n`a {{new:zz}}\nb`\n]]>\n",
+		"<pre>\n\n`a {{new:zz}}\nb`\n",
+		"<pre>x</pre>\n`a {{new:zz}}\nb`\n",
+		// GFM の表: 区切りの行と見出しの行から空行まで組にしない (見出しの行の前の行とも)
+		"a `x {{new:zz}} | b\n--- | ---\nc` | d\n",
+		"a `x {{new:zz}}\nc` | d\n--- | ---\n",
+		// インデントのコードブロック (段落の続きでない 4 文字以上の字下げの行) は組にしない
+		"p\n\n    `a {{new:zz}}\n    b`\n",
+		"    `a {{new:zz}}\n    b`\n",
+		"# h\n    `a {{new:zz}}\n    b`\n",
+		"- a\n\n      `a {{new:zz}}\n      b`\n",
 	} {
 		if _, unresolved := ReplacePlaceholders(text, resolve); !reflect.DeepEqual(unresolved, []string{"{{new:zz}}"}) {
 			t.Errorf("%q: 解決できない語を返さない: %v", text, unresolved)
@@ -107,72 +126,90 @@ func perLineRanges(lines []string) [][][2]int {
 			out[i] = [][2]int{{0, len(line)}}
 			continue
 		}
-		for at := 0; at < len(line); {
-			if line[at] != '`' {
-				at++
-				continue
-			}
-			end := at
-			for end < len(line) && line[end] == '`' {
-				end++
-			}
-			closeAt := findBacktickRun(line, end, end-at)
-			if closeAt < 0 {
-				at = end
-				continue
-			}
-			out[i] = append(out[i], [2]int{at, closeAt + end - at})
-			at = closeAt + end - at
+		out[i] = inlineRanges(line)
+	}
+	return out
+}
+
+// inlineRanges は 1 行の中だけで、同じ長さのバッククォートの連なりで閉じた範囲。
+func inlineRanges(line string) [][2]int {
+	var out [][2]int
+	for at := 0; at < len(line); {
+		if line[at] != '`' {
+			at++
+			continue
 		}
+		end := at
+		for end < len(line) && line[end] == '`' {
+			end++
+		}
+		closeAt := findBacktickRun(line, end, end-at)
+		if closeAt < 0 {
+			at = end
+			continue
+		}
+		out = append(out, [2]int{at, closeAt + end - at})
+		at = closeAt + end - at
 	}
 	return out
 }
 
 // 行をまたぐインラインのコードが無い本文では、コードの範囲は行ごとの判定と同じ。決まった行の組み合わせの全部の並びで
-// 比べ、行ごとの判定と違う行は、どれも段落の中で続く 2 行 (前の行が地の文か箇条書き、後ろの行が地の文) にまたがる
-// コードの端の行でなければならない。段落に入れない行は、区切りの行・1 行で 1 つのブロックの行・フェンスの中と、
-// コードのスパンより強く結ぶ要素 (バックスラッシュ・行の途中を含む `<`) かリンクの参照の定義の形のある行から空行の前
-// まで (閉じないコメントは `-->` の行の後の空行の前まで)。
+// 比べ、行ごとの判定と違う所は、どれも段落の中で続く行にまたがるコードでなければならない。通してよい差は、実装の
+// 関数を呼ばずに、試験の中で行の種類から決める: 組にしてよいのは、前の行が地の文か箇条書きの行、後ろの行が地の文で、
+// 同じ段落にあり、どちらも空行で終わらないブロック (強く結ぶ要素の行・HTML のブロック・表・インデントのコード) の
+// 中でないとき。組の端の行も、組の外の部分は行ごとの判定と同じ範囲でなければならない。
 func TestCodeRangesMatchPerLineWithoutCrossLineCode(t *testing.T) {
 	const (
-		never   = iota // 段落に入らない行 (区切り・1 行で 1 つのブロック)
-		text           // 段落の地の文 (前とも後ろともつながる)
-		item           // 箇条書きの行 (後ろの地の文とだけつながる)
-		strong         // 強く結ぶ要素のある行 (この行から空行の前まで段落に入らない)
-		comment        // 閉じない HTML コメントのある行 (--> の行の後の空行の前まで段落に入らない)
-		blank          // 空行
-		fence          // フェンスの行
+		never    = iota // 1 行で 1 つのブロック (区切り線・setext の下線・引用・表の行・見出し)。段落を閉じる
+		text            // 地の文 (段落を始めるか続ける)
+		item            // 箇条書きの行 (その中の段落を始める)
+		strong          // 強く結ぶ要素のある行。この行から空行の前まで組にしない
+		raw             // 終わりの印 (end) の来ない HTML のブロックの始まり。印の行の後の空行の前まで組にしない
+		delim           // 表の区切りの行。前の行 (表の見出しの行) から空行の前まで組にしない
+		indented        // 4 文字以上の字下げ。段落の中では続きの行、段落の外ではコードで空行の前まで組にしない
+		blank           // 空行 (空白だけの行も)
+		fence           // フェンスの行
 	)
 	kinds := []struct {
 		line string
 		kind int
+		end  string
 	}{
-		{"a `x {{new:k}}", text},
-		{"b ``y`` {{new:k}}", text},
-		{"e ```z {{new:k}}", text},
-		{"c` y {{new:k}}", text},
-		{"#1 `h {{new:k}}", text},
-		{"    # `i {{new:k}}", text},
-		{"\t- `t {{new:k}}", text},
-		{"d` --> {{new:k}}", text},
-		{"", blank},
-		{"---", never},
-		{"===", never},
-		{"> `q {{new:k}}", never},
-		{"| `t {{new:k}} |", never},
-		{"# `h {{new:k}}", never},
-		{"<!-- `x --> {{new:k}}", strong},
-		{"<div> `v {{new:k}}", strong},
-		{"x \\`a {{new:k}}", strong},
-		{"a <a title=\"`\">{{new:k}}</a>", strong},
-		{"see <http://a/`> {{new:k}}", strong},
-		{"[a]: /u \"`\"", strong},
-		{"<!-- `c {{new:k}}", comment},
-		{"text <!-- `a", comment},
-		{"- `l {{new:k}}", item},
-		{"1. `n {{new:k}}", item},
-		{"```", fence},
-		{"~~~", fence},
+		{"a `x {{new:k}}", text, ""},
+		{"b ``y`` {{new:k}}", text, ""},
+		{"e ```z {{new:k}}", text, ""},
+		{"c` y {{new:k}}", text, ""},
+		{"#1 `h {{new:k}}", text, ""},
+		{"d` --> {{new:k}}", text, ""},
+		{"e` ?> ]]> {{new:k}}", text, ""},
+		{"    # `i {{new:k}}", indented, ""},
+		{"\t- `t {{new:k}}", indented, ""},
+		{"", blank, ""},
+		{"   ", blank, ""},
+		{"---", never, ""},
+		{"===", never, ""},
+		{"> `q {{new:k}}", never, ""},
+		{"| `t {{new:k}} |", never, ""},
+		{"# `h {{new:k}}", never, ""},
+		{"<!-- `x --> {{new:k}}", strong, ""},
+		{"<div> `v {{new:k}}", strong, ""},
+		{"x \\`a {{new:k}}", strong, ""},
+		{"a <a title=\"`\">{{new:k}}</a>", strong, ""},
+		{"see <http://a/`> {{new:k}}", strong, ""},
+		{"[a]: /u \"`\"", strong, ""},
+		{"</pre> `e {{new:k}}", strong, ""},
+		{"<!-- `c {{new:k}}", raw, "-->"},
+		{"text <!-- `a", raw, "-->"},
+		{"<pre> `p {{new:k}}", raw, "</pre>"},
+		{"<?php `p {{new:k}}", raw, "?>"},
+		{"<!DOCTYPE `d {{new:k}}", raw, ">"},
+		{"<![CDATA[ `c {{new:k}}", raw, "]]>"},
+		{"--- | ---", delim, ""},
+		{"- `l {{new:k}}", item, ""},
+		{"1. `n {{new:k}}", item, ""},
+		{"```", fence, ""},
+		{"~~~", fence, ""},
 	}
 	const size = 4
 	n := len(kinds)
@@ -190,41 +227,57 @@ func TestCodeRangesMatchPerLineWithoutCrossLineCode(t *testing.T) {
 		for i, k := range seq {
 			lines[i] = kinds[k].line
 		}
+		// joinable は行が組の端になれる形 (text か item)。なれない行は never。フェンスの行は行ごとの判定の参照と
+		// 同じ fenceMarks で決め (中の行は段落を閉じるだけで、HTML のブロックと空行の前まで組にしない所は続く)
 		joinable := make([]int, size)
 		const (
-			none = iota
-			inFence
-			inComment
-			perLine
+			outside = iota // 段落の外
+			inPara         // 段落の中
+			inRaw
+			perLine // 空行の前まで組にしない
 		)
-		state, fenceLine := none, ""
+		marks := fenceMarks(lines)
+		state, end := outside, ""
 		for i, k := range seq {
 			kind := kinds[k].kind
 			joinable[i] = never
-			switch state {
-			case inFence:
-				if lines[i] == fenceLine {
-					state = none
+			if marks[i] != FenceNone {
+				if state == inPara {
+					state = outside
 				}
-			case inComment:
-				if strings.Contains(lines[i], "-->") {
+				continue
+			}
+			switch state {
+			case inRaw:
+				if strings.Contains(lines[i], end) {
 					state = perLine
 				}
+				continue
 			case perLine:
 				if kind == blank {
-					state = none
+					state = outside
 				}
-			default:
-				switch kind {
-				case fence:
-					state, fenceLine = inFence, lines[i]
-				case comment:
-					state = inComment
-				case strong:
+				continue
+			}
+			if i+1 < size && kinds[seq[i+1]].kind == delim && kind != blank && kind != raw {
+				state = perLine
+				continue
+			}
+			switch kind {
+			case raw:
+				state, end = inRaw, kinds[k].end
+			case strong, delim:
+				state = perLine
+			case indented:
+				if state == inPara {
+					joinable[i] = text
+				} else {
 					state = perLine
-				default:
-					joinable[i] = kind
 				}
+			case text, item:
+				state, joinable[i] = inPara, kind
+			default: // never・blank
+				state = outside
 			}
 		}
 		got, want := codeRanges(lines), perLineRanges(lines)
@@ -241,8 +294,29 @@ func TestCodeRangesMatchPerLineWithoutCrossLineCode(t *testing.T) {
 				(joinable[i] == text || joinable[i] == item) && joinable[i+1] == text
 		}
 		for i := range size {
-			if !reflect.DeepEqual(got[i], want[i]) && !pair(i-1) && !pair(i) {
+			if reflect.DeepEqual(got[i], want[i]) {
+				continue
+			}
+			before, after := pair(i-1), pair(i)
+			if !before && !after {
 				t.Fatalf("行をまたぐコードで説明できない差 (%d 行目): %q\n今 %v\n行ごと %v", i+1, lines, got, want)
+			}
+			// 組の端の範囲を除いた残りは、その行の残りの部分を行ごとに判定した範囲と同じ
+			rest, from, to := got[i], 0, len(lines[i])
+			if before {
+				from, rest = rest[0][1], rest[1:]
+			}
+			if after && len(rest) > 0 {
+				to, rest = rest[len(rest)-1][0], rest[:len(rest)-1]
+			}
+			var expect [][2]int
+			if from < to {
+				for _, r := range inlineRanges(lines[i][from:to]) {
+					expect = append(expect, [2]int{r[0] + from, r[1] + from})
+				}
+			}
+			if !slices.Equal(rest, expect) {
+				t.Fatalf("組の端の行の残りの範囲が行ごとの判定と違う (%d 行目): %q\n今 %v\n残りの期待 %v", i+1, lines, got, expect)
 			}
 		}
 		crossed++

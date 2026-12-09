@@ -50,50 +50,85 @@ var (
 	// コードのスパンより強く結ぶ要素 (バックスラッシュの打ち消し・生の HTML・自動リンク。後ろ 2 つは `<` で始まる) と、
 	// リンクの参照の定義の形 (題名が行をまたげる)。
 	strongRe = regexp.MustCompile(`[\\<]|^ {0,3}\[[^\]]*\]:`)
+	// インデントのコードブロックの行 (段落の続きでないときだけ)。
+	indentedCodeRe = regexp.MustCompile(`^( {4}| {0,3}\t)`)
+	// GFM の表の区切りの行 (`|`・`:`・`-` と空白だけで、`|` と `-` を含む)。
+	tableDelimRe = regexp.MustCompile(`^ {0,3}[|:-][|:\- \t]*$`)
 )
+
+// rawBlocks は空行で終わらないかたまりの始まりと終わりの印: HTML コメント (行の途中からも) と、CommonMark の HTML の
+// ブロックの種類 1 (pre・script・style・textarea)・3 (処理命令)・4 (宣言)・5 (CDATA)。
+var rawBlocks = []struct{ start, end *regexp.Regexp }{
+	{regexp.MustCompile(`<!--`), regexp.MustCompile(`-->`)},
+	{regexp.MustCompile(`(?i)^ {0,3}<(pre|script|style|textarea)(\s|>|$)`), regexp.MustCompile(`(?i)</(pre|script|style|textarea)>`)},
+	{regexp.MustCompile(`^ {0,3}<\?`), regexp.MustCompile(`\?>`)},
+	{regexp.MustCompile(`^ {0,3}<![A-Za-z]`), regexp.MustCompile(`>`)},
+	{regexp.MustCompile(`^ {0,3}<!\[CDATA\[`), regexp.MustCompile(`\]\]>`)},
+}
+
+func isTableDelim(line string) bool {
+	return tableDelimRe.MatchString(line) && strings.Contains(line, "|") && strings.Contains(line, "-")
+}
 
 // pairing は blockBreak が行をまたいで持つ、行をまたぐコードの組を作ってよいか。
-type pairing int
+type pairing struct {
+	mode int            // canPair・inRaw (rawBlocks の終わりの印の行まで)・noPair (空行の前まで)
+	end  *regexp.Regexp // inRaw の終わりの印
+	open bool           // 段落か箇条書きの項目が続いている (字下げの行が段落の続きになる)
+}
 
 const (
-	canPair   pairing = iota
-	inComment         // 閉じない `<!--` の行から `-->` を含む行まで。その後は noPair
-	noPair            // strongRe に当たる行から空行の前まで
+	canPair = iota
+	inRaw
+	noPair
 )
 
-// blockBreak は、行の前で段落が終わるか (before) と、行が 1 行で 1 つのブロックで後ろでも終わるか (alone)。state は
-// 前の行までの組の作り方で、この行の後の値に進める。前で終わるのは空行・箇条書きの行と、1 行で 1 つのブロックの行。
-// 行をまたぐコードの組は、CommonMark でコードのスパンより強く結ぶ要素が無い段落の中だけで作る: strongRe に当たる行
-// (行の途中から始まって行をまたぐ生の HTML がありうる) から空行の前まで、閉じない HTML コメントは `-->` の行の後の空行の
-// 前までを、1 行で 1 つのブロックとして行ごとに判定する (前の行ごとの判定と同じ結果になる側に倒す)。
-// フェンスの行は呼ぶ側が扱う (state は変えない)。
-func blockBreak(line string, state *pairing) (before, alone bool) {
+// blockBreak は、行の前で段落が終わるか (before) と、行が 1 行で 1 つのブロックで後ろでも終わるか (alone)。next は
+// 次の行 (表の見出しの行を見分ける)。state は前の行までの組の作り方で、この行の後の値に進める。
+// 行をまたぐコードの組は、中がインラインとして読まれ、空行で終わる段落の中だけで作る。次の行からは組にせず、1 行で
+// 1 つのブロックとして行ごとに判定する (前の行ごとの判定と同じ結果になる側に倒す):
+//   - rawBlocks の始まりの行から終わりの印の行まで、その後は空行の前まで
+//   - strongRe に当たる行・GFM の表の区切りの行とその前の見出しの行・インデントのコードブロックの行から空行の前まで
+//
+// 前で終わるのは空行・箇条書きの行と、1 行で 1 つのブロックの行。フェンスの行は呼ぶ側が扱う。
+func blockBreak(line, next string, state *pairing) (before, alone bool) {
 	blank := jsTrim(line) == ""
-	switch *state {
-	case inComment:
-		if strings.Contains(line, "-->") {
-			*state = noPair
+	switch state.mode {
+	case inRaw:
+		if state.end.MatchString(line) {
+			state.mode = noPair
 		}
 		return true, true
 	case noPair:
 		if blank {
-			*state = canPair
+			state.mode, state.open = canPair, false
 			return true, false
 		}
 		return true, true
 	}
-	switch {
-	case blank:
+	open := state.open
+	state.open = false
+	if blank {
 		return true, false
-	case strongRe.MatchString(line):
-		*state = noPair
-		if at := strings.LastIndex(line, "<!--"); at >= 0 && !strings.Contains(line[at+4:], "-->") {
-			*state = inComment
+	}
+	for _, b := range rawBlocks {
+		if at := b.start.FindAllStringIndex(line, -1); at != nil {
+			state.mode = inRaw
+			if b.end.MatchString(line[at[len(at)-1][1]:]) {
+				state.mode = noPair
+			}
+			state.end = b.end
+			return true, true
 		}
-		return true, true
-	case oneLineBlockRe.MatchString(line):
+	}
+	if strongRe.MatchString(line) || isTableDelim(line) || isTableDelim(next) || (!open && indentedCodeRe.MatchString(line)) {
+		state.mode = noPair
 		return true, true
 	}
+	if oneLineBlockRe.MatchString(line) {
+		return true, true
+	}
+	state.open = true
 	return listItemRe.MatchString(line), false
 }
 
@@ -106,7 +141,7 @@ func codeRanges(lines []string) [][][2]int {
 	marks := fenceMarks(lines)
 	type run struct{ line, at, n int }
 	var runs []run
-	pair := canPair
+	var pair pairing
 	flush := func() {
 		next := make([]int, len(runs))
 		last := map[int]int{}
@@ -142,9 +177,14 @@ func codeRanges(lines []string) [][][2]int {
 		if marks[i] != FenceNone {
 			flush()
 			out[i] = [][2]int{{0, len(line)}}
+			pair.open = false
 			continue
 		}
-		before, alone := blockBreak(line, &pair)
+		next := ""
+		if i+1 < len(lines) {
+			next = lines[i+1]
+		}
+		before, alone := blockBreak(line, next, &pair)
 		if before {
 			flush()
 		}
