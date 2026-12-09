@@ -162,3 +162,73 @@ func TestAppendIssueNoteKeepsTextAndRefusesFence(t *testing.T) {
 		}
 	}
 }
+
+// 操作が書く 1 行の値に行の終わりの文字 (単独の \r・U+0085・U+2028・U+2029) があると、書いた行を読む側が別の行に
+// 切る。どの操作も、断る (OpError) か、空白に潰して読める 1 行を書く。手順の備考は断る。
+func TestOpsKeepOneLineValues(t *testing.T) {
+	flow := NewFlowText("F-0001", "x", "", "", "I-0001") + "\n## 実施の対応\n\n| 条件 | 対象 | 行 | 役割 |\n|---|---|---|---|\n| c1 | #12 |  | 検証 |\n"
+	issue := NewIssueText("I-0001", "x", "", "2026-12-08 10:00 JST", "")
+	ops := []struct {
+		name   string
+		refuse bool // 断るか (偽なら、断るか空白に潰す)
+		run    func(v string) (string, error)
+	}{
+		{"row の状態", false, func(v string) (string, error) { return SetRow(KindPlan, opsPlan, "PR 1", "実装"+v+"中", nil) }},
+		{"row の参照", false, func(v string) (string, error) {
+			r := "#1" + v + "2"
+			return SetRow(KindPlan, opsPlan, "PR 1", "実装中", &r)
+		}},
+		{"台帳の実施記録", false, func(v string) (string, error) {
+			r := "a" + v + "b"
+			return SetRow(KindLedger, "| ID | 内容 | 担当 | 期限 / トリガー | 状態 | 実施記録 |\n|---|---|---|---|---|---|\n| V-001 | x | a | 2026-12-31 | 未 | |\n", "V-001", "済み", &r)
+		}},
+		{"skip の理由", false, func(v string) (string, error) { return SkipRow(KindPlan, opsPlan, "検証 1", "理"+v+"由") }},
+		{"step の備考 (ok)", true, func(v string) (string, error) {
+			return SetStep(KindPlan, opsPlan, "検証 1", 1, "ok", "2026-12-08", "a", "見た"+v+"OK")
+		}},
+		{"step の備考 (ng)", true, func(v string) (string, error) {
+			return SetStep(KindPlan, opsPlan, "検証 1", 1, "ng", "2026-12-08", "a", "出"+v+"ない")
+		}},
+		{"step の担当", true, func(v string) (string, error) {
+			return SetStep(KindPlan, opsPlan, "検証 1", 1, "ok", "2026-12-08", "a"+v+"b", "")
+		}},
+		{"confirm の備考", false, func(v string) (string, error) { return ConfirmPR(flow, "#12", "2026-12-08", "a", "見"+v+"た") }},
+		{"decide の決定", false, func(v string) (string, error) {
+			return Decide(opsPlan, "論点 1", "その他: 上"+v+"下", "r", "2026-12-08")
+		}},
+		{"decide の理由", false, func(v string) (string, error) { return Decide(opsPlan, "論点 1", "a", "右"+v+"左", "2026-12-08") }},
+		{"log-decision の判断", false, func(v string) (string, error) { return LogDecision(opsPlan, "2026-12-08", "決"+v+"め", "r") }},
+		{"log-decision の理由", false, func(v string) (string, error) { return LogDecision(opsPlan, "2026-12-08", "d", "理"+v+"由") }},
+		{"issue-update の題名", false, func(v string) (string, error) { return SetIssueTitle(issue, "I-0001", "題"+v+"名") }},
+	}
+	for _, op := range ops {
+		for _, v := range []string{"\r", "\u0085", " ", " ", "\r\n", "\n"} {
+			got, err := op.run(v)
+			if err != nil {
+				if !errors.As(err, new(*OpError)) {
+					t.Errorf("%s %q: OpError でない: %v", op.name, v, err)
+				}
+				continue
+			}
+			if op.refuse && v != "\r\n" && v != "\n" {
+				t.Errorf("%s %q: 断らない", op.name, v)
+			}
+			for i, l := range strings.Split(got, "\n") {
+				if strings.ContainsAny(l, "\r\u0085  ") {
+					t.Errorf("%s %q: %d 行目に行の終わりの文字が残る: %q", op.name, v, i+1, l)
+				}
+			}
+		}
+	}
+	if got, err := SetIssueTitle(issue, "I-0001", "題 名"); err != nil || !strings.HasPrefix(got, "# I-0001: 題 名\n") {
+		t.Fatalf("題名は起票を作る口と同じに潰す: %q %v", got, err)
+	}
+	// 改行 (\r\n・\n) は空白にして書き、書いた手順は読み直せる
+	got, err := SetStep(KindPlan, opsPlan, "検証 1", 1, "ok", "2026-12-08", "a", "見た\r\nOK")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, note, err := StepNote(KindPlan, got, "検証 1", 1); err != nil || note != "見た OK" {
+		t.Fatalf("改行を空白にした備考: %q %v", note, err)
+	}
+}

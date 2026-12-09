@@ -41,6 +41,9 @@ func cellValue(value, label string) (string, error) {
 	return v, nil
 }
 
+// unsafeLineValue は、表のセルでない 1 行 (手順の行) に書けない文字 (cellValue と同じ集まりから | を除いたもの) があるか。
+func unsafeLineValue(v string) bool { return unsafeCellRe.MatchString(strings.ReplaceAll(v, "|", "")) }
+
 func tableCell(text, heading string, idColumn int, id string, column int, value string) (string, error) {
 	next, err := setTableCell(text, heading, idColumn, id, column, value)
 	if err != nil {
@@ -184,6 +187,10 @@ func SetStep(kind Kind, text, section string, no int, mark, date, owner, note st
 		return "", err
 	}
 	note = jsTrim(lineBreak.ReplaceAllString(note, " "))
+	// 手順の行を読む側 (stepRe・matchStepRecord) は単独の \r・U+2028・U+2029 で行を切る。表のセルと同じ文字を断る (| は手順の行に書ける)
+	if unsafeLineValue(note) {
+		return "", &OpError{"備考に改行と制御文字は使えない"}
+	}
 	if strings.Contains(note, " — ") {
 		return "", &OpError{"備考に「 — 」は使えない"}
 	}
@@ -196,7 +203,7 @@ func SetStep(kind Kind, text, section string, no int, mark, date, owner, note st
 	default:
 		return "", &OpError{"手順の印は ok・ng・open のどれか: " + mark}
 	}
-	if strings.ContainsFunc(owner, isJSSpace) || owner == "" {
+	if strings.ContainsFunc(owner, isJSSpace) || owner == "" || unsafeLineValue(owner) {
 		return "", &OpError{"担当は空白を含まない 1 語: " + owner}
 	}
 	line := "- [" + stepMarkBox(mark) + "] " + st.Body
@@ -208,7 +215,24 @@ func SetStep(kind Kind, text, section string, no int, mark, date, owner, note st
 	}
 	d := newLineDoc(text)
 	d.lines[st.Line] = line
-	return d.String(), nil
+	next := d.String()
+	// 書いた行を読む側で読み直す (書く側と読む側の決まりがずれても、読めない手順を保存しない)
+	got, err := stepAt(next, StepHeading(kind), section, no)
+	want := &StepRecord{Date: date, Owner: owner}
+	if note != "" {
+		want.Note = &note
+	}
+	if err != nil || got.Mark != mark || got.Body != st.Body || mark != "open" && !sameRecord(got.Record, want) {
+		return "", &OpError{fmt.Sprintf("%s の手順 %d に書いた行を手順として読み直せない (担当・備考の文字を見直す)", section, no)}
+	}
+	return next, nil
+}
+
+func sameRecord(a, b *StepRecord) bool {
+	if a == nil || b == nil || a.Date != b.Date || a.Owner != b.Owner || (a.Note == nil) != (b.Note == nil) {
+		return false
+	}
+	return a.Note == nil || *a.Note == *b.Note
 }
 
 // SetAllStepsOK は節の未の手順をすべて OK にする。
@@ -353,9 +377,9 @@ func SetPriority(text, priority string) (string, error) {
 	return next, nil
 }
 
-// SetIssueTitle は起票の H1 (課題の 1 行) を書き換える。
+// SetIssueTitle は起票の H1 (課題の 1 行) を書き換える。題名の空白 (改行と行の終わりの文字を含む) は、起票を作る口と同じに 1 つの空白に潰す。
 func SetIssueTitle(text, id, title string) (string, error) {
-	title = oneLine(title)
+	title = strings.Join(strings.Fields(title), " ")
 	if title == "" {
 		return "", &OpError{"題名が空"}
 	}

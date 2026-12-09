@@ -102,6 +102,9 @@ func TestOpErrors(t *testing.T) {
 		{"P-0001", "row", OpInput{Row: "PR 9", State: "実装中"}, 404},
 		{"P-0001", "step", OpInput{Row: "検証 1", No: 9, Mark: "ok"}, 404},
 		{"P-0001", "step", OpInput{Row: "検証 1", No: 2, Mark: "ng"}, 422},
+		{"P-0001", "step", OpInput{Row: "検証 1", No: 2, Mark: "ok", Note: "見た\rOK"}, 422},
+		{"P-0001", "step", OpInput{Row: "検証 1", No: 2, Mark: "ng", Note: "出 ない"}, 422},
+		{"P-0001", "step", OpInput{Row: "検証 1", No: 2, Mark: "ng", Note: "出 ない"}, 422},
 		{"P-0001", "decide", OpInput{Issue: "論点 1", Choice: "a", Reason: "r"}, 404},
 		{"P-0001", "priority", OpInput{Priority: str("P9")}, 422},
 		{"P-0001", "wontdo", OpInput{Reason: "r"}, 422},
@@ -720,6 +723,13 @@ func TestOpIssueUpdate(t *testing.T) {
 	}
 	if got := changedLines(t, before, body(t, s, "sample", "I-0001")); strings.Join(got, "\n") != "# I-0001: 題名を変えた課題" {
 		t.Fatalf("題名だけ: 変わった行\n%s", strings.Join(got, "\n"))
+	}
+	// 題名の改行・単独の \r・U+2028 は、起票を作る口と同じに 1 つの空白に潰す
+	if _, err := s.Op(ctx, "sample", "I-0001", "issue-update", meta(who), OpInput{Title: str("題\r名 を\n変えた")}); err != nil {
+		t.Fatal(err)
+	}
+	if got := changedLines(t, before, body(t, s, "sample", "I-0001")); strings.Join(got, "\n") != "# I-0001: 題 名 を 変えた" {
+		t.Fatalf("行の終わりの文字の題名: 変わった行\n%q", got)
 	}
 	// 本文は系譜の表より後ろを置き換える。表の最後の行も人の状態 (やらない) も残る
 	refused := body(t, s, "sample", "I-0002")
