@@ -21,6 +21,7 @@
 | 関係 | 相手 | 備考 |
 |---|---|---|
 | 対象 | P-0001 | PR 3 の再レビュー（Codex の 7 回目）。前回は R-new13-extract-issueflow-code-review（Codex の v6・BLOCKED・対象版 e65049e0）。その後に Claude Code の途中のレビュー R-new14-extract-issueflow-code-review・R-new15-extract-issueflow-code-review・R-new17-extract-issueflow-code-review・R-new18-extract-issueflow-code-review・R-new19-extract-issueflow-code-review・R-new20-extract-issueflow-code-review・R-new21-extract-issueflow-code-review・R-new22-extract-issueflow-code-review・R-new23-extract-issueflow-code-review（どれも NEEDS WORK）と R-new24-extract-issueflow-code-review・R-new25-extract-issueflow-code-review（APPROVE）がある |
+| 派生先 | I-new-export-dir-path-check | 生成 |
 
 ## 依頼
 
@@ -174,3 +175,46 @@ y`
 - [ ] `ISSUEHUB_AIEDU_CLONE`・`ISSUEHUB_AIEDU_SHA`・`ISSUEHUB_ISSUEFLOW_BIN` が未設定のため、ai_edu 実データの書き込み時間と backlog parity は未実行。Windows の rename も未実行。
 
 BLOCKED
+
+## 対応
+
+取り込んだ側（Claude Code）が書く。直したコードの最後の commit は 663f69f8cdf558f836c84463af91be2f29a49066（B41 は 686f6593、B43 は 40763065 と 1358f469、B40 と B42 は 663f69f8）。
+どの指摘も、試験を先に書き、直す前の版で落ちることを確かめてから直した。見送りは 1 件（起票 I-new-export-dir-path-check）。
+
+### B40（先のファイルを書いている間の編集を失う）
+
+- **直し**: 置き場の書き込み `writeFileIn`（[files.go](../../cmd/issuehub/files.go)）に、書く前に確かめたときの本文の SHA-256（無かったなら空）を渡す形にした。一時ファイルを書いて同期した後、rename の直前に、書く先の経路・種類・有無・本文をもう一度確かめ、違えば書かずに一時ファイルを消して `errChanged` を返す。checkout・push の取り出し直し・reviews kit・控え（state.json と kit.json）の書き込みは、どれもこの 1 か所を通る（別々の写しを持たない）
+- **checkout**: 全件の事前の照合は残す。各ファイルは事前の照合で見た本文（無ければ無いこと）を渡し、変わっていたファイルは書かずに残して次のファイルへ進む。残したファイルの記録の控えは前の控えのまま（前の控えが無い記録は控えに入れない）で、書いたファイルだけが新しい版の控えになる。最後に、書いた件数と残したファイルを知らせて失敗で終わる。残した編集は `records status` に出て、`records push` で送れる
+- **push の取り出し直し**: 置き換える直前の比較を、送った本文の SHA-256 を `writeFileIn` に渡す形にした（前の「先に読んで比べてから一時ファイルを作る」形を消した）。変わっていたら、今までどおり控えを送った本文・送った版・その改訂の組にして案内を出す（終了コードは今までどおり 0。残した編集は次の push で送る）
+- **控え**: `loadState` が読んだ控えの SHA-256 を持ち、控えを書き直す直前にそのままかを確かめる。reviews kit は空の置き場に書くので、本文も kit.json も「無いまま」を確かめる
+- **試験**: `TestCheckoutKeepsEditsMadeWhileWriting`（先のファイルの rename の前の継ぎ目で後のファイルに保存・同じファイルの一時ファイルを用意している間に保存。どちらも書いた件数と残したファイルの案内・失敗の終了・編集が残る・一時ファイルが残らない・status に M で出る・push で送れる）と `TestPushTakeBackKeepsEditsMadeWhileWriting`（push の取り出し直しで同じ 2 つ。控えが送った本文の組・status に M・次の push で送れる）。直す前の版では、checkout の 2 つと push の「同じファイルの一時ファイルを用意している間」が落ちた。push の「先のファイルを書いている間」は、前の版でもファイルごとの比較が先のファイルの rename の後にあったので通った（今の版でも通る）
+- **同種の洗い出し**（置き場の書き込みで、確かめてから書くまでの間が広いもの）: 置き場のロック（`.issuehub.lock`）は O_EXCL で作るので間が無い。控えの書き込みは上のとおり直した。一式の本文と kit.json は空の判定から書くまでの間があったので、「無いまま」の確かめを足した。置き場の外の書き込みは、管理のコマンドの書き出し（`ExportDir`）だけ（下の B42 の洗い出し）
+- **残る制約**: 最後の確かめから rename までの間に保存された編集は上書きしうる（rename は置き換える先の本文を比べられない）。通常の I/O エラーで途中まで書いた checkout は、今までどおり控えを書かずに止まる
+
+### B41（フェンスに見える行が生の HTML の開始検査を飛ばす）
+
+- **直し**: `pairable`（[core/write.go](../../core/write.go)）の止める判定を `stopsPairing` にまとめ、fenceMarks がフェンスと読んだ行（開く・中・閉じる）にも当てる。どの行でも同じ行で閉じない生の HTML の始まり（`rawOpen`）で止める。フェンスの中の行と外の行は容器の印の後ろのフェンス（`fenceOpen`）でも止める。fenceMarks が開く・閉じると読んだ行は、CommonMark も同じに読むと言える形（`specFence`: 字下げが空白 3 文字まで・タブやほかの空白の文字なし、閉じる行は記号の後ろが空白とタブだけ）でなければ止める。開く・閉じる行に `fenceOpen` を当てると、どのフェンスの行でも当たって以後の組が全部なくなるので、その行は `specFence` で見る。止めた行から文書の終わりまで組を作らない（行ごとの判定）。行をまたぐ組を作るのは、それより前の全部の行について fenceMarks の読みと仕様の読みが一致すると言える所だけになる
+- **fenceMarks の読みが CommonMark と違いうる形の洗い出し**: 字下げ 4 文字以上の開き・閉じ（CommonMark ではインデントのコードか、フェンスの中の行）、タブの字下げ、JavaScript の空白（全角の空白など）の字下げ（fenceMarks は `jsTrimStart` で読み飛ばす）、閉じる行の後ろの JavaScript の空白（fenceMarks は `jsTrim` で許す）、空行で終わる HTML のブロック（種類 6・7）の中の行。どれも止めるか、組を作らない塊に入る。HTML のブロック 6・7 の中の行は、fenceMarks がフェンスと読んでも空行で区切った塊にフェンスの行が入るので組にならない。容器（引用・箇条書き）の中のフェンスは前から `fenceOpen` で止まる。反対の向き（CommonMark がフェンスと読み、fenceMarks が読まない行。行の中の \r・U+2028・U+2029 の後ろのフェンスの記号）は、CommonMark ではその先がコードなので、組を作っても検査する範囲が広がる側（安全側）になる
+- **試験**: `TestCodeRangesAcrossLines` の個別の入力に、Codex の 2 つ（字下げ 4 文字の形・`<div>` の形）と、本当のフェンスの中の `<!--`・容器の印の後ろのフェンス、`specFence` に当たらない 5 つの形（字下げ 4 文字・タブ・全角の空白の開き、字下げ 4 文字・後ろに全角の空白の閉じ）を足した。どれも未解決語と画像の参照の両方を拾うことを見る。直す前の版では 9 つとも両方が落ちた。`TestCodeRangesMatchPerLineWithoutCrossLineCode` の種類に `<pre>`・字下げ 4 文字のフェンス・タブのフェンス・後ろに全角の空白のあるフェンスを足し（44 種類・4 行で 3,748,096 件）、モデルにもフェンスの中の止める行と `specFence` の条件を入れた。4 行の比較では、止める行の後ろで組ができるには空行と 2 行の地の文が要るので、B41 の入力（5 行以上）はこの比較では表せない。直す前の版でも比較は通った（個別の入力で固定する）
+- **残る制約**: 本当のフェンスの中に `<pre>`・`<!--` などの生の HTML の始まりや、容器の印の後ろのフェンスの形の行（箇条書きの印の後ろにフェンスの記号がある行・長いフェンスの中の短いフェンスの記号の行）があると、その後ろでは文書の終わりまで行をまたぐ組を作らない（安全側。CommonMark では組になる段落の語を、行ごとの判定で未解決語として 422 にしうる）。既知のインラインのコードを狭める制約と同じ向き
+
+### B42（親ディレクトリの symlink と FIFO）
+
+- **直し**: `checkPath`（[files.go](../../cmd/issuehub/files.go)）を足し、置き場から対象までの各要素を `root.Lstat` で 1 つずつ確かめる。途中の要素は通常のディレクトリか無い（無ければその先も無い）、末端は通常のファイルか無い。置き場の中を指す symlink も途中・末端とも拒む。書く前（checkout・push の取り出し直し・reviews kit・控え。`writeFileIn` はディレクトリを作る前と後に確かめる）と読む前（`changedFiles`・status・push が記録を開く所・控えを読む所・checkout の事前の照合）は、どれもこの関数を通る。読む口の `readFileIn` は、`checkPath` で通常のファイルと確かめてから、unix では O_NONBLOCK で開き、開いた物が通常のファイルで確かめた物と同じかを `os.SameFile` で見てから読む（FIFO・デバイス・ディレクトリを開いて待たない・読まない。確かめてから開くまでに FIFO に差し替えられても待たない）。push は送る前に全記録をこの経路で読むので、FIFO の記録で POST の前に止まり、ロックを外す
+- **os.OpenRoot との関係**: `os.Root` は、置き場の外へ出る symlink（途中でも末端でも、`..` でも）を辿らずに誤りにする（前からの `TestWorkdirSymlinksDoNotEscape`）。置き場の中で解決する symlink は途中でも末端でも辿る。`root.Lstat` が辿らないのは末端だけなので、途中の要素は `checkPath` が 1 つずつ見て拒む
+- **試験**: `TestWorkdirParentSymlinks`（checkout: 置き場の中を指す親の symlink・置き場の外を指す親の symlink・置き場の中を指す `.issuehub`。status と push: 記録の親と `.issuehub` が置き場の中を指す symlink。通常のディレクトリとまだ無いパスは通る）と `TestRecordPathFIFODoesNotBlock`（unix だけ。記録のパスが FIFO のとき、status・push・checkout がすぐ止まり、ロックが残らず、何も送らない）。直す前の版では、中を指す symlink の 3 つ（checkout の親・checkout の `.issuehub`・status）と FIFO の status（20 秒待った）が落ちた。外を指す親の symlink と、通常のディレクトリ・まだ無いパスは前の版でも通った
+- **同種の洗い出し**（パスを組み立てて開く所）: 置き場の中はすべて `checkPath` を通る。置き場のロックは置き場の直下に O_EXCL で作る（symlink があれば作れずに止まる）。一式の空の判定（`emptyWorkdir`）は symlink を辿らずに数えるので、symlink や FIFO があれば空でない。`--body-file` などの利用者が指定した本文のファイルと、`dev readmodel` の照会のファイルは、利用者が選んだパスを読む口で（`/dev/stdin` のような特別なファイルも読めてよい）、置き場の決まりの外。管理のコマンドの書き出し（`ExportDir`）は、空の判定の後に `os.MkdirAll` と `os.WriteFile` で symlink を辿って書く。書き出し先は管理者が指定する空のディレクトリで、記録のパスは検査済みの ID と slug から作るので外へ出る `..` は無いが、同じ確かめを当てる直しは見送って起票した（I-new-export-dir-path-check）
+- **残る制約**: 確かめてから書く・開くまでの間に経路を symlink に差し替えられる競合は残る（読む口は開いた物と確かめた物の同一を見る。書く口は rename の直前に確かめ直す）
+
+### B43（書き込み API が JSON の後ろの余りを受ける）
+
+- **直し**: `decodeStrict`（[api/write.go](../../internal/api/write.go)）は、最初の値を読んだ後にもう一度 `Decode` し、`io.EOF` だけを成功にする。後ろの空白と改行は許し、閉じ括弧（`]`・`}`）・2 つ目の値・不正な文字は 400
+- **このデコーダーを使う口**: POST の 5 つ（`/records`・`/changesets`・`/issues`・`/notes`・`/records/{id}/ops/{op}`）。PATCH の口は無い
+- **試験**: `TestDecodeStrictRejectsTrailingData`（`{"body":"note"}]`・`{"body":"note"}}garbage`・`}`・2 つ目の値・数・`x`・`null`・NUL で 400、後ろの空白と改行は通る）と、`TestWritesMatchOpenAPI` に API の層の 7 行（メモの `]` と `}garbage`・起票の 2 つ目の値・操作の口の `x`・変更のまとまりの `]`・記録を作る口の `}` が 400、起票の後ろの空白と改行が 201）。直す前の版では `]`・`}garbage`・`}` の 3 つ（直接の呼び出しと API の層の 3 行）が落ち、メモが余分に 2 件入った
+- **同種の洗い出し**: CLI の `getJSON`（[server.go](../../cmd/issuehub/server.go)）は成功の応答を `json.Decoder` で最初の値だけ読んでいたので、全部読んで `json.Unmarshal`（後ろの空白でない余りを誤りにする）に替えた（`TestGetJSONRejectsTrailingData`。直す前の版で余りのある 3 つが落ちた）。CLI の書き込みの応答・一覧の応答・設定（`issueflow.config.json`・照会のファイル・控え）は `json.Unmarshal` で読んでいて、余りを誤りにする。誤りの応答の本文から案内を読む所は案内の文を拾うだけで、読めなければ状態の行を出す。先頭だけを見る入力の検査では、query の欄を `q.Get`（先頭の値）で読んでいたので、同じ名前を 2 回以上書いた要求（`?dryRun=&dryRun=1` は書き込みが dry-run にならずに保存されていた）を 400 にした（`TestQueryRejectsRepeatedKeys` と `TestWritesMatchOpenAPI` の「dryRun の重複」。直す前の版で落ちた）。認証の見出しは `Bearer ` を外した残り全体を前後の空白を除いて照合する。記録の ID はパスの値の全体で引き、プロジェクトの ID・token の名前・opId・画像の名前の正規表現はどれも `^…$` で全体に当て（Go の `$` は複数行の指定が無ければ文字列の終わり）、数（limit・at・cursor の中の版）は `strconv` で全体を読む
+
+### 確かめたこと
+
+- `gofmt -l` が空、`go build ./...`、`go vet ./...`（`GOOS=windows go vet ./cmd/issuehub/` も）
+- `go test -count=1 -timeout 40m ./...`（DB と ai_edu の環境変数あり）
+- `go test -race` を `./cmd/issuehub/`・`./internal/api/` に、`go test -race -short` を `./core/` に
