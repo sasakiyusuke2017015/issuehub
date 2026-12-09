@@ -93,6 +93,11 @@ func TestCodeRangesAcrossLines(t *testing.T) {
 		"text <!-- `a\n{{new:zz}} -->\nb`\n",
 		"a <a title=\"`\">{{new:zz}}</a>\nb`\n",
 		"see <http://a/`> {{new:zz}}\nb`\n",
+		// リンク・画像の行き先と題名と、参照のラベルの中のバッククォートはコードを始めない (リンクが先に読まれる)
+		"[a](u \"t`i\")\n{{new:zz}} ` b\n",
+		"[a](b`c)\n{{new:zz}} ` b\n",
+		"![a](u 't`i')\n{{new:zz}} ` b\n",
+		"[a][b`c]\n{{new:zz}} ` b\n\n[b`c]: /u\n",
 		"[a]: /u \"`\"\n{{new:zz}} b`\n",
 		// 行の途中で始まって行をまたぐ生の HTML (コメント・属性の値) の後の行も組にしない
 		"text <!--\n`a\n-->\n{{new:zz}} b`\n",
@@ -256,6 +261,8 @@ func TestCodeRangesMatchPerLineWithoutCrossLineCode(t *testing.T) {
 		{"|---|", other},
 		{":-:", other},
 		{"c]: /u", other},
+		{"[a](u \"t`i\") {{new:k}}", other},
+		{"![i][r`x] {{new:k}}", other},
 		{"\r", other},
 		{"a `x {{new:k}}\r", other},
 		{"x \\`a {{new:k}}", other},
@@ -294,7 +301,7 @@ func TestCodeRangesMatchPerLineWithoutCrossLineCode(t *testing.T) {
 		total *= n
 	}
 	// 全部の並び (n の 4 乗) は ISSUEHUB_CORE_FULL=1 のときだけ比べる。通常は 3 件おき、-short (-race で流すとき) は 7 件おき
-	// (どちらも n=44 と互いに素なので、どの位置もすべての種類を通る)。モデルは実装の決まりを写すので、件数を増やしても仕様との
+	// (どちらも n=46 と互いに素なので、どの位置もすべての種類を通る)。モデルは実装の決まりを写すので、件数を増やしても仕様との
 	// 違いは見つからない。仕様との違いは TestCodeRangesAcrossLines の個別の入力で固定する
 	step, compared := 3, 0
 	switch {
