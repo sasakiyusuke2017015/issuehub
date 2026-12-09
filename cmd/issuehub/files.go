@@ -67,11 +67,15 @@ func sha256Of(b []byte) string {
 // 置き場の記録のファイルの比べ方は 2 つだけ:
 //   - 中身 (contentOf・contentSum): 先頭の BOM を 1 つ取り除いたもの。控えの SHA-256 とサーバの本文はこの形 (BOM なし) で、
 //     ファイルが控えやサーバの本文と同じか (status・push の送る判定・checkout の事前の確かめ) はどこでも中身で比べる。
-//     push が送る本文も中身 (readText)
+//     push が送る本文も中身 (readText)。サーバは BOM で始まる本文を断るが、断る前に入った本文に備えて、サーバから受けた
+//     本文も中身にしてから書き・比べ・控えのハッシュを取る (serverContent)
 //   - 生のバイト列 (sha256Of(raw)): 書く直前に、読んだときから利用者が書き換えていないか (writeFileIn の want) だけに使う
 func contentOf(raw []byte) []byte { return bytes.TrimPrefix(raw, []byte(bom)) }
 
 func contentSum(raw []byte) string { return sha256Of(contentOf(raw)) }
+
+// serverContent はサーバから受けた本文を置き場の中身の形にする (checkout・push の取り出し直し・一式)。
+func serverContent(body string) string { return strings.TrimPrefix(body, bom) }
 
 // openWorkdir は置き場のディレクトリを開く (create なら無ければ作る)。置き場の中の読み書きはすべてこの root からの相対で行い、
 // 置き場の外を指す symlink (ディレクトリもファイルも) を辿らない。
@@ -482,6 +486,7 @@ func cmdRecordsCheckout(e env, args []string) error {
 			if err := getJSON(projectPath(base, project, "records", id), &doc); err != nil {
 				return err
 			}
+			doc.Body = serverContent(doc.Body)
 			docs = append(docs, doc)
 		}
 		if !slices.ContainsFunc(docs, func(d store.RecordDoc) bool {
@@ -882,7 +887,7 @@ func cmdRecordsPush(e env, args []string) error {
 		if !ok {
 			continue
 		}
-		body, revision, version := f.doc.Body, f.doc.Revision, f.doc.Version
+		body, revision, version := serverContent(f.doc.Body), f.doc.Revision, f.doc.Version
 		err := writeFileIn(root, r.Path, []byte(body), rawSums[r.ID])
 		if err != nil && !errors.Is(err, errChanged) {
 			return stopped(err)
@@ -1074,7 +1079,12 @@ func cmdReviewsKit(e env, args []string) error {
 		afterWorkdirCheck("kit")
 	}
 	for _, r := range kit.Records {
-		st.Records = append(st.Records, fileRecord{ID: r.ID, Kind: r.Kind, Slug: r.Slug, Revision: r.Revision, Version: kit.Version, Path: r.Path, SHA256: r.SHA256, Role: r.Role, Unavailable: r.Unavailable})
+		sum := ""
+		if !r.Unavailable {
+			r.Body = serverContent(r.Body)
+			sum = sha256Of([]byte(r.Body))
+		}
+		st.Records = append(st.Records, fileRecord{ID: r.ID, Kind: r.Kind, Slug: r.Slug, Revision: r.Revision, Version: kit.Version, Path: r.Path, SHA256: sum, Role: r.Role, Unavailable: r.Unavailable})
 		if r.Unavailable {
 			fmt.Fprintf(e.stdout, "%s  %s@%d は履歴なし (一式に入れていない)\n", r.Role, r.ID, r.Revision)
 			continue

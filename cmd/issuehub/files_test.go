@@ -21,6 +21,8 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+
 	"issuehub/internal/api"
 	"issuehub/internal/dbtest"
 	"issuehub/internal/store"
@@ -1022,6 +1024,106 @@ func TestWorkdirBOMReadsTheSameEverywhere(t *testing.T) {
 				mustRun(t, client, "records", "checkout", "sample", "I-0001", "--dir", dirs[1])
 			}
 		})
+	}
+}
+
+// 記録の本文は BOM で始めない: サーバはどの書く口でも本文の先頭の U+FEFF を 422 で断り、CLI は BOM が 2 つのファイルを
+// 送ると (1 つ取り除いた残りが BOM で始まるので) その案内で止まる。サーバの本文が BOM で始まっていても (断る前に入った本文)、
+// 置き場はサーバの本文の中身 (BOM を除いたもの) で書き・比べるので、取り出しただけの置き場は変わっていないと読み、
+// 同じ置き場への checkout と一式の下書きの push が通る。
+func TestServerBodyWithBOM(t *testing.T) {
+	client, vars, _ := clientFixture(t)
+	const b = "\xef\xbb\xbf"
+	var out, errOut bytes.Buffer
+	e := env{&out, &errOut, func(k string) string { return client[k] }}
+	base, err := apiBase(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := mustRun(t, client, "records", "get", "sample", "P-0001").stdout
+	before := projectVersion(t, client)
+	withBOM := b + plan
+	for name, send := range map[string]func() error{
+		"全文の更新": func() error {
+			_, err := postJSON(e, projectPath(base, "sample", "changesets"), store.ChangesetInput{Message: "bom", Changes: []store.Change{{Op: "update", ID: "P-0001", Body: &withBOM}}})
+			return err
+		},
+		"変更のまとまりで作るメモ": func() error {
+			body := b + "メモ\n"
+			_, err := postJSON(e, projectPath(base, "sample", "changesets"), store.ChangesetInput{Message: "bom", Changes: []store.Change{{Op: "create", Kind: "note", Body: &body}}})
+			return err
+		},
+		"メモの口": func() error {
+			_, err := postJSON(e, projectPath(base, "sample", "notes"), store.NoteInput{Body: b + "メモ\n"})
+			return err
+		},
+	} {
+		if err := send(); err == nil || !strings.Contains(err.Error(), "BOM (U+FEFF)") || !strings.Contains(err.Error(), "422") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	dir := t.TempDir()
+	mustRun(t, client, "records", "checkout", "sample", "P-0001", "--dir", dir)
+	p := filepath.Join(dir, "plans", "P-0001-sample.md")
+	writeFile(t, p, b+b+readFile(t, p)+"\n編集。\n")
+	if r := runWith(client, "records", "push", dir, "-m", "BOM が 2 つ"); r.code == 0 || !strings.Contains(r.stderr, "BOM (U+FEFF)") {
+		t.Fatalf("BOM が 2 つのファイルの push = %+v", r)
+	}
+	if v := projectVersion(t, client); v != before {
+		t.Fatalf("断った書き込みで版が %d → %d", before, v)
+	}
+
+	// 断る前に入った本文 (DB の本文を直接 BOM で始める): Plan とメモ
+	note := strings.TrimSpace(mustRun(t, client, "notes", "add", "sample", "メモの本文").stdout)
+	conn, err := pgx.Connect(context.Background(), vars["ISSUEHUB_DATABASE_URL"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(context.Background())
+	for _, q := range []string{
+		`UPDATE derived SET body = $2 || body WHERE project = 'sample' AND record_id = ANY($1)`,
+		`UPDATE record_revisions v SET body = $2 || v.body FROM records r WHERE r.project = v.project AND r.id = v.record_id AND v.revision = r.current_revision AND r.project = 'sample' AND r.id = ANY($1)`,
+	} {
+		if _, err := conn.Exec(context.Background(), q, []string{"P-0001", note}, b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !strings.HasPrefix(mustRun(t, client, "records", "get", "sample", "P-0001").stdout, b) {
+		t.Fatal("サーバの本文が BOM で始まっていない (試験の前提)")
+	}
+	for _, id := range []string{"P-0001", note} {
+		d := t.TempDir()
+		mustRun(t, client, "records", "checkout", "sample", id, "--dir", d)
+		if r := mustRun(t, client, "records", "status", d); strings.Contains(r.stdout, "M  ") {
+			t.Errorf("%s: 取り出しただけで status = %+v", id, r)
+		}
+		if r := runWith(client, "records", "checkout", "sample", id, "--dir", d); r.code != 0 {
+			t.Errorf("%s: 同じ置き場への checkout = %+v", id, r)
+		}
+	}
+	// 一式: 対象の Plan が BOM で始まっても、下書きの判定だけを送れる
+	var now store.RecordDoc
+	if err := json.Unmarshal([]byte(mustRun(t, client, "records", "get", "sample", "P-0001", "--json").stdout), &now); err != nil {
+		t.Fatal(err)
+	}
+	id := strings.TrimSpace(mustRun(t, client, "reviews", "new", "sample", "--target", "P-0001@"+itoa(int64(now.Revision))).stdout)
+	kit := filepath.Join(t.TempDir(), "kit")
+	mustRun(t, client, "reviews", "kit", "sample", id, "--dir", kit)
+	if r := mustRun(t, client, "records", "status", kit); strings.Contains(r.stdout, "M  ") {
+		t.Fatalf("一式を取り出しただけで status = %+v", r)
+	}
+	var st fileState
+	if err := json.Unmarshal([]byte(readFile(t, filepath.Join(kit, kitFile))), &st); err != nil {
+		t.Fatal(err)
+	}
+	for _, rec := range st.Records {
+		if rec.ID == id {
+			setVerdict(t, filepath.Join(kit, filepath.FromSlash(rec.Path)), "APPROVE")
+		}
+	}
+	mustRun(t, client, "records", "push", kit, "--draft", id, "-m", "判定")
+	if got := mustRun(t, client, "records", "get", "sample", id).stdout; !strings.Contains(got, "| 最終判定 | APPROVE |") {
+		t.Fatalf("判定が入らない:\n%s", got)
 	}
 }
 

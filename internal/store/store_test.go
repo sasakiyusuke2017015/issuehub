@@ -367,6 +367,19 @@ func TestInvalidRecordsNumberRange(t *testing.T) {
 	}
 }
 
+// 取り込みも、書く口と同じく本文が BOM で始まる記録を入れない (途中の BOM は本文のうち)。
+func TestInvalidRecordsBOM(t *testing.T) {
+	rec := func(text string) core.Record {
+		return core.Record{ID: "I-0001", Name: "I-0001-x", Kind: core.KindIssue, Text: text}
+	}
+	if got := invalidRecords([]core.Record{rec("\xef\xbb\xbf# I-0001: x\n")}); len(got) != 1 || !strings.Contains(got[0], "BOM (U+FEFF)") {
+		t.Fatalf("BOM で始まる本文: %v", got)
+	}
+	if got := invalidRecords([]core.Record{rec("# I-0001: x\n\xef\xbb\xbf\n")}); len(got) != 0 {
+		t.Fatalf("途中の BOM: %v", got)
+	}
+}
+
 // DB の制約で入らない記録は、DB の誤りでなく 422 invalid で記録の名前を並べて止める。
 func TestImportRefusesRecordsTheDBCannotHold(t *testing.T) {
 	s := newStore(t)

@@ -512,6 +512,13 @@ func (w *writer) current(id string) *modelRec {
 
 func validText(s string) bool { return utf8.ValidString(s) && !strings.ContainsRune(s, 0) }
 
+// startsWithBOM は本文の先頭が U+FEFF (BOM) か。記録の本文は BOM で始めない: 置き場 (records push) はファイルの先頭の
+// BOM を 1 つ取り除いた中身をサーバの本文と比べるので、サーバの本文が BOM で始まると、取り出したファイルが編集なしで
+// 「変わった」と読まれる。取り除いて保存すると送った本文と保存した本文が違うので、断る。
+func startsWithBOM(s string) bool { return strings.HasPrefix(s, "\xef\xbb\xbf") }
+
+const bomMessage = "本文の先頭に BOM (U+FEFF) がある (記録の本文は BOM で始めない。ファイルなら先頭の BOM を消して送り直す)"
+
 func (w *writer) apply(changes []Change, images map[string]string) error {
 	// 1) 作る記録に番号を振る
 	keys := map[string]bool{}
@@ -598,6 +605,9 @@ func (w *writer) apply(changes []Change, images map[string]string) error {
 			}
 			if !validText(text) {
 				return invalid("invalid", c.ID+": 本文が UTF-8 でないか NUL を含む", nil)
+			}
+			if startsWithBOM(text) {
+				return invalid("invalid", c.ID+": "+bomMessage, nil)
 			}
 			pd.sent, pd.touched = text, true
 			if pd.created {
