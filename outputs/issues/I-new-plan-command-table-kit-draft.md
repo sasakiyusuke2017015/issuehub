@@ -20,3 +20,5 @@ Plan の本文は計画レビューの APPROVE の後なので PR 3 では変え
 
 - コマンドの表の push の行に `[--draft <Review の ID>]`（一式の置き場では要る・ほかの置き場では使えない）
 - 「Codex のレビュー」の 4 に、`issuehub records push <一式のディレクトリ> -m <メッセージ> --draft <Review の ID>` で入れること
+- コマンドの表の checkout の行に、別のプロジェクトか別の世代（作り直した後）の控えがある置き場には書かず、別の置き場に取り出すこと
+  （手元に編集が無くても止まる。前の控えの記録を黙って外さないため。R-new15-extract-issueflow-code-review の N45。使い方の文には書いた）

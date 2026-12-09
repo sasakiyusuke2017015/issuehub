@@ -100,3 +100,32 @@ checkout の置き場の状態ごとの動き（今の版。「止」は何も�
 - [ ] 直しを外して試験が落ちることは確かめていない（R-new13 の対応のとおり直す前の版で落ちたとある）。Windows の rename と読み取り専用のファイルは流していない
 
 NEEDS WORK
+
+## 対応
+
+取り込んだ側（Claude Code）が書く。B33・N41〜N44 は試験を先に書き、直す前の版 a845bff5 を写した一時の作業ツリーで落ちることを見てから直した（N43 の試験は writeTarget の文を直した後に書いたので、落ちることは同じ一時の作業ツリーで見た）。N45 は使い方の文に書き、Plan のコマンドの表との差を既存の起票 I-new-plan-command-table-kit-draft に足した。見送りなし（新しい起票なし）。直したコードは 97bb218bda4bb69c505aa3f69aac89ec6732f5a0（試験を除くコードは +55 −33）。
+
+| 指摘 | 対応 |
+|---|---|
+| B33 | 直した。行をまたぐコードの組を作らない決まりを 1 つにした（[core/write.go](../../core/write.go) の strongRe と blockBreak）: CommonMark でコードのスパンより強く結ぶ要素（バックスラッシュの打ち消し・生の HTML・自動リンク。後ろ 2 つは `<` で始まる）か、リンクの参照の定義の形（`^ {0,3}\[[^\]]*\]:`。題名が行をまたげる）のある行から空行の前までは、行ごとに判定する。閉じない `<!--`（行の頭でも途中でも）は `-->` の行の後の空行の前まで行ごとにする。前の B32 の「行の頭の `<` から空行の前まで」と「行の頭の `<!--` から `-->` まで」も、この決まりに入った（`<` を行の途中にも広げた）。行の途中から始まる生の HTML（コメント・属性の値）は行をまたげるので、当たった行だけでなく段落の終わりまで組を作らない。試験 core の TestCodeRangesAcrossLines に Review の 5 つの入力と、行の途中から始まって行をまたぐコメント・属性の値の 2 つを足し、どれも `{{new:zz}}` が解決できない語になり（ReplacePlaceholders。push の注意も同じ関数）、語の所に画像の参照を置くと ShotRefs が拾うことを確かめる。3 つは同じ codeRanges を通る |
+| N44 | 直した。TestCodeRangesMatchPerLineWithoutCrossLineCode を、行ごとの判定と違う行ごとに、その行が段落の中で続く 2 行（前が地の文か箇条書き、後ろが地の文）の組の端であることを求める形にした（組の端は、前の行の最後の範囲が行の終わりまでで行ごとの判定に無く、後ろの行の最初の範囲が行の頭からで行ごとの判定に無い）。行の種類に、バッククォート 3 つのインライン・タブで字下げした `- `・バックスラッシュ・行の途中の `<`（属性・自動リンク）・リンクの参照の定義・行の途中の閉じないコメント・チルダのフェンスを足し、26 種の 4 行の全部の並び（456976 件。行をまたぐ組の差は 56867 件）で比べる。手元で 5 行と 6 行の乱数の並びを各 30 万件流し、通った（試験には入れていない） |
+| N41 | 直した。records push は POST の前（--dry-run も）に、送る記録のファイルの書き先を writeTarget で確かめ、symlink か通常のファイルでなければ何も送らずに止まる（控えの書き先は loadState が確かめる）。試験 cmd の TestPushChecksRecordTargetsBeforeSending（記録のファイルを置き場の中の symlink にして中身を変えた push は、--dry-run も通常も「何も送っていない」で止まり、版も控えも変わらない） |
+| N42 | 直した。checkout が止まるときの案内を、控えにあって控えと違うファイル（未送信の編集。push で送れる・別の置き場・消して流し直す）と、控えに無いファイル（push では送れない・別の置き場・要らなければ消して流し直す）に分けた。試験 cmd の TestCheckoutDoesNotDropTakenRecords（古い名前のファイルが残った置き場で slug が元に戻り、残ったファイルを編集していると「控えに無い」で止まり、push を案内せず、何も書かない）・TestCheckoutKeepsUnsentEdits（控えの無い置き場のファイルで「控えに無い」） |
+| N43 | 直した。writeTarget の文から「何も書いていない」を外し（「symlink か通常のファイルでない。通常のファイルに置き換えてから流し直す」）、書く口と送る口がそれぞれ 1 回だけ添える（checkout と reviews kit は「何も書いていない」、push は「何も送っていない」）。status は読むだけなので添えない。試験 cmd の TestStateTargetCheckedBeforeWriting（控えが symlink の置き場で、checkout は「何も書いていない」が 1 回、status は書く話をしない、push は「何も送っていない」が 1 回） |
+| N45 | 使い方の文の records checkout に、別のプロジェクトか別の世代（作り直した後）の控えがある置き場には書かず別の dir に取り出すこと・控えと違うファイルがあれば止まること・slug が変わった記録の前のファイルは消さずに残すことを書いた。Plan の本文は変えず、コマンドの表に足すことを既存の起票 I-new-plan-command-table-kit-draft（Plan のコマンドの表に足す点の起票）に追記した |
+
+同じ型（コードのスパンより強く結ぶ要素・行の途中から始まって行をまたぐ要素）を洗った結果:
+
+- CommonMark でコードのスパンより先に結ぶのは、バックスラッシュの打ち消し・自動リンク・生の HTML（開きタグ・閉じタグ・コメント・処理命令 `<?`・宣言 `<!X`・CDATA）だけで、後ろ 2 つは全部 `<` で始まる。どれも strongRe で閉じた
+- 行の途中から始まって行をまたぐのは、生の HTML（属性の値・コメント）とリンクの参照の定義の題名。前者は `<` の行から段落の終わりまで、後者は定義の形の行から段落の終わりまで組を作らないので閉じた
+- リンク（`[a](/u "題名")`）とその題名・宛先はコードのスパンより弱い（CommonMark の例のとおりバッククォートが先に結ぶ）ので、組を作ってよい
+- 文字参照（`&#96;`）はバッククォートの字ではないので、組に関わらない
+- 引用の怠けた続きの行（`>` の行に続く `>` の無い行）は、引用の行を 1 行で 1 つのブロックにしているので、前の行ごとの判定と同じ結果
+- インデントのコードブロック（空行の後の 4 文字以上の字下げの行）は、行をまたぐ組を作る（CommonMark ではその中はコード）。前の行ごとの判定では行ごとだったので結果が違いうるが、CommonMark と合う側で、コードの中を置き換えない契約に沿う。比べの試験では字下げ 4 文字の `#` の行を地の文として扱う
+
+残る制約:
+
+- `<`・バックスラッシュ・参照の定義の形のある段落では行をまたぐコードを読まない（CommonMark ではコードになる組も、前の行ごとの判定と同じ結果）
+- 古い名前のファイルに足した編集は status・push に出ない（R-new13 の対応のとおり。checkout は控えに無いファイルとして止まる）
+
+検査: `gofmt -l .`（出力なし）・`go build ./...`・`go vet ./...`。`go test -count=1 ./...`（`ISSUEHUB_TEST_DATABASE_URL` と `ISSUEHUB_AIEDU_CLONE`・`ISSUEHUB_AIEDU_SHA`・`ISSUEHUB_ISSUEFLOW_BIN` を付けた）は全 package が ok（store 493 秒・cmd 298 秒・db 85 秒・api 60 秒・core 15 秒・parity 9 秒）。ai_edu の記録の 2 件は PASS。飛んだのは子プロセス用の入口 TestServeSigtermChild だけ。`-race -count=1` は `./core` 全体と、`./cmd/issuehub` の `TestCheckout|TestPush|TestWorkdir|TestKit|TestReviewKit|TestStateTarget|TestTempName` が ok。直す前の版で、TestCodeRangesAcrossLines・TestCodeRangesMatchPerLineWithoutCrossLineCode・TestCheckoutKeepsUnsentEdits・TestStateTargetCheckedBeforeWriting・TestPushChecksRecordTargetsBeforeSending・TestCheckoutDoesNotDropTakenRecords が落ちることを見た。
