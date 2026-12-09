@@ -14,6 +14,7 @@
 | 関係 | 相手 | 備考 |
 |---|---|---|
 | 対象 | P-0001 | PR 3 の全体（`git diff origin/main...bfb80a17 -- . :!outputs`）を、Codex の指摘の型と領域の境目で横断し、core を初めから読んだ。HEAD f168b40c と対象版の差は outputs/ だけ（`git diff --stat bfb80a1 HEAD -- . :!outputs` が空） |
+| 派生先 | I-new-link-target-code-same-line | 生成 |
 
 ## 依頼
 
@@ -154,3 +155,42 @@ Codex が次に見つけそうな所:
 - [ ] N75〜N80 を直さないなら、実装者が見送ると決めた時点で起票し、この Review の `## 対応` と P-0001 の判断ログに ID を書く
 
 verdict: NEEDS WORK
+
+## 対応
+
+取り込んだ側（Claude Code）が書く。番号はほかの Review と重なるので、ここでは「R-new34 の N76」のように呼ぶ。
+直したものは試験を先に書き、直す前の版で落ちることを確かめてから直した。
+
+### B56（リンク・画像の行き先と題名の中のバッククォート）
+
+78a651e55e56743fc91af48be6d9cdc78d8692d9。推奨のとおり、`plainLine` で `](` と `][` を含む行を普通でない行にした（その塊は行ごとの判定に戻る）。
+
+- **試験**: `TestCodeRangesAcrossLines` に、題名（`[a](u "t`i")`）・行き先（`[a](b`c)`）・画像の題名（`![a](u 't`i')`）・参照のラベル（`[a][b`c]` と定義）の 4 つを足した（解決できない語として返し、画像の参照も拾う）。比べの試験の行の種類に、リンクの題名の行と画像の参照のラベルの行の 2 つを「普通でない行」として足した（種類は 46。間引きの 3 と 7 は 46 と互いに素）
+- **スクラッチパッドの突き合わせ**: この Review の `fuzz.py`（51c71ed8 と直した版を markdown-it-py 3.0.0 と比べる。ネットワークに出ない）を、乱数の種 8 つで約 65 万件流した。「51c71ed8 は未解決・直した版は解決済み・markdown-it-py はコードの外」の当たりは 8 件で、どれも `[` の直後にバッククォートの連なりが続く形（`[`{{new:k}}=```\n`-:`` など）だった。この Review の「突き合わせ」が markdown-it-py の側の読み違いとした形（仕様ではコードのスパンがリンクの括弧より強く結ぶので、語はコードの中）で、リンクの行き先と題名の形の当たりは 0 件。リポジトリには入れていない
+- **同じ行で閉じる形**（`[a](b`c) {{new:k}} ` d`）: 51c71ed8 でも保存になる行ごとの判定の性質なので、起票 I-new-link-target-code-same-line
+
+### B57（手順の操作が読めない行を保存する）と R-new34 の N80（題名の更新の文）
+
+5a1c41bb9d8ea70987a2a73fb8716d410c0ac9ee。
+
+- **B57**: `SetStep` の備考は、改行（`\r\n`・`\n`）を空白にした後に、表のセルの値（`cellValue`）と同じ文字（制御文字・単独の `\r`・U+0085・U+2028・U+2029。`|` は手順の行に書けるので除く）が残れば 422。担当も同じ文字を断る。書いた後に、その手順を読む側（`stepAt` → `stepRe`・`matchStepRecord`）で読み直し、印・本文・記録（日付・担当・備考）が書いたものと合わなければ 422（書く側と読む側の決まりがずれても保存にならない）
+- **N80**: `SetIssueTitle` は、起票を作る口（`issues new`）と同じに `strings.Fields` で空白（改行・単独の `\r`・U+2028 を含む）を 1 つに潰す。見出しの ID の文で止まらない
+- **ops.go の全部の操作の見直し**: 1 行に値を書く操作は `SetRow`（状態・参照・台帳の実施記録）・`SkipRow`（理由）・`ConfirmPR`（備考）・`Decide`（決定・理由）・`LogDecision`（判断・理由）が `cellValue` で断り、`SetDue` と `SetPriority` は形の正規表現、`wontdo` の理由と `ng-issue` の題名は store が `strings.Fields` で潰す。`MarkStepIssue` が足すのはサーバが振った ID だけ。穴は `SetStep` の備考と担当、`SetIssueTitle` だけだった
+- **試験**: core の `TestOpsKeepOneLineValues`（上の操作ごとに単独の `\r`・U+0085・U+2028・U+2029・`\r\n`・`\n` を値の途中に入れ、断るか、行の終わりの文字の残らない 1 行を書く。手順の備考と担当は断る。題名は潰す。改行の備考は空白にして読み直せる）。store の `TestOpErrors` に手順の備考の `\r`・U+2028・U+2029 の 422、`TestOpIssueUpdate` に行の終わりの文字の題名が潰れること
+
+### R-new34 の N75（BOM 付きのメモ）
+
+R-new32 の B50 と同じ原因で、8ab6364442d0c293e0ab6740fe2604829d1dd561 で閉じた（サーバはメモの本文の先頭の BOM も 422、置き場はサーバの本文の中身で書き・比べる）。試験は `TestServerBodyWithBOM` のメモの行（メモの口と変更のまとまりの 422・DB に直接入れたメモの checkout）。
+
+### R-new34 の N76（--base-generation だけの操作）
+
+2ff4ac7fac7265e30e96e6f0a89528b18afe9aa0。サーバは `baseGeneration` だけの要求を世代の照合として受け、`base` だけは 422 `generation_required` なので、それに合わせた: `--base-generation` だけなら世代だけを送る。`--base` が 0 以下・`--base` に世代が無い・空の `--base-generation` は、何も送らずに使い方の誤り（終了 2）。使い方の文に「--base-generation <世代> だけを付けられる」を書いた。試験は `TestOpBaseFlags`（送った要求の `base` と `baseGeneration` を見る。手順の操作の `--base 0` も）。
+
+### R-new34 の N77（下書きの対象の行の改行）
+
+139a71f89e98c7711d8e7ae420ba1ccd7a781639。足す `対象` の行を元の文書の行でない（`Line` -1）にし、`replaceLineageRows` は元の行の改行を持つ行から外す（直前の行の改行にそろう）。試験は `TestReviewDraftAndFixed` に、1 行目が CRLF で系譜の表が LF の元の本文。
+
+### R-new34 の N78（コメントの参照）・N79（HANDOVER の指す先）
+
+- N78: 9a31dbf422498558a691eb79c6c60f385e7798a9。挙げられた 7 か所のコメントを、Review の番号を外し、Plan の行（`PR 4`・`PR 3b`）でなく今の制約（画像と添付の置き場がまだ無い・PR の状態の写しが無い）で書いた。同じ型の、取り込みの誤りの文の「P-0001 の PR 4」も直した
+- N79: 4ad18facf940ecb9290866d5390b16ab16a092c5。HANDOVER の PR 3 の節から Review の名前を外し、P-0001 の進捗表と判断ログだけを指す

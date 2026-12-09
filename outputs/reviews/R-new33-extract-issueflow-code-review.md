@@ -14,6 +14,8 @@
 | 関係 | 相手 | 備考 |
 |---|---|---|
 | 対象 | P-0001 | PR 3 のうち「API と store の入力の検査と書き込みの口」（`internal/api` の write.go・api.go・openapi.json、`internal/store` の write.go・ops.go・admin.go・create.go・views.go・read.go・kit.go・export.go・store.go、`migrations/0002_writes.sql`）。直前の差分は `git diff d8ed3c54 bfb80a17 -- internal migrations`。HEAD f168b40c と対象版の差は outputs/ だけ（`git diff --stat bfb80a1 HEAD -- . ':!outputs'` が空） |
+| 派生先 | I-new-export-build-outside-slot | 生成 |
+| 派生先 | I-new-kit-heavy-read-twice | 生成 |
 
 ## 依頼
 
@@ -172,3 +174,31 @@ B53 を直せば、この領域は Codex に回してよい。R-new30・R-new31 
 見ていない所: `images` のキーが実在する場合（storage_keys は PR 4）・MCP と画面からの書き込み（PR 3b 以降）・本番の DB のロケールでの `\s`・cmd の SIGTERM の試験（ほかのレビュアーの領域）・`core` の検査の中身。
 
 verdict: NEEDS WORK
+
+## 対応
+
+取り込んだ側（Claude Code）が書く。番号はほかの Review と重なるので、ここでは「R-new33 の N71」のように呼ぶ。
+直したものは試験を先に書き、直す前の版で落ちることを確かめてから直した。
+
+### B53（message と changes[].key の NUL）
+
+f8a63b65cd9a2d5ef80af106b576afd70d8ab9ff。`message` はトランザクションの前（`write` の頭、base の照らしの後）で `validText` でなければ 422 `invalid`。`changes[].key` は番号を振る前の `apply` の頭で、UTF-8 で NUL・空白（`unicode.IsSpace`）・`{`・`}` を含まないもの（`{{new:<key>}}` に書ける文字）だけを受け、外れたら 422 `invalid`。どちらも予行と保存で同じ所を通るので同じ結果になる。
+
+- **本文でない欄の表の試験**: `TestNonBodyFieldsRejectNULAndInvalidUTF8`（api）。書く口の本文でない欄のうち DB に届く文字列（text の列・jsonb の値・照合の引数）を全部並べた: 変更のまとまりの `message`・`opId`・`baseGeneration`・`changes[].op`・`kind`・`key`（opId の有無の 2 つ）・`slug`・`id`（update と delete）・`images` のキーと値、起票の `title`・`slug`・`priority`・`opId`・`images` のキーと値、メモの `opId`、記録の `kind`・`slug`・`title`・`opId`・Review の `target`・`targetSha`・`baseSha`・`pr`・`plan`・`reviewKind`、操作の `opId`・`baseGeneration`・`row`・`state`・`ref`・`mark`・`note`・`reason`・`due`・`pr`・`issue`・`choice`・`decision`・`priority`・`title`・`images` の値。欄ごとに NUL（`\u0000`）と UTF-8 でないバイト（`\xff`）を入れ、予行と保存が同じ 4xx で、版が進まないことを見る。きれいな値の予行が 200 になる欄はそれも見る（要求の形の誤りで早く断られているだけでないことの確かめ）。直す前の版で落ちたのは `message`（予行 200・保存 500）と `key`（予行 200・保存 201 か 500）の 3 行だけだった
+- 試験に store の `TestValidKey`（key に書ける文字）
+
+### R-new33 の N70（export の組み立てが枠の外）
+
+見送り。起票 I-new-export-build-outside-slot。接続は使い切らず、置き場を外に出す前（デプロイの子 Plan の前）に直せば足りる。
+
+### R-new33 の N71（update・delete の使わない欄）・N72（空のメモ）
+
+48298d575f2b54e69fbf5327183766053c5de156。
+
+- N71: update が `kind`・`key` を、delete が `kind`・`key`・`slug`・`body` を送ったら 400 `bad_request`（「<ID>: update は欄 kind を使わない (使う欄: id・body・slug)」）。操作の口の `checkOpFields` と同じ考え。OpenAPI の Change の `kind`・`key`・`slug`・`body` の説明に「更新・削除で送ると 400」「削除で送ると 400」を書いた（`key` の説明には B53 の書ける文字も書いた）
+- N72: 変更のまとまりの作成でも、題名の無いメモ（`core.NoteTitle` が空）をメモの口と同じ 422 `invalid`「メモの本文が空」にする
+- 試験: `TestWritesMatchOpenAPI` に、題名の無いメモ・空白だけのメモ・update の `kind` と `key`・delete の `body` と `slug` の 6 行（状態と code と、応答が定義に合うこと）
+
+### R-new33 の N73（kit が重い読みを 2 回）
+
+見送り。起票 I-new-kit-heavy-read-twice。結果は正しく、ai_edu の記録で 5 秒ほど。
