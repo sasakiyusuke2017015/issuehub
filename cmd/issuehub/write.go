@@ -223,10 +223,21 @@ func opCommand(op string, minArgs, maxArgs int, setup func(fs *flag.FlagSet) fun
 		if len(pos) < minArgs || len(pos) > maxArgs {
 			return errUsage
 		}
+		// 照合の欄は黙って捨てない: --base は 1 以上で --base-generation と組にし (サーバは世代の無い base を断る)、
+		// --base-generation だけなら世代だけを照らす
 		in := store.OpInput{}
-		if *base > 0 {
-			in.Base, in.BaseGeneration = base, *generation
+		switch {
+		case isSet(fs, "base") && *base < 1:
+			return fmt.Errorf("%w: --base は 1 以上の版: %d", errUsage, *base)
+		case isSet(fs, "base-generation") && *generation == "":
+			return fmt.Errorf("%w: --base-generation が空", errUsage)
+		case isSet(fs, "base") && *generation == "":
+			return fmt.Errorf("%w: --base には --base-generation (読んだときの世代) も付ける", errUsage)
 		}
+		if isSet(fs, "base") {
+			in.Base = base
+		}
+		in.BaseGeneration = *generation
 		if err := build(pos, &in); err != nil {
 			return err
 		}

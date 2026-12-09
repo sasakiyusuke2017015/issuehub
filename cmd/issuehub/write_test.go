@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -139,5 +141,56 @@ func TestWriteCommands(t *testing.T) {
 	}
 	if a := get("A-0001"); !strings.HasPrefix(a, "# コメントの棚卸し\n") {
 		t.Fatalf("A-0001:\n%s", a)
+	}
+}
+
+// 操作の照合の欄 (--base・--base-generation) は送るか使い方の誤りにし、黙って捨てない。
+func TestOpBaseFlags(t *testing.T) {
+	var sent []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		var in map[string]any
+		json.NewDecoder(req.Body).Decode(&in)
+		sent = append(sent, in)
+		w.WriteHeader(201)
+		io.WriteString(w, `{"version":2,"generation":"g","created":{},"records":["P-0001"]}`)
+	}))
+	defer srv.Close()
+	vars := map[string]string{"ISSUEHUB_URL": srv.URL, "ISSUEHUB_TOKEN": "ih_test"}
+	const gen = "00000000-0000-0000-0000-000000000001"
+	for _, c := range []struct {
+		name  string
+		flags []string
+		base  any // 送る base (nil は送らない)
+		gen   any // 送る baseGeneration
+	}{
+		{"照合なし", nil, nil, nil},
+		{"版と世代", []string{"--base", "3", "--base-generation", gen}, float64(3), gen},
+		{"世代だけ", []string{"--base-generation", gen}, nil, gen},
+	} {
+		sent = nil
+		args := append([]string{"records", "priority", "sample", "P-0001", "P1"}, c.flags...)
+		if r := runWith(vars, args...); r.code != 0 || len(sent) != 1 {
+			t.Fatalf("%s: %+v (%d 件送った)", c.name, r, len(sent))
+		}
+		if sent[0]["base"] != c.base || sent[0]["baseGeneration"] != c.gen {
+			t.Errorf("%s: 送った要求 %v", c.name, sent[0])
+		}
+	}
+	for name, flags := range map[string][]string{
+		"版が 0":       {"--base", "0", "--base-generation", gen},
+		"負の版":        {"--base", "-3", "--base-generation", gen},
+		"世代の無い版":     {"--base", "3"},
+		"空の世代":       {"--base", "3", "--base-generation", ""},
+		"世代だけで空":     {"--base-generation", ""},
+		"手順の操作の版が 0": nil,
+	} {
+		sent = nil
+		args := append([]string{"records", "priority", "sample", "P-0001", "P1"}, flags...)
+		if flags == nil {
+			args = []string{"records", "step", "sample", "P-0001", "検証 1", "1", "--ok", "--base", "0", "--base-generation", gen}
+		}
+		if r := runWith(vars, args...); r.code != 2 || len(sent) != 0 {
+			t.Errorf("%s: %+v (%d 件送った)", name, r, len(sent))
+		}
 	}
 }
