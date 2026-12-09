@@ -367,16 +367,16 @@ func TestInvalidRecordsNumberRange(t *testing.T) {
 	}
 }
 
-// 取り込みも、書く口と同じく本文が BOM で始まる記録を入れない (途中の BOM は本文のうち)。
 func TestInvalidRecordsBOM(t *testing.T) {
 	rec := func(text string) core.Record {
 		return core.Record{ID: "I-0001", Name: "I-0001-x", Kind: core.KindIssue, Text: text}
 	}
-	if got := invalidRecords([]core.Record{rec("\xef\xbb\xbf# I-0001: x\n")}); len(got) != 1 || !strings.Contains(got[0], "BOM (U+FEFF)") {
-		t.Fatalf("BOM で始まる本文: %v", got)
-	}
-	if got := invalidRecords([]core.Record{rec("# I-0001: x\n\xef\xbb\xbf\n")}); len(got) != 0 {
-		t.Fatalf("途中の BOM: %v", got)
+	// 取り込みは git の記録をバイト列のまま入れる (書き出しと往復させる)。BOM で始まる記録も断らない。置き場はサーバの
+	// 本文の中身 (BOM を除いたもの) で書き・比べ、書く口は BOM で始まる本文を 422 で断る
+	for _, text := range []string{"\xef\xbb\xbf# I-0001: x\n", "# I-0001: x\n\xef\xbb\xbf\n"} {
+		if got := invalidRecords([]core.Record{rec(text)}); len(got) != 0 {
+			t.Fatalf("%q: %v", text, got)
+		}
 	}
 }
 

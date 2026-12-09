@@ -169,9 +169,6 @@ func invalidRecords(records []core.Record) []string {
 				out = append(out, r.ID+": "+what+"が UTF-8 でないか NUL を含む")
 			}
 		}
-		if startsWithBOM(r.Text) {
-			out = append(out, r.ID+": "+bomMessage)
-		}
 	}
 	sort.Strings(out)
 	return out
