@@ -111,13 +111,47 @@ func renderInput(cur current) core.Input {
 	return core.Input{Records: cur.Rendered, OutputsName: cur.Project.OutputsName, ReviewTargetSince: cur.Project.ReviewTargetSince, Files: allFiles{}, Confirmable: &confirmable}
 }
 
+// heavyComputeHook は試験の継ぎ目: 重い読む口が記録を読み終えて接続を返し、計算を始める前に呼ぶ。
+var heavyComputeHook func()
+
+// heavySlots は重い読む口 (全部の記録から導く線・backlog・人の番・棚卸し) を同時に通す数のセマフォ。プールの接続の
+// 数の半分 (少なくとも 1) にして、読み込みが接続を使い切って書き込みが接続を待つことのないようにする。
+func (s *Store) heavySlots() chan struct{} {
+	s.heavyOnce.Do(func() {
+		s.heavy = make(chan struct{}, max(1, int(s.Pool.Config().MaxConns)/2))
+	})
+	return s.heavy
+}
+
+// heavyRead は重い読む口を流す。順番を待ち (待つ間に要求の context が切れたらやめる)、load を読み取りの
+// トランザクションで流して接続を返してから、compute を流す。load が読むのは 1 つの版の写しなので、計算を
+// トランザクションの外に出しても結果は同じ。
+func heavyRead[L, T any](ctx context.Context, s *Store, load func(q Querier) (L, error), compute func(L) (T, error)) (T, error) {
+	var zero T
+	slots := s.heavySlots()
+	select {
+	case slots <- struct{}{}:
+	case <-ctx.Done():
+		return zero, ctx.Err()
+	}
+	defer func() { <-slots }()
+	loaded, err := readTx(ctx, s, load)
+	if err != nil {
+		return zero, err
+	}
+	if err := ctx.Err(); err != nil {
+		return zero, err
+	}
+	if heavyComputeHook != nil {
+		heavyComputeHook()
+	}
+	return compute(loaded)
+}
+
 // Line は記録の ID からフロー (またがる Plan はすべて・過去の線) を引く (issueflow line <ID> と同じ形)。
 func (s *Store) Line(ctx context.Context, project, id string) (core.LineResult, error) {
-	return readTx(ctx, s, func(q Querier) (core.LineResult, error) {
-		cur, err := loadCurrent(ctx, q, project)
-		if err != nil {
-			return core.LineResult{}, err
-		}
+	load := func(q Querier) (current, error) { return loadCurrent(ctx, q, project) }
+	return heavyRead(ctx, s, load, func(cur current) (core.LineResult, error) {
 		found := false
 		for _, m := range cur.Records {
 			found = found || (m.ID == id && m.Kind != "ledger" && m.Kind != "note")
@@ -133,14 +167,9 @@ func (s *Store) Line(ctx context.Context, project, id string) (core.LineResult, 
 	})
 }
 
-// lineContext は今の版の記録の集まりの線の文脈 (1 つのスナップショットで読む)。
-func lineContext(ctx context.Context, q Querier, project string) (*core.LineContext, current, error) {
-	cur, err := loadCurrent(ctx, q, project)
-	if err != nil {
-		return nil, cur, err
-	}
-	lc, err := core.NewLineContext(renderInput(cur))
-	return lc, cur, err
+// lineContext は読んだ今の版の記録の集まりの線の文脈。
+func lineContext(cur current) (*core.LineContext, error) {
+	return core.NewLineContext(renderInput(cur))
 }
 
 // BacklogResult は backlog list の結果 (ByFlow は --by flow のときだけ)。
@@ -154,8 +183,9 @@ type BacklogResult struct {
 // Backlog は承認済みで残りのある Plan を区分ごとに返す (issueflow backlog --no-branches と同じ区分)。byFlow なら
 // 残りの行の実装の持ち主のフローごとに束ね、束ねられない行があれば 422 にする。
 func (s *Store) Backlog(ctx context.Context, project string, byFlow bool) (BacklogResult, error) {
-	return readTx(ctx, s, func(q Querier) (BacklogResult, error) {
-		lc, cur, err := lineContext(ctx, q, project)
+	load := func(q Querier) (current, error) { return loadCurrent(ctx, q, project) }
+	return heavyRead(ctx, s, load, func(cur current) (BacklogResult, error) {
+		lc, err := lineContext(cur)
 		if err != nil {
 			return BacklogResult{}, err
 		}
@@ -191,17 +221,25 @@ type TurnResult struct {
 
 // Turn は人の番 (残っている検証・未決の論点・確認待ち・レビュー待ちの下書き) を返す。
 func (s *Store) Turn(ctx context.Context, project string) (TurnResult, error) {
-	return readTx(ctx, s, func(q Querier) (TurnResult, error) {
-		lc, cur, err := lineContext(ctx, q, project)
+	type loaded struct {
+		cur     current
+		reviews []reviewMeta
+	}
+	load := func(q Querier) (loaded, error) {
+		cur, err := loadCurrent(ctx, q, project)
 		if err != nil {
-			return TurnResult{}, err
+			return loaded{}, err
 		}
 		reviews, err := reviewMetas(ctx, q, project)
+		return loaded{cur, reviews}, err
+	}
+	return heavyRead(ctx, s, load, func(l loaded) (TurnResult, error) {
+		lc, err := lineContext(l.cur)
 		if err != nil {
 			return TurnResult{}, err
 		}
-		out := TurnResult{Turn: lc.Turn(today()), Reviews: []RecordMeta{}, Generation: cur.Project.Generation, Version: cur.Project.Version}
-		for _, r := range reviews {
+		out := TurnResult{Turn: lc.Turn(today()), Reviews: []RecordMeta{}, Generation: l.cur.Project.Generation, Version: l.cur.Project.Version}
+		for _, r := range l.reviews {
 			if r.meta.Review.Open {
 				out.Reviews = append(out.Reviews, r.meta)
 			}
@@ -219,8 +257,9 @@ type AuditResult struct {
 
 // Audit は棚卸しの報告を返す (何も書かない)。
 func (s *Store) Audit(ctx context.Context, project string) (AuditResult, error) {
-	return readTx(ctx, s, func(q Querier) (AuditResult, error) {
-		lc, cur, err := lineContext(ctx, q, project)
+	load := func(q Querier) (current, error) { return loadCurrent(ctx, q, project) }
+	return heavyRead(ctx, s, load, func(cur current) (AuditResult, error) {
+		lc, err := lineContext(cur)
 		if err != nil {
 			return AuditResult{}, err
 		}

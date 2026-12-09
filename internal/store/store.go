@@ -36,6 +36,9 @@ type Store struct {
 	writes *writeGate
 	// models はプロジェクトごとのメモリのモデル (世代と版で照らし、違えば読み直す)
 	models map[string]*model
+
+	heavyOnce sync.Once
+	heavy     chan struct{}
 }
 
 // Open は DB に繋ぐ。

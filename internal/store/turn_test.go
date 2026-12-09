@@ -1,9 +1,14 @@
 package store
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
+
+	"issuehub/internal/db"
+	"issuehub/internal/dbtest"
 )
 
 func setNow(t *testing.T, at time.Time) {
@@ -11,6 +16,74 @@ func setNow(t *testing.T, at time.Time) {
 	prev := now
 	now = func() time.Time { return at }
 	t.Cleanup(func() { now = prev })
+}
+
+// 重い読む口 (線・backlog・人の番・棚卸し) は、記録を読むトランザクションを閉じて接続を返してから計算する。接続の数
+// (ここでは 4) より多く並べても、計算の間に書き込みの認証が接続を待たない。同時に計算するのは接続の数より少なく、
+// 順番を待つ呼び出しは要求の context が切れたらやめる。計算の時間は継ぎ目で止めて作る (ai_edu の記録が無くても走る)。
+func TestHeavyReadsDoNotHoldConnections(t *testing.T) {
+	url := dbtest.URL(t)
+	if _, err := db.Migrate(ctx, db.MigrateOptions{DatabaseURL: url, BackupDir: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	sep := "?"
+	if strings.Contains(url, "?") {
+		sep = "&"
+	}
+	s, err := Open(ctx, url+sep+"pool_max_conns=4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	importSample(t, s)
+	_, token := writerOf(t, s, "sample")
+	entered, release := make(chan struct{}, 16), make(chan struct{})
+	heavyComputeHook = func() {
+		entered <- struct{}{}
+		<-release
+	}
+	defer func() { heavyComputeHook = nil }()
+	calls := []func() error{
+		func() error { _, err := s.Turn(ctx, "sample"); return err },
+		func() error { _, err := s.Audit(ctx, "sample"); return err },
+		func() error { _, err := s.Backlog(ctx, "sample", false); return err },
+		func() error { _, err := s.Line(ctx, "sample", "P-0001"); return err },
+	}
+	errs := make(chan error, 8)
+	for i := range 8 {
+		go func() { errs <- calls[i%len(calls)]() }()
+	}
+	select {
+	case <-entered:
+	case <-time.After(10 * time.Second):
+		close(release)
+		t.Fatal("重い読む口が計算に入らない")
+	}
+	time.Sleep(300 * time.Millisecond)
+	c, cancel := context.WithTimeout(ctx, 3*time.Second)
+	start := time.Now()
+	_, authErr := s.Authenticate(c, token)
+	cancel()
+	busy := 1 + len(entered)
+	// 順番を待つ呼び出しは、要求の context が切れたらやめる
+	c, cancel = context.WithTimeout(ctx, 300*time.Millisecond)
+	_, waitErr := s.Turn(c, "sample")
+	cancel()
+	close(release)
+	if authErr != nil {
+		t.Fatalf("重い読む口が計算している間に、書き込みの認証が接続を待った (%v 待って %v)", time.Since(start), authErr)
+	}
+	if busy >= 4 {
+		t.Fatalf("同時に計算した重い読む口が %d 本 (接続の数 4 より少なく抑える)", busy)
+	}
+	if !errors.Is(waitErr, context.DeadlineExceeded) {
+		t.Fatalf("順番を待つ間に要求が切れても止まらない: %v", waitErr)
+	}
+	for range 8 {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 // 人の番: 期限を過ぎた検証が先頭・未決の論点・確認待ち (forge の有無で confirmable)・依頼中の Review。棚卸し: 期限超過。
