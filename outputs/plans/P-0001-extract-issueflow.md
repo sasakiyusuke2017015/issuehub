@@ -111,6 +111,7 @@
 | レビュー | R-new22-extract-issueflow-code-review | 生成 |
 | レビュー | R-new23-extract-issueflow-code-review | 生成 |
 | レビュー | R-new24-extract-issueflow-code-review | 生成 |
+| レビュー | R-new25-extract-issueflow-code-review | 生成 |
 | レビュー | R-new3-extract-issueflow-code-review | 生成 |
 | レビュー | R-new3-extract-issueflow-review | 生成 |
 | レビュー | R-new4-extract-issueflow-code-review | 生成 |
@@ -1140,6 +1141,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 2026-12-09 | PR 3 の Claude Code のコードレビュー 12・13（どちらも NEEDS WORK）を直した。行をまたぐコードの組の判定を許す側に替えた: 組を作れるのは隣り合う 2 行がどちらも普通の地の文の行（字下げが空白 3 文字まででタブなし・中身の頭がブロックの印になりうる文字でも番号の印でもない・行のどこにも \ < \| ]: が無い）のときだけで、状態は普通でない行から空行の前まで（noPair）と、同じ行で閉じない生の HTML か容器の中のフェンスから文書の終わりまで（never）の 2 つだけにした（終わりの印は追わない）。R-new20 の B36（字下げした引用）はこれで閉じ、R-new19 の B36（遅さ）はフェンスの判定で正規表現を組まないことと、探す語の無い本文でコードの範囲を求めないことで直した。R-new20 の N50・N52・N53 は消え、N51 は採り、N54 は比べの試験のモデルを簡単にして直した。R-new19 の N51 は見送り、起票 I-new-cross-line-code-after-inline-html | 拒む側で形を並べる作りでは、同じ型の穴（B32〜R-new20 の B36）が 5 回続き、どれも取りこぼすと黙って保存になる向きだった。許す側なら、見落とした形は組を作らない側（422 か置き換え）に倒れる。失うのは箇条書きの項目の 1 行目と続きの行の組などで、どれも安全側。noPair は空行で終わる根拠が CommonMark にあり（段落・表・行の中の HTML は空行をまたがない）、文書の終わりまで止める案より記録の本文で組を作る範囲が残るので採った。対応は Review（R-new19・R-new20 の extract-issueflow-code-review）の「対応」 |
 | 2026-12-09 | PR 3 の Claude Code のコードレビュー 14・15（どちらも NEEDS WORK）を直した（見送りなし）。行をまたぐコードの組を塊の単位で決める形に替えた: 本文を空行（空白とタブだけの行。フェンスの中の空行は除く）で塊に分け、塊の全部の行が普通の地の文の行の塊の中だけで組を作る。1 行でも普通でない行（フェンスの行を含む）のある塊は全部の行を行ごとに判定する。同じ行で閉じない生の HTML か容器の中のフェンスから文書の終わりまで組を作らないのはそのまま。R-new21 の B37（空行の判定・3 行以上のラベル）と R-new22 の B37（空行の判定）・B38（\| の無い表の見出しの行）はこれで閉じ、R-new21 の N55 は速さの試験を強め、R-new22 の N55 は死んだ条件を消し、R-new22 の N56 は比べの試験のモデルを塊の単位にして直した | 後ろの行が前の行の読み方を決める形（表の見出しの行・複数行のリンクの参照の定義のラベル）は、1 行ずつ前から見る形では形を足すたびに取りこぼす。全部の行が普通の行の塊は CommonMark と GFM で 1 つの段落になるので、塊の単位なら前の行ごとの判定より悪くならない（論と反例の探索は Review R-new21-extract-issueflow-code-review の「対応」）。失うのは段落の途中に普通でない行のある塊の組で、どれも組を作らない側 |
 | 2026-12-09 | PR 3 の Claude Code のコードレビュー 16（NEEDS WORK）・17（APPROVE）を直した（見送りなし）。R-new23 の B39: 行の中に \r か BOM が残る行を普通の地の文の行にしない（その塊は全部を行ごとに判定する）。行の分け方と空行の判定に関わる文字（\r・\f・\v・U+2028・U+2029・U+0085・NUL・BOM）を洗い、ほかに読み違いは無かった。R-new23 の N57: 行の分け方で slice を行の数で先に取り、空行だけの 5 MiB の置き換えを 3.6 秒から 1.1 秒にした。R-new24 の N57: pairable は空行で終わらないかたまりの始まりの行でその場で返し、never の状態をなくした | CommonMark では単独の \r も行の終わりで、本文は \n で分けて行末の \r を 1 つ外すだけなので、\r が残る行で塊が切れなかった。Review の案（空行の判定と普通の行の両方に \r を足す）と閉じる範囲は同じで、1 か所で済む普通の行の側だけにした。対応は Review（R-new23・R-new24 の extract-issueflow-code-review）の「対応」 |
+| 2026-12-09 | PR 3 の Claude Code のコードレビュー 18（APPROVE）の N58 を見送り、起票 I-new-fast-test-blank-body-margin。Review の残る制約の「行の終わりが単独の \r だけの本文は 1 行として扱う」は起票 I-new-cr-only-line-ends-one-line。コードは変えない | N58 は今の全体の検査で通っていて、落ちたときに本文ごとの時間が出る。単独の \r の本文は 51c71ed8 と同じ結果で、行をまたぐ組の変更で悪くなっていない |
 
 ## 進捗
 
@@ -1151,7 +1153,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 計画 | 計画 v31 | 計画レビュー（検証 1a の URL の形と、書き出しとの比較で期待する結果を、PR 2 の実装に合わせた版） | 承認 | v48 APPROVE |
 | PR | PR 1 | 記録の中核（issueflow を仕様にして Go で書き直す）・照合のテスト・一致の検査（issuehub のリポジトリ） | マージ済み | v7 APPROVE · #2 · #3 |
 | PR | PR 2 | DB の migration・取り込み・書き出し・読む API・コマンドの読む口（issuehub のリポジトリ） | マージ済み | v11 APPROVE · #4 · 人の確認: DB の migration（issuehub 専用の DB） |
-| PR | PR 3 | 書き込み・番号・検査・人が書く状態・版・操作の口・token・メモ・Review の対象版・review-kit・backlog（issuehub のリポジトリ） | レビュー待ち | Claude Code 16 NEEDS WORK · 17 APPROVE（同じ製品の途中のレビュー） · #5 · 人の確認: 認証と書き込みの口 |
+| PR | PR 3 | 書き込み・番号・検査・人が書く状態・版・操作の口・token・メモ・Review の対象版・review-kit・backlog（issuehub のリポジトリ） | レビュー待ち | Claude Code 18 APPROVE（同じ製品の途中のレビュー） · #5 · 人の確認: 認証と書き込みの口 |
 | PR | PR 3b | MCP・Gitea の webhook・PR の状態の表・Gitea と GitHub の定期の照会（issuehub のリポジトリ） | 未着手 | — · 人の確認: Gitea に webhook を足す |
 | PR | PR 4 | storage と添付・全文検索・埋め込み・ベクトル検索（issuehub のリポジトリ） | 統合 | P-new-issuehub-storage-search |
 | PR | PR 5 | 棚の画面（SPA。今の棚の画面を移す）と API・保存・forge の OAuth のログイン・自動の更新（issuehub のリポジトリ） | 未着手 | — · 人の確認: Gitea に OAuth2 のアプリ、GitHub に OAuth App を登録する |
