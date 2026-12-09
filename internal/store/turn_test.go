@@ -86,6 +86,140 @@ func TestHeavyReadsDoNotHoldConnections(t *testing.T) {
 	}
 }
 
+// サーバが止まり始めたら (Drain)、重い読む口の順番を待つ要求は 503 (shutting_down) でやめる (要求の context は
+// 止まるときに切れないので、待ち続けると止まるまでの上限を使い切る)。止まった後に来た要求も順番を待たない。
+func TestHeavyReadWaitStopsOnDrain(t *testing.T) {
+	url := dbtest.URL(t)
+	if _, err := db.Migrate(ctx, db.MigrateOptions{DatabaseURL: url, BackupDir: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	sep := "?"
+	if strings.Contains(url, "?") {
+		sep = "&"
+	}
+	s, err := Open(ctx, url+sep+"pool_max_conns=2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	importSample(t, s)
+	entered, release := make(chan struct{}, 4), make(chan struct{})
+	heavyComputeHook = func() {
+		entered <- struct{}{}
+		<-release
+	}
+	defer func() { heavyComputeHook = nil }()
+	busy := make(chan error, 1)
+	go func() { _, err := s.Audit(ctx, "sample"); busy <- err }()
+	select {
+	case <-entered:
+	case <-time.After(10 * time.Second):
+		close(release)
+		t.Fatal("重い読む口が計算に入らない")
+	}
+	// 止まらなければ要求の context の上限 (ここでは 3 秒) まで待ち続け、DeadlineExceeded になる
+	bounded := func(call func(context.Context) error) error {
+		c, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		return call(c)
+	}
+	waiting := make(chan error, 1)
+	go func() {
+		waiting <- bounded(func(c context.Context) error { _, err := s.Turn(c, "sample"); return err })
+	}()
+	time.Sleep(200 * time.Millisecond)
+	drained := make(chan bool, 1)
+	go func() { drained <- s.Drain(10 * time.Second) }()
+	waitErr := <-waiting
+	lateErr := bounded(func(c context.Context) error { _, err := s.Backlog(c, "sample", false); return err })
+	close(release)
+	if err := <-busy; err != nil {
+		t.Fatalf("計算していた呼び出しは最後まで流れる: %v", err)
+	}
+	if !<-drained {
+		t.Fatal("Drain が待ち切れない")
+	}
+	for name, err := range map[string]error{"順番を待っていた呼び出し": waitErr, "止まった後の呼び出し": lateErr} {
+		if e := storeError(t, err); e.Status != 503 || e.Code != "shutting_down" {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+}
+
+// Review の一覧と一式は、全部の Review の本文を読むトランザクションを閉じて接続を返してから本文を解析する。接続の
+// 数 (4) より多く並べて解析の途中で止めても、ほかの要求は接続を待たずに取れる。
+func TestReviewParsingDoesNotHoldConnections(t *testing.T) {
+	url := dbtest.URL(t)
+	if _, err := db.Migrate(ctx, db.MigrateOptions{DatabaseURL: url, BackupDir: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	sep := "?"
+	if strings.Contains(url, "?") {
+		sep = "&"
+	}
+	s, err := Open(ctx, url+sep+"pool_max_conns=4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	importSample(t, s)
+	who, token := writerOf(t, s, "sample")
+	res, err := s.CreateReview(ctx, "sample", meta(who), ReviewInput{Target: "P-0001@1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	draft := res.Created["review"]
+	for _, c := range []struct {
+		name string
+		call func() error
+	}{
+		{"Review の一覧", func() error { _, err := s.ListReviews(ctx, "sample", ReviewFilter{}, Page{Limit: 50}); return err }},
+		{"Review の一式", func() error { _, err := s.ReviewKit(ctx, "sample", draft); return err }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			entered, release := make(chan struct{}, 16), make(chan struct{})
+			reviewParseHook = func() {
+				entered <- struct{}{}
+				<-release
+			}
+			defer func() { reviewParseHook = nil }()
+			errs := make(chan error, 8)
+			for range 8 {
+				go func() { errs <- c.call() }()
+			}
+			select {
+			case <-entered:
+			case <-time.After(10 * time.Second):
+				close(release)
+				t.Fatal("Review の解析に入らない")
+			}
+			time.Sleep(300 * time.Millisecond)
+			wait, cancel := context.WithTimeout(ctx, 3*time.Second)
+			start := time.Now()
+			conn, acquireErr := s.Pool.Acquire(wait)
+			waited := time.Since(start)
+			if acquireErr == nil {
+				conn.Release()
+			}
+			_, authErr := s.Authenticate(wait, token)
+			cancel()
+			parsing := 1 + len(entered)
+			close(release)
+			for range 8 {
+				if err := <-errs; err != nil {
+					t.Fatal(err)
+				}
+			}
+			if acquireErr != nil || authErr != nil {
+				t.Fatalf("8 本が解析している間に接続を取れない (%d 本が解析中・%v 待って Acquire %v・認証 %v)", parsing, waited, acquireErr, authErr)
+			}
+			if parsing >= 4 {
+				t.Fatalf("同時に解析した呼び出しが %d 本 (接続の数 4 より少なく抑える)", parsing)
+			}
+		})
+	}
+}
+
 // 人の番: 期限を過ぎた検証が先頭・未決の論点・確認待ち (forge の有無で confirmable)・依頼中の Review。棚卸し: 期限超過。
 func TestTurnAndAudit(t *testing.T) {
 	s := newStore(t)

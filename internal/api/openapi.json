@@ -76,6 +76,7 @@
           "400": { "$ref": "#/components/responses/Error" },
           "404": { "$ref": "#/components/responses/Error" },
           "500": { "$ref": "#/components/responses/Error" },
+          "503": { "$ref": "#/components/responses/Error" },
           "405": { "$ref": "#/components/responses/Error" }
         }
       },
@@ -257,6 +258,7 @@
           "400": { "$ref": "#/components/responses/Error" },
           "404": { "$ref": "#/components/responses/Error" },
           "500": { "$ref": "#/components/responses/Error" },
+          "503": { "$ref": "#/components/responses/Error" },
           "405": { "$ref": "#/components/responses/Error" }
         }
       }
@@ -302,6 +304,7 @@
           "404": { "$ref": "#/components/responses/Error" },
           "422": { "$ref": "#/components/responses/Error" },
           "500": { "$ref": "#/components/responses/Error" },
+          "503": { "$ref": "#/components/responses/Error" },
           "405": { "$ref": "#/components/responses/Error" }
         }
       }
@@ -317,6 +320,7 @@
           "404": { "$ref": "#/components/responses/Error" },
           "422": { "$ref": "#/components/responses/Error" },
           "500": { "$ref": "#/components/responses/Error" },
+          "503": { "$ref": "#/components/responses/Error" },
           "405": { "$ref": "#/components/responses/Error" }
         }
       }
@@ -331,6 +335,7 @@
           "400": { "$ref": "#/components/responses/Error" },
           "404": { "$ref": "#/components/responses/Error" },
           "500": { "$ref": "#/components/responses/Error" },
+          "503": { "$ref": "#/components/responses/Error" },
           "405": { "$ref": "#/components/responses/Error" }
         }
       }
@@ -345,6 +350,7 @@
           "400": { "$ref": "#/components/responses/Error" },
           "404": { "$ref": "#/components/responses/Error" },
           "500": { "$ref": "#/components/responses/Error" },
+          "503": { "$ref": "#/components/responses/Error" },
           "405": { "$ref": "#/components/responses/Error" }
         }
       }
@@ -359,6 +365,7 @@
           "400": { "$ref": "#/components/responses/Error" },
           "404": { "$ref": "#/components/responses/Error" },
           "500": { "$ref": "#/components/responses/Error" },
+          "503": { "$ref": "#/components/responses/Error" },
           "405": { "$ref": "#/components/responses/Error" }
         }
       }

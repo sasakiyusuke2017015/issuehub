@@ -46,63 +46,104 @@ const (
 	KitLineage = "lineage"
 )
 
-// errKitStale は、一式を組む読み取りの版が、線の文脈を導いた版と違った (間に書き込みが入った)。
-var errKitStale = errors.New("線の文脈を導いた後に版が進んだ")
+// errKitStale は、一式を組む読み取りの版が、Review の解析や線の文脈を導いた版と違った (間に書き込みが入った)。
+var errKitStale = errors.New("Review の解析と線の文脈を導いた後に版が進んだ")
+
+// kitBasis は一式を組むのに要る、全部の記録から導くもの (ある版の、解析した Review と線の文脈)。lc は要るときだけ導く。
+type kitBasis struct {
+	version    int64
+	generation string
+	reviews    []reviewMeta
+	lc         *core.LineContext
+}
 
 // ReviewKit は下書きの Review の一式を 1 つの版で組む。下書き (判定の無い Review) でなければ 422。
-// 起票のフローを引く線の文脈 (全部の記録から導く) は heavyRead で接続を返してから導き、一式の記録は次の読み取りで
-// 読む。2 つの読み取りの版が違えば (間に書き込みが入った) 導き直す。書き込みが続いて何度も違えば、最後は 1 つの
-// 読み取りの中で導く。
+// 全部の Review の解析と起票のフローを引く線の文脈 (全部の記録から導く) は heavyRead で接続を返してから導き、
+// 一式の記録は次の読み取りで読む。2 つの読み取りの版が違えば (間に書き込みが入った) 導き直す。書き込みが続いて
+// 何度も違えば、最後は順番を取ったうえで 1 つの読み取りの中で導く。
 func (s *Store) ReviewKit(ctx context.Context, project, id string) (Kit, error) {
-	type lineAt struct {
-		lc         *core.LineContext
-		version    int64
-		generation string
+	type loaded struct {
+		p    projectRow
+		rows []reviewRow
+		cur  *current
 	}
-	load := func(q Querier) (current, error) { return loadCurrent(ctx, q, project) }
-	// 線の文脈は要るときだけ導く (対象の無いコードレビューの一式は使わない)。初めは文脈なしで組んでみる
-	var at *lineAt
+	// 線の文脈は要るときだけ導く (対象の無いコードレビューの一式は使わない)。初めは何も導かずに組んでみる
+	var basis *kitBasis
+	needLine := false
 	for try := 0; try < 6; try++ {
 		kit, err := readTx(ctx, s, func(q Querier) (Kit, error) {
-			return reviewKit(ctx, q, project, id, func(draft RecordDoc) (*core.LineContext, error) {
-				if at == nil || draft.Version != at.version || draft.Generation != at.generation {
+			return reviewKit(ctx, q, project, id, func(draft RecordDoc, line bool) (*kitBasis, error) {
+				needLine = needLine || line
+				if basis == nil || draft.Version != basis.version || draft.Generation != basis.generation || (line && basis.lc == nil) {
 					return nil, errKitStale
 				}
-				return at.lc, nil
+				return basis, nil
 			})
 		})
 		if !errors.Is(err, errKitStale) {
 			return kit, err
 		}
-		got, err := heavyRead(ctx, s, load, func(cur current) (lineAt, error) {
-			lc, err := lineContext(cur)
-			return lineAt{lc, cur.Project.Version, cur.Project.Generation}, err
+		withLine := needLine
+		load := func(q Querier) (loaded, error) {
+			p, err := loadProject(ctx, q, project, false)
+			if err != nil {
+				return loaded{}, err
+			}
+			rows, err := reviewRows(ctx, q, project)
+			if err != nil || !withLine {
+				return loaded{p, rows, nil}, err
+			}
+			cur, err := loadCurrent(ctx, q, project)
+			return loaded{p, rows, &cur}, err
+		}
+		got, err := heavyRead(ctx, s, load, func(l loaded) (kitBasis, error) {
+			b := kitBasis{version: l.p.Version, generation: l.p.Generation, reviews: parseReviews(l.rows)}
+			if l.cur != nil {
+				lc, err := lineContext(*l.cur)
+				if err != nil {
+					return b, err
+				}
+				b.lc = lc
+			}
+			return b, nil
 		})
 		if err != nil {
 			return Kit{}, err
 		}
-		at = &got
+		basis = &got
 	}
-	slots := s.heavySlots()
-	select {
-	case slots <- struct{}{}:
-	case <-ctx.Done():
-		return Kit{}, ctx.Err()
+	release, err := s.takeHeavy(ctx)
+	if err != nil {
+		return Kit{}, err
 	}
-	defer func() { <-slots }()
+	defer release()
 	return readTx(ctx, s, func(q Querier) (Kit, error) {
-		return reviewKit(ctx, q, project, id, func(RecordDoc) (*core.LineContext, error) {
-			cur, err := loadCurrent(ctx, q, project)
-			if err != nil {
-				return nil, err
+		var b *kitBasis
+		return reviewKit(ctx, q, project, id, func(draft RecordDoc, line bool) (*kitBasis, error) {
+			if b == nil {
+				rows, err := reviewRows(ctx, q, project)
+				if err != nil {
+					return nil, err
+				}
+				b = &kitBasis{version: draft.Version, generation: draft.Generation, reviews: parseReviews(rows)}
 			}
-			return lineContext(cur)
+			if line && b.lc == nil {
+				cur, err := loadCurrent(ctx, q, project)
+				if err != nil {
+					return nil, err
+				}
+				if b.lc, err = lineContext(cur); err != nil {
+					return nil, err
+				}
+			}
+			return b, nil
 		})
 	})
 }
 
-// reviewKit は 1 つの読み取りの中で一式を組む。lineOf は下書きの版の線の文脈を返す (版が違えば errKitStale)。
-func reviewKit(ctx context.Context, q Querier, project, id string, lineOf func(draft RecordDoc) (*core.LineContext, error)) (Kit, error) {
+// reviewKit は 1 つの読み取りの中で一式を組む。basisOf は下書きの版の、解析した Review と (line なら) 線の文脈を
+// 返す (版が違えば errKitStale)。
+func reviewKit(ctx context.Context, q Querier, project, id string, basisOf func(draft RecordDoc, line bool) (*kitBasis, error)) (Kit, error) {
 	{
 		draft, err := getRecord(ctx, q, project, id, 0)
 		if err != nil {
@@ -135,10 +176,11 @@ func reviewKit(ctx context.Context, q Querier, project, id string, lineOf func(d
 		add(draft, KitDraft)
 
 		fx := core.ReviewFixedOf(draft.Body)
-		reviews, err := reviewMetas(ctx, q, project)
+		b, err := basisOf(draft, false)
 		if err != nil {
 			return Kit{}, err
 		}
+		reviews := b.reviews
 		if fx.Target == "" {
 			// Plan の無い PR のコードレビュー: 対象の無い判定付きのコードレビューで、対象版・比較元・関連 PR が同じもの
 			for _, r := range reviews {
@@ -175,10 +217,11 @@ func reviewKit(ctx context.Context, q Querier, project, id string, lineOf func(d
 		if err != nil {
 			return Kit{}, err
 		}
-		lc, err := lineOf(draft)
+		b, err = basisOf(draft, true)
 		if err != nil {
 			return Kit{}, err
 		}
+		lc := b.lc
 		partners := []string{}
 		for _, row := range core.ParseLineage(current.Body).Rows {
 			if row.ID == nil {

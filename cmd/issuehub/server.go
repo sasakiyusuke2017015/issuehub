@@ -25,6 +25,9 @@ import (
 // shutdownWait は止まるときに、走っている要求の終わりを待つ上限。
 const shutdownWait = 30 * time.Second
 
+// serveWarm は試験の継ぎ目: serve が受け付ける前にメモリのモデルを温める。
+var serveWarm = func(ctx context.Context, st *store.Store) error { return st.Warm(ctx) }
+
 func cmdServe(e env, args []string) error {
 	if _, err := parseArgs(flag.NewFlagSet("serve", flag.ContinueOnError), args, 0); err != nil {
 		return err
@@ -67,7 +70,13 @@ func cmdServe(e env, args []string) error {
 	// 起動の直後の 1 件目の書き込みに、モデルの読み込みと初めての導出が乗らないように、受け付ける前に温める
 	// (失敗しても起動は続ける。書き込みが自分で読む)
 	warmStart := time.Now()
-	if err := st.Warm(ctx); err != nil {
+	err = serveWarm(ctx, st)
+	if ctx.Err() != nil {
+		// 温める間に止める指示が来た: 受け付けを始めずに止める
+		log.Info("起動の途中で止める指示を受けたので、受け付けを始めずに止める")
+		return nil
+	}
+	if err != nil {
 		log.Warn("メモリのモデルを温められなかった (最初の書き込みで読む)", "err", err)
 	} else {
 		log.Info("メモリのモデルを温めた", "took", time.Since(warmStart).Round(time.Millisecond).String())

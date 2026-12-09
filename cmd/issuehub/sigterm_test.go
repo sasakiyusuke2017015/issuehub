@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -20,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"issuehub/internal/dbtest"
+	"issuehub/internal/store"
 )
 
 // startedAddrRe は serve の起動のログから、listen した addr を取る。
@@ -30,7 +32,75 @@ func TestServeSigtermChild(t *testing.T) {
 	if os.Getenv("ISSUEHUB_SIGTERM_CHILD") != "1" {
 		t.Skip("TestServeSigterm が子のプロセスとして起こす")
 	}
+	if os.Getenv("ISSUEHUB_SIGTERM_WARM") == "block" {
+		// 温めるのが長くかかる起動: 止める指示 (context が切れる) まで温め続ける
+		serveWarm = func(ctx context.Context, _ *store.Store) error {
+			fmt.Fprintln(os.Stderr, "温めている")
+			<-ctx.Done()
+			return ctx.Err()
+		}
+	}
 	os.Exit(run([]string{"serve"}, env{os.Stdout, os.Stderr, os.Getenv}))
+}
+
+// 温めている間に SIGTERM を送ると、受け付けを始めずに (listen せずに) 終了コード 0 で止まる。
+func TestServeSigtermWhileWarming(t *testing.T) {
+	url := dbtest.URL(t)
+	mustRun(t, map[string]string{"ISSUEHUB_DATABASE_URL": url, "ISSUEHUB_BACKUP_DIR": t.TempDir()}, "migrate")
+	child := exec.Command(os.Args[0], "-test.run=^TestServeSigtermChild$")
+	child.Env = append(os.Environ(), "ISSUEHUB_SIGTERM_CHILD=1", "ISSUEHUB_SIGTERM_WARM=block", "ISSUEHUB_DATABASE_URL="+url, "ISSUEHUB_ADDR=127.0.0.1:0")
+	stderr, err := child.StderrPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { child.Process.Kill() })
+	warming := make(chan struct{})
+	exited := make(chan error, 1)
+	var mu sync.Mutex
+	var lines strings.Builder
+	go func() {
+		sc := bufio.NewScanner(stderr)
+		once := false
+		for sc.Scan() {
+			mu.Lock()
+			lines.WriteString(sc.Text() + "\n")
+			mu.Unlock()
+			if !once && strings.Contains(sc.Text(), "温めている") {
+				close(warming)
+				once = true
+			}
+		}
+		exited <- child.Wait()
+	}()
+	logText := func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		return lines.String()
+	}
+	select {
+	case <-warming:
+	case err := <-exited:
+		t.Fatalf("serve が温め始めない: %v\n%s", err, logText())
+	case <-time.After(30 * time.Second):
+		t.Fatalf("serve が温め始めない:\n%s", logText())
+	}
+	if err := child.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-exited:
+		if err != nil {
+			t.Fatalf("温めている間の SIGTERM の終わり: %v\n%s", err, logText())
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatalf("温めている間の SIGTERM で止まらない:\n%s", logText())
+	}
+	if startedAddrRe.MatchString(logText()) {
+		t.Fatalf("止める指示の後に受け付けを始めた:\n%s", logText())
+	}
 }
 
 // 書き込みの途中で serve に SIGTERM を送る: 新しい書き込みは 503 (shutting_down)、ロックで待っていた書き込みは入り、

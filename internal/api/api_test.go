@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"issuehub/internal/db"
 	"issuehub/internal/dbtest"
@@ -363,6 +364,55 @@ func newServer(t *testing.T) *httptest.Server {
 	t.Helper()
 	srv, _, _ := newServerFull(t)
 	return srv
+}
+
+// サーバが止まり始めた後 (Drain) の、全部の記録から導く読む口と書く口の 503 は定義にあり、本文が定義のスキーマに合う。
+func TestShuttingDownMatchesOpenAPI(t *testing.T) {
+	srv, st, _ := newServerFull(t)
+	ctx := context.Background()
+	value, err := st.CreateToken(ctx, "sample", "test/w", "write", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	who, err := st.Authenticate(ctx, value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	made, err := st.CreateReview(ctx, "sample", store.WriteMeta{Who: who, Channel: "api", Fingerprint: strings.Repeat("0", 64)}, store.ReviewInput{Target: "P-0001@1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	draft := made.Created["review"]
+	st.Drain(time.Second)
+	s := loadSpec(t)
+	for _, c := range []struct{ method, path, pattern string }{
+		{"GET", "/api/v1/projects/sample/records?kind=review", "/api/v1/projects/{project}/records"},
+		{"GET", "/api/v1/projects/sample/records/P-0001/line", "/api/v1/projects/{project}/records/{id}/line"},
+		{"GET", "/api/v1/projects/sample/records/" + draft + "/kit", "/api/v1/projects/{project}/records/{id}/kit"},
+		{"GET", "/api/v1/projects/sample/backlog", "/api/v1/projects/{project}/backlog"},
+		{"GET", "/api/v1/projects/sample/turn", "/api/v1/projects/{project}/turn"},
+		{"GET", "/api/v1/projects/sample/audit", "/api/v1/projects/{project}/audit"},
+		{"GET", "/api/v1/projects/sample/export", "/api/v1/projects/{project}/export"},
+	} {
+		res, err := http.Get(srv.URL + c.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var v any
+		json.NewDecoder(res.Body).Decode(&v)
+		res.Body.Close()
+		sc, _ := s.responseSchema(c.pattern, c.method, 503)
+		switch {
+		case res.StatusCode != 503:
+			t.Errorf("%s %s = %d %v", c.method, c.path, res.StatusCode, v)
+		case sc == nil:
+			t.Errorf("定義に %s %s の 503 が無い", c.method, c.pattern)
+		default:
+			if errs := s.validate(sc, v, "応答"); len(errs) > 0 {
+				t.Errorf("%s %s の 503 が定義に合わない:\n%s", c.method, c.pattern, strings.Join(errs, "\n"))
+			}
+		}
+	}
 }
 
 // newServerFull は sample を取り込んだサーバと、その置き場と、サーバのログ。

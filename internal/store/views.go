@@ -29,13 +29,21 @@ type ReviewFilter struct {
 
 // ListReviews は Review を絞り込んで ID の順に返す (records の一覧の kind=review。行に review の欄が付く)。
 func (s *Store) ListReviews(ctx context.Context, project string, f ReviewFilter, page Page) (Paged[RecordMeta], error) {
-	return readTx(ctx, s, func(q Querier) (Paged[RecordMeta], error) {
-		out := Paged[RecordMeta]{Items: []RecordMeta{}}
+	type loaded struct {
+		p    projectRow
+		rows []reviewRow
+	}
+	load := func(q Querier) (loaded, error) {
 		p, err := loadProject(ctx, q, project, false)
 		if err != nil {
-			return out, err
+			return loaded{}, err
 		}
-		out.Generation = p.Generation
+		rows, err := reviewRows(ctx, q, project)
+		return loaded{p, rows}, err
+	}
+	return heavyRead(ctx, s, load, func(l loaded) (Paged[RecordMeta], error) {
+		p := l.p
+		out := Paged[RecordMeta]{Items: []RecordMeta{}, Generation: p.Generation}
 		after := -1
 		if page.Cursor != "" {
 			parts, err := generationCursor(page.Cursor, p.Generation, 2)
@@ -48,12 +56,8 @@ func (s *Store) ListReviews(ctx context.Context, project string, f ReviewFilter,
 			}
 			after = n
 		}
-		reviews, err := reviewMetas(ctx, q, project)
-		if err != nil {
-			return out, err
-		}
 		lastNumber := 0
-		for _, r := range reviews {
+		for _, r := range parseReviews(l.rows) {
 			info := r.meta.Review
 			if (f.Target != "" && info.Target != f.Target) || (f.TargetSHA != "" && info.TargetVersion != f.TargetSHA) || (f.NoVerdict && info.Verdict != "") {
 				continue
@@ -80,8 +84,17 @@ type reviewMeta struct {
 	number int
 }
 
-// reviewMetas はプロジェクトの Review を番号の順に、固定の項目・判定・依頼中の印を付けて返す。
-func reviewMetas(ctx context.Context, q Querier, project string) ([]reviewMeta, error) {
+// reviewRow は読んだままの Review の 1 行 (本文はまだ解析していない)。
+type reviewRow struct {
+	meta   RecordMeta
+	number int
+	open   bool
+	body   string
+}
+
+// reviewRows はプロジェクトの Review を番号の順に読む。解析はしない (全部の本文の解析は、接続を返した後に
+// parseReviews で行う)。
+func reviewRows(ctx context.Context, q Querier, project string) ([]reviewRow, error) {
 	rows, err := q.Query(ctx, `SELECT `+recordColumns+`, r.number, r.review_open, d.body FROM records r
 		JOIN derived d ON d.project = r.project AND d.record_id = r.id
 		WHERE r.project = $1 AND NOT r.deleted AND r.kind = 'review' ORDER BY r.number`, project)
@@ -89,20 +102,33 @@ func reviewMetas(ctx context.Context, q Querier, project string) ([]reviewMeta, 
 		return nil, err
 	}
 	defer rows.Close()
-	out := []reviewMeta{}
+	out := []reviewRow{}
 	for rows.Next() {
-		var number int
-		var open bool
-		var body string
-		m, err := scanMeta(rows, &number, &open, &body)
-		if err != nil {
+		var r reviewRow
+		if r.meta, err = scanMeta(rows, &r.number, &r.open, &r.body); err != nil {
 			return nil, err
 		}
-		fx := core.ReviewFixedOf(body)
-		m.Review = &ReviewInfo{Target: fx.Target, TargetVersion: fx.TargetVersion, BaseSHA: fx.BaseSHA, PR: fx.PR, Verdict: core.ParseVerdict(body), Open: open}
-		out = append(out, reviewMeta{meta: m, number: number})
+		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+// reviewParseHook は試験の継ぎ目: Review の本文の解析を始める前に呼ぶ。
+var reviewParseHook func()
+
+// parseReviews は読んだ Review に固定の項目・判定・依頼中の印を付ける。
+func parseReviews(rows []reviewRow) []reviewMeta {
+	if reviewParseHook != nil {
+		reviewParseHook()
+	}
+	out := make([]reviewMeta, 0, len(rows))
+	for _, r := range rows {
+		m := r.meta
+		fx := core.ReviewFixedOf(r.body)
+		m.Review = &ReviewInfo{Target: fx.Target, TargetVersion: fx.TargetVersion, BaseSHA: fx.BaseSHA, PR: fx.PR, Verdict: core.ParseVerdict(r.body), Open: r.open}
+		out = append(out, reviewMeta{meta: m, number: r.number})
+	}
+	return out
 }
 
 // renderInput は今の版の記録の集まりを、線と棚を引く入力にする。
@@ -123,18 +149,39 @@ func (s *Store) heavySlots() chan struct{} {
 	return s.heavy
 }
 
+// takeHeavy は重い読む口の順番を取る。待つ間に要求の context が切れたらやめ、サーバが止まり始めたら (Drain) 503 で
+// やめる (要求の context はサーバが止まっても切れないので、止まるまで待ち続けないように)。
+func (s *Store) takeHeavy(ctx context.Context) (release func(), err error) {
+	slots, stopped := s.heavySlots(), s.gate().stopped
+	select {
+	case <-stopped:
+		return nil, shuttingDown()
+	default:
+	}
+	select {
+	case slots <- struct{}{}:
+		return func() { <-slots }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-stopped:
+		return nil, shuttingDown()
+	}
+}
+
+func shuttingDown() error {
+	return &Error{Status: 503, Code: "shutting_down", Message: "サーバが止まるところなので、全部の記録から導く読み取りを始めない (少し待って送り直す)"}
+}
+
 // heavyRead は重い読む口を流す。順番を待ち (待つ間に要求の context が切れたらやめる)、load を読み取りの
 // トランザクションで流して接続を返してから、compute を流す。load が読むのは 1 つの版の写しなので、計算を
 // トランザクションの外に出しても結果は同じ。
 func heavyRead[L, T any](ctx context.Context, s *Store, load func(q Querier) (L, error), compute func(L) (T, error)) (T, error) {
 	var zero T
-	slots := s.heavySlots()
-	select {
-	case slots <- struct{}{}:
-	case <-ctx.Done():
-		return zero, ctx.Err()
+	release, err := s.takeHeavy(ctx)
+	if err != nil {
+		return zero, err
 	}
-	defer func() { <-slots }()
+	defer release()
 	loaded, err := readTx(ctx, s, load)
 	if err != nil {
 		return zero, err
@@ -223,14 +270,14 @@ type TurnResult struct {
 func (s *Store) Turn(ctx context.Context, project string) (TurnResult, error) {
 	type loaded struct {
 		cur     current
-		reviews []reviewMeta
+		reviews []reviewRow
 	}
 	load := func(q Querier) (loaded, error) {
 		cur, err := loadCurrent(ctx, q, project)
 		if err != nil {
 			return loaded{}, err
 		}
-		reviews, err := reviewMetas(ctx, q, project)
+		reviews, err := reviewRows(ctx, q, project)
 		return loaded{cur, reviews}, err
 	}
 	return heavyRead(ctx, s, load, func(l loaded) (TurnResult, error) {
@@ -239,10 +286,14 @@ func (s *Store) Turn(ctx context.Context, project string) (TurnResult, error) {
 			return TurnResult{}, err
 		}
 		out := TurnResult{Turn: lc.Turn(today()), Reviews: []RecordMeta{}, Generation: l.cur.Project.Generation, Version: l.cur.Project.Version}
+		open := []reviewRow{}
 		for _, r := range l.reviews {
-			if r.meta.Review.Open {
-				out.Reviews = append(out.Reviews, r.meta)
+			if r.open {
+				open = append(open, r)
 			}
+		}
+		for _, r := range parseReviews(open) {
+			out.Reviews = append(out.Reviews, r.meta)
 		}
 		return out, nil
 	})

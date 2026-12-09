@@ -85,6 +85,8 @@ type writeGate struct {
 	mu      sync.Mutex
 	closing bool
 	running sync.WaitGroup
+	// stopped は Drain で閉じる (重い読む口の順番を待つ要求を止める)
+	stopped chan struct{}
 }
 
 // enter は書き込みを始めてよければ running に数えて true を返す。止まるところなら false。
@@ -99,15 +101,19 @@ func (g *writeGate) enter() bool {
 }
 
 func (s *Store) gate() *writeGate {
-	s.once.Do(func() { s.writes = &writeGate{}; s.models = map[string]*model{} })
+	s.once.Do(func() { s.writes = &writeGate{stopped: make(chan struct{})}; s.models = map[string]*model{} })
 	return s.writes
 }
 
-// Drain は新しい書き込みを 503 で断り、走っている書き込みが終わるのを timeout まで待つ。待ち切れたら true。
+// Drain は新しい書き込みを 503 で断り、重い読む口の順番を待つ要求を 503 で止めて、走っている書き込みが終わるのを
+// timeout まで待つ。待ち切れたら true。
 func (s *Store) Drain(timeout time.Duration) bool {
 	g := s.gate()
 	g.mu.Lock()
-	g.closing = true
+	if !g.closing {
+		g.closing = true
+		close(g.stopped)
+	}
 	g.mu.Unlock()
 	done := make(chan struct{})
 	go func() { g.running.Wait(); close(done) }()
