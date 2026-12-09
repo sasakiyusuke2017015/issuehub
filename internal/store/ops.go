@@ -89,7 +89,9 @@ func (s *Store) Op(ctx context.Context, project, id, op string, meta WriteMeta, 
 			return nil, nil, notFound("記録が無い: %s/%s", project, id)
 		}
 		kind := core.Kind(r.kind)
-		text := r.stored
+		// 取り込んだ記録は本文が BOM で始まりうる。操作は送られた本文でなく保存済みの本文から組み立てるので、先頭の BOM を
+		// 1 つ外してから書き換え、結果は BOM なしで保存する (置き場から push したときと同じ本文。書く口の BOM の 422 に当たらない)
+		text := strings.TrimPrefix(r.stored, "\xef\xbb\xbf")
 		var next string
 		var err error
 		var after func(map[string]string) (string, error)

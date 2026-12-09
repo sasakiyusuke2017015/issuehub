@@ -974,7 +974,7 @@ func checkKitDraft(base string, st fileState) (stale bool, err error) {
 		if doc.Generation != st.Generation {
 			return true, nil
 		}
-		if doc.Kind != "review" || core.ParseVerdict(doc.Body) != "" {
+		if doc.Kind != "review" || core.ParseVerdict(serverContent(doc.Body)) != "" {
 			return false, fmt.Errorf("kit.json の下書き %s はサーバで判定の無い Review でない (何も送っていない)", st.Draft)
 		}
 		return false, nil
@@ -1015,12 +1015,14 @@ func planRowChange(base string, st fileState, draft string) (*store.Change, stri
 	if plan.Revision != rev {
 		return nil, fmt.Sprintf("計画行は変えていない: 対象版 %s は %s の今の改訂 %d と違う (判定は記録した)", fx.TargetVersion, target, plan.Revision), nil
 	}
+	// 取り込んだ Plan は本文が BOM で始まりうる。置き場のほかの所と同じに中身 (BOM を除いたもの) を読んで書き換え、送る
+	body := serverContent(plan.Body)
 	// 画像の参照のある本文は、画像の対応を付けずに送ると書き込みの口が 422 にする (判定も入らなくなる) ので、判定だけを記録する
-	if refs := core.ShotRefs(plan.Body); len(refs) > 0 {
+	if refs := core.ShotRefs(body); len(refs) > 0 {
 		return nil, fmt.Sprintf("計画行は変えていない: %s の本文に画像の参照 (%d 個) があり、画像の対応を付けて Plan を送れない (判定は記録した)", target, len(refs)), nil
 	}
 	// 判定を写すのは 承認 でない唯一の計画行。決められなければ判定だけを記録する
-	open := core.OpenPlanRows(core.ParsePlan(plan.Body, target))
+	open := core.OpenPlanRows(core.ParsePlan(body, target))
 	if len(open) != 1 {
 		return nil, fmt.Sprintf("計画行は変えていない: %s の 承認 でない計画行が %d 本で、判定を写す行を決められない (判定は記録した)", target, len(open)), nil
 	}
@@ -1029,7 +1031,7 @@ func planRowChange(base string, st fileState, draft string) (*store.Change, stri
 	if verdict == "APPROVE" {
 		state = "承認"
 	}
-	next, err := core.SetRow(core.KindPlan, plan.Body, row, state, nil)
+	next, err := core.SetRow(core.KindPlan, body, row, state, nil)
 	if err != nil {
 		return nil, fmt.Sprintf("計画行は変えていない: %s の %s を %s にできない: %v (判定は記録した)", target, row, state, err), nil
 	}

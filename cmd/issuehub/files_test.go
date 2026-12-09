@@ -31,11 +31,27 @@ import (
 // clientFixture は sample を取り込んだサーバと、書ける token を持つコマンドの環境 (DB の環境も返す)。
 func clientFixture(t *testing.T) (client, vars map[string]string, newToken func() string) {
 	t.Helper()
+	return clientFixtureFrom(t, filepath.Join("..", "..", "internal", "store", "testdata"))
+}
+
+// clientFixtureEdited は、試験の記録の写しを edit で変えてから取り込んだサーバ (取り込みの経路で入る記録を作る)。
+func clientFixtureEdited(t *testing.T, edit func(src string)) (client, vars map[string]string, newToken func() string) {
+	t.Helper()
+	src := t.TempDir()
+	if err := os.CopyFS(src, os.DirFS(filepath.Join("..", "..", "internal", "store", "testdata"))); err != nil {
+		t.Fatal(err)
+	}
+	edit(src)
+	return clientFixtureFrom(t, src)
+}
+
+func clientFixtureFrom(t *testing.T, src string) (client, vars map[string]string, newToken func() string) {
+	t.Helper()
 	vars = map[string]string{"ISSUEHUB_DATABASE_URL": dbtest.URL(t), "ISSUEHUB_BACKUP_DIR": t.TempDir()}
 	if r := runWith(vars, "migrate"); r.code != 0 {
 		t.Fatalf("migrate = %+v", r)
 	}
-	repo, sha := gitRepo(t, filepath.Join("..", "..", "internal", "store", "testdata"))
+	repo, sha := gitRepo(t, src)
 	if r := runWith(vars, "projects", "import", "sample", repo, sha); r.code != 0 {
 		t.Fatalf("import = %+v", r)
 	}
@@ -1124,6 +1140,130 @@ func TestServerBodyWithBOM(t *testing.T) {
 	mustRun(t, client, "records", "push", kit, "--draft", id, "-m", "判定")
 	if got := mustRun(t, client, "records", "get", "sample", id).stdout; !strings.Contains(got, "| 最終判定 | APPROVE |") {
 		t.Fatalf("判定が入らない:\n%s", got)
+	}
+}
+
+// addBOMTo は試験の記録の写しのファイルの先頭に BOM を足す (取り込みの経路で BOM で始まる記録を作る)。
+func addBOMTo(t *testing.T, src string, rel string) {
+	t.Helper()
+	p := filepath.Join(src, "outputs", filepath.FromSlash(rel))
+	writeFile(t, p, "\xef\xbb\xbf"+readFile(t, p))
+}
+
+// exportedBody は書き出した置き場の rel のファイルのバイト列。
+func exportedBody(t *testing.T, vars map[string]string, rel string) string {
+	t.Helper()
+	out := filepath.Join(t.TempDir(), "export")
+	mustRun(t, vars, "projects", "export", "sample", out)
+	return readFile(t, filepath.Join(out, "outputs", filepath.FromSlash(rel)))
+}
+
+// 取り込みは BOM で始まる記録をそのまま入れる。その記録への操作の口 (Plan の row・step・log-decision・priority、台帳の due) は、
+// 保存済みの本文の先頭の BOM を外して組み立て、BOM の無い本文で保存する。書き出しはそのバイト列になる。
+func TestOpsOnImportedBOMRecords(t *testing.T) {
+	const b = "\xef\xbb\xbf"
+	client, vars, _ := clientFixtureEdited(t, func(src string) {
+		addBOMTo(t, src, "plans/P-0001-sample.md")
+		addBOMTo(t, src, "verification-ledger.md")
+	})
+	conn, err := pgx.Connect(context.Background(), vars["ISSUEHUB_DATABASE_URL"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(context.Background())
+	// 2 つ目からの操作の前に、今の改訂の本文を BOM で始め直す (どの操作も BOM で始まる本文に当てる)
+	reBOM := func(id string) {
+		for _, q := range []string{
+			`UPDATE derived SET body = $2 || body WHERE project = 'sample' AND record_id = $1 AND left(body, 1) <> $2`,
+			`UPDATE record_revisions v SET body = $2 || v.body FROM records r WHERE r.project = v.project AND r.id = v.record_id AND v.revision = r.current_revision AND r.project = 'sample' AND r.id = $1 AND left(v.body, 1) <> $2`,
+		} {
+			if _, err := conn.Exec(context.Background(), q, id, b); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	// 予行も保存と同じに通り、版は進まない
+	var out, errOut bytes.Buffer
+	e := env{&out, &errOut, func(k string) string { return client[k] }}
+	base, err := apiBase(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := projectVersion(t, client)
+	p1 := "P1"
+	if res, err := postJSON(e, projectPath(base, "sample", "records", "P-0001", "ops", "priority")+"?dryRun=1", store.OpInput{Priority: &p1}); err != nil || !res.DryRun {
+		t.Fatalf("予行: %+v %v", res, err)
+	}
+	if v := projectVersion(t, client); v != before {
+		t.Fatalf("予行で版が %d → %d", before, v)
+	}
+	for _, c := range []struct {
+		id, rel string
+		args    []string
+		want    string // 操作の後の本文に入る行
+	}{
+		{"P-0001", "plans/P-0001-sample.md", []string{"records", "row", "sample", "P-0001", "PR 1", "--state", "実装中"}, "| PR | PR 1 | 試しの実装 | 実装中 | — |"},
+		{"P-0001", "plans/P-0001-sample.md", []string{"records", "step", "sample", "P-0001", "検証 1", "2", "--ok"}, "- [x] 保存する → 保存した行が済みになる — "},
+		{"P-0001", "plans/P-0001-sample.md", []string{"records", "log-decision", "sample", "P-0001", "決めた", "理由"}, " | 決めた | 理由 |"},
+		{"P-0001", "plans/P-0001-sample.md", []string{"records", "priority", "sample", "P-0001", "P1"}, "| 優先度 | P1 |"},
+		{"V", "verification-ledger.md", []string{"records", "due", "sample", "V", "V-001", "2027-01-31"}, "| V-001 | 共有の検証 | sasaki | 2027-01-31 | 未 |  |"},
+	} {
+		reBOM(c.id)
+		if !strings.HasPrefix(mustRun(t, client, "records", "get", "sample", c.id).stdout, b) {
+			t.Fatalf("%v: 操作の前の本文が BOM で始まっていない (試験の前提)", c.args)
+		}
+		if r := runWith(client, c.args...); r.code != 0 {
+			t.Fatalf("%v = %+v", c.args, r)
+		}
+		got := mustRun(t, client, "records", "get", "sample", c.id).stdout
+		if strings.HasPrefix(got, b) || !strings.Contains(got, c.want) {
+			t.Fatalf("%v の後の本文 (BOM で始まるか、変わっていない):\n%.300q", c.args, got)
+		}
+		if exported := exportedBody(t, vars, c.rel); exported != got {
+			t.Fatalf("%v の後の書き出しが保存した本文と違う", c.args)
+		}
+	}
+}
+
+// 一式から送る計画レビューの判定は、対象の Plan が BOM で始まっても、判定と計画行の両方を入れる (計画行は BOM の無い本文で書く)。
+func TestKitPlanRowOnImportedBOMPlan(t *testing.T) {
+	const b = "\xef\xbb\xbf"
+	client, _, _ := clientFixtureEdited(t, func(src string) {
+		p := filepath.Join(src, "outputs", "plans", "P-0001-sample.md")
+		body := strings.Replace(readFile(t, p), "| 計画 | 計画 | 計画レビュー | 承認 | v1 APPROVE |", "| 計画 | 計画 | 計画レビュー | レビュー待ち | — |", 1)
+		writeFile(t, p, b+strings.Replace(body, "| ステータス | ⚪ 実装待ち |", "| ステータス | 🔵 計画レビュー待ち |", 1))
+		f := filepath.Join(src, "outputs", "flows", "F-0001-sample.md")
+		writeFile(t, f, strings.Replace(readFile(t, f), "| 状態 | 未着手 |", "| 状態 | 対応中 |", 1))
+	})
+	if !strings.HasPrefix(mustRun(t, client, "records", "get", "sample", "P-0001").stdout, b) {
+		t.Fatal("取り込んだ Plan が BOM で始まっていない (試験の前提)")
+	}
+	id := strings.TrimSpace(mustRun(t, client, "reviews", "new", "sample", "--target", "P-0001@1").stdout)
+	kit := filepath.Join(t.TempDir(), "kit")
+	mustRun(t, client, "reviews", "kit", "sample", id, "--dir", kit)
+	var st fileState
+	if err := json.Unmarshal([]byte(readFile(t, filepath.Join(kit, kitFile))), &st); err != nil {
+		t.Fatal(err)
+	}
+	for _, rec := range st.Records {
+		if rec.ID == id {
+			setVerdict(t, filepath.Join(kit, filepath.FromSlash(rec.Path)), "APPROVE")
+		}
+	}
+	before := projectVersion(t, client)
+	if r := mustRun(t, client, "records", "push", kit, "--draft", id, "-m", "判定", "--dry-run"); !strings.Contains(r.stderr, ": P-0001 "+id) {
+		t.Fatalf("予行 = %+v", r)
+	}
+	if v := projectVersion(t, client); v != before {
+		t.Fatalf("予行で版が %d → %d", before, v)
+	}
+	mustRun(t, client, "records", "push", kit, "--draft", id, "-m", "判定")
+	if got := mustRun(t, client, "records", "get", "sample", id).stdout; !strings.Contains(got, "| 最終判定 | APPROVE |") {
+		t.Fatalf("判定が入らない:\n%s", got)
+	}
+	plan := mustRun(t, client, "records", "get", "sample", "P-0001").stdout
+	if strings.HasPrefix(plan, b) || !strings.Contains(plan, "| 計画 | 計画 | 計画レビュー | 承認 |") {
+		t.Fatalf("計画行 (BOM で始まるか、承認でない):\n%.400q", plan)
 	}
 }
 
