@@ -536,11 +536,11 @@
         "required": ["op"],
         "properties": {
           "op": { "type": "string", "enum": ["create", "update", "delete"] },
-          "kind": { "$ref": "#/components/schemas/Kind", "description": "作るときだけ" },
+          "kind": { "$ref": "#/components/schemas/Kind", "description": "作るときだけ (更新・削除で送ると 400)" },
           "id": { "type": "string", "description": "更新・削除する記録の ID (作るときに書くと 422 id_assigned_by_server)" },
-          "key": { "type": "string", "description": "同じ変更の中で {{new:<key>}} として参照する名前" },
-          "slug": { "type": "string", "description": "[A-Za-z0-9]+(-[A-Za-z0-9]+)* で 60 文字まで (外れたら 422 invalid_slug)。作るときに省くと題名から作る" },
-          "body": { "type": "string", "description": "文書。作る記録 (メモを除く) の {{id}} と {{new:<key>}} はコードの外だけ置き換える (解決できない {{new:<key>}} は 422)。更新とメモの本文は置き換えず、送った文字のまま保存する (例外は生成物: 系譜の生成行は取り除いて作り直すので、改行は直前の行の改行にそろう)。生成物の行は受け取って捨てる" }
+          "key": { "type": "string", "description": "作るときだけ。同じ変更の中で {{new:<key>}} として参照する名前 (空白・{・}・NUL を含まない。外れたら 422。更新・削除で送ると 400)" },
+          "slug": { "type": "string", "description": "[A-Za-z0-9]+(-[A-Za-z0-9]+)* で 60 文字まで (外れたら 422 invalid_slug)。作るときに省くと題名から作る。削除で送ると 400" },
+          "body": { "type": "string", "description": "文書。作る記録 (メモを除く) の {{id}} と {{new:<key>}} はコードの外だけ置き換える (解決できない {{new:<key>}} は 422)。更新とメモの本文は置き換えず、送った文字のまま保存する (例外は生成物: 系譜の生成行は取り除いて作り直すので、改行は直前の行の改行にそろう)。生成物の行は受け取って捨てる。題名の無いメモは作らない (422)。削除で送ると 400" }
         }
       },
       "ChangesetInput": {

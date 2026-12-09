@@ -517,6 +517,26 @@ func (w *writer) current(id string) *modelRec {
 
 func validText(s string) bool { return utf8.ValidString(s) && !strings.ContainsRune(s, 0) }
 
+// unusedChangeFields は update・delete の変更が送った、その操作の使わない欄 (update は kind・key、delete は id のほか全部)。
+func unusedChangeFields(c Change) []string {
+	var out []string
+	if c.Kind != "" {
+		out = append(out, "kind")
+	}
+	if c.Key != "" {
+		out = append(out, "key")
+	}
+	if c.Op == "delete" {
+		if c.Slug != "" {
+			out = append(out, "slug")
+		}
+		if c.Body != nil {
+			out = append(out, "body")
+		}
+	}
+	return out
+}
+
 func validKey(k string) bool {
 	return validText(k) && !strings.ContainsAny(k, "{}") && !strings.ContainsFunc(k, unicode.IsSpace)
 }
@@ -554,6 +574,10 @@ func (w *writer) apply(changes []Change, images map[string]string) error {
 			if c.Body == nil {
 				return invalid("invalid", "作る記録に本文が無い", nil)
 			}
+			// メモの口 (CreateNote) と同じに、題名の無いメモは作らない
+			if c.Kind == "note" && core.NoteTitle(*c.Body) == "" {
+				return invalid("invalid", "メモの本文が空", nil)
+			}
 			id := ledgerID
 			if c.Kind == "ledger" {
 				var n int
@@ -579,6 +603,14 @@ func (w *writer) apply(changes []Change, images map[string]string) error {
 		case "update", "delete":
 			if !validRecordID(c.ID) || w.m.recs[c.ID] == nil {
 				return notFound("記録が無い: %s/%s", w.p.ID, c.ID)
+			}
+			// 使わない欄は読んで捨てずに 400 (操作の口の checkOpFields と同じ考え。送った値が効いたと誤って読める)
+			if unused := unusedChangeFields(*c); len(unused) > 0 {
+				uses := "id・body・slug"
+				if c.Op == "delete" {
+					uses = "id"
+				}
+				return &Error{Status: 400, Code: "bad_request", Message: fmt.Sprintf("%s: %s は欄 %s を使わない (使う欄: %s)", c.ID, c.Op, strings.Join(unused, "・"), uses)}
 			}
 			if c.Op == "update" && c.Body == nil && c.Slug == "" {
 				return invalid("invalid", c.ID+": 更新に本文も slug も無い", nil)
