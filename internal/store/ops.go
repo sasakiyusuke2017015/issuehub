@@ -15,6 +15,24 @@ import (
 // Ops は操作の名前。
 var Ops = []string{"row", "step", "steps", "confirm", "decide", "log-decision", "withdraw", "wontdo", "priority", "issue-update", "ng-issue", "skip", "due"}
 
+// OpFields は操作ごとに使う OpInput の欄 (JSON の名前)。opId・base・baseGeneration はどの操作も使う。
+// OpenAPI の OpInput の説明の表と同じ (API の試験が照らす)。
+var OpFields = map[string][]string{
+	"row":          {"row", "state", "ref"},
+	"step":         {"row", "no", "mark", "note"},
+	"steps":        {"row"},
+	"skip":         {"row", "reason"},
+	"due":          {"row", "due"},
+	"confirm":      {"pr", "note"},
+	"decide":       {"issue", "choice", "reason"},
+	"log-decision": {"decision", "reason"},
+	"withdraw":     {"undo"},
+	"wontdo":       {"reason", "undo"},
+	"priority":     {"priority"},
+	"issue-update": {"title", "body", "images"},
+	"ng-issue":     {"row", "no", "title", "body", "images"},
+}
+
 // OpInput は操作の口の要求 (操作ごとに使う欄が違う)。
 type OpInput struct {
 	OpID           string            `json:"opId,omitempty"`

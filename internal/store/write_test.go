@@ -774,6 +774,12 @@ func TestOpIDRetries(t *testing.T) {
 	if again.Version != first.Version || again.Created["a"] != first.Created["a"] || strings.Join(again.Records, ",") != strings.Join(first.Records, ",") || version(t, s, "sample") != first.Version+1 {
 		t.Fatalf("送り直し: %+v (初回 %+v)", again, first)
 	}
+	// opId は UUID の大文字も受け、小文字と同じ opId として扱う (RFC 9562 は 16 進の大文字と小文字を同じ値に読む)
+	upper := create
+	upper.OpID = strings.ToUpper(op)
+	if same, err := s.Submit(ctx, "sample", m, upper); err != nil || same.Version != first.Version || same.Created["a"] != first.Created["a"] {
+		t.Fatalf("大文字の opId: %+v %v (初回 %+v)", same, err, first)
+	}
 	// 別の中身なら 409
 	other := m
 	other.Fingerprint = strings.Repeat("b", 64)

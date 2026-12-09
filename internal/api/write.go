@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"issuehub/internal/store"
 )
@@ -92,8 +93,9 @@ func (l *limiter) allow(id int64) bool {
 
 func (s *server) authenticate(req *http.Request) (store.Principal, error) {
 	h := req.Header.Get("Authorization")
-	value, ok := strings.CutPrefix(h, "Bearer ")
-	if !ok || strings.TrimSpace(value) == "" {
+	// 認証の方式の名前は大文字と小文字を区別しない (RFC 9110 11.1)
+	scheme, value, ok := strings.Cut(h, " ")
+	if !ok || !strings.EqualFold(scheme, "Bearer") || strings.TrimSpace(value) == "" {
 		return store.Principal{}, &store.Error{Status: 401, Code: "unauthorized", Message: "token が要る (Authorization: Bearer <token>)"}
 	}
 	who, err := s.store.Authenticate(req.Context(), strings.TrimSpace(value))
@@ -131,6 +133,15 @@ func (s *server) readWrite(req *http.Request) (store.WriteMeta, []byte, error) {
 	if len(body) > maxBodyBytes {
 		return store.WriteMeta{}, nil, &store.Error{Status: 413, Code: "too_large", Message: "要求が大きすぎる"}
 	}
+	// 先頭の BOM は 1 つ取り除いて読む (Windows の道具が JSON の先頭に付ける)。以下の検査・指紋・保存はすべて取り除いた後のバイト列を読む
+	body = bytes.TrimPrefix(body, []byte("\xef\xbb\xbf"))
+	// encoding/json は不正な UTF-8 と対にならないサロゲートを U+FFFD に置き換えて読むので、黙って別の文字を保存しないよう読む前に 400 にする
+	if !utf8.Valid(body) {
+		return store.WriteMeta{}, nil, badRequest("要求の本文が UTF-8 でない")
+	}
+	if at := unpairedSurrogate(body); at >= 0 {
+		return store.WriteMeta{}, nil, badRequest("要求の JSON の文字列に対にならないサロゲートのエスケープがある (%d バイト目)", at)
+	}
 	if fieldBytes(body) > maxFieldBytes {
 		return store.WriteMeta{}, nil, &store.Error{Status: 413, Code: "too_large", Message: "本文でない欄 (message・images・題名など) の合計が 1MiB を超える"}
 	}
@@ -139,11 +150,88 @@ func (s *server) readWrite(req *http.Request) (store.WriteMeta, []byte, error) {
 		dryKey = "1"
 	}
 	h := sha256.New()
-	for _, part := range []string{req.Method, req.URL.Path, dryKey, string(body)} {
+	for _, part := range []string{req.Method, req.URL.Path, dryKey} {
 		h.Write([]byte(part))
 		h.Write([]byte{0})
 	}
+	// 本文は写さずに指紋に通す (上限いっぱいの要求で 37MiB の写しを持たない)
+	h.Write(body)
+	h.Write([]byte{0})
 	return store.WriteMeta{Who: who, Channel: "api", Fingerprint: hex.EncodeToString(h.Sum(nil)), DryRun: dry}, body, nil
+}
+
+// checkOpFields は、操作が使わない欄 (store.OpFields の外) を 400 にする。読んで捨てると、送った値が効いたと誤って読める。
+// images はどの操作にも置いてよく、受けない操作では store が 422 invalid_image_ref を返す。body は decodeStrict が読めた後に呼ぶ。
+func checkOpFields(op string, body []byte) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(body, &fields); err != nil {
+		return badRequest("要求の JSON が読めない: %v", err)
+	}
+	allowed := append([]string{"opId", "base", "baseGeneration", "images"}, store.OpFields[op]...)
+	for k := range fields {
+		// 構造体への復号は欄の名前の大文字と小文字を区別しないので、ここも同じに照らす
+		if !slices.ContainsFunc(allowed, func(a string) bool { return strings.EqualFold(a, k) }) {
+			return badRequest("%s は欄 %s を使わない (使う欄: %s)", op, k, strings.Join(store.OpFields[op], "・"))
+		}
+	}
+	return nil
+}
+
+// unpairedSurrogate は JSON の文字列の中で、下位が続かない上位のサロゲートのエスケープ (\uD800〜\uDBFF) か、
+// 上位に続かない下位のサロゲートのエスケープ (\uDC00〜\uDFFF) の位置を返す。無ければ -1。文字列の外と、読めない JSON の形は見ない (decodeStrict が返す)。
+func unpairedSurrogate(b []byte) int {
+	hex4 := func(i int) (rune, bool) {
+		if i+6 > len(b) || b[i] != '\\' || b[i+1] != 'u' {
+			return 0, false
+		}
+		var r rune
+		for _, c := range b[i+2 : i+6] {
+			switch {
+			case '0' <= c && c <= '9':
+				r = r<<4 | rune(c-'0')
+			case 'a' <= c && c <= 'f':
+				r = r<<4 | rune(c-'a'+10)
+			case 'A' <= c && c <= 'F':
+				r = r<<4 | rune(c-'A'+10)
+			default:
+				return 0, false
+			}
+		}
+		return r, true
+	}
+	inString := false
+	for i := 0; i < len(b); i++ {
+		c := b[i]
+		if !inString {
+			if c == '"' {
+				inString = true
+			}
+			continue
+		}
+		switch c {
+		case '"':
+			inString = false
+		case '\\':
+			r, ok := hex4(i)
+			if !ok {
+				i++ // \" \\ などの 2 文字のエスケープ
+				continue
+			}
+			switch {
+			case 0xD800 <= r && r <= 0xDBFF:
+				low, ok := hex4(i + 6)
+				if !ok || low < 0xDC00 || low > 0xDFFF {
+					return i
+				}
+				i += 11
+			case 0xDC00 <= r && r <= 0xDFFF:
+				return i
+			default:
+				i += 5
+			}
+		}
+	}
+	return -1
 }
 
 // decodeStrict は知らない欄を 400 にして JSON を読む。要求は JSON の値 1 つと後ろの空白だけで、後ろに何か (閉じ括弧・
@@ -232,6 +320,9 @@ func (s *server) recordOp(w http.ResponseWriter, req *http.Request) error {
 	}
 	var in store.OpInput
 	if err := decodeStrict(body, &in); err != nil {
+		return err
+	}
+	if err := checkOpFields(op, body); err != nil {
 		return err
 	}
 	res, err := s.store.Op(req.Context(), req.PathValue("project"), req.PathValue("id"), op, meta, in)

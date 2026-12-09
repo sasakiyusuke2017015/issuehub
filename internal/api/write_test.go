@@ -8,6 +8,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -72,6 +74,14 @@ func TestWritesMatchOpenAPI(t *testing.T) {
 		{"世代の無い base", "/api/v1/projects/sample/changesets", cs, w, `{"base":1,"changes":[{"op":"delete","id":"I-0001"}]}`, 422, "generation_required"},
 		{"起票", "/api/v1/projects/sample/issues", "/api/v1/projects/{project}/issues", w, `{"title":"題名だけの起票"}`, 201, ""},
 		{"メモ", "/api/v1/projects/sample/notes", "/api/v1/projects/{project}/notes", w, `{"body":"# メモ\n\n../shots/N-0001/a.png"}`, 201, ""},
+		// 本文は UTF-8 で、JSON の文字列のサロゲートのエスケープは対になる (U+FFFD に置き換えて保存しない)
+		{"UTF-8 でない本文", "/api/v1/projects/sample/notes", "/api/v1/projects/{project}/notes", w, "{\"body\":\"# bad \xff\xfe utf8\\n\"}", 400, "bad_request"},
+		{"CP932 の本文", "/api/v1/projects/sample/notes", "/api/v1/projects/{project}/notes", w, "{\"body\":\"# \x83\x81\x83\x82\\n\"}", 400, "bad_request"},
+		{"対にならない上位のサロゲート", "/api/v1/projects/sample/notes", "/api/v1/projects/{project}/notes", w, `{"body":"# sur \ud800 x\n"}`, 400, "bad_request"},
+		{"対にならない下位のサロゲート", "/api/v1/projects/sample/notes", "/api/v1/projects/{project}/notes", w, `{"body":"# sur \udc00 x\n"}`, 400, "bad_request"},
+		{"対になるサロゲート", "/api/v1/projects/sample/notes", "/api/v1/projects/{project}/notes", w, `{"body":"# pair \` + `ud83d\` + `ude00\n"}`, 201, ""},
+		// 先頭の BOM は 1 つ取り除いてから読む (PowerShell が書いた JSON の fixture)
+		{"先頭に BOM のある要求", "/api/v1/projects/sample/notes", "/api/v1/projects/{project}/notes", w, "\xef\xbb\xbf{\"body\":\"# BOM の後\\n\"}", 201, ""},
 		{"JSON の後ろの閉じ括弧 (])", "/api/v1/projects/sample/notes", "/api/v1/projects/{project}/notes", w, `{"body":"note"}]`, 400, "bad_request"},
 		{"JSON の後ろの閉じ括弧 (}) と文字", "/api/v1/projects/sample/notes", "/api/v1/projects/{project}/notes", w, `{"body":"note"}}garbage`, 400, "bad_request"},
 		{"2 つ目の値", "/api/v1/projects/sample/issues", "/api/v1/projects/{project}/issues", w, `{"title":"a"} {"title":"b"}`, 400, "bad_request"},
@@ -86,6 +96,9 @@ func TestWritesMatchOpenAPI(t *testing.T) {
 		{"JSON の後ろの空白と改行", "/api/v1/projects/sample/issues", "/api/v1/projects/{project}/issues", w, "{\"title\":\"後ろに空白のある起票\"} \r\n\t\n", 201, ""},
 		{"images 付きのメモ", "/api/v1/projects/sample/notes", "/api/v1/projects/{project}/notes", w, `{"body":"# メモ","images":{"x/a.png":"k"}}`, 400, "bad_request"},
 		{"操作の口", "/api/v1/projects/sample/records/P-0001/ops/priority", ops, w, `{"priority":"P1"}`, 201, ""},
+		{"操作が使わない本文", "/api/v1/projects/sample/records/P-0001/ops/priority", ops, w, `{"priority":"P1","body":"# 使わない"}`, 400, "bad_request"},
+		{"操作が使わない欄", "/api/v1/projects/sample/records/P-0001/ops/priority", ops, w, `{"priority":"P1","reason":"使わない"}`, 400, "bad_request"},
+		{"操作が使わない欄 (大文字)", "/api/v1/projects/sample/records/P-0001/ops/priority", ops, w, `{"Priority":"P1","Note":"x"}`, 400, "bad_request"},
 		{"操作の口の語彙の外", "/api/v1/projects/sample/records/P-0001/ops/priority", ops, w, `{"priority":"P9"}`, 422, "invalid"},
 		{"images を受けない操作の空の images", "/api/v1/projects/sample/records/P-0001/ops/priority", ops, w, `{"priority":"P1","images":{}}`, 422, "invalid_image_ref"},
 		{"操作の口の行が無い", "/api/v1/projects/sample/records/P-0001/ops/row", ops, w, `{"row":"PR 9","state":"実装中"}`, 404, "not_found"},
@@ -123,9 +136,22 @@ func TestWritesMatchOpenAPI(t *testing.T) {
 			}
 		})
 	}
+	// 認証の方式の名前は大文字と小文字を区別しない。Bearer でない方式は 401
+	for scheme, status := range map[string]int{"bearer ": 200, "BEARER ": 200, "Basic ": 401, "Bearer": 401} {
+		req, _ := http.NewRequest("POST", srv.URL+"/api/v1/projects/sample/notes?dryRun=1", strings.NewReader(`{"body":"# 方式"}`))
+		req.Header.Set("Authorization", scheme+w)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != status {
+			t.Errorf("方式 %q: 状態 = %d, want %d", scheme, res.StatusCode, status)
+		}
+	}
 	var n int
 	st.Pool.QueryRow(ctx, "SELECT count(*) FROM records WHERE project = 'sample' AND kind = 'note'").Scan(&n)
-	if n != 1 {
+	if n != 3 {
 		t.Fatalf("メモが %d 件 (images・添付付きのメモが入った)", n)
 	}
 	// token の値はログにも DB にも出ない
@@ -264,6 +290,79 @@ func TestQueryRejectsRepeatedKeys(t *testing.T) {
 		var se *store.Error
 		if ok && err != nil || !ok && (!errors.As(err, &se) || se.Status != 400) {
 			t.Errorf("%q: %v", raw, err)
+		}
+	}
+}
+
+// 操作ごとに使う欄 (store.OpFields) は、OpenAPI の OpInput の説明の表 (「<操作>: <欄>・<欄>」を / で区切ったもの) と同じで、どの欄も OpInput の properties にある。
+func TestOpFieldsMatchOpenAPI(t *testing.T) {
+	s := loadSpec(t)
+	var raw struct {
+		Components struct {
+			Schemas map[string]struct {
+				Description string `json:"description"`
+			} `json:"schemas"`
+		} `json:"components"`
+	}
+	if err := json.Unmarshal(OpenAPI(), &raw); err != nil {
+		t.Fatal(err)
+	}
+	props := s.Components.Schemas["OpInput"].Properties
+	fromSpec := map[string][]string{}
+	for _, seg := range strings.Split(raw.Components.Schemas["OpInput"].Description, " / ") {
+		name, rest, ok := strings.Cut(seg, ": ")
+		if !ok {
+			t.Fatalf("説明の区切りが読めない: %q", seg)
+		}
+		if i := strings.LastIndex(name, "。"); i >= 0 {
+			name = name[i+len("。"):]
+		}
+		rest, _, _ = strings.Cut(rest, " (")
+		rest, _, _ = strings.Cut(rest, "。")
+		fields := []string{}
+		for _, f := range regexp.MustCompile(`・| か `).Split(rest, -1) {
+			fields = append(fields, strings.TrimSpace(f))
+		}
+		fromSpec[name] = fields
+	}
+	for _, op := range store.Ops {
+		got := store.OpFields[op]
+		if !slices.Equal(got, fromSpec[op]) {
+			t.Errorf("%s の欄: コード %v・OpenAPI %v", op, got, fromSpec[op])
+		}
+		for _, f := range got {
+			if props[f] == nil {
+				t.Errorf("%s の欄 %s が OpInput の properties に無い", op, f)
+			}
+		}
+	}
+	if len(fromSpec) != len(store.Ops) || len(store.OpFields) != len(store.Ops) {
+		t.Errorf("操作の数: Ops %d・OpFields %d・OpenAPI %d", len(store.Ops), len(store.OpFields), len(fromSpec))
+	}
+}
+
+// JSON の文字列の中のサロゲートのエスケープは対になる。文字列の外・\\ のエスケープの後の u は見ない。
+// 試験の入力は % を \u に置き換えて作る。
+func TestUnpairedSurrogate(t *testing.T) {
+	for in, want := range map[string]int{
+		`{"a":"x"}`:              -1,
+		`{"a":"%d83d%de00"}`:     -1,
+		`{"a":"%D83D%DE00"}`:     -1,
+		`{"a":"%3042\n\"\\"}`:    -1,
+		`{"a":"\\ud800"}`:        -1,
+		`{"%d800":1}`:            2,
+		`{"a":"%d800"}`:          6,
+		`{"a":"%d800x"}`:         6,
+		`{"a":"%d800%0041"}`:     6,
+		`{"a":"%d83d%d83d"}`:     6,
+		`{"a":"%dc00"}`:          6,
+		`{"a":"ok%de00"}`:        8,
+		`{"a":"%d800`:            6,
+		`{"a":"\"","b":"%dfff"}`: 15,
+	} {
+		in := strings.ReplaceAll(in, "%", "\\u")
+		if got := unpairedSurrogate([]byte(in)); got != want {
+			t.Errorf("%s: %d, want %d", in, got, want)
 		}
 	}
 }

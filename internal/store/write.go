@@ -232,6 +232,7 @@ func (s *Store) write(ctx context.Context, project string, op writeOp) (WriteRes
 	if op.base != nil && op.baseGeneration == "" {
 		return WriteResult{}, invalid("generation_required", "base を付けたときは baseGeneration (読んだときの世代) も付ける", nil)
 	}
+	op.opID = strings.ToLower(op.opID)
 	if op.opID != "" && !uuidRe.MatchString(op.opID) {
 		return WriteResult{}, &Error{Status: 400, Code: "bad_request", Message: "opId は UUID: " + op.opID}
 	}
