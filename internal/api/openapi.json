@@ -12,6 +12,7 @@
         "summary": "サーバの版",
         "responses": {
           "200": { "description": "版", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Version" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
           "405": { "$ref": "#/components/responses/Error" }
         }
       }
@@ -22,6 +23,7 @@
         "summary": "この定義の文書",
         "responses": {
           "200": { "description": "OpenAPI の文書", "content": { "application/json": { "schema": { "type": "object" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
           "405": { "$ref": "#/components/responses/Error" }
         }
       }
@@ -49,6 +51,7 @@
         "parameters": [{ "$ref": "#/components/parameters/project" }],
         "responses": {
           "200": { "description": "プロジェクト", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ProjectDetail" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
           "404": { "$ref": "#/components/responses/Error" },
           "500": { "$ref": "#/components/responses/Error" },
           "405": { "$ref": "#/components/responses/Error" }
@@ -295,6 +298,7 @@
         "parameters": [{ "$ref": "#/components/parameters/project" }, { "$ref": "#/components/parameters/id" }],
         "responses": {
           "200": { "description": "一式", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Kit" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
           "404": { "$ref": "#/components/responses/Error" },
           "422": { "$ref": "#/components/responses/Error" },
           "500": { "$ref": "#/components/responses/Error" },
@@ -324,6 +328,7 @@
         "parameters": [{ "$ref": "#/components/parameters/project" }],
         "responses": {
           "200": { "description": "Turn", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TurnResult" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
           "404": { "$ref": "#/components/responses/Error" },
           "500": { "$ref": "#/components/responses/Error" },
           "405": { "$ref": "#/components/responses/Error" }
@@ -337,6 +342,7 @@
         "parameters": [{ "$ref": "#/components/parameters/project" }],
         "responses": {
           "200": { "description": "Audit", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AuditResult" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
           "404": { "$ref": "#/components/responses/Error" },
           "500": { "$ref": "#/components/responses/Error" },
           "405": { "$ref": "#/components/responses/Error" }
@@ -350,6 +356,7 @@
         "parameters": [{ "$ref": "#/components/parameters/project" }],
         "responses": {
           "200": { "description": "tar.gz", "content": { "application/gzip": { "schema": { "type": "string", "format": "binary" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
           "404": { "$ref": "#/components/responses/Error" },
           "500": { "$ref": "#/components/responses/Error" },
           "405": { "$ref": "#/components/responses/Error" }

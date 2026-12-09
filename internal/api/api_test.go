@@ -304,6 +304,30 @@ func TestQueryKeysOutsideRouteAreRejected(t *testing.T) {
 			t.Errorf("%s %s = %d %s", c.method, c.path, res.StatusCode, raw)
 		}
 	}
+	// どの口も、受けない欄を付けた要求の 400 が定義にあり、応答の本文が定義のスキーマに合う (口を足したときの漏れも拾う)
+	s := loadSpec(t)
+	fill := strings.NewReplacer("{project}", "sample", "{id}", "P-0001", "{op}", "priority")
+	for _, r := range routes {
+		req, _ := http.NewRequest(r.Method, srv.URL+fill.Replace(r.Pattern)+"?zzz=1", strings.NewReader(`{}`))
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var v any
+		json.NewDecoder(res.Body).Decode(&v)
+		res.Body.Close()
+		sc, _ := s.responseSchema(r.Pattern, r.Method, 400)
+		switch {
+		case res.StatusCode != 400:
+			t.Errorf("%s %s?zzz=1 = %d", r.Method, r.Pattern, res.StatusCode)
+		case sc == nil:
+			t.Errorf("定義に %s %s の 400 が無い", r.Method, r.Pattern)
+		default:
+			if errs := s.validate(sc, v, "応答"); len(errs) > 0 {
+				t.Errorf("%s %s の 400 が定義に合わない:\n%s", r.Method, r.Pattern, strings.Join(errs, "\n"))
+			}
+		}
+	}
 	res, err := http.Get(srv.URL + "/api/v1/version")
 	if err != nil {
 		t.Fatal(err)

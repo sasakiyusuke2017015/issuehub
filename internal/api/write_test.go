@@ -144,9 +144,16 @@ func TestWritesMatchOpenAPI(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		var v any
+		json.NewDecoder(res.Body).Decode(&v)
 		res.Body.Close()
 		if res.StatusCode != status {
 			t.Errorf("方式 %q: 状態 = %d, want %d", scheme, res.StatusCode, status)
+		}
+		if sc, _ := s.responseSchema("/api/v1/projects/{project}/notes", "POST", res.StatusCode); sc == nil {
+			t.Errorf("方式 %q: 定義に %d が無い", scheme, res.StatusCode)
+		} else if errs := s.validate(sc, v, "応答"); len(errs) > 0 {
+			t.Errorf("方式 %q: 定義に合わない:\n%s", scheme, strings.Join(errs, "\n"))
 		}
 	}
 	var n int
