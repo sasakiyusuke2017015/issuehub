@@ -12,6 +12,7 @@ import (
 
 // 取り込んだ ai_edu の記録で 1 件の起票が 3 秒以内。ISSUEHUB_AIEDU_CLONE (ai_edu の clone) と ISSUEHUB_AIEDU_SHA があるときだけ流す。
 // 起動した直後のプロセスで測る (serve と同じく起動で温めた後に 3 件)。温めない場合の値も出す (比べるため。上限は見ない)。
+// -race では上限を見ない (時間を出すだけ)。
 func TestIssueCreateWithin3sOnAIEdu(t *testing.T) {
 	if url := os.Getenv("ISSUEHUB_TIMING_CHILD_URL"); url != "" {
 		timingChild(t, url, os.Getenv("ISSUEHUB_TIMING_WARM") == "1")
@@ -78,7 +79,7 @@ func timingChild(t *testing.T, url string, warm bool) {
 			t.Fatal(err)
 		}
 		t.Logf("%d 回目: %s %v", i+1, res.Created["issue"], took)
-		if warm && took > 3*time.Second {
+		if warm && !raceEnabled && took > 3*time.Second {
 			t.Errorf("%d 回目の起票が %v かかった", i+1, took)
 		}
 	}

@@ -424,7 +424,7 @@ func TestCodeRangesAreLinear(t *testing.T) {
 
 // 空行で終わらないかたまりの始まりと終わりが交互に来る 5 MiB の本文も、置き換えは数秒で終わる (書き込みはプロジェクトの
 // 行ロックの中でこれを流す)。本文の最後に語の行を足して、コードの範囲を必ず求めさせる。上限は手元の 3 倍ほど。
-// -short (-race で流すとき。-race は 20 倍ほど遅い) は 256 KiB。
+// -short は 256 KiB。-race では時間の上限を照らさない (たどり終えることだけを見る)。
 func TestCodeRangesFastOnBlockStarts(t *testing.T) {
 	size := 5 << 20
 	if testing.Short() {
@@ -437,7 +437,7 @@ func TestCodeRangesFastOnBlockStarts(t *testing.T) {
 		start := time.Now()
 		ReplacePlaceholders(text, resolve)
 		ShotRefs(text)
-		if d := time.Since(start); d > 5*time.Second {
+		if d := time.Since(start); !raceEnabled && d > 5*time.Second {
 			t.Errorf("%q の繰り返し: %v", unit, d)
 		}
 	}
