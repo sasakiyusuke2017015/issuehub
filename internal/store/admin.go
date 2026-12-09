@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"regexp"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -17,8 +16,6 @@ import (
 
 // tokenPrefix は issuehub の token の値の先頭 (漏れたときに見分けやすくする)。
 const tokenPrefix = "ih_"
-
-var tokenNameRe = regexp.MustCompile(`^[^/\s]+/[^/\s]+$`)
 
 // Principal は認証を通った書き手。
 type Principal struct {
@@ -41,7 +38,7 @@ func unauthorized(msg string) *Error { return &Error{Status: 401, Code: "unautho
 
 // CreateToken は token を作り、値を返す (DB にはハッシュだけを置く)。expiresDays が 0 なら期限なし。
 func (s *Store) CreateToken(ctx context.Context, project, name, scope string, expiresDays int) (string, error) {
-	if !tokenNameRe.MatchString(name) {
+	if !twoPart(name) {
 		return "", &Error{Status: 422, Code: "invalid", Message: fmt.Sprintf("token の名前は <人>/<エージェント>: %q", name)}
 	}
 	if scope != "read" && scope != "write" {

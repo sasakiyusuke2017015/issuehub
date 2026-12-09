@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -98,6 +100,20 @@ var (
 
 var projectIDRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
+// twoPart は `<前>/<後>` の形 (どちらも空でなく、/ と空白を含まない) を確かめる。DB の制約 `~ '^[^/\s]+/[^/\s]+$'`
+// と同じか狭くする: PostgreSQL の \s は \v・全角の空白・U+2028 なども含む (Go の regexp の \s は ASCII の 5 文字だけ) ので、
+// Unicode の空白をすべて弾く。DB に渡せない UTF-8 でない並びと NUL も弾く。
+func twoPart(s string) bool {
+	if !utf8.ValidString(s) || strings.ContainsRune(s, 0) {
+		return false
+	}
+	before, after, ok := strings.Cut(s, "/")
+	if !ok || before == "" || after == "" || strings.Contains(after, "/") {
+		return false
+	}
+	return !strings.ContainsFunc(s, unicode.IsSpace)
+}
+
 func (p ProjectSpec) validate() error {
 	if !projectIDRe.MatchString(p.ID) {
 		return &Error{Status: 422, Code: "invalid", Message: fmt.Sprintf("プロジェクトの ID は英小文字・数字・ハイフン (先頭は英小文字か数字・63 文字まで): %q", p.ID)}
@@ -108,7 +124,7 @@ func (p ProjectSpec) validate() error {
 			return &Error{Status: 422, Code: "invalid", Message: "--repo は --forge と一緒にだけ使う"}
 		}
 	case "gitea", "github":
-		if !regexp.MustCompile(`^[^/\s]+/[^/\s]+$`).MatchString(p.Repo) {
+		if !twoPart(p.Repo) {
 			return &Error{Status: 422, Code: "invalid", Message: fmt.Sprintf("--repo は <owner>/<name>: %q", p.Repo)}
 		}
 	default:

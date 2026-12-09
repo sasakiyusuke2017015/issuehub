@@ -111,6 +111,57 @@ func TestFreezeUnfreeze(t *testing.T) {
 	}
 }
 
+// token の名前の検査は DB の制約 (name ~ '^[^/\s]+/[^/\s]+$') と同じか狭い: 名前の検査が通した名前は DB も通し、
+// DB が弾く空白 (全角の空白・\v・U+2028 など) は 500 ではなく 422 の案内になる。
+func TestTokenNameCheckIsNoWiderThanDB(t *testing.T) {
+	s := newStore(t)
+	importSample(t, s)
+	for _, c := range []struct {
+		name string
+		ok   bool
+	}{
+		{"a/b", true},
+		{"佐々木/claude-code", true},
+		{"a b/c", false},
+		{"a/b\tc", false},
+		{"a/b\vc", false},
+		{"a/b\fc", false},
+		{"a\xe3\x80\x80b/c", false}, // 全角の空白 U+3000
+		{"a/b\xe2\x80\xa8c", false}, // U+2028
+		{"a/b\xe2\x80\xa9c", false}, // U+2029
+		{"a/b\xc2\xa0c", false},     // U+00A0
+		{"a/b\xc2\x85c", false},     // U+0085
+		{"a/b\xe1\x9a\x80c", false}, // U+1680
+		{"a/b\xe2\x80\x8ac", false}, // U+200A
+		{"a/b/c", false},
+		{"/b", false},
+		{"a/", false},
+		{"", false},
+		{"a/b\x00c", false},
+		{"a/b\xffc", false},
+	} {
+		// プロジェクトの --repo も同じ形の DB の制約を持ち、同じ検査を使う
+		if err := (ProjectSpec{ID: "x", Forge: "github", Repo: c.name}).validate(); c.ok != (err == nil) {
+			t.Errorf("--repo %q: %v", c.name, err)
+		}
+		_, err := s.CreateToken(ctx, "sample", c.name, "read", 0)
+		if c.ok != (err == nil) {
+			t.Errorf("%q: %v", c.name, err)
+			continue
+		}
+		if err != nil {
+			if e := storeError(t, err); e.Status != 422 || !strings.Contains(e.Message, "token の名前は") {
+				t.Errorf("%q: 422 の案内でない: %v", c.name, err)
+			}
+			continue
+		}
+		var dbOK bool
+		if err := s.Pool.QueryRow(ctx, `SELECT $1 ~ '^[^/\s]+/[^/\s]+$'`, c.name).Scan(&dbOK); err != nil || !dbOK {
+			t.Errorf("%q: 名前の検査は通したが DB の制約が弾く (%v)", c.name, err)
+		}
+	}
+}
+
 func TestDropRemovesEverythingAndGivesNewGeneration(t *testing.T) {
 	s := newStore(t)
 	in, _ := importSample(t, s)
