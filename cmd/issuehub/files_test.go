@@ -480,7 +480,7 @@ func TestKitPushOnlyTheRequestedDraft(t *testing.T) {
 		{"draft を替えて版をそろえた控え", idB, st.Version, false, []string{"--draft", idA}, "--draft"},
 		{"draft はそのまま・別の Review の控えの版を進めた", idA, st.Version + 1, false, []string{"--draft", idA}, "版"},
 		{"draft はそのまま・別の Review の控えを足した", idA, st.Version, false, []string{"--draft", idA}, "下書きでないファイルが変わっている"},
-		{"下書きの控えが 2 つ", idA, st.Version, true, []string{"--draft", idA}, "2 個"},
+		{"下書きの控えが 2 つ", idA, st.Version, true, []string{"--draft", idA}, "kit.json が壊れている"},
 		{"--draft が無い", idB, st.Version, false, nil, "--draft"},
 	} {
 		tamper(c.draft, c.ver, c.dup)
@@ -1469,7 +1469,7 @@ func TestCheckoutKeepsEditsMadeWhileWriting(t *testing.T) {
 			defer func() { beforeWorkdirRename = nil }()
 			r := runWith(client, "records", "checkout", "sample", "P-0001", "I-0001", "--dir", dir)
 			beforeWorkdirRename = nil
-			if r.code == 0 || !saved || !strings.Contains(r.stderr, "1 件を書いた") || !strings.Contains(r.stderr, "I-0001 (issues/I-0001-sample.md)") {
+			if r.code == 0 || !saved || !strings.Contains(r.stderr, "1 件を書いた") || !strings.Contains(r.stderr, "控えにあるファイル (控えは前のまま。records status に出る): I-0001 (issues/I-0001-sample.md)。送るなら records push") {
 				t.Fatalf("書いている間に編集した checkout = %+v", r)
 			}
 			if readFile(t, issue) != late {
@@ -1492,6 +1492,107 @@ func TestCheckoutKeepsEditsMadeWhileWriting(t *testing.T) {
 				t.Fatalf("残した編集を送れない:\n%s", got)
 			}
 		})
+	}
+}
+
+// 控えに無い記録 (初めて取り出す記録) のファイルが書く直前に作られたら、書かずに残し、push では送れないファイルとして
+// (事前の確かめの「控えに無いファイル」と同じ文で) 知らせる。最後の確かめの後・置く直前に作られても置き換えない。
+func TestCheckoutKeepsNewFileMadeWhileWriting(t *testing.T) {
+	client, _, _ := clientFixture(t)
+	for _, c := range []struct {
+		name  string
+		place bool
+	}{{"最後の確かめの前", false}, {"最後の確かめの後・置く直前", true}} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			mustRun(t, client, "records", "checkout", "sample", "P-0001", "--dir", dir)
+			issue := filepath.Join(dir, "issues", "I-0001-sample.md")
+			mine := "利用者が同じ名前で保存した。\n"
+			saved := false
+			save := func(rel string) {
+				if rel == "issues/I-0001-sample.md" && !saved {
+					saved = true
+					writeFile(t, issue, mine)
+				}
+			}
+			if c.place {
+				beforeWorkdirPlace = save
+			} else {
+				beforeWorkdirRename = func(rel string) error { save(rel); return nil }
+			}
+			defer func() { beforeWorkdirPlace, beforeWorkdirRename = nil, nil }()
+			r := runWith(client, "records", "checkout", "sample", "I-0001", "--dir", dir)
+			beforeWorkdirPlace, beforeWorkdirRename = nil, nil
+			if r.code == 0 || !saved || !strings.Contains(r.stderr, "0 件を書いた") || !strings.Contains(r.stderr, "控えに無いファイル (records push では送れない): I-0001 (issues/I-0001-sample.md)。手元を残したまま") || strings.Contains(r.stderr, "送るなら records push") {
+				t.Fatalf("書いている間に作られたファイルの checkout = %+v", r)
+			}
+			if readFile(t, issue) != mine {
+				t.Fatal("利用者のファイルを置き換えた")
+			}
+			entries, err := os.ReadDir(filepath.Dir(issue))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, en := range entries {
+				if strings.HasPrefix(en.Name(), tempPrefix) {
+					t.Fatalf("一時ファイルが残った: %s", en.Name())
+				}
+			}
+		})
+	}
+}
+
+// 同じ ID を 2 回渡す checkout は、何も読み書きせずに使い方の誤りで止まる。同じ記録が 2 つある控えは壊れているとして止まる。
+func TestCheckoutRejectsRepeatedIDs(t *testing.T) {
+	client, _, _ := clientFixture(t)
+	dir := filepath.Join(t.TempDir(), "w")
+	if r := runWith(client, "records", "checkout", "sample", "P-0001", "I-0001", "P-0001", "--dir", dir); r.code != 2 || !strings.Contains(r.stderr, "同じ ID を 2 回渡した: P-0001") {
+		t.Fatalf("同じ ID を 2 回渡した checkout = %+v", r)
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("置き場を作った: %v", err)
+	}
+	mustRun(t, client, "records", "checkout", "sample", "P-0001", "--dir", dir)
+	statePath := filepath.Join(dir, filepath.FromSlash(stateFile))
+	var st fileState
+	if err := json.Unmarshal([]byte(readFile(t, statePath)), &st); err != nil {
+		t.Fatal(err)
+	}
+	st.Records = append(st.Records, st.Records[0])
+	raw, _ := json.Marshal(st)
+	writeFile(t, statePath, string(raw))
+	for _, args := range [][]string{{"records", "status", dir}, {"records", "push", dir, "-m", "x"}, {"records", "checkout", "sample", "I-0001", "--dir", dir}} {
+		if r := runWith(client, args...); r.code == 0 || !strings.Contains(r.stderr, "が壊れている: P-0001") {
+			t.Fatalf("%v = %+v", args, r)
+		}
+	}
+}
+
+// 置き場のパスは整えた形で確かめて書く。一式の記録のパスは記録の置き場の形 (recordFilePath) だけ。
+func TestWorkdirPathShapes(t *testing.T) {
+	for in, want := range map[string]string{"plans/a/../x.md": filepath.FromSlash("plans/x.md"), "plans/./P-0001-a.md": filepath.FromSlash("plans/P-0001-a.md")} {
+		if got, err := localPath(in); err != nil || got != want {
+			t.Errorf("localPath(%q) = %q, %v", in, got, err)
+		}
+	}
+	for _, c := range []struct {
+		id, slug, path string
+		ok             bool
+	}{
+		{"P-0001", "sample", "plans/P-0001-sample.md", true},
+		{"R-0002", "sample-review", "reviews/R-0002-sample-review.md", true},
+		{"V", "", "verification-ledger.md", true},
+		{"P-0001", "sample", "kit.json", false},
+		{"P-0001", "sample", ".issuehub/state.json", false},
+		{"P-0001", "sample", "plans/a/../P-0001-sample.md", false},
+		{"P-0001", "a/../../x", "plans/P-0001-a/../../x.md", false},
+		{"N-0001", "", "notes/N-0001.md", false},
+		{"P-new-a", "a", "plans/P-new-a-a.md", false},
+		{"P-0001", "other", "plans/P-0001-sample.md", false},
+	} {
+		if err := kitRecordPath(c.id, c.slug, c.path); (err == nil) != c.ok {
+			t.Errorf("kitRecordPath(%q, %q, %q) = %v", c.id, c.slug, c.path, err)
+		}
 	}
 }
 

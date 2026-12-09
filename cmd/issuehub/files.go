@@ -95,13 +95,26 @@ func lockWorkdir(root *os.Root) (func(), error) {
 // afterWorkdirCheck は試験の継ぎ目: 置き場の種別を確かめた直後 (書き始める前) に呼ぶ。
 var afterWorkdirCheck func(cmd string)
 
-// localPath は置き場の中の相対パス (OS の区切り) を返す。置き場の外を指すパスは誤り (書かずに止まる)。
+// localPath は置き場の中の相対パス (OS の区切り・filepath.Clean で整えたもの) を返す。置き場の外を指すパスは誤り (書かずに止まる)。
+// 確かめと書き込みは、整えた後のこのパスだけを使う (`a/../x` の形で、確かめた経路と書く経路をずらさない)。
 func localPath(rel string) (string, error) {
 	p := filepath.FromSlash(rel)
 	if !filepath.IsLocal(p) {
 		return "", fmt.Errorf("置き場の外を指すパスは書かない: %q", rel)
 	}
-	return p, nil
+	return filepath.Clean(p), nil
+}
+
+// kitRecordPath は一式の記録のパスが記録の置き場の形 (recordFilePath。番号付きの ID と slug のファイル名か台帳) かを確かめる。
+// 一式はサーバから来るので、控え・鍵 (kit.json・.issuehub/) やほかの名前を指すパスを書かない。
+func kitRecordPath(id, slug, path string) error {
+	want := recordFilePath(id, slug)
+	name := core.ParseFileName(strings.TrimPrefix(want, core.PrefixDirs[strings.SplitN(id, "-", 2)[0]]+"/"))
+	ledger := id == "V" && want == path
+	if !ledger && (path != want || name == nil || name.Provisional || name.ID != id || name.Slug != slug) {
+		return fmt.Errorf("一式の %s のパス %q は記録の置き場の形でない (何も書いていない)", id, path)
+	}
+	return nil
 }
 
 // readFileIn は置き場の rel を読む。読む前に checkPath で経路を確かめ、通常のファイルと確かめてから開く (FIFO・デバイス・
@@ -159,6 +172,9 @@ func isTempName(name string) bool { return tempNameRe.MatchString(name) }
 // beforeWorkdirRename は試験の継ぎ目: 一時ファイルを書き終えて、置き換える前に呼ぶ (誤りを返すと書き込みが失敗する)。
 var beforeWorkdirRename func(rel string) error
 
+// beforeWorkdirPlace は試験の継ぎ目: 無かったはずのファイルを、最後の確かめの後・置く直前に呼ぶ。
+var beforeWorkdirPlace func(rel string)
+
 // checkPath は置き場の rel を書くか読む前に、置き場から rel までの各要素を symlink を辿らずに 1 つずつ確かめる。途中の
 // 要素は通常のディレクトリか無い (無ければその先も無い)、末端は通常のファイルか無い。無ければ nil、通常のファイルなら
 // その情報を返す。os.Root は置き場の外へ出る symlink を拒むが、置き場の中を指す symlink は途中でも末端でも辿るので、
@@ -210,14 +226,14 @@ func writeFileIn(root *os.Root, rel string, body []byte, want string) error {
 	if err != nil {
 		return err
 	}
-	// 途中の symlink を辿って別の所にディレクトリを作らないよう、作る前にも確かめる
-	if _, err := checkPath(root, rel); err != nil {
+	// 途中の symlink を辿って別の所にディレクトリを作らないよう、作る前にも確かめる。確かめ・作る・書く・置き換えるは整えた p だけで行う
+	if _, err := checkPath(root, p); err != nil {
 		return err
 	}
 	if err := root.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return err
 	}
-	fi, err := checkPath(root, rel)
+	fi, err := checkPath(root, p)
 	if err != nil {
 		return err
 	}
@@ -254,12 +270,15 @@ func writeFileIn(root *os.Root, rel string, body []byte, want string) error {
 				return err
 			}
 		}
-		now, err := fileSum(root, rel)
+		now, err := fileSum(root, p)
 		if err != nil {
 			return fmt.Errorf("%s: %w (%v)", rel, errChanged, err)
 		}
 		if now != want {
 			return fmt.Errorf("%s: %w", rel, errChanged)
+		}
+		if want == "" {
+			return placeNew(root, tmp, p, rel)
 		}
 		return root.Rename(tmp, p)
 	}()
@@ -267,6 +286,23 @@ func writeFileIn(root *os.Root, rel string, body []byte, want string) error {
 		root.Remove(tmp)
 	}
 	return err
+}
+
+// placeNew は無かったはずの p に一時ファイルを置く。rename は確かめた後に利用者が同じ名前で保存したファイルを黙って置き換えるので、
+// 既にあれば失敗するハードリンクで付けてから一時ファイルの名前を消す (既にあれば errChanged)。ハードリンクを作れないファイルシステムでは rename に戻す。
+func placeNew(root *os.Root, tmp, p, rel string) error {
+	if beforeWorkdirPlace != nil {
+		beforeWorkdirPlace(rel)
+	}
+	err := root.Link(tmp, p)
+	switch {
+	case err == nil:
+		root.Remove(tmp)
+		return nil
+	case errors.Is(err, os.ErrExist):
+		return fmt.Errorf("%s: %w", rel, errChanged)
+	}
+	return root.Rename(tmp, p)
 }
 
 // saveState は控えを書く。控えも置き換える直前に、読んだときのままか (読んだ控えが無ければ無いままか) を確かめる。
@@ -343,6 +379,13 @@ func loadState(root *os.Root) (fileState, bool, error) {
 		if c.kit && st.Draft == "" {
 			return st, false, fmt.Errorf("%s に下書きの Review の ID が無い", c.rel)
 		}
+		// 同じ記録 (ID かファイル) が 2 つある控えは壊れている (どちらの版と本文の組で送るかを決められない)
+		for i, r := range st.Records {
+			clean := func(p string) string { return filepath.Clean(filepath.FromSlash(p)) }
+			if j := slices.IndexFunc(st.Records[:i], func(o fileRecord) bool { return o.ID == r.ID || clean(o.Path) == clean(r.Path) }); j >= 0 {
+				return st, false, fmt.Errorf("%s が壊れている: %s (%s) と %s (%s) が同じ記録を指す。別の置き場に records checkout し、要る差分を移す", c.rel, st.Records[j].ID, st.Records[j].Path, r.ID, r.Path)
+			}
+		}
 		st.loadedSum = sha256Of(raw)
 		return st, c.kit, nil
 	}
@@ -391,11 +434,17 @@ func cmdRecordsCheckout(e env, args []string) error {
 	if len(pos) < 2 {
 		return errUsage
 	}
+	project, ids := pos[0], pos[1:]
+	// 同じ ID を 2 回渡すと、同じファイルを 2 回書き、控えに同じ記録が 2 つ入る
+	for i, id := range ids {
+		if slices.Contains(ids[:i], id) {
+			return fmt.Errorf("使い方が違う: 同じ ID を 2 回渡した: %s (何も読み書きしていない)", id)
+		}
+	}
 	base, err := apiBase(e)
 	if err != nil {
 		return err
 	}
-	project, ids := pos[0], pos[1:]
 	// 1 つの版にそろうまで読み直す (読んでいる間に版が進んだら、全部を同じ版で読み直す)
 	var docs []store.RecordDoc
 	for try := 0; ; try++ {
@@ -498,10 +547,10 @@ func cmdRecordsCheckout(e env, args []string) error {
 	}
 	stops := []string{}
 	if len(edited) > 0 {
-		stops = append(stops, fmt.Sprintf("控えと違うファイル (未送信の編集) がある: %s。送るなら records push、手元を残したまま取り出すなら別の置き場に records checkout して差分を移す、編集を捨てるならそのファイルを消してから流し直す", strings.Join(edited, "・")))
+		stops = append(stops, fmt.Sprintf("控えと違うファイル (未送信の編集) がある: %s。%s", strings.Join(edited, "・"), editedHint))
 	}
 	if len(untracked) > 0 {
-		stops = append(stops, fmt.Sprintf("控えに無いファイルがある (records push では送れない): %s。手元を残したまま取り出すなら別の置き場に records checkout して差分を移す、要らなければそのファイルを消してから流し直す", strings.Join(untracked, "・")))
+		stops = append(stops, fmt.Sprintf("控えに無いファイルがある (records push では送れない): %s。%s", strings.Join(untracked, "・"), untrackedHint))
 	}
 	if len(stops) > 0 {
 		return fmt.Errorf("何も書いていない。%s", strings.Join(stops, "。"))
@@ -518,16 +567,23 @@ func cmdRecordsCheckout(e env, args []string) error {
 	}
 	// 書く直前に確かめたときと違っていたファイル (書いている間の利用者の保存) は書かずに残し、その記録の控えは前のまま
 	// (前の控えが無ければ控えに入れない)。残したファイルは status に出て、控えにあれば push で送れる
-	written, kept := 0, []string{}
+	written, keptEdited, keptUntracked := 0, []string{}, []string{}
 	for _, d := range docs {
 		path := paths[d.ID]
 		err := writeFileIn(root, path, []byte(d.Body), seen[path])
 		if errors.Is(err, errChanged) {
-			kept = append(kept, d.ID+" ("+path+")")
+			i := -1
 			if oldErr == nil && !kit {
-				if i := slices.IndexFunc(old.Records, func(r fileRecord) bool { return r.ID == d.ID }); i >= 0 {
-					st.Records = append(st.Records, old.Records[i])
-				}
+				i = slices.IndexFunc(old.Records, func(r fileRecord) bool { return r.ID == d.ID })
+			}
+			if i >= 0 {
+				st.Records = append(st.Records, old.Records[i])
+			}
+			// 控えにそのファイルがあれば status と push で扱える。無ければ (初めて取り出す記録・名前の変わった記録) 扱えない
+			if i >= 0 && old.Records[i].Path == path {
+				keptEdited = append(keptEdited, d.ID+" ("+path+")")
+			} else {
+				keptUntracked = append(keptUntracked, d.ID+" ("+path+")")
 			}
 			continue
 		}
@@ -544,11 +600,24 @@ func cmdRecordsCheckout(e env, args []string) error {
 	for _, p := range left {
 		fmt.Fprintf(e.stderr, "古い名前のファイルが残っている (%s)。要らなければ消す\n", p)
 	}
-	if len(kept) > 0 {
-		return fmt.Errorf("%d 件を書いた。次のファイルは確かめた後・書く前に変わったので書いていない (手元の編集を残した。その記録の控えは前のまま。records status で見て、送るなら records push、取り出し直すなら編集を移してから records checkout): %s", written, strings.Join(kept, "・"))
+	if len(keptEdited)+len(keptUntracked) > 0 {
+		msg := []string{fmt.Sprintf("%d 件を書いた。次のファイルは確かめた後・書く前に変わったので書いていない (手元の編集を残した)", written)}
+		if len(keptEdited) > 0 {
+			msg = append(msg, fmt.Sprintf("控えにあるファイル (控えは前のまま。records status に出る): %s。%s", strings.Join(keptEdited, "・"), editedHint))
+		}
+		if len(keptUntracked) > 0 {
+			msg = append(msg, fmt.Sprintf("控えに無いファイル (records push では送れない): %s。%s", strings.Join(keptUntracked, "・"), untrackedHint))
+		}
+		return errors.New(strings.Join(msg, "。"))
 	}
 	return nil
 }
+
+// checkout の案内の部品 (事前の確かめと、書く直前に変わって残したファイルで同じ文を使う)。
+const (
+	editedHint    = "送るなら records push、手元を残したまま取り出すなら別の置き場に records checkout して差分を移す、編集を捨てるならそのファイルを消してから流し直す"
+	untrackedHint = "手元を残したまま取り出すなら別の置き場に records checkout して差分を移す、要らなければそのファイルを消してから流し直す"
+)
 
 // recordFilePath は記録の置き場の形のパス (`plans/P-0001-<slug>.md`・台帳は `verification-ledger.md`)。
 func recordFilePath(id, slug string) string {
@@ -945,7 +1014,7 @@ func cmdReviewsKit(e env, args []string) error {
 	}
 	st := fileState{Project: kit.Project, Generation: kit.Generation, Version: kit.Version, Draft: kit.Draft, TakenAt: kit.TakenAt, Records: []fileRecord{}}
 	for _, r := range kit.Records {
-		if _, err := localPath(r.Path); err != nil {
+		if err := kitRecordPath(r.ID, r.Slug, r.Path); err != nil {
 			return err
 		}
 	}
