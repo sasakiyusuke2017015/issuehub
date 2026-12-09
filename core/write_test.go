@@ -1,6 +1,7 @@
 package core
 
 import (
+	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -292,9 +293,14 @@ func TestCodeRangesMatchPerLineWithoutCrossLineCode(t *testing.T) {
 	for range size {
 		total *= n
 	}
-	// -short (-race で流すとき) は 7 件おきに比べる (-race では全部の並びに数分かかる)
-	step, compared := 1, 0
-	if testing.Short() {
+	// 全部の並び (n の 4 乗) は ISSUEHUB_CORE_FULL=1 のときだけ比べる。通常は 3 件おき、-short (-race で流すとき) は 7 件おき
+	// (どちらも n=44 と互いに素なので、どの位置もすべての種類を通る)。モデルは実装の決まりを写すので、件数を増やしても仕様との
+	// 違いは見つからない。仕様との違いは TestCodeRangesAcrossLines の個別の入力で固定する
+	step, compared := 3, 0
+	switch {
+	case os.Getenv("ISSUEHUB_CORE_FULL") == "1":
+		step = 1
+	case testing.Short():
 		step = 7
 	}
 	crossed := 0
