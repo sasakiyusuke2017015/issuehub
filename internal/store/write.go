@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
@@ -237,6 +238,10 @@ func (s *Store) write(ctx context.Context, project string, op writeOp) (WriteRes
 	}
 	if op.base != nil && op.baseGeneration == "" {
 		return WriteResult{}, invalid("generation_required", "base を付けたときは baseGeneration (読んだときの世代) も付ける", nil)
+	}
+	// message は版の記録 (changesets) にそのまま入る。DB に渡せない文字は予行でも保存でも同じ 422 にする
+	if !validText(op.message) {
+		return WriteResult{}, invalid("invalid", "message が UTF-8 でないか NUL を含む", nil)
 	}
 	op.opID = strings.ToLower(op.opID)
 	if op.opID != "" && !uuidRe.MatchString(op.opID) {
@@ -512,6 +517,10 @@ func (w *writer) current(id string) *modelRec {
 
 func validText(s string) bool { return utf8.ValidString(s) && !strings.ContainsRune(s, 0) }
 
+func validKey(k string) bool {
+	return validText(k) && !strings.ContainsAny(k, "{}") && !strings.ContainsFunc(k, unicode.IsSpace)
+}
+
 // startsWithBOM は本文の先頭が U+FEFF (BOM) か。記録の本文は BOM で始めない: 置き場 (records push) はファイルの先頭の
 // BOM を 1 つ取り除いた中身をサーバの本文と比べるので、サーバの本文が BOM で始まると、取り出したファイルが編集なしで
 // 「変わった」と読まれる。取り除いて保存すると送った本文と保存した本文が違うので、断る。
@@ -533,6 +542,10 @@ func (w *writer) apply(changes []Change, images map[string]string) error {
 				return invalid("invalid", "種類が違う: "+c.Kind, nil)
 			}
 			if c.Key != "" {
+				// key は {{new:<key>}} に書き、結果の created (op_results の jsonb) に入る
+				if !validKey(c.Key) {
+					return invalid("invalid", fmt.Sprintf("key は {{new:<key>}} に書ける文字だけ (空白・{・}・NUL を含まない UTF-8): %q", c.Key), nil)
+				}
 				if keys[c.Key] {
 					return invalid("invalid", "同じ key が 2 つある: "+c.Key, nil)
 				}

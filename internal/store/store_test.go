@@ -380,6 +380,18 @@ func TestInvalidRecordsBOM(t *testing.T) {
 	}
 }
 
+// changes[].key は {{new:<key>}} に書ける文字だけ (core の置き換えの式が空白と {・} を key に含めない)。
+func TestValidKey(t *testing.T) {
+	for k, want := range map[string]bool{
+		"a": true, "plan-1": true, "論点": true, "a.b_c": true,
+		"a b": false, "a\tb": false, "a\nb": false, "a　b": false, "a{b": false, "a}b": false, "a\x00b": false, "a\xffb": false,
+	} {
+		if got := validKey(k); got != want {
+			t.Errorf("validKey(%q) = %v, want %v", k, got, want)
+		}
+	}
+}
+
 // DB の制約で入らない記録は、DB の誤りでなく 422 invalid で記録の名前を並べて止める。
 func TestImportRefusesRecordsTheDBCannotHold(t *testing.T) {
 	s := newStore(t)

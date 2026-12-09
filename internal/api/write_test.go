@@ -393,3 +393,124 @@ func TestDecodeStrictRejectsTrailingData(t *testing.T) {
 		}
 	}
 }
+
+// 書く口の本文でない欄のうち DB に届く文字列 (text の列・jsonb の値・照合の引数) は、NUL と UTF-8 でない文字を
+// 予行でも保存でも同じ 4xx で断る (DB に渡して 500 にしない)。きれいな値の予行が通ることで、要求の形が誤りで
+// 早く断られているだけでないことも確かめる。
+func TestNonBodyFieldsRejectNULAndInvalidUTF8(t *testing.T) {
+	srv, st, _ := newServerFull(t)
+	ctx := context.Background()
+	w, err := st.CreateToken(ctx, "sample", "test/w", "write", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	post := func(path, body string) (int, string) {
+		t.Helper()
+		req, _ := http.NewRequest("POST", srv.URL+path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+w)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		raw, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(raw)
+	}
+	version := func() int64 {
+		var v int64
+		if err := st.Pool.QueryRow(ctx, "SELECT version FROM projects WHERE id = 'sample'").Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	const (
+		cs    = "/api/v1/projects/sample/changesets"
+		iss   = "/api/v1/projects/sample/issues"
+		notes = "/api/v1/projects/sample/notes"
+		recs  = "/api/v1/projects/sample/records"
+		ops   = "/api/v1/projects/sample/records/"
+		sha   = "0123456789012345678901234567890123456789"
+		gen   = "00000000-0000-0000-0000-000000000000"
+		uuid  = "11111111-1111-4111-8111-111111111111"
+		note  = `{"op":"create","kind":"note","body":"# メモ"}`
+	)
+	// tmpl の @ を値 (JSON の文字列) に置き換える。clean はきれいな値の予行の状態 (0 は照らさない: 照合だけに使う欄)
+	for _, c := range []struct {
+		name, path, tmpl, value string
+		clean                   int
+	}{
+		{"変更のまとまりの message", cs, `{"message":@,"changes":[` + note + `]}`, "まとめて", 200},
+		{"変更のまとまりの opId", cs, `{"opId":@,"changes":[` + note + `]}`, uuid, 200},
+		{"変更のまとまりの baseGeneration", cs, `{"base":1,"baseGeneration":@,"changes":[` + note + `]}`, gen, 0},
+		{"changes[].op", cs, `{"changes":[{"op":@,"kind":"note","body":"# メモ"}]}`, "create", 200},
+		{"changes[].kind", cs, `{"changes":[{"op":"create","kind":@,"body":"# メモ"}]}`, "note", 200},
+		{"changes[].key", cs, `{"changes":[{"op":"create","kind":"note","key":@,"body":"# メモ"}]}`, "k", 200},
+		{"changes[].key (opId つき)", cs, `{"opId":"` + uuid + `","changes":[{"op":"create","kind":"note","key":@,"body":"# メモ"}]}`, "k", 200},
+		{"changes[].slug", cs, `{"changes":[{"op":"create","kind":"issue","slug":@,"body":"# {{id}}: 起票\n"}]}`, "slug", 0},
+		{"changes[].id (update)", cs, `{"changes":[{"op":"update","id":@,"body":"# メモ"}]}`, "N-0009", 0},
+		{"changes[].id (delete)", cs, `{"changes":[{"op":"delete","id":@}]}`, "I-0002", 0},
+		{"変更のまとまりの images のキー", cs, `{"changes":[` + note + `],"images":{@:"k"}}`, "N-0009/a.png", 0},
+		{"変更のまとまりの images の値", cs, `{"changes":[` + note + `],"images":{"N-0009/a.png":@}}`, "k", 0},
+		{"起票の title", iss, `{"title":@}`, "題名", 200},
+		{"起票の slug", iss, `{"title":"題名","slug":@}`, "slug", 200},
+		{"起票の priority", iss, `{"title":"題名","priority":@}`, "P1", 200},
+		{"起票の opId", iss, `{"opId":@,"title":"題名"}`, uuid, 200},
+		{"起票の images のキー", iss, `{"title":"題名","body":"x","images":{@:"k"}}`, "{{id}}/a.png", 0},
+		{"起票の images の値", iss, `{"title":"題名","body":"x","images":{"{{id}}/a.png":@}}`, "k", 0},
+		{"メモの opId", notes, `{"opId":@,"body":"# メモ"}`, uuid, 200},
+		{"記録の kind", recs, `{"kind":@,"slug":"audit-n"}`, "audit", 200},
+		{"記録の slug", recs, `{"kind":"audit","slug":@}`, "audit-n", 200},
+		{"記録の title", recs, `{"kind":"audit","slug":"audit-n","title":@}`, "題名", 200},
+		{"記録の opId", recs, `{"opId":@,"kind":"audit","slug":"audit-n"}`, uuid, 200},
+		{"Review の target", recs, `{"kind":"review","target":@}`, "P-0001@1", 200},
+		{"Review の targetSha", recs, `{"kind":"review","plan":"P-0001","targetSha":@,"baseSha":"` + sha + `","pr":"#5"}`, sha, 0},
+		{"Review の baseSha", recs, `{"kind":"review","plan":"P-0001","targetSha":"` + sha + `","baseSha":@,"pr":"#5"}`, sha, 0},
+		{"Review の pr", recs, `{"kind":"review","plan":"P-0001","targetSha":"` + sha + `","baseSha":"` + sha + `","pr":@}`, "#5", 0},
+		{"Review の plan", recs, `{"kind":"review","plan":@,"targetSha":"` + sha + `","baseSha":"` + sha + `","pr":"#5"}`, "P-0001", 0},
+		{"Review の reviewKind", recs, `{"kind":"review","target":"P-0001@1","reviewKind":@}`, "plan-review", 0},
+		{"操作の opId", ops + "P-0001/ops/priority", `{"opId":@,"priority":"P1"}`, uuid, 200},
+		{"操作の baseGeneration", ops + "P-0001/ops/priority", `{"base":1,"baseGeneration":@,"priority":"P1"}`, gen, 0},
+		{"row の row", ops + "P-0001/ops/row", `{"row":@,"state":"実装中"}`, "PR 1", 200},
+		{"row の state", ops + "P-0001/ops/row", `{"row":"PR 1","state":@}`, "実装中", 200},
+		{"row の ref", ops + "P-0001/ops/row", `{"row":"PR 1","state":"実装中","ref":@}`, "#5", 200},
+		{"step の mark", ops + "P-0001/ops/step", `{"row":"検証 1","no":2,"mark":@}`, "ok", 200},
+		{"step の note", ops + "P-0001/ops/step", `{"row":"検証 1","no":2,"mark":"ok","note":@}`, "備考", 200},
+		{"skip の reason", ops + "P-0001/ops/skip", `{"row":"検証 1","reason":@}`, "理由", 0},
+		{"due の due", ops + "P-0001/ops/due", `{"row":"検証 1","due":@}`, "2026-12-31", 200},
+		{"confirm の pr", ops + "F-0001/ops/confirm", `{"pr":@}`, "#5", 0},
+		{"confirm の note", ops + "F-0001/ops/confirm", `{"pr":"#5","note":@}`, "備考", 0},
+		{"decide の issue", ops + "F-0001/ops/decide", `{"issue":@,"choice":"a","reason":"r"}`, "論点 1", 0},
+		{"decide の choice", ops + "F-0001/ops/decide", `{"issue":"論点 1","choice":@,"reason":"r"}`, "a", 0},
+		{"log-decision の decision", ops + "P-0001/ops/log-decision", `{"decision":@,"reason":"r"}`, "決めた", 200},
+		{"log-decision の reason", ops + "P-0001/ops/log-decision", `{"decision":"決めた","reason":@}`, "理由", 200},
+		{"wontdo の reason", ops + "I-0001/ops/wontdo", `{"reason":@}`, "理由", 0},
+		{"priority の priority", ops + "P-0001/ops/priority", `{"priority":@}`, "P1", 200},
+		{"issue-update の title", ops + "I-0001/ops/issue-update", `{"title":@}`, "題名", 200},
+		{"issue-update の images の値", ops + "I-0001/ops/issue-update", `{"body":"x","images":{"I-0001/a.png":@}}`, "k", 0},
+		{"ng-issue の title", ops + "P-0001/ops/ng-issue", `{"row":"検証 1","no":2,"title":@}`, "題名", 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			put := func(v string) string { return strings.Replace(c.tmpl, "@", v, 1) }
+			clean, _ := json.Marshal(c.value)
+			if c.clean != 0 {
+				if status, body := post(c.path+"?dryRun=1", put(string(clean))); status != c.clean {
+					t.Fatalf("きれいな値の予行 = %d, want %d: %.300s", status, c.clean, body)
+				}
+			}
+			before := version()
+			for name, bad := range map[string]string{
+				"NUL":       put(strings.TrimSuffix(string(clean), `"`) + `\u0000x"`),
+				"UTF-8 でない": put(strings.TrimSuffix(string(clean), `"`) + "\xff" + `"`),
+			} {
+				dry, dryBody := post(c.path+"?dryRun=1", bad)
+				save, saveBody := post(c.path, bad)
+				if dry < 400 || dry >= 500 || save != dry {
+					t.Errorf("%s: 予行 %d・保存 %d (同じ 4xx でない): %.200s / %.200s", name, dry, save, dryBody, saveBody)
+				}
+			}
+			if v := version(); v != before {
+				t.Errorf("版が %d → %d に進んだ", before, v)
+			}
+		})
+	}
+}
