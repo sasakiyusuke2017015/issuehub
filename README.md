@@ -1,5 +1,7 @@
 # issuehub
 
+> **この README は仮。** 書き込みの口（token・`issues new`・`records push`・メモなど）は作業ブランチ `feature/extract-issueflow-pr3` の内容で、`main` にはまだ無い。「動かす」の手順は通して確かめていない。
+
 課題の記録（起票・Plan・Review・Audit・フロー・検証台帳）とメモを PostgreSQL に持ち、HTTP の API とコマンドで読み書きするサービス。
 
 - 記録 1 件は Markdown の文書 1 つ。番号（`P-0001`・`I-0001` など）はサーバが振る
