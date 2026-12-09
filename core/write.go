@@ -57,15 +57,16 @@ var (
 	}
 )
 
-// plainLine は行をまたぐコードの組の端になれる普通の地の文の行: 字下げが空白 3 文字まで (タブなし) で、中身の
-// 最初の文字がブロックの印になりうる文字 (# > | - * + = _ ~) でなく、番号の印 (数字の後ろに . か )) で始まらず、
-// 行のどこにも \ と < と | と ]: が無い。当たらない行は全部、行ごとに判定する (迷う形は組にしない側)。
+// plainLine は行をまたぐコードの組を作れる塊の普通の地の文の行: 字下げが空白 3 文字まで (タブなし) で、中身の
+// 最初の文字がブロックの印になりうる文字 (# > - * + = _ ~ と、表の区切りの行の頭の :) でなく、番号の印 (数字の
+// 後ろに . か )) で始まらず、行のどこにも \ と < と | と ]: が無い。当たらない行のある塊は全部、行ごとに判定する
+// (迷う形は組にしない側)。
 func plainLine(line string) bool {
 	at := 0
 	for at < len(line) && line[at] == ' ' {
 		at++
 	}
-	if at > 3 || at < len(line) && (line[at] == '\t' || strings.IndexByte("#>|-*+=_~", line[at]) >= 0) {
+	if at > 3 || at < len(line) && (line[at] == '\t' || strings.IndexByte("#>-*+=_~:", line[at]) >= 0) {
 		return false
 	}
 	digits := at
@@ -129,41 +130,38 @@ func rawOpen(line string) bool {
 	}
 }
 
-// 行をまたぐコードの組の作り方。
-const (
-	canPair = iota
-	noPair  // 空行の前まで組を作らない
-	never   // 文書の終わりまで組を作らない
-)
-
-// joins は、行が前後の行と行をまたぐコードの組を作れるか。作れない行の前と後ろで段落を切る。mode は前の行までの
-// 組の作り方で、この行の後の値に進める。組を作れるのは canPair の普通の地の文の行 (plainLine) だけ。普通の行の後ろにも
-// 効かせる所だけ状態で持つ:
-//   - 普通でない行から空行の前まで (noPair): 普通でない行で切った段落の残り (左から読む組がずれる)・行をまたぐ HTML の
-//     属性の値は、普通の行の形で続く
-//   - 空行で終わらないかたまり (同じ行で閉じない生の HTML・容器の印の後ろのフェンス) の始まりから文書の終わりまで
-//     (never): 中の行は空行をまたいで普通の行の形で続く。終わりの印を追わない (追い違えると黙って組を作る側に倒れる)
-//
-// フェンスの行 (fenceMarks) は呼ぶ側が扱う。
-func joins(line string, mode *int) bool {
-	switch {
-	case *mode == never:
-		return false
-	case jsTrim(line) == "":
-		*mode = canPair
-		return false
-	case rawOpen(line) || fenceOpen(line):
-		*mode = never
-		return false
-	case *mode == noPair || !plainLine(line):
-		*mode = noPair
-		return false
+// pairable は行ごとの、行をまたぐコードの組を作れるか。本文を空行 (空白とタブだけの行。フェンスの中の空行は除く) で
+// 塊に分け、塊の全部の行が普通の地の文の行 (plainLine) の塊だけで組を作る。そうした塊は CommonMark と GFM で 1 つの
+// 段落になる。1 行でも普通でない行 (フェンスの行を含む) のある塊は、後ろの行が前の行の読み方を決める形 (表の見出しの
+// 行・複数行のリンクの参照の定義のラベル) もあるので、全部の行を行ごとに判定する。空行で終わらないかたまり (同じ行で
+// 閉じない生の HTML・容器の印の後ろのフェンス) の始まりから文書の終わりまでは組を作らない: 中の行は空行をまたいで普通の
+// 行の形で続く。終わりの印は追わない (追い違えると黙って組を作る側に倒れる)。
+func pairable(lines []string, marks []FenceMark) []bool {
+	out := make([]bool, len(lines))
+	never, start, plain := false, 0, true
+	closeBlock := func(end int) {
+		for j := start; j < end; j++ {
+			out[j] = plain
+		}
 	}
-	return true
+	for i, line := range lines {
+		fenced := marks[i] != FenceNone
+		if !fenced && strings.Trim(line, " \t") == "" {
+			closeBlock(i)
+			start, plain = i+1, true
+			continue
+		}
+		if !fenced && !never && (rawOpen(line) || fenceOpen(line)) {
+			never = true
+		}
+		plain = plain && !never && !fenced && plainLine(line)
+	}
+	closeBlock(len(lines))
+	return out
 }
 
 // codeRanges は行ごとの、コードのバイトの範囲 (前から並ぶ [始まり, 終わり))。フェンスの行は行全体。インラインのコードは
-// 同じ長さのバッククォートの連なりで閉じ、同じ段落の中なら行をまたぐ。段落の区切りは joins とフェンスの行で、
+// 同じ長さのバッククォートの連なりで閉じ、pairable の塊の中なら行をまたぐ。ほかの行は行の中だけで閉じる。
 // 終わりまで閉じない連なりはコードにしない。
 // 本文を 1 回たどる: 段落ごとに連なりを並べ、同じ長さの次の連なりを後ろから引いておく。
 func codeRanges(lines []string) [][][2]int {
@@ -171,7 +169,7 @@ func codeRanges(lines []string) [][][2]int {
 	marks := fenceMarks(lines)
 	type run struct{ line, at, n int }
 	var runs []run
-	mode := canPair
+	pair := pairable(lines, marks)
 	var next []int
 	last := map[int]int{}
 	flush := func() {
@@ -214,8 +212,7 @@ func codeRanges(lines []string) [][][2]int {
 			out[i] = [][2]int{{0, len(line)}}
 			continue
 		}
-		join := joins(line, &mode)
-		if !join {
+		if !pair[i] {
 			flush()
 		}
 		for at := 0; at < len(line); {
@@ -230,7 +227,7 @@ func codeRanges(lines []string) [][][2]int {
 			runs = append(runs, run{i, at, end - at})
 			at = end
 		}
-		if !join {
+		if !pair[i] {
 			flush()
 		}
 	}

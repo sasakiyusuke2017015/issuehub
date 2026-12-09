@@ -69,6 +69,12 @@ func TestCodeRangesAcrossLines(t *testing.T) {
 		// 箇条書きの項目の 1 行目と、4 文字以上字下げした続きの行は普通の行でないので組にしない (CommonMark ではコード。置き換える側に倒す)
 		{"箇条書きの 1 行目と続きの行は組にしない", "- a `x\n  {{id}} y`\n", "- a `x\n  I-0005 y`\n"},
 		{"続きの行は組になる (対照)", "a `x {{id}}\nb ` c\n", "a `x {{id}}\nb ` c\n"},
+		// 塊に普通でない行が 1 行でもあれば、その前の普通の行どうしも組にしない (CommonMark ではコード。置き換える側に倒す)
+		{"後ろに普通でない行のある塊は組にしない", "a `x\n{{id}} b`\nc \\d\n", "a `x\nI-0005 b`\nc \\d\n"},
+		{"すぐ下にフェンスのある塊は組にしない", "a `x\n{{id}} b`\n```\nz\n```\n", "a `x\nI-0005 b`\n```\nz\n```\n"},
+		{"空行の後の塊は組になる (対照)", "a `p <b\n\nc `x {{id}}\nd ` e\n", "a `p <b\n\nc `x {{id}}\nd ` e\n"},
+		{"タブだけの行は空行", "<a title=\"x\n\t\n`y {{id}}\nz`\n", "<a title=\"x\n\t\n`y {{id}}\nz`\n"},
+		{"全角の空白だけの行は普通の行で、塊の中で組になる", "`a\n　\n{{id}} b`\n", "`a\n　\n{{id}} b`\n"},
 		{"箇条書きの中の段落", "- a\n\n  `x\n  {{id}} y`\n", "- a\n\n  `x\n  {{id}} y`\n"},
 		{"4 文字字下げした続きの行は組にしない", "p `x\n    {{id}} y`\n", "p `x\n    I-0005 y`\n"},
 	} {
@@ -128,6 +134,18 @@ func TestCodeRangesAcrossLines(t *testing.T) {
 		"- a `x {{new:zz}}\n\t> b ` c\n",
 		"1. a\n   - b `x {{new:zz}}\n     > c ` d\n",
 		"- a `x {{new:zz}}\n  > b ` c\n",
+		// 空行は空白とタブだけの行。全角の空白や NBSP だけの行は空行でないので、塊を切らない
+		"<a title=\"x\n　\n`y {{new:zz}}\nz`\n\">\n",
+		"[a]: /u \"t\n　\n`x {{new:zz}}\nb`\"\n",
+		"a `p <b\n　\nc `x {{new:zz}}\nd ` e\n",
+		"a `p <b\n \nc `x {{new:zz}}\nd ` e\n",
+		"| h |\n|---|\nr1\n　\nr2 `x {{new:zz}}\nr3 ` y\n",
+		// 後ろの行が前の行の読み方を決める形 (3 行以上のリンクの参照の定義のラベル・| の無い表の見出しの行)
+		"[a `x {{new:zz}}\nb`\nc]: /u\n",
+		"x `y {{new:zz}}\nabc ` d\n|---|\n",
+		"x `y {{new:zz}}\nabc ` d\n| --- |\n",
+		"x `y {{new:zz}}\nabc ` d\n:-:|\n",
+		"x `y {{new:zz}}\nabc ` d\n:-:\n",
 	} {
 		if _, unresolved := ReplacePlaceholders(text, resolve); !reflect.DeepEqual(unresolved, []string{"{{new:zz}}"}) {
 			t.Errorf("%q: 解決できない語を返さない: %v", text, unresolved)
@@ -183,15 +201,15 @@ func inlineRanges(line string) [][2]int {
 
 // 行をまたぐインラインのコードが無い本文では、コードの範囲は行ごとの判定と同じ。決まった行の組み合わせの全部の並びで
 // 比べ、行ごとの判定と違う所は、どれも段落の中で続く行にまたがるコードでなければならない。通してよい差は、実装の
-// 関数を呼ばずに、試験の中で行の種類から決める (許す側): 組にしてよいのは、隣り合う 2 行がどちらも普通の地の文の
-// 種類で、普通でない行から空行の前までの間でも、空行で終わらないかたまり (生の HTML・容器の中のフェンス) の始まり
-// より後でもないときだけ。組の端の行も、組の外の部分は行ごとの判定と同じ範囲でなければならない。
+// 関数を呼ばずに、試験の中で行の種類から決める (許す側): 組にしてよいのは、空行で区切った塊の全部の行が普通の
+// 地の文の種類で、空行で終わらないかたまり (生の HTML・容器の中のフェンス) の始まりより後でもない塊の、隣り合う
+// 2 行だけ。組の端の行も、組の外の部分は行ごとの判定と同じ範囲でなければならない。
 func TestCodeRangesMatchPerLineWithoutCrossLineCode(t *testing.T) {
 	const (
-		other = iota // 普通の地の文でない行 (見出し・区切り・引用・表・箇条書き・字下げ・強く結ぶ要素など)。空行の前まで組にしない
-		text         // 普通の地の文
+		other = iota // 普通の地の文でない行 (見出し・区切り・引用・表・箇条書き・字下げ・強く結ぶ要素など)。その塊は組にしない
+		text         // 普通の地の文 (全角の空白だけの行も)
 		raw          // 空行で終わらないかたまり (生の HTML・容器の中のフェンス) が開いたままの行。文書の終わりまで組にしない
-		blank        // 空行 (空白だけの行も)
+		blank        // 空行 (空白とタブだけの行)
 		fence        // フェンスの行
 	)
 	kinds := []struct {
@@ -206,24 +224,25 @@ func TestCodeRangesMatchPerLineWithoutCrossLineCode(t *testing.T) {
 		{"d` --> {{new:k}}", text},
 		{"e` ?> ]]> {{new:k}}", text},
 		{"  c` y {{new:k}}", text},
+		{"[a `x {{new:k}}", text},
+		{"　", text},
 		{"    i `x {{new:k}}", other},
-		{"- # `h {{new:k}}", other},
 		{"\t- `t {{new:k}}", other},
-		{"    > b ` c", other},
 		{"---", other},
 		{"> `q {{new:k}}", other},
 		{"| `t {{new:k}} |", other},
+		{"|---|", other},
+		{":-:", other},
+		{"c]: /u", other},
 		{"x \\`a {{new:k}}", other},
 		{"<div> `v {{new:k}}", other},
 		{"- [a]: /u \"`\"", other},
 		{"</pre> `e {{new:k}}", other},
 		{"<pre>x</pre><!-- c --> `p {{new:k}}", other},
-		{"--- | ---", other},
 		{"- `l {{new:k}}", other},
 		{"1. `n {{new:k}}", other},
 		{"- <pre> `p {{new:k}}", raw},
 		{"<pre><!-- c --> `p {{new:k}}", raw},
-		{"<!-- c --><pre> `p {{new:k}}", raw},
 		{"</pre> <pre> `p {{new:k}}", raw},
 		{"- ```", raw},
 		{"<!-- `c {{new:k}}", raw},
@@ -232,6 +251,7 @@ func TestCodeRangesMatchPerLineWithoutCrossLineCode(t *testing.T) {
 		{"<![CDATA[ `c {{new:k}}", raw},
 		{"", blank},
 		{"   ", blank},
+		{"\t", blank},
 		{"```", fence},
 		{"~~~", fence},
 	}
@@ -257,26 +277,32 @@ func TestCodeRangesMatchPerLineWithoutCrossLineCode(t *testing.T) {
 		for i, k := range seq {
 			lines[i] = kinds[k].line
 		}
-		// joinable は行が組の端になれるか: 普通の地の文の行で、普通でない行から空行の前までの間でも、空行で終わらない
-		// かたまりの始まりより後でもないとき。フェンスの行は行ごとの判定の参照と同じ fenceMarks で決め、状態を変えない。
+		// joinable は行が組の端になれるか: 空行で区切った塊の全部の行が普通の地の文の種類で、空行で終わらないかたまりの
+		// 始まりより後でもないとき。フェンスの行 (行ごとの判定の参照と同じ fenceMarks で決める。中の空行も) は普通でない行。
 		joinable := make([]bool, size)
-		noPair, never := false, false
 		marks := fenceMarks(lines)
-		for i, k := range seq {
-			if marks[i] != FenceNone {
-				continue
-			}
-			switch kinds[k].kind {
-			case raw:
-				never = true
-			case other:
-				noPair = true
-			case blank:
-				noPair = false
-			case text:
-				joinable[i] = !noPair && !never
+		never, start, plain := false, 0, true
+		closeBlock := func(end int) {
+			for j := start; j < end; j++ {
+				joinable[j] = plain
 			}
 		}
+		for i, k := range seq {
+			kind := kinds[k].kind
+			if marks[i] != FenceNone {
+				kind = fence
+			}
+			switch kind {
+			case blank:
+				closeBlock(i)
+				start, plain = i+1, true
+				continue
+			case raw:
+				never = true
+			}
+			plain = plain && kind == text && !never
+		}
+		closeBlock(size)
 		got, want := codeRanges(lines), perLineRanges(lines)
 		if reflect.DeepEqual(got, want) {
 			continue
@@ -350,19 +376,20 @@ func TestCodeRangesAreLinear(t *testing.T) {
 }
 
 // 空行で終わらないかたまりの始まりと終わりが交互に来る 5 MiB の本文も、置き換えは数秒で終わる (書き込みはプロジェクトの
-// 行ロックの中でこれを流す)。上限は手元の 30 倍以上の余裕をとる。-short (-race で流すとき) は 1 MiB。
+// 行ロックの中でこれを流す)。本文の最後に語の行を足して、コードの範囲を必ず求めさせる。上限は手元の 3 倍ほど。
+// -short (-race で流すとき。-race は 20 倍ほど遅い) は 256 KiB。
 func TestCodeRangesFastOnBlockStarts(t *testing.T) {
 	size := 5 << 20
 	if testing.Short() {
-		size = 1 << 20
+		size = 256 << 10
 	}
 	resolve := func(string) (string, bool) { return "I-0005", true }
 	for _, unit := range []string{"- ```\n", "> ~~~\n", "<pre>\n</pre>\n", "a `b` {{id}}\n"} {
-		text := strings.Repeat(unit, size/len(unit))
+		text := strings.Repeat(unit, size/len(unit)) + "{{id}} ../shots/P-0001/a.png\n"
 		start := time.Now()
 		ReplacePlaceholders(text, resolve)
 		ShotRefs(text)
-		if d := time.Since(start); d > 15*time.Second {
+		if d := time.Since(start); d > 5*time.Second {
 			t.Errorf("%q の繰り返し: %v", unit, d)
 		}
 	}
