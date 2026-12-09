@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/url"
 	"os"
@@ -51,6 +52,8 @@ type fileState struct {
 	Draft      string       `json:"draft,omitempty"`
 	TakenAt    time.Time    `json:"takenAt"`
 	Records    []fileRecord `json:"records"`
+	// loadedSum は読んだ控えのファイルの SHA-256 (読んでいなければ空文字)。控えを書き直す直前の確かめに使う
+	loadedSum string
 }
 
 func sha256Of(b []byte) string {
@@ -100,12 +103,42 @@ func localPath(rel string) (string, error) {
 	return p, nil
 }
 
+// readFileIn は置き場の rel を読む。読む前に checkPath で経路を確かめ、通常のファイルと確かめてから開く (FIFO・デバイス・
+// ディレクトリを開かない。開く間に差し替えられた FIFO でも待たないよう、unix では O_NONBLOCK で開いて、開いた物が確かめた
+// 通常のファイルと同じかを見る)。無ければ os.ErrNotExist。
 func readFileIn(root *os.Root, rel string) ([]byte, error) {
-	p, err := localPath(rel)
+	fi, err := checkPath(root, rel)
 	if err != nil {
 		return nil, err
 	}
-	return root.ReadFile(p)
+	if fi == nil {
+		return nil, &fs.PathError{Op: "open", Path: rel, Err: fs.ErrNotExist}
+	}
+	f, err := root.OpenFile(filepath.Clean(filepath.FromSlash(rel)), os.O_RDONLY|openNonblock, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !opened.Mode().IsRegular() || !os.SameFile(fi, opened) {
+		return nil, fmt.Errorf("%s が確かめている間に差し替えられた。流し直す", rel)
+	}
+	return io.ReadAll(f)
+}
+
+// fileSum は置き場の rel の今の本文の SHA-256 (無ければ空文字)。経路と種類は readFileIn が確かめる。
+func fileSum(root *os.Root, rel string) (string, error) {
+	raw, err := readFileIn(root, rel)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return sha256Of(raw), nil
 }
 
 // 置き場の書き込みの一時ファイルの名前は tempPrefix + crypto/rand.Text() (base32 の 26 文字) + tempSuffix。
@@ -125,40 +158,65 @@ func isTempName(name string) bool { return tempNameRe.MatchString(name) }
 // beforeWorkdirRename は試験の継ぎ目: 一時ファイルを書き終えて、置き換える前に呼ぶ (誤りを返すと書き込みが失敗する)。
 var beforeWorkdirRename func(rel string) error
 
-// writeTarget は置き場の rel に書いてよいかを、書く前に確かめる。無ければ nil、通常のファイルならその情報を返す。
-// symlink か通常のファイルでなければ、指す先が置き場の中でも誤り (rename は symlink を置き換えてしまう)。誤りの文は
-// 読む口でも使うので、何をしなかったか (書いていない・送っていない) は呼ぶ側が足す。
-func writeTarget(root *os.Root, rel string) (os.FileInfo, error) {
+// checkPath は置き場の rel を書くか読む前に、置き場から rel までの各要素を symlink を辿らずに 1 つずつ確かめる。途中の
+// 要素は通常のディレクトリか無い (無ければその先も無い)、末端は通常のファイルか無い。無ければ nil、通常のファイルなら
+// その情報を返す。os.Root は置き場の外へ出る symlink を拒むが、置き場の中を指す symlink は途中でも末端でも辿るので、
+// ここで中を指すものも拒む (書く先・読む先が控えのパスと別のファイルになり、rename は末端の symlink を置き換えてしまう)。
+// 置き場の書き込みと読み取りはすべてここを通る。誤りの文は読む口でも使うので、何をしなかったか (書いていない・
+// 送っていない) は呼ぶ側が足す。
+func checkPath(root *os.Root, rel string) (os.FileInfo, error) {
 	p, err := localPath(rel)
 	if err != nil {
 		return nil, err
 	}
-	fi, err := root.Lstat(p)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+	parts := strings.Split(filepath.Clean(p), string(filepath.Separator))
+	for i := range parts {
+		sub := filepath.Join(parts[:i+1]...)
+		fi, err := root.Lstat(sub)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		if i < len(parts)-1 {
+			if !fi.IsDir() {
+				return nil, fmt.Errorf("%s の途中の %s は symlink か通常のディレクトリでない。通常のディレクトリに置き換えてから流し直す", rel, filepath.ToSlash(sub))
+			}
+			continue
+		}
+		if !fi.Mode().IsRegular() {
+			return nil, fmt.Errorf("%s は symlink か通常のファイルでない。通常のファイルに置き換えてから流し直す", rel)
+		}
+		return fi, nil
 	}
-	if err != nil {
-		return nil, err
-	}
-	if !fi.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s は symlink か通常のファイルでない。通常のファイルに置き換えてから流し直す", rel)
-	}
-	return fi, nil
+	return nil, nil
 }
+
+// errChanged は、置き換える直前の書く先が、書く前に確かめたときと違った (そのファイルは書いていない)。
+var errChanged = errors.New("書く前に確かめた後に変わった")
 
 // writeFileIn は置き場の rel を body にする。同じディレクトリの一時ファイルに書き終えてから rename で置き換えるので、途中で
 // 失敗しても元のファイルは元のまま残る (置き場の書き込みはすべてここを通る)。元のファイルがあればそのモードを継ぐ
-// (所有者とハードリンクは継がない)。書く先は writeTarget で確かめる。失敗したときは、自分が作った一時ファイルだけを消す
-// (Windows で rename が失敗したときも同じ)。rename の前にプロセスが落ちると一時ファイルは残る (issuehub は消さない)。
-func writeFileIn(root *os.Root, rel string, body []byte) error {
+// (所有者とハードリンクは継がない)。書く先は checkPath で確かめる。
+// want は書く前に確かめたときの本文の SHA-256 (無かったなら空文字)。一時ファイルを書いて同期した後、rename の直前に、
+// 書く先の経路・種類・有無・本文をもう一度確かめ、違えば書かずに errChanged を返す (先のファイルを書いている間や、
+// 一時ファイルを用意している間の利用者の保存を上書きしない。確かめてから rename までの間はまだ残る)。
+// 失敗したときは、自分が作った一時ファイルだけを消す (Windows で rename が失敗したときも同じ)。rename の前にプロセスが
+// 落ちると一時ファイルは残る (issuehub は消さない)。
+func writeFileIn(root *os.Root, rel string, body []byte, want string) error {
 	p, err := localPath(rel)
 	if err != nil {
+		return err
+	}
+	// 途中の symlink を辿って別の所にディレクトリを作らないよう、作る前にも確かめる
+	if _, err := checkPath(root, rel); err != nil {
 		return err
 	}
 	if err := root.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return err
 	}
-	fi, err := writeTarget(root, rel)
+	fi, err := checkPath(root, rel)
 	if err != nil {
 		return err
 	}
@@ -195,6 +253,13 @@ func writeFileIn(root *os.Root, rel string, body []byte) error {
 				return err
 			}
 		}
+		now, err := fileSum(root, rel)
+		if err != nil {
+			return fmt.Errorf("%s: %w (%v)", rel, errChanged, err)
+		}
+		if now != want {
+			return fmt.Errorf("%s: %w", rel, errChanged)
+		}
 		return root.Rename(tmp, p)
 	}()
 	if err != nil {
@@ -203,12 +268,13 @@ func writeFileIn(root *os.Root, rel string, body []byte) error {
 	return err
 }
 
+// saveState は控えを書く。控えも置き換える直前に、読んだときのままか (読んだ控えが無ければ無いままか) を確かめる。
 func saveState(root *os.Root, rel string, st fileState) error {
 	raw, err := json.MarshalIndent(st, "", "  ")
 	if err != nil {
 		return err
 	}
-	return writeFileIn(root, rel, append(raw, '\n'))
+	return writeFileIn(root, rel, append(raw, '\n'), st.loadedSum)
 }
 
 // exists は置き場の中の rel があるか (symlink は辿らずに、名前があるかだけを見る)。
@@ -247,11 +313,11 @@ var errNoState = errors.New("取り出した記録が無い")
 // なければ誤り (本文を書いた後に控えを書けずに止まらないよう、読む時点で止める)。
 func loadState(root *os.Root) (fileState, bool, error) {
 	var st fileState
-	kitInfo, err := writeTarget(root, kitFile)
+	kitInfo, err := checkPath(root, kitFile)
 	if err != nil {
 		return st, false, err
 	}
-	stateInfo, err := writeTarget(root, stateFile)
+	stateInfo, err := checkPath(root, stateFile)
 	if err != nil {
 		return st, false, err
 	}
@@ -276,6 +342,7 @@ func loadState(root *os.Root) (fileState, bool, error) {
 		if c.kit && st.Draft == "" {
 			return st, false, fmt.Errorf("%s に下書きの Review の ID が無い", c.rel)
 		}
+		st.loadedSum = sha256Of(raw)
 		return st, c.kit, nil
 	}
 	return st, false, fmt.Errorf("%s に%w (%s も %s も無い)", root.Name(), errNoState, stateFile, kitFile)
@@ -386,17 +453,20 @@ func cmdRecordsCheckout(e env, args []string) error {
 	// 上書きするファイルは控えの本文のままか取り出す本文と同じ、外れるファイルは控えの本文のままでなければ、何も書かずに
 	// 止まる。外れるファイルは消さずに残して知らせる (issuehub は置き場のファイルを消さない)
 	edited, untracked, left := []string{}, []string{}, []string{}
+	// seen は確かめたときの本文の SHA-256 (無ければ空文字)。書く直前にこのままかを writeFileIn がもう一度確かめる
+	seen := map[string]string{}
 	// check は path のファイルが控えの本文のまま (か、body が空でなく body と同じ) か。違えば、控えにあるファイル (未送信の
 	// 編集。push で送れる) と控えに無いファイル (push では送れない) に分けて控える。ファイルが無ければ空文字を返す
 	check := func(id, path, body string) (string, error) {
-		fi, err := writeTarget(root, path)
-		if err != nil || fi == nil {
-			return "", err
-		}
 		raw, err := readFileIn(root, path)
+		if errors.Is(err, os.ErrNotExist) {
+			seen[path] = ""
+			return "", nil
+		}
 		if err != nil {
 			return "", err
 		}
+		seen[path] = sha256Of(raw)
 		if (body == "" || string(raw) != body) && sha256Of(raw) != taken[path] {
 			if _, ok := taken[path]; ok {
 				edited = append(edited, id+" ("+path+")")
@@ -442,12 +512,27 @@ func cmdRecordsCheckout(e env, args []string) error {
 			}
 		}
 		st.Version = max(st.Version, old.Version)
+		st.loadedSum = old.loadedSum
 	}
+	// 書く直前に確かめたときと違っていたファイル (書いている間の利用者の保存) は書かずに残し、その記録の控えは前のまま
+	// (前の控えが無ければ控えに入れない)。残したファイルは status に出て、控えにあれば push で送れる
+	written, kept := 0, []string{}
 	for _, d := range docs {
 		path := paths[d.ID]
-		if err := writeFileIn(root, path, []byte(d.Body)); err != nil {
+		err := writeFileIn(root, path, []byte(d.Body), seen[path])
+		if errors.Is(err, errChanged) {
+			kept = append(kept, d.ID+" ("+path+")")
+			if oldErr == nil && !kit {
+				if i := slices.IndexFunc(old.Records, func(r fileRecord) bool { return r.ID == d.ID }); i >= 0 {
+					st.Records = append(st.Records, old.Records[i])
+				}
+			}
+			continue
+		}
+		if err != nil {
 			return err
 		}
+		written++
 		st.Records = append(st.Records, fileRecord{ID: d.ID, Kind: d.Kind, Slug: d.Slug, Revision: d.Revision, Version: d.Version, Path: path, SHA256: sha256Of([]byte(d.Body))})
 		fmt.Fprintln(e.stdout, path)
 	}
@@ -456,6 +541,9 @@ func cmdRecordsCheckout(e env, args []string) error {
 	}
 	for _, p := range left {
 		fmt.Fprintf(e.stderr, "古い名前のファイルが残っている (%s)。要らなければ消す\n", p)
+	}
+	if len(kept) > 0 {
+		return fmt.Errorf("%d 件を書いた。次のファイルは確かめた後・書く前に変わったので書いていない (手元の編集を残した。その記録の控えは前のまま。records status で見て、送るなら records push、取り出し直すなら編集を移してから records checkout): %s", written, strings.Join(kept, "・"))
 	}
 	return nil
 }
@@ -542,15 +630,11 @@ func cmdRecordsPush(e env, args []string) error {
 	if err != nil {
 		return fmt.Errorf("%v (何も送っていない)", err)
 	}
+	// 送った記録は取り出し直して書くので、書き先 (全部の記録のファイルの経路と種類) を changedFiles が送る前に確かめる
+	// (送った後の取り出し直しで止まらない。FIFO などを開いて読み取りで待たない)
 	changed, missing, err := changedFiles(root, st)
 	if err != nil {
-		return err
-	}
-	// 送った記録は取り出し直して書くので、書き先を送る前に確かめる (送った後の取り出し直しで止まらない)
-	for _, r := range changed {
-		if _, err := writeTarget(root, r.Path); err != nil {
-			return fmt.Errorf("%v (何も送っていない)", err)
-		}
+		return fmt.Errorf("%v (何も送っていない)", err)
 	}
 	if len(missing) > 0 {
 		ids := []string{}
@@ -654,7 +738,8 @@ func cmdRecordsPush(e env, args []string) error {
 	}
 	// 送った記録を、入った版の本文で取り出し直す (サーバが生成物を差し込み直す)。流れは 1 本:
 	// (1) 送った記録の今の本文と、送った版の改訂を全部そろえる。どの応答も送った結果の世代でなければ、何も書かずに止まる
-	// (2) ファイルを 1 つずつ、置き換える直前に読み直して送った本文と比べ、同じなら取り出した本文で置き換え、違えば残す
+	// (2) ファイルを 1 つずつ、取り出した本文で置き換える。置き換える直前 (一時ファイルを書いた後) に writeFileIn が送った
+	// 本文のままかを確かめ、違えば (送った後の利用者の保存) 書かずに残す
 	// (3) 控えを最後に 1 回書く。控えの本文と版はいつも同じ改訂の組にする (置き換えた記録は取り出した本文・その版・その改訂、
 	// 残した記録は送った本文・送った版・その改訂。取り出した版は送った後に別の人が変えた後の版でありうるので、送った本文とは組にしない)
 	// 途中で止まったら控えは送る前のまま (置き場のファイルは一部だけ置き換わっていることがある)。次の push は 409 で止まる。
@@ -692,16 +777,12 @@ func cmdRecordsPush(e env, args []string) error {
 		if !ok {
 			continue
 		}
-		now, err := readFileIn(root, r.Path)
-		if err != nil {
+		body, revision, version := f.doc.Body, f.doc.Revision, f.doc.Version
+		err := writeFileIn(root, r.Path, []byte(body), sha256Of([]byte(bodies[r.ID])))
+		if err != nil && !errors.Is(err, errChanged) {
 			return stopped(err)
 		}
-		body, revision, version := f.doc.Body, f.doc.Revision, f.doc.Version
-		if string(now) == bodies[r.ID] {
-			if err := writeFileIn(root, r.Path, []byte(body)); err != nil {
-				return stopped(err)
-			}
-		} else {
+		if err != nil {
 			body, revision, version = bodies[r.ID], f.sent, res.Version
 			fmt.Fprintf(e.stderr, "%s (%s) は送った後に書き換えられていたので取り出し直していない (送った分は版 %d に入った。今の変更は次の records push で送る。サーバの本文は records get で見る)\n", r.ID, r.Path, version)
 		}
@@ -881,7 +962,7 @@ func cmdReviewsKit(e env, args []string) error {
 		return fmt.Errorf("一式は空か無い置き場にだけ書く: %s に何かある (何も書いていない)", *dir)
 	}
 	// 控えの書き先 (空のディレクトリは空と数えるので、同じ名前のディレクトリがありうる) を本文より先に確かめる
-	if _, err := writeTarget(root, kitFile); err != nil {
+	if _, err := checkPath(root, kitFile); err != nil {
 		return fmt.Errorf("%v (何も書いていない)", err)
 	}
 	if afterWorkdirCheck != nil {
@@ -893,7 +974,8 @@ func cmdReviewsKit(e env, args []string) error {
 			fmt.Fprintf(e.stdout, "%s  %s@%d は履歴なし (一式に入れていない)\n", r.Role, r.ID, r.Revision)
 			continue
 		}
-		if err := writeFileIn(root, r.Path, []byte(r.Body)); err != nil {
+		// 一式は空の置き場に書くので、どのファイルも置き換える直前まで無いはず (あれば書かずに止まる)
+		if err := writeFileIn(root, r.Path, []byte(r.Body), ""); err != nil {
 			return err
 		}
 		fmt.Fprintf(e.stdout, "%s  %s\n", r.Role, r.Path)

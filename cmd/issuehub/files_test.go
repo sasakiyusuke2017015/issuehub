@@ -1284,6 +1284,210 @@ func TestPushChecksRecordTargetsBeforeSending(t *testing.T) {
 	}
 }
 
+// 置き場から書く先・読む先までの途中のディレクトリが symlink なら、置き場の中を指していても、checkout は何も書かず、
+// status と push は読まずに (送らずに) 止まる。控えのディレクトリ (.issuehub) も同じ。通常のディレクトリと、まだ無い
+// パスは通る。
+func TestWorkdirParentSymlinks(t *testing.T) {
+	client, _, _ := clientFixture(t)
+	link := func(t *testing.T, target, at string) {
+		t.Helper()
+		if err := os.Symlink(target, at); err != nil {
+			t.Skipf("symlink を作れない: %v", err)
+		}
+	}
+	empty := func(t *testing.T, d string) {
+		t.Helper()
+		if entries, err := os.ReadDir(d); err != nil || len(entries) != 0 {
+			t.Fatalf("%s に書いた: %v %v", d, entries, err)
+		}
+	}
+	t.Run("checkout: 置き場の中を指す親の symlink", func(t *testing.T) {
+		dir := t.TempDir()
+		other := filepath.Join(dir, "other")
+		if err := os.Mkdir(other, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		link(t, "other", filepath.Join(dir, "issues"))
+		if r := runWith(client, "records", "checkout", "sample", "I-0001", "--dir", dir); r.code == 0 || !strings.Contains(r.stderr, "symlink") || !strings.Contains(r.stderr, "何も書いていない") {
+			t.Fatalf("checkout = %+v", r)
+		}
+		empty(t, other)
+		if _, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(stateFile))); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("控えを書いた: %v", err)
+		}
+	})
+	t.Run("checkout: 置き場の外を指す親の symlink", func(t *testing.T) {
+		dir, outside := t.TempDir(), t.TempDir()
+		link(t, outside, filepath.Join(dir, "issues"))
+		if r := runWith(client, "records", "checkout", "sample", "I-0001", "--dir", dir); r.code == 0 || !strings.Contains(r.stderr, "何も書いていない") {
+			t.Fatalf("checkout = %+v", r)
+		}
+		empty(t, outside)
+	})
+	t.Run("checkout: 置き場の中を指す .issuehub", func(t *testing.T) {
+		dir := t.TempDir()
+		held := filepath.Join(dir, "held")
+		if err := os.Mkdir(held, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		link(t, "held", filepath.Join(dir, ".issuehub"))
+		if r := runWith(client, "records", "checkout", "sample", "P-0001", "--dir", dir); r.code == 0 || !strings.Contains(r.stderr, "symlink") || !strings.Contains(r.stderr, "何も書いていない") {
+			t.Fatalf("checkout = %+v", r)
+		}
+		empty(t, held)
+		if _, err := os.Lstat(filepath.Join(dir, "plans")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("止まった checkout が本文を書いた: %v", err)
+		}
+	})
+	t.Run("status と push: 記録の親と .issuehub が置き場の中を指す symlink", func(t *testing.T) {
+		dir := t.TempDir()
+		mustRun(t, client, "records", "checkout", "sample", "I-0001", "--dir", dir)
+		if err := os.Rename(filepath.Join(dir, "issues"), filepath.Join(dir, "real")); err != nil {
+			t.Fatal(err)
+		}
+		link(t, "real", filepath.Join(dir, "issues"))
+		issue := filepath.Join(dir, "real", "I-0001-sample.md")
+		writeFile(t, issue, readFile(t, issue)+"\n送る。\n")
+		version := projectVersion(t, client)
+		if r := runWith(client, "records", "status", dir); r.code == 0 || !strings.Contains(r.stderr, "symlink") {
+			t.Fatalf("status = %+v", r)
+		}
+		if r := runWith(client, "records", "push", dir, "-m", "送る"); r.code == 0 || !strings.Contains(r.stderr, "symlink") || !strings.Contains(r.stderr, "何も送っていない") {
+			t.Fatalf("push = %+v", r)
+		}
+		if projectVersion(t, client) != version {
+			t.Fatal("symlink の先の本文を送った")
+		}
+		state := t.TempDir()
+		mustRun(t, client, "records", "checkout", "sample", "P-0001", "--dir", state)
+		if err := os.Rename(filepath.Join(state, ".issuehub"), filepath.Join(state, "held")); err != nil {
+			t.Fatal(err)
+		}
+		link(t, "held", filepath.Join(state, ".issuehub"))
+		if r := runWith(client, "records", "status", state); r.code == 0 || !strings.Contains(r.stderr, "symlink") {
+			t.Fatalf("控えのディレクトリが symlink の status = %+v", r)
+		}
+	})
+	t.Run("通常のディレクトリと、まだ無いパス", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.Mkdir(filepath.Join(dir, "plans"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		mustRun(t, client, "records", "checkout", "sample", "P-0001", "I-0001", "--dir", dir)
+		for _, f := range []string{"plans/P-0001-sample.md", "issues/I-0001-sample.md", stateFile} {
+			if fi, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(f))); err != nil || !fi.Mode().IsRegular() {
+				t.Fatalf("%s: %v", f, err)
+			}
+		}
+		mustRun(t, client, "records", "status", dir)
+	})
+}
+
+// 複数件の checkout は、各ファイルを置き換える直前に、書く前に確かめたときのままかを確かめ直す。先のファイルを書いている
+// 間か、同じファイルの一時ファイルを用意している間に保存された編集は書き換えずに残し、書いた件数と残したファイルを知らせて
+// 失敗で終わる。残したファイルの控えは前のままなので、status に出て、push で送れる。
+func TestCheckoutKeepsEditsMadeWhileWriting(t *testing.T) {
+	client, _, _ := clientFixture(t)
+	for _, c := range []struct{ name, during string }{
+		{"先のファイルを書いている間", "plans/P-0001-sample.md"},
+		{"同じファイルの一時ファイルを用意している間", "issues/I-0001-sample.md"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			mustRun(t, client, "records", "checkout", "sample", "P-0001", "I-0001", "--dir", dir)
+			issue := filepath.Join(dir, "issues", "I-0001-sample.md")
+			late := readFile(t, issue) + "\n書いている間の編集。\n"
+			saved := false
+			beforeWorkdirRename = func(rel string) error {
+				if rel == c.during && !saved {
+					saved = true
+					writeFile(t, issue, late)
+				}
+				return nil
+			}
+			defer func() { beforeWorkdirRename = nil }()
+			r := runWith(client, "records", "checkout", "sample", "P-0001", "I-0001", "--dir", dir)
+			beforeWorkdirRename = nil
+			if r.code == 0 || !saved || !strings.Contains(r.stderr, "1 件を書いた") || !strings.Contains(r.stderr, "I-0001 (issues/I-0001-sample.md)") {
+				t.Fatalf("書いている間に編集した checkout = %+v", r)
+			}
+			if readFile(t, issue) != late {
+				t.Fatal("書いている間の編集を上書きした")
+			}
+			entries, err := os.ReadDir(filepath.Dir(issue))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, en := range entries {
+				if strings.HasPrefix(en.Name(), tempPrefix) {
+					t.Fatalf("一時ファイルが残った: %s", en.Name())
+				}
+			}
+			if r := mustRun(t, client, "records", "status", dir); !strings.Contains(r.stdout, "M  I-0001") || strings.Contains(r.stdout, "P-0001") {
+				t.Fatalf("status = %+v", r)
+			}
+			mustRun(t, client, "records", "push", dir, "-m", "書いている間の編集を送る")
+			if got := mustRun(t, client, "records", "get", "sample", "I-0001").stdout; !strings.Contains(got, "書いている間の編集。") {
+				t.Fatalf("残した編集を送れない:\n%s", got)
+			}
+		})
+	}
+}
+
+// push の取り出し直しも同じ仕組みで、先のファイルを書いている間か、同じファイルの一時ファイルを用意している間に保存された
+// 編集を残す (控えは送った本文の組。次の push でその編集を送る)。
+func TestPushTakeBackKeepsEditsMadeWhileWriting(t *testing.T) {
+	client, _, _ := clientFixture(t)
+	for _, c := range []struct{ name, during string }{
+		{"先のファイルを書いている間", "plans/P-0001-sample.md"},
+		{"同じファイルの一時ファイルを用意している間", "issues/I-0001-sample.md"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			mustRun(t, client, "records", "checkout", "sample", "P-0001", "I-0001", "--dir", dir)
+			plan := filepath.Join(dir, "plans", "P-0001-sample.md")
+			issue := filepath.Join(dir, "issues", "I-0001-sample.md")
+			writeFile(t, plan, readFile(t, plan)+"\n送る "+c.name+"。\n")
+			sent := readFile(t, issue) + "\n送る " + c.name + "。\n"
+			writeFile(t, issue, sent)
+			late := sent + "書いている間の編集。\n"
+			saved := false
+			beforeWorkdirRename = func(rel string) error {
+				if rel == c.during && !saved {
+					saved = true
+					writeFile(t, issue, late)
+				}
+				return nil
+			}
+			defer func() { beforeWorkdirRename = nil }()
+			r := runWith(client, "records", "push", dir, "-m", "送る")
+			beforeWorkdirRename = nil
+			if r.code != 0 || !saved || !strings.Contains(r.stderr, "I-0001 (issues/I-0001-sample.md)") || !strings.Contains(r.stderr, "取り出し直していない") {
+				t.Fatalf("書いている間に編集した push = %+v", r)
+			}
+			if readFile(t, issue) != late {
+				t.Fatal("書いている間の編集を上書きした")
+			}
+			var st fileState
+			if err := json.Unmarshal([]byte(readFile(t, filepath.Join(dir, filepath.FromSlash(stateFile)))), &st); err != nil {
+				t.Fatal(err)
+			}
+			for _, rec := range st.Records {
+				if rec.ID == "I-0001" && rec.SHA256 != sha256Of([]byte(sent)) {
+					t.Fatal("残したファイルの控えが送った本文の組でない")
+				}
+			}
+			if r := mustRun(t, client, "records", "status", dir); !strings.Contains(r.stdout, "M  I-0001") || strings.Contains(r.stdout, "P-0001") {
+				t.Fatalf("status = %+v", r)
+			}
+			mustRun(t, client, "records", "push", dir, "-m", "書いている間の編集を送る")
+			if got := mustRun(t, client, "records", "get", "sample", "I-0001").stdout; !strings.Contains(got, "書いている間の編集。") {
+				t.Fatalf("残した編集を送れない:\n%s", got)
+			}
+		})
+	}
+}
+
 // renameSlug は記録の slug だけを変える (別の人の書き込み)。
 func renameSlug(t *testing.T, client map[string]string, id, slug string) {
 	t.Helper()
