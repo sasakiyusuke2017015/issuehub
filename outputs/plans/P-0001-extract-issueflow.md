@@ -4,7 +4,7 @@
 
 | 項目 | 値 |
 |---|---|
-| ステータス | 🟧 コード差し戻し |
+| ステータス | 🟡 実装中 |
 | 作成日時 | 2026-12-05 02:25 JST |
 | 担当 | Claude Code + 笹木さん |
 | ブランチ | issuehub のリポジトリの作業ブランチ（PR 1〜PR 6。PR 4 は P-new-issuehub-storage-search、PR 6 は P-new-issuehub-deploy-backup）・ai_edu の作業ブランチ（PR 7・PR 8 は P-new-issuehub-cutover） |
@@ -1147,6 +1147,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 2026-12-09 | PR 3 の Claude Code のコードレビュー 16（NEEDS WORK）・17（APPROVE）を直した（見送りなし）。R-new23 の B39: 行の中に \r か BOM が残る行を普通の地の文の行にしない（その塊は全部を行ごとに判定する）。行の分け方と空行の判定に関わる文字（\r・\f・\v・U+2028・U+2029・U+0085・NUL・BOM）を洗い、ほかに読み違いは無かった。R-new23 の N57: 行の分け方で slice を行の数で先に取り、空行だけの 5 MiB の置き換えを 3.6 秒から 1.1 秒にした。R-new24 の N57: pairable は空行で終わらないかたまりの始まりの行でその場で返し、never の状態をなくした | CommonMark では単独の \r も行の終わりで、本文は \n で分けて行末の \r を 1 つ外すだけなので、\r が残る行で塊が切れなかった。Review の案（空行の判定と普通の行の両方に \r を足す）と閉じる範囲は同じで、1 か所で済む普通の行の側だけにした。対応は Review（R-new23・R-new24 の extract-issueflow-code-review）の「対応」 |
 | 2026-12-09 | PR 3 の Claude Code のコードレビュー 18（APPROVE）の N58 を見送り、起票 I-new-fast-test-blank-body-margin。Review の残る制約の「行の終わりが単独の \r だけの本文は 1 行として扱う」は起票 I-new-cr-only-line-ends-one-line。コードは変えない | N58 は今の全体の検査で通っていて、落ちたときに本文ごとの時間が出る。単独の \r の本文は 51c71ed8 と同じ結果で、行をまたぐ組の変更で悪くなっていない |
 | 2026-12-09 | PR 3 の Codex のコードレビュー v7（BLOCKED）の B40〜B43 を直した。B40: 置き場の書き込みは rename の直前に書く先を確かめ直し、変わったファイルは書かずに残す（checkout は書いた件数と残したファイルを知らせて失敗で終わり、残した記録の控えは前のまま）。B41: fenceMarks がフェンスと読んだ行にも生の HTML の始まりを当て、CommonMark と読みの違いうるフェンスの開閉から行をまたぐ組を作らない。B42: 置き場の経路の symlink を途中でも拒み、通常のファイルと確かめてから読む。B43: 書き込みの要求の JSON の後ろの余りを 400 にした。同種の洗い出しで、CLI の読む口の応答の余りと、query の同じ名前の欄の重複（400）も直した。管理のコマンドの書き出し（export --dir）の経路の確かめは見送り、起票 I-new-export-dir-path-check | B40 は利用者の保存を正常終了のまま上書きしていた。B41 は fenceMarks の読みの違いで HTML の中の語を検査から外していた。B42 は置き場の中を指す symlink の先に書き、FIFO でロックを持ったまま待った。B43 は不正な JSON を保存まで進めた。書き出し先は管理者が指定する空のディレクトリで、記録のパスは検査済みの ID と slug から作るので、手元の置き場の直しと分けた。対応は Review（R-new16-extract-issueflow-code-review）の「対応」 |
+| 2026-12-09 | PR 3 の Claude Code のコードレビュー 19（R-new26・APPROVE）・20（R-new27・NEEDS WORK）・21（R-new28・APPROVE）を取り込んで直した。R-new27 の B44: 重い読む口（線・棚・あなたの番・監査・一式）は記録を読むトランザクションを閉じてから計算し、同時の数を接続の数の半分に抑える（この PR で足した口）。B45 と R-new27 の N19: 口ごとに受ける query のキーを口の定義に持ち、外のキーと空の値を 400。B46: 書く口は UTF-8 でない本文と対にならないサロゲートのエスケープを 400、CLI は送る本文と引数を 1 つの関数で照らして何も送らずに止まる。R-new27 の N20〜N22: 大文字の opId と小文字の bearer を受け、要求の本文と `records push` のファイルの先頭の BOM を取り除く（この Plan の検証の前書きのとおり）。R-new27 の N23: 操作が使わない欄を 400。R-new26 の N59〜N62: checkout の ID の重なりと重なった控えを止め、残したファイルを控えの有無で分けて案内し、無かったファイルはハードリンクで置き、置き場のパスを整えた形と記録の置き場の形に限る。R-new28 の N59: 比べの試験を通常は間引く。見送りは R-new27 の N23 のメモリの残り（起票 I-new-write-request-memory）と、R-new28 の指摘にしていない fenceMarks の穴（起票 I-new-fence-marks-after-html-block） | B44 は棚の定期の読み込みや数本の GET で書き込みの認証を数十秒待たせた。B45・B46 は予行のつもりの要求や化けた本文を黙って保存した。fenceMarks は issueflow の読みと共有する所で、変えると parity がずれるので別に扱う。ID が重なるので Review の名前を付けて呼ぶ。対応は各 Review の「対応」 |
 
 ## 進捗
 
@@ -1158,7 +1159,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 計画 | 計画 v31 | 計画レビュー（検証 1a の URL の形と、書き出しとの比較で期待する結果を、PR 2 の実装に合わせた版） | 承認 | v48 APPROVE |
 | PR | PR 1 | 記録の中核（issueflow を仕様にして Go で書き直す）・照合のテスト・一致の検査（issuehub のリポジトリ） | マージ済み | v7 APPROVE · #2 · #3 |
 | PR | PR 2 | DB の migration・取り込み・書き出し・読む API・コマンドの読む口（issuehub のリポジトリ） | マージ済み | v11 APPROVE · #4 · 人の確認: DB の migration（issuehub 専用の DB） |
-| PR | PR 3 | 書き込み・番号・検査・人が書く状態・版・操作の口・token・メモ・Review の対象版・review-kit・backlog（issuehub のリポジトリ） | 差し戻し | Claude Code 19 APPROVE · 20 NEEDS WORK · 21 APPROVE · #5 · 人の確認: 認証と書き込みの口 |
+| PR | PR 3 | 書き込み・番号・検査・人が書く状態・版・操作の口・token・メモ・Review の対象版・review-kit・backlog（issuehub のリポジトリ） | レビュー待ち | Claude Code 19 APPROVE · 20 NEEDS WORK · 21 APPROVE · #5 · 人の確認: 認証と書き込みの口 |
 | PR | PR 3b | MCP・Gitea の webhook・PR の状態の表・Gitea と GitHub の定期の照会（issuehub のリポジトリ） | 未着手 | — · 人の確認: Gitea に webhook を足す |
 | PR | PR 4 | storage と添付・全文検索・埋め込み・ベクトル検索（issuehub のリポジトリ） | 統合 | P-new-issuehub-storage-search |
 | PR | PR 5 | 棚の画面（SPA。今の棚の画面を移す）と API・保存・forge の OAuth のログイン・自動の更新（issuehub のリポジトリ） | 未着手 | — · 人の確認: Gitea に OAuth2 のアプリ、GitHub に OAuth App を登録する |

@@ -14,6 +14,7 @@
 | 関係 | 相手 | 備考 |
 |---|---|---|
 | 対象 | P-0001 | PR 3。領域は internal/api（write.go・api.go・openapi.json）と internal/store（write.go・ops.go・admin.go・create.go・views.go。読む口の read.go の readTx を含む）、migrations/0002_writes.sql。Codex v7（R-new16-extract-issueflow-code-review）の B43 の直しを含む。HEAD 132d9c9b と対象版の差は outputs/ だけ |
+| 派生先 | I-new-write-request-memory | 生成 |
 
 ## 依頼
 
@@ -104,3 +105,34 @@ PR 3 の Claude Code のコードレビュー 20 回目をお願いします。�
 - [ ] N19〜N23 は任意。見送るなら起票する
 
 NEEDS WORK
+
+## 対応
+
+取り込んだ側（Claude Code）が書く。この Review の N19〜N23 は前の Review の番号と重なるので、ここでは「R-new27 の N19」のように呼ぶ。
+B44 は e0d548cccf811ca18424489670ca50fdd1547b94、B45 と R-new27 の N19 は 580d3d0c379c305118e3f5bd8e3e46b80ef051e8、B46 のサーバの側と R-new27 の N20〜N23 は 1372b36e9ecf718d9299f7021ecc861bae4f2714、B46 の CLI の側と R-new27 の N22 の `records push` の側は fb7022b9d547963f8bf161e7baf6b5f146fb1691 で直した。
+どれも試験を先に書き、直す前の版で落ちることを確かめてから直した。見送りは R-new27 の N23 のメモリの残り（起票 I-new-write-request-memory）。
+
+### B44（重い読む口が計算の間 DB の接続を持つ）
+
+- **この PR のものか**: `git diff --stat origin/main...HEAD` で確かめた。`Line`・`Backlog`・`Turn`・`Audit` の口を持つ [internal/store/views.go](../../internal/store/views.go) と、`ReviewKit` の [internal/store/kit.go](../../internal/store/kit.go) は、どちらもこの PR で足したファイル（origin/main に無い）。`readTx` は前からある関数（origin/main の read.go）で、この PR の口がその中で計算していた。前からある書き出し（`export.snapshot`）は、もとからトランザクションを閉じてから計算している。よってこの PR で直した
+- **直し**: `heavyRead` を足し、読み取りトランザクションの中では記録の読み込みだけを行い、接続を返してから `NewLineContext` 以降を計算する。読み込んだものは同じ時点の写しなので結果は変わらない（下の既存の試験と parity の試験で確かめた）。重い読む口の同時の数はプールの接続の数の半分（最低 1）に抑える。待つ側は要求の context で切れる（503 にはせず待つだけにしたので OpenAPI は変えない）。context が切れていたら読み込みの前と計算の前で止める。`ReviewKit` は下書きを読むトランザクションの中で版を照らし、`heavyRead` で計算した線の前提が同じ版・世代のときだけ使う（違えば読み直し、6 回でそろわなければ 1 つの読み取りの中で計算する）
+- **試験**: `TestHeavyReadsDoNotHoldConnections`（接続 4 本のプールで `Turn`・`Audit`・`Backlog`・`Line` を 8 本並べて計算の途中で止め、その間に書き込みの認証が 3 秒以内に通ること・同時に計算している数が 4 未満・300 ms で切れる context の `Turn` が `DeadlineExceeded` を返すこと）。ai_edu の記録が無くても走る大きさ（試しのプロジェクト）。直す前の版（継ぎ目を前のトランザクションの中に置いた）では「認証が接続を待った 3.3s」で落ちた。`TestTurnAndAudit`・`TestBacklogMatchesIssueflowOnSample`・一式の試験と、ai_edu の記録の parity の試験も通った
+
+### B45（未知のクエリのキーと空の dryRun）と R-new27 の N19（読む口）
+
+- **直し**: 口ごとに受ける query のキーの一覧を `routes` の定義（`route.Query`）に持ち、`checkQuery` が mux の中で口の処理の前に照らす。一覧の外のキー・値の空のキー（`?dryRun`・`?dryRun=`・`?noVerdict=`）・同じキーの繰り返しは 400。書く口は `dryRun` だけ、読む口は口ごとのキー（`limit`・`cursor`・`kind`・`target`・`targetSha`・`noVerdict`・`at`・`by`）
+- **試験**: `TestRoutesMatchOpenAPI` が口ごとの一覧を OpenAPI の query の parameters と比べる。DB の要らない `TestQueryKeysOutsideRouteAreRejected` と、`TestWritesMatchOpenAPI` の 4 行（`dryrun`・`dry-run`・値の無い `dryRun`・空の `dryRun`）が 400 で版が増えないこと。直す前は 4 行とも 201 で保存した
+
+### B46（不正な UTF-8 と対にならないサロゲート）
+
+- **サーバ**: `readWrite` が読んだ本文のバイト列を `utf8.Valid` で照らし、JSON の文字列の中の対にならない `\uD800`〜`\uDFFF` のエスケープを `unpairedSurrogate`（文字列の中だけを見る小さな走査。`\\` の後の `u` は見ない）で照らして、どちらも 400。検査・指紋・保存はすべて同じバイト列（先頭の BOM を取り除いた後）を読む。試験は `TestWritesMatchOpenAPI` の行（`\xff\xfe`・CP932 の `\x83\x81\x83\x82`・上位だけ・下位だけが 400、対になるサロゲートは 201）と `TestUnpairedSurrogate`。直す前は 4 つとも 201 で保存した
+- **CLI**: `checkUTF8` を 1 つの関数にし、`withOpID`（書き込みの要求はすべて `postJSON` からここを通る）が要求の値の中の文字列を全部これに通す。ファイルから読む本文（`--from`・`--body-file`・`records push` の各ファイル）は `readText` が先頭の BOM を取り除いてから同じ関数に通し、どのファイルかを案内に出す。どれも何も送らずに止まる。試験 `TestWritesStopOnInvalidUTF8`（push の不正なバイトと CP932 のファイル・起票の `--from` と題名・メモの `--from`・`--body-file`・操作の引数で、POST が 0 回で版が増えないこと）。直す前は 6 つが送って保存し、操作の引数は 404 まで送った
+
+### R-new27 の N20〜N23
+
+| 指摘 | 対応 |
+|---|---|
+| R-new27 の N20（大文字の UUID の opId） | 受ける。`store.write` が照合の前に小文字にそろえる。試験 `TestOpIDRetries` に大文字の送り直しを足した（直す前は 400）。API では指紋が本文の生のバイトなので、同じ要求の送り直しは大文字のままでも同じ指紋になる |
+| R-new27 の N21（小文字の bearer） | 方式の名前を大文字小文字を区別せずに照らす（RFC 9110 11.1）。試験は `bearer`・`BEARER` が通り、`Basic` と区切りの無い `Bearer<token>` が 401（直す前は小文字と大文字が 401） |
+| R-new27 の N22（BOM） | Plan に合わせて実装を直した。サーバは要求の本文（JSON）の先頭の BOM を 1 つ取り除いてから読む。根拠: Plan の該当の文は検証の前書きの「JSON の fixture を書き換えるときは … BOM なしに書く（サーバと `records push` は先頭の BOM を取り除いてから読む）」で、話題は PowerShell で書いて `curl` で送る JSON の fixture のファイルなので、取り除くのは要求の本文の先頭（JSON の文字列の欄の先頭ではない）。判断ログの計画レビュー 8 の N1〜N13 の反映（PowerShell の文字コードと BOM）も同じ場面。`records push` は記録のファイルの先頭の BOM を取り除いて送り、BOM だけを足したファイルは変わっていないとして読む（`--from`・`--body-file` も同じ）。試験は `TestWritesMatchOpenAPI` の BOM の行（直す前は 400）と `TestWritesStopOnInvalidUTF8` の BOM の 2 つ（直す前は BOM だけのファイルを送った） |
+| R-new27 の N23（メモリ・使わない欄を捨てる） | (b) を直した: 操作ごとに使う欄を `store.OpFields` に持ち、`opId`・`base`・`baseGeneration`・`images`（受けない操作では今までどおり 422）のほかの欄があれば 400（構造体への復号と同じく大文字小文字を区別しない）。表は OpenAPI の `OpInput` の説明の表と `TestOpFieldsMatchOpenAPI` で照らす。試験は `priority` に `body`・`reason`・大文字の `Note` を付けた要求が 400（直す前は 201）。(a) は指紋の `string(body)` の写しだけを無くし、残り（`fieldBytes` と構造体への 2 回の復号・本文として数える場所）は起票 I-new-write-request-memory |

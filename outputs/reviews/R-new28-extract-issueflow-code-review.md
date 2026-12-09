@@ -14,6 +14,7 @@
 | 関係 | 相手 | 備考 |
 |---|---|---|
 | 対象 | P-0001 | PR 3 のうち core（write.go の ReplacePlaceholders・codeRanges・pairable・stopsPairing・specFence・ShotRefs、ops.go・jsstr.go の lineDoc・plan.go・lineage.go・stored.go・table.go の fenceMarks）だけ。重点の差分は fd1db353..663f69f8 の core。HEAD 132d9c9b と対象版の差は outputs/ だけ（`git diff --name-only 663f69f8 132d9c9b` で確かめた） |
+| 派生先 | I-new-fence-marks-after-html-block | 生成 |
 
 ## 依頼
 
@@ -141,3 +142,12 @@ specFence で止まった 21 本は、どれも箇条書きの中の字下げ 4�
 - [ ] N59（任意）: 比べの試験の件数を通常の実行で抑える
 
 APPROVE
+
+## 対応
+
+取り込んだ側（Claude Code）が書く。同じ回の R-new26 にも N59 があるので、ここでは「R-new28 の N59」と呼ぶ。
+
+| 指摘 | 対応 |
+|---|---|
+| R-new28 の N59（比べの試験が約 36 秒） | 直した（d8ed3c54e95d243afdd16fc2ffe9434b315bb067。試験だけの変更）。`TestCodeRangesMatchPerLineWithoutCrossLineCode` は、通常の実行では 3 件おき、`-short`（`-race` で流すとき）は 7 件おきに比べ、全部の並び（44 の 4 乗）は `ISSUEHUB_CORE_FULL=1` のときだけ比べる。3 も 7 も 44 と互いに素なので、どの位置もすべての種類を通る。種類は減らしていない。B41 の個別の入力（`TestCodeRangesAcrossLines`）はそのまま。手元（2 コア）で `go test -count=1 ./core` が 47.4 秒から 26.3 秒になった。全部の並びも `ISSUEHUB_CORE_FULL=1` で 1 回流して通った（3,748,096 件・32.9 秒） |
+| 指摘にしていない穴（`<div>` の後・箇条書きの項目の後をフェンスの中と読み続け、その行の語を見ずに保存する） | 起票 I-new-fence-marks-after-html-block。ここでは直さない。`fenceMarks` は issueflow の `lib/fences.mjs` の `fenceMarks` を写したもの（P-0001 の判断ログ 2026-12-08 の対応の表）で、表・検証の手順・判断ログの読み取りが共有する。読みを変えると ai_edu の記録の導出（parity の 0 件）と issueflow の書き出しとの比較がずれる。コードレビュー v5 の対応（判断ログ 2026-12-09）でも、issueflow と同じ読み方を保つ読み取り側（フェンスの判定）は変えないとした。直すなら置き換えと未解決の語の判定だけが容器を見たフェンスの読みを使う形で、起票に書いた |

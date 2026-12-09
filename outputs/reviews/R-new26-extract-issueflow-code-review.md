@@ -100,3 +100,15 @@ client.go と write.go の該当部分: 置き場の中を読み書きするの�
 検査（663f69f8 を写した木で）: `gofmt -l .` は出力なし。`go build ./...`・`go vet ./...`・`GOOS=windows go vet ./cmd/issuehub/`・`GOOS=darwin go vet ./cmd/issuehub/` は通った。`go test -count=1 -timeout 40m ./cmd/...`（`ISSUEHUB_TEST_DATABASE_URL` あり）は ok（460 秒）。
 
 APPROVE
+
+## 対応
+
+取り込んだ側（Claude Code）が書く。この Review の N59〜N62（同じ回の R-new28 にも N59 があるので、ここでは「R-new26 の N59」と呼ぶ）をすべて直した。直した commit は 3bdde499012e255cc432a987e47b1e77b6d67bff。
+どれも試験を先に書き、直す前の版（fb7022b9）で落ちることを確かめてから直した。見送りはない。
+
+| 指摘 | 対応 |
+|---|---|
+| R-new26 の N59（控えに無い記録の残したファイルの案内） | checkout が書く直前に変わって残したファイルを、控えにあるファイル（控えは前のまま。status に出て push で送れる）と控えに無いファイル（初めて取り出す記録・名前の変わった記録。push では送れない）に分けて案内する。案内の文は事前の確かめ（未送信の編集・控えに無いファイル）と同じ部品（`editedHint`・`untrackedHint`）を使う。試験 `TestCheckoutKeepsNewFileMadeWhileWriting`（控えに P-0001 だけの置き場で I-0001 を取り出す間に同じ名前のファイルを作る）と、`TestCheckoutKeepsEditsMadeWhileWriting` の案内の確かめ。直す前は、控えに無いファイルにも「records push」と案内して落ちた |
+| R-new26 の N60（同じ ID を 2 回渡す） | checkout は引数の ID の重なりを、サーバを読む前・置き場を開く前に使い方の誤りとして止める（ID を並べて受けるコマンドは checkout だけ。reviews kit は ID を 1 つ受ける）。控えを読む `loadState` は、同じ ID か同じファイル（整えたパスで比べる）の記録が 2 つある控えを壊れた控えとして止める（status・push・checkout のどれも）。試験 `TestCheckoutRejectsRepeatedIDs`。直す前は、重ねた checkout が書いて置き場を作り、重なった控えで status が通った。一式の kit.json に下書きが 2 つある場合は、前は `checkKitState` の「2 個ある」で止まり、今は `loadState` の「壊れている」で先に止まる（`TestKitPushOnlyTheRequestedDraft` の期待を合わせた。どちらも何も送らない） |
+| R-new26 の N61（無かったファイルの rename の窓） | go1.27.4 の `os.Root` に `Link` があることを `go doc os.Root.Link` で確かめた。書く前に無かったファイル（初めて取り出す記録・一式の本文・初めての控え）は、一時ファイルを `root.Link` で書く先の名前に付けてから一時ファイルの名前を消す（`placeNew`）。書く先が既にあれば `errChanged` で書かない。ハードリンクを作れないファイルシステムでは今の rename に戻す。試験 `TestCheckoutKeepsNewFileMadeWhileWriting` の「最後の確かめの後・置く直前」（継ぎ目 `beforeWorkdirPlace` で同じ名前に保存する）。直す前は終了 0 で利用者のファイルを置き換えた |
+| R-new26 の N62（確かめる経路と書く経路のずれ・一式のパス） | `localPath` が `filepath.Clean` で整えたパスを返し、`writeFileIn` は確かめ（`checkPath`・`fileSum`）・`MkdirAll`・一時ファイル・置き換えのすべてをそのパスで行う。一式の記録のパスは `kitRecordPath` で、`recordFilePath(ID, slug)` と同じで、ファイル名が番号付きの ID と slug の形（`core.ParseFileName`）か台帳のときだけ受ける（kit.json・`.issuehub/`・`..` を含む slug・メモ・仮の ID を受けない）。試験 `TestWorkdirPathShapes`。直す前は `plans/a/../x.md` を整えずに返し、一式のパスの 7 つの形をどれも受けた |
