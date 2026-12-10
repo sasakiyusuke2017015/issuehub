@@ -107,6 +107,12 @@ func TestCodeRangesAcrossLines(t *testing.T) {
 		"see HTTPS://X.EXAMPLE/`a\n{{new:zz}} ` b\n",
 		"see WWW.example.com/`a\n{{new:zz}} ` b\n",
 		"a `x {{new:zz}}\nsee http://x.example/` b\n",
+		// 垂直タブと改ページは cmark-gfm の表の拡張の scanner が空白と読みうる (行の頭の \f の後ろの --- は表の区切りの行に
+		// なりうる)。cmark-gfm で確かめてはいないが、迷う形として行のどこにあっても普通でない行にする
+		"a `x {{new:zz}}\n\f---\ny` z\n",
+		"a `x {{new:zz}}\n\v:-:\ny` z\n",
+		"a `x {{new:zz}}\n\f:-\ny` z\n",
+		"h `x {{new:zz}}\n \v :-: \ny` z\n",
 		// 行の途中で始まって行をまたぐ生の HTML (コメント・属性の値) の後の行も組にしない
 		"text <!--\n`a\n-->\n{{new:zz}} b`\n",
 		"a <a title=\"\n`x\n\">\n{{new:zz}} b`\n",
@@ -275,6 +281,8 @@ func TestCodeRangesMatchPerLineWithoutCrossLineCode(t *testing.T) {
 		{"ftp://x.example/`f {{new:k}}", other},
 		{"www.example.com/`w {{new:k}}", other},
 		{"HTTP://X.EXAMPLE/`u {{new:k}}", other},
+		{"\f---", other},
+		{"a \v`v {{new:k}}", other},
 		{"\r", other},
 		{"a `x {{new:k}}\r", other},
 		{"x \\`a {{new:k}}", other},
@@ -313,7 +321,7 @@ func TestCodeRangesMatchPerLineWithoutCrossLineCode(t *testing.T) {
 		total *= n
 	}
 	// 全部の並び (n の 4 乗) は ISSUEHUB_CORE_FULL=1 のときだけ比べる。通常は 3 件おき、-short (-race で流すとき) は 7 件おき
-	// (どちらも n=50 と互いに素なので、どの位置もすべての種類を通る)。モデルは実装の決まりを写すので、件数を増やしても仕様との
+	// (どちらも n=52 と互いに素なので、どの位置もすべての種類を通る)。モデルは実装の決まりを写すので、件数を増やしても仕様との
 	// 違いは見つからない。仕様との違いは TestCodeRangesAcrossLines の個別の入力で固定する
 	step, compared := 3, 0
 	switch {

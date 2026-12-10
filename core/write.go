@@ -62,7 +62,8 @@ var (
 // 後ろに . か )) で始まらず、行のどこにも \ と < と | と ]: と ]( と ][ が無い (リンク・画像の行き先と題名、参照の
 // ラベルはコードのスパンより先に読まれ、中のバッククォートはコードを始めない)。:// と www. (大文字小文字を問わない) のある行も
 // 普通でない (GFM の拡張の自動リンクは空白と < の前までをリンクに取り、中のバッククォートはコードを始めない)。行の中に残った \r (CommonMark では単独でも行の
-// 終わり。\r だけの行は空行) と BOM (cmark は文書の頭の BOM を読み飛ばす) のある行も普通でない。当たらない行のある
+// 終わり。\r だけの行は空行)・BOM (cmark は文書の頭の BOM を読み飛ばす)・垂直タブと改ページ (cmark-gfm の表の拡張の
+// scanner が空白と読みうるので、頭にあると表の区切りの行になりうる) のある行も普通でない。当たらない行のある
 // 塊は全部、行ごとに判定する (迷う形は組にしない側)。
 func plainLine(line string) bool {
 	at := 0
@@ -79,7 +80,7 @@ func plainLine(line string) bool {
 	if digits > at && digits < len(line) && (line[digits] == '.' || line[digits] == ')') {
 		return false
 	}
-	return !strings.ContainsAny(line, "\\<|\r\uFEFF") && !strings.Contains(line, "]:") && !strings.Contains(line, "](") && !strings.Contains(line, "][") &&
+	return !strings.ContainsAny(line, "\\<|\r\v\f\uFEFF") && !strings.Contains(line, "]:") && !strings.Contains(line, "](") && !strings.Contains(line, "][") &&
 		!strings.Contains(line, "://") && !strings.Contains(strings.ToLower(line), "www.")
 }
 
