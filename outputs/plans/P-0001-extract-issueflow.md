@@ -4,7 +4,7 @@
 
 | 項目 | 値 |
 |---|---|
-| ステータス | 🟡 実装中 |
+| ステータス | 🟧 コード差し戻し |
 | 作成日時 | 2026-12-05 02:25 JST |
 | 担当 | Claude Code + 笹木さん |
 | ブランチ | issuehub のリポジトリの作業ブランチ（PR 1〜PR 6。PR 4 は P-new-issuehub-storage-search、PR 6 は P-new-issuehub-deploy-backup）・ai_edu の作業ブランチ（PR 7・PR 8 は P-new-issuehub-cutover） |
@@ -138,6 +138,7 @@
 | レビュー | R-new44-extract-issueflow-code-review | 生成 |
 | レビュー | R-new45-extract-issueflow-code-review | 生成 |
 | レビュー | R-new46-extract-issueflow-code-review | 生成 |
+| レビュー | R-new47-extract-issueflow-code-review | 生成 |
 | レビュー | R-new5-extract-issueflow-code-review | 生成 |
 | レビュー | R-new5-extract-issueflow-review | 生成 |
 | レビュー | R-new6-extract-issueflow-code-review | 生成 |
@@ -1174,6 +1175,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 2026-12-10 | PR 3 の Claude Code のコードレビュー 36（R-new43・APPROVE）・37（R-new44・NEEDS WORK）を取り込んで直した。B79（R-new44）: 記録 0 件のプロジェクトでも、起票を作る書き込みは起票と最小のフローを同じ版で作る（`AssignFlows` が戻るのは、フローが 1 本も無く、この書き込みより前からある起票があるときだけ。issueflow の仮の名前の起票と同じ読み）。R-new43 の N114: token の期限の日数を 0（期限なし）か 1〜36500 に限る。R-new44 の N120: plans new の使い方に、Plan は 回収 を書いた本文を --from で渡すことを書いた。見送りは R-new43 の N113（起票 I-new-read-api-response-schemas）・R-new44 の N118（起票 I-new-title-block-marker-check-error）・R-new44 の N119（起票 I-new-assign-flows-recovery-scan）。B79 とあわせて確かめた、フローの無いまま起票があるプロジェクトの扱いと案内の文は起票 I-new-pre-migration-project-guidance、検証 1b を手元で流して合わなかった所（fixtures/write が無い・判断ログの表・検索の行ほか）は起票 I-new-verify-1b-fixtures（この節の検証の手順は変えていない） | B79 は検証 1b の最初の送信の前提（記録 0 件の trial で起票とフローができる）と OpenAPI の起票の口の説明に合わず、一度当たったプロジェクトは issuehub の中でフローを作れなかった。ID が重なるので Review の名前を付けて呼ぶ。対応は各 Review の「対応」 |
 | 2026-12-10 | PR 3 の Claude Code のコードレビュー 38（R-new45・NEEDS WORK）を取り込んで直した。B80: 判断ログの表の無い Plan では、論点の決定（decide）と判断ログ（log-decision）の操作が表を足してから 1 行入れる（節だけなら見出しの直後に表、節も無ければテンプレートと同じ `## 進捗` の前に節ごと。表の形にならない `\|` の行が節にあれば 422）。前の行で I-new-verify-1b-fixtures に「fixture に表が要る」と書いたのは誤りで、2026-12-08 の PR 1 のコードレビュー v1 の行が決めたとおり操作が足す。R-new45 の N121: 生成物を手で変えたときの文を「生成物は手で変えない」にした。R-new45 の N122: 検証 1b の `fixtures/write/` の 5 つを置き、手順の順に送る試験を足した。見送りは無い。検証 1b の検索の 2 行・保留の行の出方・台帳の行の読み方・取り込みの直後の 1 回目の速さは起票 I-new-verify-1b-fixtures に残した（この節の検証の手順は変えていない） | B80 は検証 1b の説明どおりの Plan が入るのに決められなかった。ID が重なるので Review の名前を付けて呼ぶ。対応は各 Review の「対応」 |
 | 2026-12-10 | PR 3 の Claude Code のコードレビュー 39（R-new46・APPROVE）を取り込み、NICE-TO-HAVE を直した。R-new46 の N124: 判断ログの表が 3 列でなければ、論点の決定と判断ログの操作は行を足さずに 422（issueflow の棚の同じ操作と同じ）。R-new46 の N125: 検証 1b の fixture の試験で、保留の確認の audit の行・broken.json の後の版・待ち先をマージ済みにした後のトリガー到達を照らす。見送りは R-new46 の N123（HTML のコメントの中の見出しを節と読む。前からの読みなので、既にある起票 I-new-fence-marks-after-html-block に形を足した） | 前の行の R-new45 の対応に書いた「判断ログの検査（表が 1 つ・3 列）」は、core の検査が表の数だけを見るので事実と違い、その対応の文を直した。ID が重なるので Review の名前を付けて呼ぶ。対応は各 Review の「対応」 |
+| 2026-12-10 | PR 3 の Codex のコードレビュー v8（R-new47・NEEDS WORK）の B81・B82 を直した。B81: 判断ログの節や表を足す所が、閉じていないコードフェンス・行の頭の HTML のブロック（コメント・pre など・< で始まる行から空行まで）の中になる・読む側と CommonMark でフェンスの読みが違う所の後ろになるときは、書かずに 422。足した後に、読む側が判断ログの表の最後の行として読み直せることも確かめる（R-new46 の N123 のコメントの中の見出しもこれで断る）。B82: 判断ログの表は、行の頭の \| から始まる 3 列の見出し行と 3 列の区切り行がなければ 422。同じ型の、回収をフローの表へ写す所（完了条件・実施の対応）と やらない の理由を足す所も同じ確かめにした。見送りは N126（起票 I-new-verify-1b-ledger-row-derived-check） | 足す操作は読む側の読み（フェンスの中だけを除く）を変えずに、描くと見えない所や表にならない所へ書かない側に倒す。ai_edu の記録（Plan 435 本・起票 732 件・フロー 702 本）では断る記録が 0 件 |
 
 ## 進捗
 
@@ -1185,7 +1187,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 計画 | 計画 v31 | 計画レビュー（検証 1a の URL の形と、書き出しとの比較で期待する結果を、PR 2 の実装に合わせた版） | 承認 | v48 APPROVE |
 | PR | PR 1 | 記録の中核（issueflow を仕様にして Go で書き直す）・照合のテスト・一致の検査（issuehub のリポジトリ） | マージ済み | v7 APPROVE · #2 · #3 |
 | PR | PR 2 | DB の migration・取り込み・書き出し・読む API・コマンドの読む口（issuehub のリポジトリ） | マージ済み | v11 APPROVE · #4 · 人の確認: DB の migration（issuehub 専用の DB） |
-| PR | PR 3 | 書き込み・番号・検査・人が書く状態・版・操作の口・token・メモ・Review の対象版・review-kit・backlog（issuehub のリポジトリ） | レビュー待ち | Claude Code 39 APPROVE · #5 · 人の確認: 認証と書き込みの口 |
+| PR | PR 3 | 書き込み・番号・検査・人が書く状態・版・操作の口・token・メモ・Review の対象版・review-kit・backlog（issuehub のリポジトリ） | 差し戻し | Claude Code 39 APPROVE · v8 NEEDS WORK（R-new47） · #5 · 人の確認: 認証と書き込みの口 |
 | PR | PR 3b | MCP・Gitea の webhook・PR の状態の表・Gitea と GitHub の定期の照会（issuehub のリポジトリ） | 未着手 | — · 人の確認: Gitea に webhook を足す |
 | PR | PR 4 | storage と添付・全文検索・埋め込み・ベクトル検索（issuehub のリポジトリ） | 統合 | P-new-issuehub-storage-search |
 | PR | PR 5 | 棚の画面（SPA。今の棚の画面を移す）と API・保存・forge の OAuth のログイン・自動の更新（issuehub のリポジトリ） | 未着手 | — · 人の確認: Gitea に OAuth2 のアプリ、GitHub に OAuth App を登録する |
