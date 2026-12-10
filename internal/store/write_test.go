@@ -238,6 +238,11 @@ func TestCreateChecksSourceFieldsBeforeMessage(t *testing.T) {
 					_, err := s.CreateRecord(ctx, "sample", m, RecordInput{Kind: "audit", Slug: "a" + bad + "b"})
 					return err
 				}, "invalid_slug"},
+				// title を省いた起票は slug を題名にするので、slug の検査を題名の検査より先にする
+				"記録 (issue) の slug": {func() error {
+					_, err := s.CreateRecord(ctx, "sample", m, RecordInput{Kind: "issue", Slug: "a" + bad + "b"})
+					return err
+				}, "invalid_slug"},
 				"メモの本文": {func() error {
 					_, err := s.CreateNote(ctx, "sample", m, NoteInput{Body: "# メモ" + bad + "\n"})
 					return err
@@ -261,6 +266,9 @@ func TestWriteBodiesStartingWithBOM(t *testing.T) {
 	who, _ := writerOf(t, s, "sample")
 	const bom = "\xef\xbb\xbf"
 	plan := bom + body(t, s, "sample", "P-0001")
+	audit := core.NewAuditText("元の題", "2026-12-10 10:00 JST")
+	// 撤回した Plan は進捗表とフローが要らないので、ほかの検査に掛からずに通る形
+	withdrawn := "# Plan: 元の題\n\n| 項目 | 値 |\n|---|---|\n| ステータス | ❌ 撤回 |\n| 作成日時 | 2026-12-10 10:00 JST |\n\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n"
 	for name, call := range map[string]func() error{
 		"変更のまとまり": func() error {
 			_, err := s.Submit(ctx, "sample", meta(who), ChangesetInput{Changes: []Change{{Op: "update", ID: "P-0001", Body: &plan}}})
@@ -274,9 +282,32 @@ func TestWriteBodiesStartingWithBOM(t *testing.T) {
 			_, err := s.CreateRecord(ctx, "sample", meta(who), RecordInput{Kind: "audit", Slug: "a", Body: bom + "# 監査: a\n"})
 			return err
 		},
+		// title を付けると本文の見出しを書き換えるので、書き換える前の送られた本文で照らす
+		"記録の口 (audit・title つき)": func() error {
+			_, err := s.CreateRecord(ctx, "sample", meta(who), RecordInput{Kind: "audit", Slug: "a", Title: "新しい題", Body: bom + audit})
+			return err
+		},
+		"記録の口 (plan・title つき)": func() error {
+			_, err := s.CreateRecord(ctx, "sample", meta(who), RecordInput{Kind: "plan", Slug: "p", Title: "新しい題", Body: bom + withdrawn})
+			return err
+		},
+		"記録の口 (flow・title つき)": func() error {
+			_, err := s.CreateRecord(ctx, "sample", meta(who), RecordInput{Kind: "flow", Slug: "f", Title: "新しい題", Body: bom + core.NewFlowText("{{id}}", "元の題", "", "2026-12-10 10:00 JST", "")})
+			return err
+		},
+		"Review の下書き": func() error {
+			_, err := s.CreateRecord(ctx, "sample", meta(who), RecordInput{Kind: "review", Target: "P-0001@1", Body: bom + "# Review: 元の題\n\n| 項目 | 値 |\n|---|---|\n| レビュアー |  |\n\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n"})
+			return err
+		},
 	} {
 		if e := storeError(t, call()); e.Status != 422 || e.Code != "invalid" || !strings.Contains(e.Message, "BOM") {
 			t.Errorf("%s: %d %s %s", name, e.Status, e.Code, e.Message)
+		}
+	}
+	// 対照: BOM の無い同じ本文は title つきで通る (上の 422 は BOM の検査のもの)
+	for kind, text := range map[string]string{"audit": audit, "plan": withdrawn} {
+		if _, err := s.CreateRecord(ctx, "sample", meta(who), RecordInput{Kind: kind, Slug: "ok-" + kind, Title: "新しい題", Body: text}); err != nil {
+			t.Errorf("BOM の無い %s: %v", kind, err)
 		}
 	}
 	made, err := s.CreateIssue(ctx, "sample", meta(who), IssueInput{Title: "起票", Body: bom + "本文"})

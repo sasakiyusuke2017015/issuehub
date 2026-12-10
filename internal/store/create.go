@@ -183,6 +183,10 @@ func (s *Store) CreateRecord(ctx context.Context, project string, meta WriteMeta
 		return s.CreateReview(ctx, project, meta, ReviewInput{OpID: in.OpID, Target: in.Target, TargetSHA: in.TargetSHA, BaseSHA: in.BaseSHA,
 			PR: in.PR, Plan: in.Plan, Kind: in.ReviewKind, Slug: in.Slug, Body: in.Body})
 	case "issue":
+		// title を省くと slug を題名にするので、slug の検査を題名の検査より先にする
+		if in.Slug != "" && !core.SlugOK(in.Slug) {
+			return WriteResult{}, invalid("invalid_slug", fmt.Sprintf("slug は英数字の語をハイフンでつなぐ (60 文字まで): %q", in.Slug), nil)
+		}
 		title := in.Title
 		if title == "" {
 			title = in.Slug
@@ -198,6 +202,11 @@ func (s *Store) CreateRecord(ctx context.Context, project string, meta WriteMeta
 	// slug は store が作る message にも入る。送っていない message の誤りにしないよう、slug の検査を先にする
 	if !core.SlugOK(in.Slug) {
 		return WriteResult{}, invalid("invalid_slug", fmt.Sprintf("slug は英数字の語をハイフンでつなぐ (60 文字まで): %q", in.Slug), nil)
+	}
+	// title を付けると本文の見出しを書き換え (BOM の後ろの # を見出しと読まずに、BOM の前に見出しを足す)、書く口の BOM の
+	// 検査を通り抜けるので、書き換える前の送られた本文で照らす
+	if startsWithBOM(in.Body) {
+		return WriteResult{}, invalid("invalid", in.Kind+": "+bomMessage, nil)
 	}
 	title := strings.Join(strings.Fields(in.Title), " ")
 	if title == "" && strings.TrimSpace(in.Body) == "" {
