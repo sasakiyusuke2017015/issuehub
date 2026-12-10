@@ -24,6 +24,10 @@ func (s *Store) CreateIssue(ctx context.Context, project string, meta WriteMeta,
 	if title == "" {
 		return WriteResult{}, invalid("invalid", "題名が空", nil)
 	}
+	// 題名は store が作る message (版の記録) にも入る。送っていない message の誤りにしないよう、元の欄で先に照らす
+	if !validText(title) {
+		return WriteResult{}, invalid("invalid", "題名が UTF-8 でないか NUL を含む", nil)
+	}
 	// 題名は人が書いたまま持つ (メモの題名から起こすときも、メモの文字を置き換えない)。置き換えるのは本文だけ (作る記録の決まり)
 	at := createdAt()
 	head := func(id string) string { return core.NewIssueText(id, title, in.Priority, at, "") }
@@ -54,6 +58,10 @@ type NoteInput struct {
 func (s *Store) CreateNote(ctx context.Context, project string, meta WriteMeta, in NoteInput) (WriteResult, error) {
 	if core.NoteTitle(in.Body) == "" {
 		return WriteResult{}, invalid("invalid", "メモの本文が空", nil)
+	}
+	// 1 行目の題名は store が作る message にも入る。送っていない message の誤りにしないよう、本文で先に照らす
+	if !validText(in.Body) {
+		return WriteResult{}, invalid("invalid", "本文が UTF-8 でないか NUL を含む", nil)
 	}
 	body := in.Body
 	return s.Submit(ctx, project, meta, ChangesetInput{OpID: in.OpID, Message: "メモ " + core.NoteTitle(body),
@@ -186,6 +194,10 @@ func (s *Store) CreateRecord(ctx context.Context, project string, meta WriteMeta
 	}
 	if in.Slug == "" {
 		return WriteResult{}, invalid("invalid_slug", "slug が要る", nil)
+	}
+	// slug は store が作る message にも入る。送っていない message の誤りにしないよう、slug の検査を先にする
+	if !core.SlugOK(in.Slug) {
+		return WriteResult{}, invalid("invalid_slug", fmt.Sprintf("slug は英数字の語をハイフンでつなぐ (60 文字まで): %q", in.Slug), nil)
 	}
 	title := strings.Join(strings.Fields(in.Title), " ")
 	if title == "" && strings.TrimSpace(in.Body) == "" {

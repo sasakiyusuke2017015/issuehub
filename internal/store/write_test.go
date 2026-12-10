@@ -220,6 +220,39 @@ func TestBrokenChangesAre422AndWriteNothing(t *testing.T) {
 	}
 }
 
+// 起票・メモ・記録の口は、題名・本文・slug から store が message を作る。message を送っていない要求には、元の欄の誤り
+// (記録の slug は invalid_slug) を返し、予行と保存で同じにする。
+func TestCreateChecksSourceFieldsBeforeMessage(t *testing.T) {
+	s := newStore(t)
+	importSample(t, s)
+	who, _ := writerOf(t, s, "sample")
+	for _, bad := range []string{"\x00", "\xff"} {
+		for _, dry := range []bool{true, false} {
+			m := meta(who)
+			m.DryRun = dry
+			for name, c := range map[string]struct {
+				call func() error
+				code string
+			}{
+				"記録の slug": {func() error {
+					_, err := s.CreateRecord(ctx, "sample", m, RecordInput{Kind: "audit", Slug: "a" + bad + "b"})
+					return err
+				}, "invalid_slug"},
+				"メモの本文": {func() error {
+					_, err := s.CreateNote(ctx, "sample", m, NoteInput{Body: "# メモ" + bad + "\n"})
+					return err
+				}, "invalid"},
+				"起票の題名": {func() error { _, err := s.CreateIssue(ctx, "sample", m, IssueInput{Title: "題" + bad}); return err }, "invalid"},
+			} {
+				e := storeError(t, c.call())
+				if e.Status != 422 || e.Code != c.code || strings.Contains(e.Message, "message") {
+					t.Errorf("%q dryRun=%v %s: %d %s %s", bad, dry, name, e.Status, e.Code, e.Message)
+				}
+			}
+		}
+	}
+}
+
 func TestOpenPlanOutsideFlowIs422WithPlanID(t *testing.T) {
 	s := newStore(t)
 	importSample(t, s)

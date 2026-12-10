@@ -440,7 +440,33 @@ func TestNonBodyFieldsRejectNULAndInvalidUTF8(t *testing.T) {
 		uuid  = "11111111-1111-4111-8111-111111111111"
 		note  = `{"op":"create","kind":"note","body":"# メモ"}`
 	)
-	// tmpl の @ を値 (JSON の文字列) に置き換える。clean はきれいな値の予行の状態 (0 は照らさない: 照合だけに使う欄)
+	// きれいな値の予行が通る記録にしておく: Plan に論点、フローに確認待ちの #5、検証 1 の手順 2 を不具合、やめてよい起票
+	who, err := st.Authenticate(ctx, w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wm := store.WriteMeta{Who: who, Channel: "api", Fingerprint: strings.Repeat("0", 64)}
+	read := func(id string) string {
+		doc, err := st.GetRecord(ctx, "sample", id, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return doc.Body
+	}
+	plan := strings.Replace(read("P-0001"), "## 判断ログ", "## 論点\n\n| ID | 問い | 選択肢 | 決定 | 理由 |\n|---|---|---|---|---|\n| 論点 1 | どうする | a. 右 b. 左 |  |  |\n\n## 判断ログ", 1)
+	plan = strings.Replace(plan, "- [ ] 保存する → 保存した行が済みになる", "- [!] 保存する → 保存した行が済みになる — 2026-12-02 sasaki · 落ちる", 1)
+	flow := strings.Replace(read("F-0001"), "| c1 | P-0001 | — | 実装 · 検証 |", "| c1 | P-0001 | — | 実装 · 検証 |\n| c1 | #5 |  | 検証 |", 1)
+	if _, err := st.Submit(ctx, "sample", wm, store.ChangesetInput{Changes: []store.Change{{Op: "update", ID: "P-0001", Body: &plan}, {Op: "update", ID: "F-0001", Body: &flow}}}); err != nil {
+		t.Fatal(err)
+	}
+	made, err := st.CreateIssue(ctx, "sample", wm, store.IssueInput{Title: "やめてよい起票"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spare := made.Created["issue"]
+	// tmpl の @ を値 (JSON の文字列) に置き換える。clean はきれいな値の予行の状態 (0 は照らさない: 照合だけに使う欄)。
+	// codes は悪い値の応答の code (無い欄は照らさない)。どの口も、送っていない message の誤りを返さない
+	codes := map[string]string{"changes[].slug": "invalid_slug", "起票の slug": "invalid_slug", "記録の slug": "invalid_slug"}
 	for _, c := range []struct {
 		name, path, tmpl, value string
 		clean                   int
@@ -479,21 +505,31 @@ func TestNonBodyFieldsRejectNULAndInvalidUTF8(t *testing.T) {
 		{"row の row", ops + "P-0001/ops/row", `{"row":@,"state":"実装中"}`, "PR 1", 200},
 		{"row の state", ops + "P-0001/ops/row", `{"row":"PR 1","state":@}`, "実装中", 200},
 		{"row の ref", ops + "P-0001/ops/row", `{"row":"PR 1","state":"実装中","ref":@}`, "#5", 200},
+		{"step の row", ops + "P-0001/ops/step", `{"row":@,"no":1,"mark":"ok"}`, "検証 1", 200},
 		{"step の mark", ops + "P-0001/ops/step", `{"row":"検証 1","no":2,"mark":@}`, "ok", 200},
 		{"step の note", ops + "P-0001/ops/step", `{"row":"検証 1","no":2,"mark":"ok","note":@}`, "備考", 200},
-		{"skip の reason", ops + "P-0001/ops/skip", `{"row":"検証 1","reason":@}`, "理由", 0},
+		{"steps の row", ops + "P-0001/ops/steps", `{"row":@}`, "検証 1", 200},
+		{"skip の row", ops + "P-0001/ops/skip", `{"row":@,"reason":"理由"}`, "検証 1", 200},
+		{"skip の reason", ops + "P-0001/ops/skip", `{"row":"検証 1","reason":@}`, "理由", 200},
+		{"due の row", ops + "P-0001/ops/due", `{"row":@,"due":"2026-12-31"}`, "検証 1", 200},
 		{"due の due", ops + "P-0001/ops/due", `{"row":"検証 1","due":@}`, "2026-12-31", 200},
-		{"confirm の pr", ops + "F-0001/ops/confirm", `{"pr":@}`, "#5", 0},
-		{"confirm の note", ops + "F-0001/ops/confirm", `{"pr":"#5","note":@}`, "備考", 0},
-		{"decide の issue", ops + "F-0001/ops/decide", `{"issue":@,"choice":"a","reason":"r"}`, "論点 1", 0},
-		{"decide の choice", ops + "F-0001/ops/decide", `{"issue":"論点 1","choice":@,"reason":"r"}`, "a", 0},
+		// 試しのプロジェクトは forge を持つので、confirm はきれいな値でも PR の状態を確かめられずに 422 (欄の読みは通った後)
+		{"confirm の pr", ops + "F-0001/ops/confirm", `{"pr":@}`, "#5", 422},
+		{"confirm の note", ops + "F-0001/ops/confirm", `{"pr":"#5","note":@}`, "備考", 422},
+		{"decide の issue", ops + "P-0001/ops/decide", `{"issue":@,"choice":"a","reason":"r"}`, "論点 1", 200},
+		{"decide の choice", ops + "P-0001/ops/decide", `{"issue":"論点 1","choice":@,"reason":"r"}`, "a", 200},
+		{"decide の reason", ops + "P-0001/ops/decide", `{"issue":"論点 1","choice":"a","reason":@}`, "理由", 200},
 		{"log-decision の decision", ops + "P-0001/ops/log-decision", `{"decision":@,"reason":"r"}`, "決めた", 200},
 		{"log-decision の reason", ops + "P-0001/ops/log-decision", `{"decision":"決めた","reason":@}`, "理由", 200},
-		{"wontdo の reason", ops + "I-0001/ops/wontdo", `{"reason":@}`, "理由", 0},
+		{"wontdo の reason", ops + spare + "/ops/wontdo", `{"reason":@}`, "理由", 200},
 		{"priority の priority", ops + "P-0001/ops/priority", `{"priority":@}`, "P1", 200},
 		{"issue-update の title", ops + "I-0001/ops/issue-update", `{"title":@}`, "題名", 200},
+		{"issue-update の images のキー", ops + "I-0001/ops/issue-update", `{"body":"x","images":{@:"k"}}`, "I-0001/a.png", 0},
 		{"issue-update の images の値", ops + "I-0001/ops/issue-update", `{"body":"x","images":{"I-0001/a.png":@}}`, "k", 0},
-		{"ng-issue の title", ops + "P-0001/ops/ng-issue", `{"row":"検証 1","no":2,"title":@}`, "題名", 0},
+		{"ng-issue の row", ops + "P-0001/ops/ng-issue", `{"row":@,"no":2,"title":"題名"}`, "検証 1", 200},
+		{"ng-issue の title", ops + "P-0001/ops/ng-issue", `{"row":"検証 1","no":2,"title":@}`, "題名", 200},
+		{"ng-issue の images のキー", ops + "P-0001/ops/ng-issue", `{"row":"検証 1","no":2,"title":"題名","body":"x","images":{@:"k"}}`, "{{id}}/a.png", 0},
+		{"ng-issue の images の値", ops + "P-0001/ops/ng-issue", `{"row":"検証 1","no":2,"title":"題名","body":"x","images":{"{{id}}/a.png":@}}`, "k", 0},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			put := func(v string) string { return strings.Replace(c.tmpl, "@", v, 1) }
@@ -512,6 +548,13 @@ func TestNonBodyFieldsRejectNULAndInvalidUTF8(t *testing.T) {
 				save, saveBody := post(c.path, bad)
 				if dry < 400 || dry >= 500 || save != dry {
 					t.Errorf("%s: 予行 %d・保存 %d (同じ 4xx でない): %.200s / %.200s", name, dry, save, dryBody, saveBody)
+				}
+				if !strings.Contains(c.tmpl, `"message"`) && strings.Contains(saveBody, "message") {
+					t.Errorf("%s: 送っていない message の誤り: %.200s", name, saveBody)
+				}
+				// UTF-8 でない要求の本文は API が読む前に 400 bad_request で断る。store の欄の検査に届くのは NUL
+				if code := codes[c.name]; code != "" && name == "NUL" && !strings.Contains(saveBody, `"code":"`+code+`"`) {
+					t.Errorf("%s: code が %s でない: %.200s", name, code, saveBody)
 				}
 			}
 			if v := version(); v != before {
