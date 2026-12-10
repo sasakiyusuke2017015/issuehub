@@ -1,0 +1,110 @@
+package core
+
+import (
+	"errors"
+	"strings"
+	"testing"
+)
+
+// 行を足す 3 つの操作 (判断ログ・フローの表・起票の やらない の理由) は、足した後の本文で足した行や表が描いたときに見えない形
+// (CommonMark で入れ物が閉じてフェンスやコメントの中になる・HTML のブロックが重なる・単独の CR が行を終える・区切り行が表にならない)
+// では、書かずに断る。
+func TestPlacedRowsRefuseMisreadForms(t *testing.T) {
+	h := "# P-9999: t\n\n| 項目 | 値 |\n|---|---|\n| ステータス | 承認済み |\n\n"
+	table := "| 日付 | 判断 | 理由 |\n|---|---|---|\n| 2026-01-01 | OLDROW | r |\n"
+	log := func(body string) string { return h + body + "\n## 進捗\n" }
+	section := func(before, sep string) string {
+		return log(before + "## 判断ログ\n\n| 日付 | 判断 | 理由 |\n" + sep + "\n| 2026-01-01 | OLDROW | r |\n")
+	}
+	for name, text := range map[string]string{
+		// 箇条書きの項目の中のフェンスの中身が項目の字下げより浅いと、CommonMark では項目もフェンスもそこで終わり、
+		// 字下げ 3 文字までの閉じる行が閉じないフェンスを開く
+		"項目の中の浅いフェンス":      log("## 使い方\n\n1. 例:\n\n   ```bash\necho hi\n   ```\n\n## 判断ログ\n\n" + table),
+		"末尾の項目の中の浅いフェンス":   h + "## 使い方\n\n1. 例:\n\n   ```bash\necho hi\n   ```\n",
+		"項目の中の空行の後の浅い行":    log("## 使い方\n\n1. 例:\n\n   ```bash\n   a\n\nb\n   ```\n\n## 判断ログ\n\n" + table),
+		"項目の中のフェンスの浅いコメント": log("## 使い方\n\n- foo\n  ```\n<!--\n  ```\n\n## 判断ログ\n\n" + table),
+		// 行の頭が < と英字でも、CommonMark では段落になる行の次の行から、コメント・処理命令などが始まる
+		"タグの行の次のコメント":       log("## 判断ログ\n\n<span>メモ</span>\n<!--\n\n" + table),
+		"タグの行の次のコメントが表で閉じる": log("## 判断ログ\n\n<span>メモ</span>\n<!--\n\n| 日付 | 判断 | 理由 |\n|---|---|---|\n| 2026-01-01 | OLDROW | r | -->\n"),
+		"タグの行の次の処理命令が表で閉じる": log("## 判断ログ\n\n<kbd>Ctrl</kbd> を押す\n<?\n\n| 日付 | 判断 | 理由 |\n|---|---|---|\n| 2026-01-01 | OLDROW | r | ?>\n"),
+		"自動リンクの行の次の pre":    log("## 判断ログ\n\n<https://example.com/x> を参照\n<pre>\n\n" + table),
+		// 読む側がコメントの中と読んだ所で始まる処理命令は、CommonMark ではコメントが閉じていない所 (箇条書きの終わり・字下げのコード) で始まる
+		"項目の中のコメントの中の処理命令":    log("## 判断ログ\n\n- メモ\n  <!--\n<?\n-->\n\n" + table),
+		"字下げのコードのコメントの中の処理命令": log("## 判断ログ\n\n    <!--\n<?\n-->\n\n" + table),
+		// 単独の CR は CommonMark では行の終わり
+		"単独の CR の後のフェンス": log("メモ\r```\n\n## 判断ログ\n\n" + table),
+		"単独の CR の後のコメント": log("メモ\r<!--\n\n## 判断ログ\n\n" + table),
+		// GFM の区切り行のセルの前後の空白は、半角の空白とタブだけ
+		"区切り行の全角の空白":    section("", "| --- |　--- | --- |"),
+		"区切り行の頭の全角の空白":  section("", "|　---|---|---|"),
+		"区切り行の行末の全角の空白": section("", "|---|---|---|　"),
+		"区切り行の NBSP":    section("", "| ---|---|---|"),
+		"区切り行の垂直タブ":     section("", "|\v---|---|---|"),
+		"区切り行の行末の改ページ":  section("", "|---|---|---|\f"),
+		"見出し行の行末の全角の空白": log("## 判断ログ\n\n| 日付 | 判断 | 理由 |　\n|---|---|---|\n| 2026-01-01 | OLDROW | r |\n"),
+	} {
+		got, err := LogDecision(text, "2026-12-10", "ADDEDROW", "理由")
+		if !errors.As(err, new(*OpError)) || got != "" {
+			t.Errorf("判断ログ・%s: %v\n%s", name, err, got)
+		}
+	}
+
+	issue := "# I-0001: x\n\n| 項目 | 値 |\n|---|---|\n\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n\n"
+	for name, text := range map[string]string{
+		"項目の中の浅いフェンス":    issue + "1. 例:\n\n   ```bash\necho hi\n   ```\n",
+		"タグの行の次のコメント":    issue + "<span>本文</span>\n<!--\n",
+		"単独の CR の後のフェンス": issue + "本文\r```\n",
+	} {
+		if got, err := AppendIssueNote(text, "やらない理由: a"); !errors.As(err, new(*OpError)) {
+			t.Errorf("起票・%s: %v\n%s", name, err, got)
+		}
+	}
+
+	flow := "# F-0001: x\n\n| 項目 | 値 |\n|---|---|\n\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n\n"
+	issueMap := "## 起票の対応\n\n| 起票 | 条件 | 理由 | 確認 |\n|---|---|---|---|\n| I-0001 | c1 | | |\n\n"
+	planMap := "## 実施の対応\n\n| 条件 | 対象 | 行 | 役割 |\n|---|---|---|---|\n| c1 | P-0002 | — | 検証 |\n"
+	for name, text := range map[string]string{
+		"起票の対応の前の項目の中の浅いフェンス": flow + "1. 例:\n\n   ```bash\necho hi\n   ```\n\n" + issueMap,
+		"タグの行の次のコメント":         flow + issueMap + "## 実施の対応\n\n<span>メモ</span>\n<!--\n\n| 条件 | 対象 | 行 | 役割 |\n|---|---|---|---|\n| c1 | P-0002 | — | 検証 |\n",
+		"単独の CR の後のフェンス":      flow + "メモ\r```\n\n" + issueMap + planMap,
+		"区切り行の全角の空白":          flow + issueMap + "## 実施の対応\n\n| 条件 | 対象 | 行 | 役割 |\n|---|　---|---|---|\n| c1 | P-0002 | — | 検証 |\n",
+	} {
+		got, err := appendTableRows(text, planMapHeading, planMapHeader, [][]string{{"c1", "P-0001", "—", "実装"}}, "", issueMapHeading)
+		if err == nil {
+			t.Errorf("フロー・%s: 足した\n%s", name, got)
+		}
+	}
+}
+
+// 断る文は何を直すかを言う: 字下げした見出しは行の頭から書く・区切り行の - は 3 文字以上・単独の CR は改行をそろえる。
+func TestPlacedRowsRefusalSaysWhatToFix(t *testing.T) {
+	h := "# P-9999: t\n\n| 項目 | 値 |\n|---|---|\n| ステータス | 承認済み |\n\n"
+	for name, c := range map[string]struct{ text, want string }{
+		"字下げした見出し": {h + " ## 判断ログ\n\n| 日付 | 判断 | 理由 |\n|---|---|---|\n", "行の頭から"},
+		"短い区切り行":   {h + "## 判断ログ\n\n| 日付 | 判断 | 理由 |\n|-|-|-|\n", "3 文字以上"},
+		"単独の CR":   {h + "メモ\rx\n\n## 判断ログ\n\n| 日付 | 判断 | 理由 |\n|---|---|---|\n", "単独の CR"},
+	} {
+		_, err := LogDecision(c.text, "2026-12-10", "ADDEDROW", "理由")
+		if !errors.As(err, new(*OpError)) || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// 正しい形は今までどおり足せる: 同じ行で閉じる <!--> と <!---> の後ろ・字下げの深さのそろった項目の中のフェンス・
+// 行の頭が < の段落の後ろで空行を挟んで始まる表。
+func TestPlacedRowsKeepReadableForms(t *testing.T) {
+	h := "# P-9999: t\n\n| 項目 | 値 |\n|---|---|\n| ステータス | 承認済み |\n\n"
+	table := "| 日付 | 判断 | 理由 |\n|---|---|---|\n| 2026-01-01 | OLDROW | r |\n"
+	for name, text := range map[string]string{
+		"同じ行で閉じる空のコメント":    h + "## 判断ログ\n\n<!-->\n\n" + table,
+		"同じ行で閉じるダッシュのコメント": h + "## 判断ログ\n\n<!--->\n\n" + table,
+		"項目の中のそろったフェンス":    h + "## 使い方\n\n1. 例:\n\n   ```bash\n   echo hi\n   ```\n\n## 判断ログ\n\n" + table,
+		"タグの段落の後ろの表":       h + "## 判断ログ\n\n<span>メモ</span>\n\n" + table,
+	} {
+		got, err := LogDecision(text, "2026-12-10", "ADDEDROW", "理由")
+		if err != nil || !strings.Contains(got, "| 2026-01-01 | OLDROW | r |\n| 2026-12-10 | ADDEDROW | 理由 |") {
+			t.Errorf("%s: %v\n%s", name, err, got)
+		}
+	}
+}

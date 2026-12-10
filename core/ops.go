@@ -357,19 +357,28 @@ func LogDecision(text, date, decision, reason string) (string, error) {
 
 const decisionLogHeading = "## 判断ログ"
 
+// loneCRMessage は、本文に単独の CR があって行を足さないときの断る文。
+const loneCRMessage = "本文に単独の CR (後ろに LF の無い \\r) があり、行の分かれ目を読み違えうるので書けない (改行を \\n か \\r\\n にそろえてから書く)"
+
 // appendDecisionLog は判断ログの表の末尾に 1 行足す。表が無ければ足してから入れる (P-0001 の決まり。論点の決定が判断ログの無い
 // Plan に通る): 節だけなら見出しの直後に表を、節も無ければ Plan のテンプレートと同じ ## 進捗 の前 (無ければ末尾) に節ごと足す。
 // 節の中に表の形にならない | の行があれば、どれに書くか決まらないので断る。足した後に、節の見出しと判断ログの表と足した行が
 // 見える 1 つの表として続かなければ、書かずに断る (tableIntact)。
 func appendDecisionLog(text, line string) (string, error) {
 	d := newLineDoc(text)
+	if loneCR(d.lines) {
+		return "", &OpError{loneCRMessage}
+	}
+	if at := headingAt(d.lines, decisionLogHeading); at >= 0 && !strings.HasPrefix(d.lines[at], "#") {
+		return "", &OpError{decisionLogHeading + " の見出しが行の頭から書かれていない (字下げを外してから書く)"}
+	}
 	head, added := -1, []int(nil)
 	table := []string{"| 日付 | 判断 | 理由 |", "|---|---|---|", line}
 	if t := firstSectionTable(d.lines, decisionLogHeading); t != nil {
 		// 3 列の見出し行と 3 列の区切り行の無い表に 3 つのセルの行を足すと、表として描かれないか、余ったセルが落ちる
 		// (issueflow の棚の同じ操作も断る)
 		if !plainTableAt(d.lines, t.start, 3) {
-			return "", &OpError{decisionLogHeading + " の表が 3 列の表になっていない (行の頭の | から始まる日付・判断・理由の見出し行と、3 列の区切り行のある表にしてから書く)"}
+			return "", &OpError{decisionLogHeading + " の表が 3 列の表になっていない (行の頭の | から始まる日付・判断・理由の見出し行と、3 列の区切り行 (各列の - は 3 文字以上・空白は半角の空白とタブだけ) のある表にしてから書く)"}
 		}
 		head = headingAt(d.lines, decisionLogHeading)
 		d.insert(t.end+1, line)
@@ -444,6 +453,9 @@ func SetIssueTitle(text, id, title string) (string, error) {
 // 描かれないので誤り。
 func AppendIssueNote(text, line string) (string, error) {
 	d := newLineDoc(text)
+	if loneCR(d.lines) {
+		return "", &OpError{loneCRMessage}
+	}
 	at := len(d.lines)
 	if d.lines[at-1] == "" {
 		// 末尾の改行の後ろの空の行の前に足す

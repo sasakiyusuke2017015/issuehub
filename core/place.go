@@ -12,6 +12,9 @@ import (
 // 表の見出し行から足した最後の行までが、直前が空行か見出しの行の、行の頭の | から始まる行だけで途切れずに続く 1 つの cols 列の表
 // (同じ列の数の見出し行と区切り行を持つ) になり、読む側もその表を節の最初の表として読む。見出しと表の間の行は問わない
 // (そこで閉じたコメントなどは見えないが、表の直前は空行か見出しで、表の行が隠れていなければ表は隠れた所の外にある)。
+// 「隠れていない行」を決める hiddenLines は CommonMark の近似で、入れ物 (箇条書き・引用) を読まない。入れ物の中のフェンスの閉じ方は
+// 字下げの浅い行で、重なる HTML のブロックは終わりの印を積んで、どちらも断る側に読む。単独の CR のある本文は行の分け方が
+// CommonMark と違うので、どの行も確かめられないとして断る (loneCR)。
 
 var (
 	// rawBlockStartRe は、HTML のブロックの種類 1〜5 を始めうる行の頭 (コメント・pre など・処理命令・宣言・CDATA)。
@@ -30,6 +33,10 @@ func rawBlockEnd(line string) (start bool, end *regexp.Regexp) {
 	tok := strings.ToLower(line[m[2]:m[3]])
 	switch {
 	case tok == "<!--":
+		// CommonMark は終わりの印を始まりの < から探す (<!--> と <!---> は同じ行で閉じる)
+		if rawEnds["<!--"].MatchString(line[m[2]:]) {
+			return true, nil
+		}
 		end = rawEnds["<!--"]
 	case tok == "<?":
 		end = rawEnds["<?"]
@@ -80,39 +87,93 @@ func specFenceMarks(lines []string) []FenceMark {
 	return marks
 }
 
+// shallowFenceBody は、字下げ 1〜3 文字で開くフェンス (marks の読み) の中で、閉じる前に開く行より字下げの浅い空でない行が
+// 最初にある行の添字 (無ければ -1)。CommonMark では、その行で入れ物 (箇条書きの項目・引用) もフェンスも閉じ、後ろの閉じる行が
+// 閉じないフェンスを開きうる。文書の一番外の段の字下げのフェンスでは中身の行として正しいが、どちらか決めずに断る側に倒す
+// (字下げ 4 文字以上で開く行は数えない。箇条書きの中の深いフェンスの浅い中身は正しい記録にある)。
+func shallowFenceBody(lines []string, marks []FenceMark) int {
+	indent := func(l string) int { return len(l) - len(strings.TrimLeft(l, " ")) }
+	open := -1
+	for i, l := range lines {
+		switch marks[i] {
+		case FenceOpen:
+			open = -1
+			if k := indent(l); k >= 1 && k <= 3 {
+				open = k
+			}
+		case FenceInside:
+			if open > 0 && strings.Trim(l, " \t") != "" && indent(l) < open {
+				return i
+			}
+		case FenceClose:
+			open = -1
+		}
+	}
+	return -1
+}
+
 // hiddenLines は行ごとに、地の文の Markdown として読まれると言えない行か:
 //   - フェンスの行 (開く・中・閉じる)。読む側の読み (fenceMarks) と CommonMark の行の頭の決まりだけの読み (specFenceMarks) の
 //     どちらかでフェンスの行なら当てる (2 つの読みは、字下げ 4 文字以上・タブ・JavaScript の空白の記号の行で違いうる)
-//   - 行の頭で始まる HTML のブロックの種類 1〜5 (コメント・pre など) の始まりの行から、終わりの印のある行まで
-//   - 行の頭が < と英字か / の行 (HTML のブロックの種類 6・7 になりうる) から、次の空行の前まで
+//   - 字下げ 1〜3 文字で開くフェンスの中の、開く行より浅い空でない行から文書の終わりまで (shallowFenceBody。入れ物の中のフェンスの
+//     閉じ方を、字下げの浅い行で断る側に読む)
+//   - 行の頭で始まる HTML のブロックの種類 1〜5 (コメント・pre など) の始まりの行から、終わりの印のある行まで。その間の行の頭で
+//     始まる別の種類 1〜5 も積み、積んだ終わりの印が全部見つかるまで当てる (読む側が開いていると読んだ所が CommonMark では
+//     閉じていて、そこで始まった別のブロックが開いたままになりうる)
+//   - 行の頭が < と英字か / の行 (HTML のブロックの種類 6・7 になりうる) から、次の空行の前まで。その間の行の頭で始まる種類 1〜5 も
+//     上と同じに積む (< で始まる行が CommonMark ではただの段落で、次の行のコメントが本当に始まりうる)
 //   - HTML のブロックの中にフェンスの記号の行があれば、そこから文書の終わりまで (フェンスの読みが CommonMark と違う)
 //
 // 行の途中で始まる生の HTML (段落の中のコメントなど) は当てない: 段落は空行と見出しで終わり、表の行はセルごとに読むので、
-// 足す操作が置く行 (空行の後ろか見出し・表の行) までは届かない。
+// 足す操作が置く行 (空行の後ろか見出し・表の行) までは届かない。単独の CR は行を分けないので、使う側が別に断る (loneCR)。
 func hiddenLines(lines []string) []bool {
 	marks, spec := fenceMarks(lines), specFenceMarks(lines)
 	out := make([]bool, len(lines))
-	var rawEnd *regexp.Regexp
+	hideFrom := func(i int) []bool {
+		for j := i; j < len(out); j++ {
+			out[j] = true
+		}
+		return out
+	}
+	shallow := shallowFenceBody(lines, marks)
+	if s := shallowFenceBody(lines, spec); s >= 0 && (shallow < 0 || s < shallow) {
+		shallow = s
+	}
+	var pending []*regexp.Regexp
+	// push は行の頭で始まる種類 1〜5 を積む (同じ行で閉じれば積まない)
+	push := func(line string) bool {
+		start, end := rawBlockEnd(line)
+		if end != nil {
+			pending = append(pending, end)
+		}
+		return start
+	}
 	htmlRun := false
 	for i, line := range lines {
+		if i == shallow {
+			return hideFrom(i)
+		}
 		fenced := marks[i] != FenceNone || spec[i] != FenceNone
 		blank := strings.Trim(line, " \t") == ""
-		if (rawEnd != nil || htmlRun && !blank) && (marks[i] == FenceOpen || spec[i] == FenceOpen) {
-			for j := i; j < len(out); j++ {
-				out[j] = true
-			}
-			return out
+		if (len(pending) > 0 || htmlRun && !blank) && (marks[i] == FenceOpen || spec[i] == FenceOpen) {
+			return hideFrom(i)
 		}
 		switch {
-		case rawEnd != nil:
+		case len(pending) > 0:
 			out[i] = true
-			if rawEnd.MatchString(line) {
-				rawEnd = nil
+			kept := pending[:0]
+			for _, end := range pending {
+				if !end.MatchString(line) {
+					kept = append(kept, end)
+				}
 			}
+			pending = kept
+			push(line)
 		case htmlRun && blank:
 			htmlRun = false
 		case htmlRun:
 			out[i] = true
+			push(line)
 		case blank:
 		default:
 			out[i] = fenced
@@ -121,8 +182,8 @@ func hiddenLines(lines []string) []bool {
 			if spec[i] != FenceNone {
 				break
 			}
-			if start, end := rawBlockEnd(line); start {
-				out[i], rawEnd = true, end
+			if push(line) {
+				out[i] = true
 			} else if htmlBlockStartRe.MatchString(line) {
 				out[i], htmlRun = true, true
 			}
@@ -131,10 +192,25 @@ func hiddenLines(lines []string) []bool {
 	return out
 }
 
+// loneCR は、行の中に単独の CR (後ろに LF の無い \r) があるか。CommonMark では単独の CR も行を終えるが、
+// 行を分ける側 (splitLineEnds) は \r\n と \n だけで分けるので、その後ろで始まるフェンスやコメントを見ない。
+func loneCR(lines []string) bool {
+	for _, l := range lines {
+		if strings.Contains(l, "\r") {
+			return true
+		}
+	}
+	return false
+}
+
 // plainTableAt は、start の行から始まる表が、行の頭の | から始まる cols 列の見出し行と、同じ列の数の区切り行を持ち、
 // 見出し行の直前が空行か見出しの行か (区切り行の無い・列の数の違う | の行の塊は GFM の表にならない。直前が箇条書きの項目や
 // 引用の段落の行だと、| の行はその段落の続き (遅延継続) になり、表にならない。地の文の段落の直後の表は描き手によって読みが違うので、
 // 直前の行は空行と見出しだけを受ける)。
+//
+// 区切り行の空白は半角の空白とタブだけを空白と読み (GFM の区切り行。読む側の isSeparatorRow は JavaScript の空白も読む)、
+// 見出し行と区切り行の行末に半角の空白とタブ以外の空白類 (全角の空白・NBSP など) があれば表と見ない (GFM はそれを最後のセルと読み、
+// 見出し行と区切り行の列の数が合わなくなりうる)。
 func plainTableAt(lines []string, start, cols int) bool {
 	if start+1 >= len(lines) || !strings.HasPrefix(lines[start], "|") || !strings.HasPrefix(lines[start+1], "|") {
 		return false
@@ -142,14 +218,22 @@ func plainTableAt(lines []string, start, cols int) bool {
 	if start > 0 && strings.Trim(lines[start-1], " \t") != "" && !isHeadingLine(lines[start-1], 1, 6) {
 		return false
 	}
-	return len(splitTableRow(lines[start])) == cols && isSeparatorRow(lines[start+1]) && len(splitTableRow(lines[start+1])) == cols
+	for _, l := range lines[start : start+2] {
+		if jsTrimEnd(l) != strings.TrimRight(l, " \t") {
+			return false
+		}
+	}
+	return len(splitTableRow(lines[start])) == cols && plainSeparatorRe.MatchString(lines[start+1]) && len(splitTableRow(lines[start+1])) == cols
 }
+
+// plainSeparatorRe は GFM の区切り行で、読む側の isSeparatorRow とも読みの合うもの (- は 3 文字以上・空白は半角の空白とタブだけ)。
+var plainSeparatorRe = regexp.MustCompile(`^\|[ \t]*:?-{3,}:?[ \t]*(\|[ \t]*:?-{3,}:?[ \t]*)*\|?[ \t]*$`)
 
 // tableIntact は、行を足した後の本文 lines で冒頭の不変条件が成り立つか。head は節の見出しの行、added は足した行
 // (節の見出し・空行を含んでよい)。見出しは行の頭から書いてあること (字下げのある見出しは箇条書きの項目やインデントのコードの中でありうる)。
 // 足した行のうち空行でないものは、節の見出しの行か表の行で、足した最後の空行でない行が表の最後の行になる。
 func tableIntact(lines []string, heading string, head int, added []int, cols int) bool {
-	if len(added) == 0 || head < 0 || headingAt(lines, heading) != head || !strings.HasPrefix(lines[head], "#") {
+	if len(added) == 0 || head < 0 || loneCR(lines) || headingAt(lines, heading) != head || !strings.HasPrefix(lines[head], "#") {
 		return false
 	}
 	t := firstSectionTable(lines, heading)

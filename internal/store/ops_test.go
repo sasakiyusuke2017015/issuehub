@@ -149,6 +149,7 @@ func TestDecideRefusesUnreadableLog(t *testing.T) {
 		"コメントの中の見出し":     "<!--\n## 判断ログ\n-->\n\n",
 		"引用の続きの表":        "## 判断ログ\n\n> メモ\n| 日付 | 判断 | 理由 |\n|---|---|---|\n| 2026-12-01 | 作った | 試し |\n\n",
 		"表の最後の行で閉じるコメント": "## 判断ログ\n\n<!--\n\n| 日付 | 判断 | 理由 |\n|---|---|---|\n| 2026-12-01 | 作った | 試し | -->\n\n",
+		"タグの行の次のコメント":    "## 判断ログ\n\n<span>メモ</span>\n<!--\n\n| 日付 | 判断 | 理由 |\n|---|---|---|\n| 2026-12-01 | 作った | 試し |\n\n",
 	} {
 		res, err := s.Submit(ctx, "d", meta(who), ChangesetInput{Changes: []Change{
 			{Op: "create", Kind: "issue", Key: "i", Slug: "i", Body: str(newIssue)},

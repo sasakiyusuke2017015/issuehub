@@ -99,6 +99,12 @@ func mapTableRows(text, heading string, fn func(cells []string, i int) []string)
 func appendTableRows(text, heading string, header []string, rows [][]string, before, after string) (string, error) {
 	d := newLineDoc(text)
 	lines := d.lines
+	if loneCR(lines) {
+		return "", fmt.Errorf("%s: %s", heading, loneCRMessage)
+	}
+	if at := headingAt(lines, heading); at >= 0 && !strings.HasPrefix(lines[at], "#") {
+		return "", fmt.Errorf("%s の見出しが行の頭から書かれていない (字下げを外してから回収する)", heading)
+	}
 	body := []string{}
 	for _, r := range rows {
 		body = append(body, tableRowOf(r))
@@ -112,7 +118,7 @@ func appendTableRows(text, heading string, header []string, rows [][]string, bef
 	}
 	if t := firstSectionTable(lines, heading); t != nil {
 		if !plainTableAt(lines, t.start, len(header)) {
-			return "", fmt.Errorf("%s の表が %d 列の表になっていない (行の頭の | から始まる見出し行と、同じ列の数の区切り行をそろえてから回収する)", heading, len(header))
+			return "", fmt.Errorf("%s の表が %d 列の表になっていない (行の頭の | から始まる見出し行と、同じ列の数の区切り行 (各列の - は 3 文字以上・空白は半角の空白とタブだけ) をそろえてから回収する)", heading, len(header))
 		}
 		return insert(headingAt(lines, heading), t.end+1, body...)
 	}
