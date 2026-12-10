@@ -90,7 +90,8 @@ func checkUTF8(what, s string) error {
 // bom は UTF-8 の BOM (U+FEFF)。
 const bom = "\xef\xbb\xbf"
 
-// readText はファイルから読んだ本文の先頭の BOM を 1 つ取り除き、UTF-8 かを確かめる (サーバも先頭の BOM を取り除いて読む)。
+// readText はファイルから読んだ本文の先頭の BOM を 1 つ取り除き、UTF-8 かを確かめる (サーバの書く口は BOM で始まる本文を
+// 断るので、送る前に取り除く)。
 func readText(what string, raw []byte) (string, error) {
 	s := string(contentOf(raw))
 	return s, checkUTF8(what, s)
