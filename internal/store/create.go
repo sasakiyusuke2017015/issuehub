@@ -20,6 +20,9 @@ type IssueInput struct {
 
 // CreateIssue は起票と、その最小のフローを 1 つの版で作る。Created の "issue" が起票の ID。
 func (s *Store) CreateIssue(ctx context.Context, project string, meta WriteMeta, in IssueInput) (WriteResult, error) {
+	if err := meta.Who.Allows(project); err != nil {
+		return WriteResult{}, err
+	}
 	title := strings.Join(strings.Fields(in.Title), " ")
 	if title == "" {
 		return WriteResult{}, invalid("invalid", "題名が空", nil)
@@ -56,6 +59,9 @@ type NoteInput struct {
 
 // CreateNote はメモを作る。Created の "note" がメモの ID。本文は検査しない (題名だけを見る)。
 func (s *Store) CreateNote(ctx context.Context, project string, meta WriteMeta, in NoteInput) (WriteResult, error) {
+	if err := meta.Who.Allows(project); err != nil {
+		return WriteResult{}, err
+	}
 	if core.NoteTitle(in.Body) == "" {
 		return WriteResult{}, invalid("invalid", "メモの本文が空", nil)
 	}
@@ -91,6 +97,9 @@ func reviewSlug(s string) string {
 
 // CreateReview は対象版の入った Review の下書きを作る (依頼中の印が付く)。Created の "review" が ID。
 func (s *Store) CreateReview(ctx context.Context, project string, meta WriteMeta, in ReviewInput) (WriteResult, error) {
+	if err := meta.Who.Allows(project); err != nil {
+		return WriteResult{}, err
+	}
 	bad := func(msg string) (WriteResult, error) { return WriteResult{}, invalid("invalid", msg, nil) }
 	switch {
 	case (in.Target == "") == (in.TargetSHA == ""):
@@ -175,6 +184,10 @@ type RecordInput struct {
 
 // CreateRecord は記録を 1 件作る。Created の key は記録の種類 (plan・issue・audit・flow・review)。
 func (s *Store) CreateRecord(ctx context.Context, project string, meta WriteMeta, in RecordInput) (WriteResult, error) {
+	// 書けない token には入力の中身の当否を返さない (権限を欄の検査より先に見る。作る口はどれも同じ)
+	if err := meta.Who.Allows(project); err != nil {
+		return WriteResult{}, err
+	}
 	if in.Kind != "review" && (in.Target != "" || in.TargetSHA != "" || in.BaseSHA != "" || in.PR != 0 || in.Plan != "" || in.ReviewKind != "") {
 		return WriteResult{}, invalid("invalid", "target・targetSha・baseSha・pr・plan・reviewKind は Review を作るときだけ", nil)
 	}

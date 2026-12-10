@@ -44,6 +44,72 @@ type writeCall struct {
 
 const apiIssue = "# {{id}}: API から起票\n\n| 項目 | 値 |\n|---|---|\n| 優先度 | P2 |\n| 作成日時 | 2026-12-08 10:00 JST |\n\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n"
 
+// 書けない token (読むだけ) には、入力の中身の当否を返さない: どの書く口も、認証 → 権限 → 入力の検査の順で、悪い入力でも 403。
+func TestReadTokenGets403BeforeInputChecks(t *testing.T) {
+	srv, st, _ := newServerFull(t)
+	ctx := context.Background()
+	r, err := st.CreateToken(ctx, "sample", "test/r", "read", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const (
+		p       = "/api/v1/projects/sample"
+		ops     = p + "/records/P-0001/ops/"
+		jsonBOM = "\\" + "ufeff" // JSON の文字列の中の U+FEFF のエスケープ
+	)
+	before := projectVersionOf(t, st)
+	for _, c := range []struct{ name, path, body string }{
+		{"変更のまとまり (きれい)", p + "/changesets", `{"changes":[{"op":"create","kind":"note","body":"# メモ"}]}`},
+		{"変更のまとまりの message に NUL", p + "/changesets", `{"message":"a\u0000b","changes":[{"op":"create","kind":"note","body":"# メモ"}]}`},
+		{"変更のまとまりの知らない欄", p + "/changesets", `{"changes":[],"x":1}`},
+		{"変更のまとまりの BOM の本文", p + "/changesets", `{"changes":[{"op":"create","kind":"note","body":"` + jsonBOM + `# メモ"}]}`},
+		{"UTF-8 でない要求", p + "/notes", "{\"body\":\"# bad \xff\"}"},
+		{"読めない JSON", p + "/issues", `{"title":`},
+		{"dryRun の打ち間違い", p + "/notes?dryRun=x", `{"body":"# メモ"}`},
+		{"起票の題名に NUL", p + "/issues", `{"title":"題\u0000"}`},
+		{"起票の題名が空", p + "/issues", `{"title":""}`},
+		{"メモの本文に NUL", p + "/notes", `{"body":"# メモ\u0000"}`},
+		{"メモの本文が空", p + "/notes", `{"body":""}`},
+		{"記録の slug に NUL", p + "/records", `{"kind":"audit","slug":"a\u0000b"}`},
+		{"記録 (issue) の slug に NUL", p + "/records", `{"kind":"issue","slug":"a\u0000b"}`},
+		{"記録の slug が無い", p + "/records", `{"kind":"plan"}`},
+		{"記録の kind が違う", p + "/records", `{"kind":"nope","slug":"a"}`},
+		{"記録の BOM の本文", p + "/records", `{"kind":"audit","slug":"a","title":"t","body":"` + jsonBOM + `# x"}`},
+		{"Review の対象版が無い", p + "/records", `{"kind":"review"}`},
+		{"Review の slug の形", p + "/records", `{"kind":"review","target":"P-0001@1","slug":"a b"}`},
+		{"操作 (きれい)", ops + "priority", `{"priority":"P1"}`},
+		{"操作の語彙の外", ops + "priority", `{"priority":"P9"}`},
+		{"操作が使わない欄", ops + "priority", `{"priority":"P1","reason":"x"}`},
+		{"操作の世代の無い base", ops + "priority", `{"base":1,"priority":"P1"}`},
+		{"知らない操作", ops + "nope", `{}`},
+		{"操作の row に NUL", ops + "row", `{"row":"PR\u00001","state":"実装中"}`},
+	} {
+		req, _ := http.NewRequest("POST", srv.URL+c.path, strings.NewReader(c.body))
+		req.Header.Set("Authorization", "Bearer "+r)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if res.StatusCode != 403 || !strings.Contains(string(raw), `"code":"forbidden"`) {
+			t.Errorf("%s: %d %.200s", c.name, res.StatusCode, raw)
+		}
+	}
+	if v := projectVersionOf(t, st); v != before {
+		t.Fatalf("版が %d → %d に進んだ", before, v)
+	}
+}
+
+func projectVersionOf(t *testing.T, st *store.Store) int64 {
+	t.Helper()
+	var v int64
+	if err := st.Pool.QueryRow(context.Background(), "SELECT version FROM projects WHERE id = 'sample'").Scan(&v); err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
 func TestWritesMatchOpenAPI(t *testing.T) {
 	srv, st, logs := newServerFull(t)
 	s := loadSpec(t)

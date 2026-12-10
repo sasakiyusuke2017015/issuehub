@@ -258,6 +258,45 @@ func TestCreateChecksSourceFieldsBeforeMessage(t *testing.T) {
 	}
 }
 
+// 読むだけの token には、作る口と操作の口が欄の検査より先に 403 を返す (入力の中身の当否を返さない)。
+func TestReadPrincipalGets403BeforeFieldChecks(t *testing.T) {
+	s := newStore(t)
+	importSample(t, s)
+	value, err := s.CreateToken(ctx, "sample", "test/r", "read", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	who, err := s.Authenticate(ctx, value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := meta(who)
+	for name, call := range map[string]func() error{
+		"起票の題名に NUL": func() error { _, err := s.CreateIssue(ctx, "sample", m, IssueInput{Title: "題\x00"}); return err },
+		"起票の題名が空":    func() error { _, err := s.CreateIssue(ctx, "sample", m, IssueInput{}); return err },
+		"メモの本文に NUL": func() error { _, err := s.CreateNote(ctx, "sample", m, NoteInput{Body: "# メモ\x00"}); return err },
+		"メモの本文が空":    func() error { _, err := s.CreateNote(ctx, "sample", m, NoteInput{}); return err },
+		"記録の slug": func() error {
+			_, err := s.CreateRecord(ctx, "sample", m, RecordInput{Kind: "audit", Slug: "a b"})
+			return err
+		},
+		"記録の種類":       func() error { _, err := s.CreateRecord(ctx, "sample", m, RecordInput{Kind: "nope"}); return err },
+		"Review の対象版": func() error { _, err := s.CreateReview(ctx, "sample", m, ReviewInput{}); return err },
+		"操作の語彙の外": func() error {
+			_, err := s.Op(ctx, "sample", "P-0001", "priority", m, OpInput{Priority: str("P9")})
+			return err
+		},
+		"変更のまとまりの message": func() error {
+			_, err := s.Submit(ctx, "sample", m, ChangesetInput{Message: "a\x00"})
+			return err
+		},
+	} {
+		if e := storeError(t, call()); e.Status != 403 || e.Code != "forbidden" {
+			t.Errorf("%s: %d %s %s", name, e.Status, e.Code, e.Message)
+		}
+	}
+}
+
 // 書く口の BOM の決まり (OpenAPI の body の説明と同じ): 記録の本文の先頭になる本文 (変更のまとまり・メモ・plan・audit・
 // flow の記録の口) は先頭が U+FEFF なら 422 invalid。起票の口の body はヘッダの後ろに置くので、記録の本文の先頭にならない。
 func TestWriteBodiesStartingWithBOM(t *testing.T) {

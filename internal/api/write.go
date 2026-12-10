@@ -114,6 +114,10 @@ func (s *server) readWrite(req *http.Request) (store.WriteMeta, []byte, error) {
 	if err != nil {
 		return store.WriteMeta{}, nil, err
 	}
+	// 書けない token には入力の中身の当否を返さない (認証 → 権限 → 入力の検査の順)。store も書く前に同じ権限を確かめる
+	if err := who.Allows(req.PathValue("project")); err != nil {
+		return store.WriteMeta{}, nil, err
+	}
 	q, err := query(req)
 	if err != nil {
 		return store.WriteMeta{}, nil, err
