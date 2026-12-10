@@ -38,7 +38,9 @@ const usage = `使い方:
   API に書く (ISSUEHUB_URL・ISSUEHUB_TOKEN。--json で結果を JSON で出す。操作は --base <版> --base-generation <世代> か --base-generation <世代> だけを付けられる):
     issuehub issues new <project> <slug> [--title <題名>] [--from <ファイル>]
     issuehub <plans|audits|flows> new <project> <slug> [--title <題名>] [--from <ファイル>]
-                                       本文を省くと題名だけの形、題名を省くと slug を題名にする (本文の ID は {{id}})
+                                       本文を省くと題名だけの形、題名を省くと slug を題名にする (本文の ID は {{id}})。
+                                       Plan は ## 系譜 に「回収 | <起票の ID>」を書いた本文を --from で渡す (題名だけの Plan は
+                                       どのフローにも入らないので 422)
     issuehub reviews new <project> (--target <ID>@<改訂> | --target-sha <40 桁> --base-sha <40 桁> [--pr <番号>] [--plan <Plan の ID>])
                          [--kind review|code-review] [--slug <slug>] [--from <ファイル>]   依頼中の下書きを作る
     issuehub records push [<dir>] -m <メッセージ> [--draft <Review の ID>] [--dry-run]
