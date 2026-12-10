@@ -253,6 +253,41 @@ func TestCreateChecksSourceFieldsBeforeMessage(t *testing.T) {
 	}
 }
 
+// 書く口の BOM の決まり (OpenAPI の body の説明と同じ): 記録の本文の先頭になる本文 (変更のまとまり・メモ・plan・audit・
+// flow の記録の口) は先頭が U+FEFF なら 422 invalid。起票の口の body はヘッダの後ろに置くので、記録の本文の先頭にならない。
+func TestWriteBodiesStartingWithBOM(t *testing.T) {
+	s := newStore(t)
+	importSample(t, s)
+	who, _ := writerOf(t, s, "sample")
+	const bom = "\xef\xbb\xbf"
+	plan := bom + body(t, s, "sample", "P-0001")
+	for name, call := range map[string]func() error{
+		"変更のまとまり": func() error {
+			_, err := s.Submit(ctx, "sample", meta(who), ChangesetInput{Changes: []Change{{Op: "update", ID: "P-0001", Body: &plan}}})
+			return err
+		},
+		"メモ": func() error {
+			_, err := s.CreateNote(ctx, "sample", meta(who), NoteInput{Body: bom + "# メモ\n"})
+			return err
+		},
+		"記録の口 (audit)": func() error {
+			_, err := s.CreateRecord(ctx, "sample", meta(who), RecordInput{Kind: "audit", Slug: "a", Body: bom + "# 監査: a\n"})
+			return err
+		},
+	} {
+		if e := storeError(t, call()); e.Status != 422 || e.Code != "invalid" || !strings.Contains(e.Message, "BOM") {
+			t.Errorf("%s: %d %s %s", name, e.Status, e.Code, e.Message)
+		}
+	}
+	made, err := s.CreateIssue(ctx, "sample", meta(who), IssueInput{Title: "起票", Body: bom + "本文"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := body(t, s, "sample", made.Created["issue"]); strings.HasPrefix(got, bom) || !strings.Contains(got, "\n"+bom+"本文\n") {
+		t.Fatalf("起票の本文:\n%q", got)
+	}
+}
+
 func TestOpenPlanOutsideFlowIs422WithPlanID(t *testing.T) {
 	s := newStore(t)
 	importSample(t, s)

@@ -67,8 +67,8 @@ func sha256Of(b []byte) string {
 // 置き場の記録のファイルの比べ方は 2 つだけ:
 //   - 中身 (contentOf・contentSum): 先頭の BOM を 1 つ取り除いたもの。控えの SHA-256 とサーバの本文はこの形 (BOM なし) で、
 //     ファイルが控えやサーバの本文と同じか (status・push の送る判定・checkout の事前の確かめ) はどこでも中身で比べる。
-//     push が送る本文も中身 (readText)。サーバは BOM で始まる本文を断るが、断る前に入った本文に備えて、サーバから受けた
-//     本文も中身にしてから書き・比べ・控えのハッシュを取る (serverContent)
+//     push が送る本文も中身 (readText)。サーバの書く口は BOM で始まる本文を断るが、取り込んだ記録 (git の記録のバイト列の
+//     まま) は BOM で始まりうるので、サーバから受けた本文も中身にしてから書き・比べ・控えのハッシュを取る (serverContent)
 //   - 生のバイト列 (sha256Of(raw)): 書く直前に、読んだときから利用者が書き換えていないか (writeFileIn の want) だけに使う
 func contentOf(raw []byte) []byte { return bytes.TrimPrefix(raw, []byte(bom)) }
 

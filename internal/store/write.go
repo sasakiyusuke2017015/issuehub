@@ -541,9 +541,9 @@ func validKey(k string) bool {
 	return validText(k) && !strings.ContainsAny(k, "{}") && !strings.ContainsFunc(k, unicode.IsSpace)
 }
 
-// startsWithBOM は本文の先頭が U+FEFF (BOM) か。記録の本文は BOM で始めない: 置き場 (records push) はファイルの先頭の
-// BOM を 1 つ取り除いた中身をサーバの本文と比べるので、サーバの本文が BOM で始まると、取り出したファイルが編集なしで
-// 「変わった」と読まれる。取り除いて保存すると送った本文と保存した本文が違うので、断る。
+// startsWithBOM は本文の先頭が U+FEFF (BOM) か。書く口は BOM で始まる本文を受けない: 取り除いて保存すると送った本文と
+// 保存した本文が違うので、断る。取り込んだ記録は git の記録のバイト列のままなので BOM で始まりうる (置き場は先頭の BOM を
+// 1 つ取り除いた中身で比べ、操作の口は保存済みの本文の先頭の BOM を外してから書く)。
 func startsWithBOM(s string) bool { return strings.HasPrefix(s, "\xef\xbb\xbf") }
 
 const bomMessage = "本文の先頭に BOM (U+FEFF) がある (記録の本文は BOM で始めない。ファイルなら先頭の BOM を消して送り直す)"

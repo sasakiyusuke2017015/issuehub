@@ -540,7 +540,7 @@
           "id": { "type": "string", "description": "更新・削除する記録の ID (作るときに書くと 422 id_assigned_by_server)" },
           "key": { "type": "string", "description": "作るときだけ。同じ変更の中で {{new:<key>}} として参照する名前 (空白・{・}・NUL を含まない。外れたら 422。更新・削除で送ると 400)" },
           "slug": { "type": "string", "description": "[A-Za-z0-9]+(-[A-Za-z0-9]+)* で 60 文字まで (外れたら 422 invalid_slug)。作るときに省くと題名から作る。削除で送ると 400" },
-          "body": { "type": "string", "description": "文書。作る記録 (メモを除く) の {{id}} と {{new:<key>}} はコードの外だけ置き換える (解決できない {{new:<key>}} は 422)。更新とメモの本文は置き換えず、送った文字のまま保存する (例外は生成物: 系譜の生成行は取り除いて作り直すので、改行は直前の行の改行にそろう)。生成物の行は受け取って捨てる。題名の無いメモは作らない (422)。削除で送ると 400" }
+          "body": { "type": "string", "description": "文書。作る記録 (メモを除く) の {{id}} と {{new:<key>}} はコードの外だけ置き換える (解決できない {{new:<key>}} は 422)。更新とメモの本文は置き換えず、送った文字のまま保存する (例外は生成物: 系譜の生成行は取り除いて作り直すので、改行は直前の行の改行にそろう)。生成物の行は受け取って捨てる。題名の無いメモは作らない (422)。先頭が U+FEFF (BOM) の本文は 422 invalid (取り込んだ記録は BOM で始まりうるが、書く口は BOM で始まる本文を受けない)。削除で送ると 400" }
         }
       },
       "ChangesetInput": {
@@ -562,7 +562,7 @@
           "opId": { "type": "string", "format": "uuid" },
           "slug": { "type": "string", "description": "省くと題名から作る (英字の語が無ければ issue)" },
           "title": { "type": "string", "description": "H1 の起票の ID の後ろにそのまま書く ({{id}}・{{new:<key>}} を置き換えない)" },
-          "body": { "type": "string", "description": "作る記録の本文と同じく {{id}}・{{new:issue}} を置き換える" },
+          "body": { "type": "string", "description": "作る記録の本文と同じく {{id}}・{{new:issue}} を置き換える。H1 とヘッダ表と系譜の後ろに置くので、先頭の U+FEFF (BOM) は記録の本文の先頭にならず、文字として残る" },
           "priority": { "type": "string", "enum": ["", "P0", "P1", "P2", "P3"] },
           "images": { "$ref": "#/components/schemas/Images" }
         }
@@ -572,7 +572,7 @@
         "required": ["body"],
         "properties": {
           "opId": { "type": "string", "format": "uuid" },
-          "body": { "type": "string", "description": "題名は最初の # の行 (無ければ最初の行)。本文は検査しない" }
+          "body": { "type": "string", "description": "題名は最初の # の行 (無ければ最初の行)。本文の形は検査しない。UTF-8 でない・NUL を含む・先頭が U+FEFF (BOM) の本文は 422 invalid" }
         }
       },
       "OpInput": {
@@ -596,7 +596,7 @@
           "undo": { "type": "boolean" },
           "priority": { "type": "string", "enum": ["", "P0", "P1", "P2", "P3"] },
           "title": { "type": "string" },
-          "body": { "type": "string", "description": "issue-update・ng-issue: 起票の系譜の表より後ろの本文" },
+          "body": { "type": "string", "description": "issue-update・ng-issue: 起票の系譜の表より後ろの本文 (記録の本文の先頭にはならないので、先頭の U+FEFF (BOM) も文字として残る)。操作は保存済みの本文から次の本文を作り、取り込んだ記録の本文の先頭の BOM は 1 つ外して BOM なしで保存する" },
           "images": { "$ref": "#/components/schemas/Images" },
           "due": { "type": "string", "format": "date" }
         }
@@ -742,7 +742,7 @@
           "kind": { "type": "string", "enum": ["plan", "issue", "audit", "flow", "review"] },
           "slug": { "type": "string", "description": "plan・audit・flow は要る。Review は省くと <対象の slug>-<種類> (コードレビューは code-review-<sha の先頭 8 桁>)" },
           "title": { "type": "string", "description": "省くと slug を題名にする (本文を渡したときは本文の H1 のまま)" },
-          "body": { "type": "string", "description": "省くと題名だけの形で作る。本文の ID は {{id}}" },
+          "body": { "type": "string", "description": "省くと題名だけの形で作る。本文の ID は {{id}}。plan・audit・flow の本文の先頭が U+FEFF (BOM) なら 422 invalid (issue は起票の口の body と同じ)" },
           "target": { "type": "string", "description": "Review: 計画レビューの対象版 <Plan か Audit の ID>@<改訂> (本文のある改訂だけ。履歴なしは 422 revision_unavailable)" },
           "targetSha": { "type": "string", "description": "Review: コードレビューの対象版 (40 桁)" },
           "baseSha": { "type": "string", "description": "Review: コードレビューの比較元 (40 桁。targetSha と一緒に要る)" },
