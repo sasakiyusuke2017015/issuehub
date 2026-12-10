@@ -14,6 +14,7 @@
 | 関係 | 相手 | 備考 |
 |---|---|---|
 | 対象 | P-0001 | レビュー 43（R-new52）の B90〜B93 の直しの再レビュー。直前の差分は `git diff 635cfa7f 3f3e226c -- core internal`。記録の HEAD fd47a0a と対象版の差は outputs/ だけ |
+| 派生先 | I-new-html-block-nested-starts-refused | 生成 |
 | 派生先 | I-new-list-fence-correct-forms-refused | 生成 |
 
 ## 依頼
