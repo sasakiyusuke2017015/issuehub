@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -45,6 +46,143 @@ func TestEmptyProjectIssuesNewMakesFlow(t *testing.T) {
 	}
 	if r := runWith(client, "records", "line", "trial", "I-0001"); r.code != 0 || !strings.Contains(r.stdout, "F-0001") {
 		t.Fatalf("records line = %+v", r)
+	}
+}
+
+// Plan の検証 1b が送る fixtures/write/ の本文を、手順の順に記録 0 件の trial へ送り、状態の番号・作る ID・版を照らす。
+// plan-with-issue の Plan は判断ログを持たないので、論点の決定が判断ログの表を足して通ることもここで見る。
+func TestVerify1bFixtures(t *testing.T) {
+	vars := map[string]string{"ISSUEHUB_DATABASE_URL": dbtest.URL(t), "ISSUEHUB_BACKUP_DIR": t.TempDir()}
+	for _, args := range [][]string{{"migrate"}, {"projects", "create", "trial", "--forge", "gitea", "--repo", "owner/issuehub-trial", "--base-branch", "main"}} {
+		if r := runWith(vars, args...); r.code != 0 {
+			t.Fatalf("%v = %+v", args, r)
+		}
+	}
+	token := func(scope string) string {
+		t.Helper()
+		r := runWith(vars, "tokens", "create", "--project", "trial", "--scope", scope, "--name", "verify/"+scope)
+		if r.code != 0 {
+			t.Fatalf("tokens create %s (code %d)", scope, r.code)
+		}
+		return strings.TrimSpace(r.stdout)
+	}
+	w, rd := token("write"), token("read")
+	st, err := store.Open(context.Background(), vars["ISSUEHUB_DATABASE_URL"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	srv := httptest.NewServer(api.New(st, slog.New(slog.NewTextHandler(io.Discard, nil))))
+	defer srv.Close()
+	client := map[string]string{"ISSUEHUB_URL": srv.URL, "ISSUEHUB_TOKEN": w}
+
+	type reply struct {
+		status int
+		res    store.WriteResult
+		err    struct {
+			Code    string `json:"code"`
+			Details any    `json:"details"`
+		}
+		raw string
+	}
+	send := func(name, bearer string) reply {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join("..", "..", "fixtures", "write", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req, _ := http.NewRequest("POST", srv.URL+"/api/v1/projects/trial/changesets", strings.NewReader(string(b)))
+		req.Header.Set("Content-Type", "application/json")
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(resp.Body)
+		out := reply{status: resp.StatusCode, raw: string(raw)}
+		if resp.StatusCode == 201 {
+			_ = json.Unmarshal(raw, &out.res)
+		} else {
+			_ = json.Unmarshal(raw, &out.err)
+		}
+		return out
+	}
+	ok := func(args ...string) string {
+		t.Helper()
+		r := runWith(client, args...)
+		if r.code != 0 {
+			t.Fatalf("%v = %+v", args, r)
+		}
+		return r.stdout
+	}
+	records := func(r reply) string { return strings.Join(r.res.Records, " ") }
+
+	if r := send("issue.json", ""); r.status != 401 || r.err.Code != "unauthorized" {
+		t.Fatalf("token なし: %d %s", r.status, r.raw)
+	}
+	if r := send("issue.json", rd); r.status != 403 || r.err.Code != "forbidden" {
+		t.Fatalf("read: %d %s", r.status, r.raw)
+	}
+	if r := send("issue.json", w); r.status != 201 || r.res.Created["a"] != "I-0001" || records(r) != "F-0001 I-0001" || r.res.Version != 1 {
+		t.Fatalf("issue.json: %d %s", r.status, r.raw)
+	}
+	if f := ok("records", "get", "trial", "F-0001"); !strings.Contains(f, "| I-0001 |  | 起票 |  |") {
+		t.Fatalf("F-0001:\n%s", f)
+	}
+	if r := send("with-id.json", w); r.status != 422 || r.err.Code != "id_assigned_by_server" {
+		t.Fatalf("with-id.json: %d %s", r.status, r.raw)
+	}
+	if r := send("plan-with-issue.json", w); r.status != 201 || r.res.Created["i1"] != "I-0002" || r.res.Created["p"] != "P-0001" || r.res.Version != 2 {
+		t.Fatalf("plan-with-issue.json: %d %s", r.status, r.raw)
+	}
+	if l := ok("records", "line", "trial", "P-0001"); !strings.HasPrefix(l, "F-0002 ") || !strings.Contains(l, "P-0001") {
+		t.Fatalf("records line:\n%s", l)
+	}
+	if r := send("broken.json", w); r.status != 422 || r.err.Code != "check_failed" || !strings.Contains(fmt.Sprint(r.err.Details), "## 系譜 が無い") {
+		t.Fatalf("broken.json: %d %s", r.status, r.raw)
+	}
+	// 論点の決定 (判断ログの無い Plan に表を足して入れる)
+	ok("records", "decide", "trial", "P-0001", "論点 1", "a", "--reason", "確認用")
+	if p := ok("records", "get", "trial", "P-0001"); !strings.Contains(p, "| 論点 1 | どちらで進めるか | a. 甲 b. 乙 | a | 確認用 |") ||
+		!strings.Contains(p, "## 判断ログ\n\n| 日付 | 判断 | 理由 |\n|---|---|---|\n| ") || !strings.Contains(p, " | 論点 1: a | 確認用 |\n\n## 進捗") {
+		t.Fatalf("decide:\n%s", p)
+	}
+	if turn := ok("turn", "list", "trial", "--json"); !strings.Contains(turn, `"decide":[]`) && !strings.Contains(turn, `"decide": []`) {
+		t.Fatalf("論点 1 が人の番に残る:\n%s", turn)
+	}
+	// 台帳
+	r := send("ledger.json", w)
+	if r.status != 201 || r.res.Created["ledger"] != "V" {
+		t.Fatalf("ledger.json: %d %s", r.status, r.raw)
+	}
+	a, b, hold := r.res.Created["a"], r.res.Created["b"], r.res.Created["hold"]
+	if p := ok("records", "get", "trial", a); !strings.Contains(p, "| ステータス | 🟢 マージ済み（検証中） |") {
+		t.Fatalf("台帳 A:\n%s", p)
+	}
+	audit := ok("audit", "list", "trial", "--json")
+	var rep struct {
+		Reports []struct{ Kind, Plan, ID string } `json:"reports"`
+	}
+	if err := json.Unmarshal([]byte(audit), &rep); err != nil {
+		t.Fatal(err)
+	}
+	kinds := map[string]string{}
+	for _, x := range rep.Reports {
+		if x.Plan == hold {
+			kinds[x.ID] += x.Kind + " "
+		}
+	}
+	if !strings.Contains(kinds["検証 2"], "overdue") || strings.Contains(kinds["検証 1"], "overdue") || strings.Contains(kinds["検証 1"], "trigger-reached") {
+		t.Fatalf("保留の確認の audit: %v", kinds)
+	}
+	ok("records", "row", "trial", "V", "V-001", "--state", "済み", "--ref", "2026-12-10 verify 確認用")
+	for _, id := range []string{a, b} {
+		if p := ok("records", "get", "trial", id); !strings.Contains(p, "| ステータス | ✅ 検証完了 |") {
+			t.Fatalf("%s:\n%s", id, p)
+		}
 	}
 }
 
