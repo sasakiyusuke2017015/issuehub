@@ -42,17 +42,25 @@ func postJSON(e env, url string, in any) (store.WriteResult, error) {
 			time.Sleep(postRetryWait * time.Duration(attempt))
 		}
 		res, outcome, err := postOnce(url, token, body)
-		if err == nil || outcome == postFinal {
-			return res, err
+		if err == nil {
+			return res, nil
+		}
+		if outcome == postFinal {
+			return res, unknownNote(err, unknown)
 		}
 		unknown = unknown || outcome == postUnknown
 		last = err
 	}
-	if unknown {
-		// 送り直しを使い切った。先の試行が入っていれば、同じコマンドを流し直すと別の opId で二重に入る
-		return res, fmt.Errorf("%w (先の送信は応答の前に切れたので、入っているかもしれない。流し直す前に changesets list か記録の一覧で確かめる)", last)
+	return res, unknownNote(last, unknown)
+}
+
+// unknownNote は、先の試行に入ったか分からない失敗があったとき、最後の誤り (送り直しを使い切った・断られて止めた) に
+// 確かめる案内を足す。先の試行が入っていれば、同じコマンドを流し直すと別の opId で二重に入る。
+func unknownNote(err error, unknown bool) error {
+	if !unknown {
+		return err
 	}
-	return res, last
+	return fmt.Errorf("%w (先の送信は応答の前に切れたので、入っているかもしれない。流し直す前に changesets list か記録の一覧で確かめる)", err)
 }
 
 const postAttempts = 3

@@ -144,19 +144,26 @@ func TestWriteCommands(t *testing.T) {
 	}
 }
 
-// 送り直しを使い切ったとき、先の試行に入ったか分からない失敗 (応答の前に切れた) があれば、最後の誤りに
-// 「入っているかもしれないので確かめる」を足す。どれも 503 (入れる前に断った) なら足さない。
+// 送り直しが失敗で終わったとき (使い切った・断られて止めた)、先の試行に入ったか分からない失敗 (応答の前に切れた) が
+// あれば、最後の誤りに「入っているかもしれないので確かめる」を足す。どれも 503 (入れる前に断った) なら足さない。
 func TestWriteRetryExhaustedTellsUnknown(t *testing.T) {
 	prev := postRetryWait
 	postRetryWait = 0
 	defer func() { postRetryWait = prev }()
 	for _, c := range []struct {
 		name    string
-		cutFrom int // この回より前の試行は応答の前に接続を切る
+		cutFrom int    // この回より前の試行は応答の前に接続を切る
+		status  int    // 切らない試行の応答
+		body    string // 切らない試行の応答の本文
+		calls   int
+		code    string
 		unknown bool
 	}{
-		{"1 回目が切れて残りは 503", 1, true},
-		{"どれも 503", 0, false},
+		{"1 回目が切れて残りは 503", 1, 503, `{"error":"止めている (少し待って送り直す)","code":"shutting_down"}`, 3, "shutting_down", true},
+		{"どれも 503", 0, 503, `{"error":"止めている (少し待って送り直す)","code":"shutting_down"}`, 3, "shutting_down", false},
+		{"1 回目が切れて 2 回目は 409", 1, 409, `{"error":"版が違う","code":"conflict"}`, 2, "conflict", true},
+		{"1 回目が切れて 2 回目は 422", 1, 422, `{"error":"本文が違う","code":"invalid_body"}`, 2, "invalid_body", true},
+		{"切れずに 409", 0, 409, `{"error":"版が違う","code":"conflict"}`, 1, "conflict", false},
 	} {
 		calls := 0
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -166,12 +173,12 @@ func TestWriteRetryExhaustedTellsUnknown(t *testing.T) {
 				conn.Close()
 				return
 			}
-			w.WriteHeader(503)
-			io.WriteString(w, `{"error":"止めている (少し待って送り直す)","code":"shutting_down"}`)
+			w.WriteHeader(c.status)
+			io.WriteString(w, c.body)
 		}))
 		r := runWith(map[string]string{"ISSUEHUB_URL": srv.URL, "ISSUEHUB_TOKEN": "ih_test"}, "notes", "add", "sample", "# メモ")
 		srv.Close()
-		if r.code != 2 || calls != 3 || !strings.Contains(r.stderr, "shutting_down") {
+		if r.code != 2 || calls != c.calls || !strings.Contains(r.stderr, c.code) {
 			t.Fatalf("%s: %+v (%d 回送った)", c.name, r, calls)
 		}
 		if got := strings.Contains(r.stderr, "入っているかもしれない"); got != c.unknown {
