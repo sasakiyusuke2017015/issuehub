@@ -769,7 +769,7 @@ func (w *writer) humanState(pd *pending, prev *modelRec) error {
 			}
 		}
 		if len(diffs) > 0 {
-			return invalid("generated_changed", rec.id+": 生成物を手で変えている (生成物はサーバが導く)", prefixed(rec.id, diffs))
+			return invalid("generated_changed", rec.id+": 生成物は手で変えない (生成物はサーバが導く)", prefixed(rec.id, diffs))
 		}
 	}
 	return nil

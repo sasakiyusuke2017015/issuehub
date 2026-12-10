@@ -304,6 +304,10 @@ func TestBrokenChangesAre422AndWriteNothing(t *testing.T) {
 		if e, ok := err.(*Error); !ok || e.Status != 422 {
 			t.Errorf("%s: %v", name, err)
 		}
+		// 生成物の誤りの文は、Plan の検証 1b の手順が見る字 (生成物は手で変えない) を含む
+		if e, ok := err.(*Error); ok && name == "生成物を手で変える" && (e.Code != "generated_changed" || e.Message != "P-0001: 生成物は手で変えない (生成物はサーバが導く)") {
+			t.Errorf("%s: %s %s", name, e.Code, e.Message)
+		}
 	}
 	// 実装の持ち主の無いコード行を残す変更 (フローが行を指定して持つ Plan に、どのフローにも載らない行を足す)
 	flow := body(t, s, "sample", "F-0001")
