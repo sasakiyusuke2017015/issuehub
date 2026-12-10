@@ -621,14 +621,14 @@ func cmdRecordsCheckout(e env, args []string) error {
 			continue
 		}
 		if err != nil {
-			return checkoutStopped(err, d.ID+" ("+path+") を書けなかった", written)
+			return checkoutStopped(err, d.ID+" ("+path+") を書けなかった", written, oldErr == nil)
 		}
 		written++
 		st.Records = append(st.Records, fileRecord{ID: d.ID, Kind: d.Kind, Slug: d.Slug, Revision: d.Revision, Version: d.Version, Path: path, SHA256: sha256Of([]byte(d.Body))})
 		fmt.Fprintln(e.stdout, path)
 	}
 	if err := saveState(root, stateFile, st); err != nil {
-		return checkoutStopped(err, "控えを書けなかった", written)
+		return checkoutStopped(err, "控えを書けなかった", written, oldErr == nil)
 	}
 	for _, p := range left {
 		fmt.Fprintf(e.stderr, "古い名前のファイルが残っている (%s)。要らなければ消す\n", p)
@@ -647,9 +647,14 @@ func cmdRecordsCheckout(e env, args []string) error {
 }
 
 // checkoutStopped は checkout が本文か控えの書き込みの途中で止まったときの誤り。書いた本文は取り出す本文と同じなので、
-// 同じ checkout を流し直せば (事前の確かめで止まらずに) 本文と控えが揃う。
-func checkoutStopped(err error, what string, written int) error {
-	return fmt.Errorf("%s: %v。%d 件の本文は書いたが、控えは前のまま (書いた記録は records status に変更と出る)。原因を直してから同じ records checkout を流し直す", what, err, written)
+// 同じ checkout を流し直せば (事前の確かめで止まらずに) 本文と控えが揃う。hadState は前の控えがあったか (無ければ控えは
+// まだ無く、置き場は status と push で扱えない)。
+func checkoutStopped(err error, what string, written int, hadState bool) error {
+	state := "控えは前のまま (書いた記録は records status に変更と出る)"
+	if !hadState {
+		state = "控えはまだ無い (この置き場は records status と push で扱えない)"
+	}
+	return fmt.Errorf("%s: %v。%d 件の本文は書いたが、%s。原因を直してから同じ records checkout を流し直す", what, err, written, state)
 }
 
 // checkout の案内の部品 (事前の確かめと、書く直前に変わって残したファイルで同じ文を使う)。
