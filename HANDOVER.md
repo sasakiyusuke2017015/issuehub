@@ -1,4 +1,4 @@
-# 引き継ぎ（2026-12-07）
+# 引き継ぎ（2026-12-08）
 
 ai_edu のセッションで進めていた issuehub の計画を、このリポジトリに移した。ここからは、このフォルダを開いたセッションで計画・レビュー・実装を続ける。
 
@@ -26,18 +26,24 @@ ai_edu のセッションで進めていた issuehub の計画を、このリポ
 
 ## 次にやること
 
-### 1. PR 2（実装中）
+### 1. PR 3（着手）
 
-ブランチ `feature/extract-issueflow-pr2`（main の上）。DB の migration（`migrations/0001_records.sql`）・`issuehub migrate`・取り込みと書き出し（`projects import`・`export [--legacy]`・`parity`）・読む API（`/api/v1/`。定義は `internal/api/openapi.json`）・コマンドの読む口（`records list|get`・`<種類> list`・`changesets list`）・`serve`・`version` を作った。決めたことと取り込みの結果は P-0001 の判断ログ（2026-12-08 の PR 2 の行）。
+ブランチ `feature/extract-issueflow-pr3`（main の上）。書き込み・番号・検査・人が書く状態・版・操作の口・token・メモ・Review の対象版・review-kit・backlog（P-0001 の実装計画の 3）。マージの前に人の確認（認証と書き込みの口）。
+
+- 計画レビューの取り直し待ち（計画 v41。人の `/ask-codex plan`）: Codex の v31〜v40 と Claude Code の途中のレビュー 9 回（R-0057〜R-0059・R-0066〜R-0069・R-0071・R-0072）の NEEDS WORK を直した（検証の手順・切り戻し・`parity` の終了コード・`drop` の振る舞い・プロジェクトの世代・変更ファイルの照会の期間と基準ブランチ・照会の結果を保存するときの世代の照合・復元の手順・branch protection の当て直し・棚の保存の操作・画像の口と本文の書き方・`opId`・slug の形）
+  - v41 は一度起動したが、Codex のクレジット切れで判定が出なかった（下書きは消した。判断ログに記録）。クレジットが戻ったら `/ask-codex plan` で取り直す
+  - 前回の Codex の判定付き Review は R-0070（v40・対象版 `458c5ba0`）。v41 の依頼文では、v40 の対象版からの差分（`git diff 458c5ba09aa58983bbbded6a19aa896564533f88 HEAD -- outputs`）と、R-0070 の `## 対応`・R-0071・R-0072 の `## 対応` を読むよう書く
+  - 計画レビューが APPROVE になったら、PR 3 の実装に入る
+
+### 2. PR 2（マージ済み）
+
+DB の migration（`migrations/0001_records.sql`）・`issuehub migrate`・取り込みと書き出し（`projects import`・`export [--legacy]`・`parity`）・読む API（`/api/v1/`。定義は `internal/api/openapi.json`）・コマンドの読む口・`serve`・`version`。#4 でマージ。コードレビューは v11（Codex）で APPROVE（R-0053）。見送った NICE-TO-HAVE は I-0007〜I-0010。決めたことは P-0001 の判断ログ（2026-12-08 の PR 2 の行）。
 
 - 検査: `go test ./...`。DB を使うテストは `ISSUEHUB_TEST_DATABASE_URL` が要る（無ければ飛ばす。CI は Postgres 16 の service）。手元では `docker run -d --name issuehub-test-pg -e POSTGRES_PASSWORD=test -p 127.0.0.1:55432:5432 postgres:16` を立て、`ISSUEHUB_TEST_DATABASE_URL=postgres://postgres:test@127.0.0.1:55432/postgres`
 - `issuehub migrate` の接続の指定に書けるパスワードは URL の userinfo だけ（ほかは `PGPASSWORD` か `.pgpass`）。pg_dump の接続先は、migration のセッションが実際に繋いだサーバ（相手のアドレス）と、そのセッションの DB・利用者を指定の末尾に足して固定する（足した後の指定を pgx で読み直し、効かなければ止める）
 - 取り込みの確かめ: `ISSUEHUB_DATABASE_URL`・`ISSUEHUB_BACKUP_DIR` を入れて `issuehub migrate` → `issuehub projects import ai-edu-copy ../ai_edu 243759e436bc24d33ae9e8c77b81473a525732f9 --forge gitea --repo sasaki_yusuke/ai_edu` → `issuehub projects parity ai-edu-copy ../ai_edu 243759e4…`（違い 0 件）
-- コードレビュー v1〜v3（Codex・BLOCKED）の指摘は直した（`R-new-`・`R-new2-`・`R-new3-extract-issueflow-code-review.md` の「対応」と判断ログ）。v2 の N2 は起票（`I-new-spaced-row-after-state-change`）。Codex の v4 の前に Claude Code のレビュー（`R-new4-`）を挟んで直した（DN7 は起票 `I-new-note-kind-enum`）。v4（Codex・BLOCKED・`R-new5-`）の DN6・C1・CN2 の残件、v5（Codex・BLOCKED・`R-new6-`）の DN6 と Claude Code の 2 回目（`R-new7-`）の E1・EN1、v6（Codex・BLOCKED・`R-new8-`）の F1〜F3、v7（Codex・BLOCKED・`R-new9-`）の G1〜G3、v8（Codex・BLOCKED・`R-new10-`）の H1、v9（Codex・BLOCKED・`R-new11-`）の H1 の残件と I1 も直した。v9 の後に Claude Code のレビューを 2 回（`R-new12-`・`R-new13-`。どちらも APPROVE）挟み、NICE-TO-HAVE は KN3 のほか直した。v10（Codex・BLOCKED・`R-new14-`）の J1 も直した（起票 `I-new-forge-apibase-url-rules`・`I-new-api-path-redirect-and-timeouts`）。進捗表の PR 2 は `差し戻し` のまま
-- 次: コードレビューの取り直し（人の `/ask-codex pr`。前回は v10）→ APPROVE なら PR（`人の確認: DB の migration`）
-- Plan と食い違う所（計画レビューを取り直すときに直す）: 検証 1a の 4・5 行目の URL `/api/v1/records/ai-edu-copy/<ID>` は、設計の「API の決まり」の `/api/v1/projects/ai-edu-copy/records/<ID>`。検証 1a の 7 行目の「違いは `outputs/README.md` だけ」は、ai_edu の `outputs/` にある記録でないファイル（`_template.md` 5 本・`audits/issueflow-uiux-evidence/` の 6 本）も違いに出る
 
-### 2. PR 1（マージ済み）
+### 3. PR 1（マージ済み）
 
 中核（`core/`）・fixture と照合のテスト・`issuehub dev parity`・CI。仕様の sha・対応の表・照合の結果は P-0001 の判断ログ（2026-12-08）。コードレビューは v7（Codex）で APPROVE（R-0038）。#1・#3 で main にマージ済み。
 
@@ -53,7 +59,7 @@ ai_edu のセッションで進めていた issuehub の計画を、このリポ
 
 origin の `docs/extract-issueflow` は別の端末が push した v19 の下書きまで。手元はそれを merge した先にあり、push は fast-forward で済む（未 push）。push と GitHub の PR は人に確かめてから（仮の名前の記録は push の直前に `issueflow assign` で番号を振る）。
 
-### 3. このリポジトリの整備（計画と並行してよい）
+### 4. このリポジトリの整備（計画と並行してよい）
 
 - `.claude/rules/git-workflow.md`・`git-recovery.md`・`check-placement.md`・`agent-orchestration.md` の ai_edu 前提（develop・Gitea・`pnpm verify`・`/integration-verify`）を、このリポジトリに合わせて直す。直すまでは: 基準のブランチは `main`、PR は GitHub、検査は `pnpm issueflow check`
 - [ask-codex.md](.claude/commands/ask-codex.md) の worktree のパスを、このリポジトリに合わせて読み替える（`codex exec -C "C:/Users/NT-210174/temp2/issuehub" ...`。safe.directory も同じパス）
