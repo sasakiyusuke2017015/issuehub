@@ -157,7 +157,7 @@ verdict: NEEDS WORK
 | 空のプロジェクトに Review の下書き（対象 `P-0001` は無い） | 422「対象版は <Plan か Audit の ID>@<改訂>: P-0001」 | 決まりどおり（対象の無い下書きは作れない） |
 | フローの無いまま起票だけがあるプロジェクト（取り込んだ形）に起票・メモ・優先度の操作 | どれも 201。起票はフローなしで入る。`records line` は「issueflow flows migrate …」の案内、`backlog --by flow` は 422 | issueflow の `assign` と同じく入れる（issueflow は止めずに「flows migrate の前なのでフローは作らない」と知らせる）。issuehub は知らせず、案内が issuehub に無いコマンドを指すので起票 I-new-pre-migration-project-guidance |
 
-- **P-0001 の検証 1b を手元で流した**（`serve` を立てて CLI と curl。本文は手順の説明から作った）: 流せた行は、次を除いて手順のとおりだった。`fixtures/write/` がリポジトリに無い・`plan-with-issue.json` には `## 判断ログ` の表が要る・`records search`・`similar` は PR 3 に無い・生成物の誤りの字が違う・保留の行は `long-hold` として出る・`timing-check` の 1 回目が 3.02 秒。起票 I-new-verify-1b-fixtures に書いた（Plan の検証の節は変えていない）
+- **P-0001 の検証 1b を手元で流した**（`serve` を立てて CLI と curl。本文は手順の説明から作った）: 流せた行は、次を除いて手順のとおりだった。`fixtures/write/` がリポジトリに無い・判断ログの無い Plan で `records decide` が 404・`records search`・`similar` は PR 3 に無い・生成物の誤りの字が違う・保留の行は `long-hold` として出る・`timing-check` の 1 回目が 3.02 秒。起票 I-new-verify-1b-fixtures に書いた（Plan の検証の節は変えていない）。判断ログの 404 を「fixture に表が要る」と読んだのは誤りで、P-0001 は操作が表を足すと決めていた（R-new45 の B80 で直した）
 
 ### R-new44 の N118（題名がブロックの記号の形のとき送っていない記録の誤り）
 
