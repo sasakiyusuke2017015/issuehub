@@ -44,7 +44,8 @@ const usage = `使い方:
     issuehub records push [<dir>] -m <メッセージ> [--draft <Review の ID>] [--dry-run]
                                        取り出したファイルの変更を 1 つの変更のまとまりで送る (一式からは下書きの Review だけで、
                                        その ID を --draft で渡す (kit.json の下書きと違えば送らない)。
-                                       計画レビューの判定は、対象版が Plan の今の改訂のときだけ計画行に写す)
+                                       計画レビューの判定は、対象版が Plan の今の改訂のときだけ計画行に写す)。
+                                       --dry-run は検査まで行って入れない (予行も write の token が要る。read の token は 403)
     issuehub notes add <project> (<本文> | --from <ファイル>)
     issuehub notes promote <project> <N-ID>   メモの題名で起票を作る (メモは残す)
     issuehub notes rm <project> <N-ID>

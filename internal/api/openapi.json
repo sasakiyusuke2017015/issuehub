@@ -376,11 +376,11 @@
       "project": { "name": "project", "in": "path", "required": true, "schema": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$" } },
       "id": { "name": "id", "in": "path", "required": true, "schema": { "type": "string" }, "description": "記録の ID (`P-0001`。検証台帳は `V`)" },
       "limit": { "name": "limit", "in": "query", "required": false, "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 50 } },
-      "dryRun": { "name": "dryRun", "in": "query", "required": false, "schema": { "type": "string", "enum": ["1", "true", "0", "false"] }, "description": "1 か true なら検査と画像のキーの確かめまで行って戻す" },
+      "dryRun": { "name": "dryRun", "in": "query", "required": false, "schema": { "type": "string", "enum": ["1", "true", "0", "false"] }, "description": "1 か true なら検査と画像のキーの確かめまで行って戻す。予行も write の token が要る (read は 403)" },
       "cursor": { "name": "cursor", "in": "query", "required": false, "schema": { "type": "string" }, "description": "前のページの nextCursor" }
     },
     "securitySchemes": {
-      "bearer": { "type": "http", "scheme": "bearer", "description": "issuehub tokens create が出す token (プロジェクトごと・read / write)" }
+      "bearer": { "type": "http", "scheme": "bearer", "description": "issuehub tokens create が出す token (プロジェクトごと・read / write)。書く口は予行 (dryRun) も write が要り、read は 403 forbidden。書く口は 認証 (401) → 回数の上限 (429) → 権限 (403) → 入力 (query・本文) の検査 (400・413・422) の順に見るので、書けない token には入力の当否を返さない" }
     },
     "responses": {
       "Error": { "description": "誤り", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
