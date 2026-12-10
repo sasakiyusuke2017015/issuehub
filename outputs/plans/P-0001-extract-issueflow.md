@@ -4,7 +4,7 @@
 
 | 項目 | 値 |
 |---|---|
-| ステータス | 🟡 実装中 |
+| ステータス | 🟧 コード差し戻し |
 | 作成日時 | 2026-12-05 02:25 JST |
 | 担当 | Claude Code + 笹木さん |
 | ブランチ | issuehub のリポジトリの作業ブランチ（PR 1〜PR 6。PR 4 は P-new-issuehub-storage-search、PR 6 は P-new-issuehub-deploy-backup）・ai_edu の作業ブランチ（PR 7・PR 8 は P-new-issuehub-cutover） |
@@ -143,6 +143,7 @@
 | レビュー | R-new49-extract-issueflow-code-review | 生成 |
 | レビュー | R-new5-extract-issueflow-code-review | 生成 |
 | レビュー | R-new5-extract-issueflow-review | 生成 |
+| レビュー | R-new50-extract-issueflow-code-review | 生成 |
 | レビュー | R-new6-extract-issueflow-code-review | 生成 |
 | レビュー | R-new6-extract-issueflow-review | 生成 |
 | レビュー | R-new7-extract-issueflow-code-review | 生成 |
@@ -1180,6 +1181,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 2026-12-10 | PR 3 の Codex のコードレビュー v8（R-new47・NEEDS WORK）の B81・B82 を直した。B81: 判断ログの節や表を足す所が、閉じていないコードフェンス・行の頭の HTML のブロック（コメント・pre など・< で始まる行から空行まで）の中になる・読む側と CommonMark でフェンスの読みが違う所の後ろになるときは、書かずに 422。足した後に、読む側が判断ログの表の最後の行として読み直せることも確かめる（R-new46 の N123 のコメントの中の見出しもこれで断る）。B82: 判断ログの表は、行の頭の \| から始まる 3 列の見出し行と 3 列の区切り行がなければ 422。同じ型の、回収をフローの表へ写す所（完了条件・実施の対応）と やらない の理由を足す所も同じ確かめにした。見送りは N126（起票 I-new-verify-1b-ledger-row-derived-check） | 足す操作は読む側の読み（フェンスの中だけを除く）を変えずに、描くと見えない所や表にならない所へ書かない側に倒す。ai_edu の記録（Plan 435 本・起票 732 件・フロー 702 本）では断る記録が 0 件 |
 | 2026-12-10 | PR 3 の Claude Code のコードレビュー 40（R-new48・NEEDS WORK）を取り込んで直した。B83: 判断ログとフローの表は、見出し行の直前が空行か見出しの行でなければ 422（箇条書きや引用の段落の直後の \| の行は段落の続きで、表として描かれない）。同じ型（表の境目に地の文が接する所）として、フローの表を節に足すときに表の直後の行が地の文なら間に空行を置くようにした（GFM では表の行になる）。N127: HTML のブロックの始まりは CommonMark の読みでフェンスの外の行で見る（読む側だけがフェンスと読む行の <!-- も断る）。N128: 試験のコメントからレビューの ID を外した。見送りは無い | 地の文の段落の直後の表は描き手によって読みが違うので、直前の行は空行と見出しだけを受ける側に倒す。ai_edu の記録では断る記録が 0 件のまま。対応は R-new48 の「対応」 |
 | 2026-12-10 | PR 3 の Claude Code のコードレビュー 41（R-new49・APPROVE）を取り込んだ。NICE-TO-HAVE の 2 つは見送って起票した: N129（箇条書きの中のフェンスの中の行の頭の HTML を HTML の始まりと読み、正しい Plan の判断ログに書かずに断る。起票 I-new-hidden-lines-list-fence-html）・N130（表の直前の行で断るときの文が分かりにくい。起票 I-new-table-preceding-line-message） | どちらも正しい記録を断る側で、ai_edu の記録では当たるものが 0 件。直すとコードの版が変わり APPROVE の対象版 cda2d739 が崩れるので、Codex のレビューの後に回す |
+| 2026-12-10 | PR 3 の Codex のコードレビュー v9（R-new50・NEEDS WORK）の B84 を直した。表に行を足した後の確かめを、節の見出し・表の見出し行・区切り行・既にある表の全行・足した行がどれも隠れていない行で、表が直前が空行か見出しの行の、行の頭の \| から始まる行だけで途切れずに続く 1 つの表になる、という不変条件の 1 つの関数にした（判断ログの操作とフローの表へ写す所の全経路）。コメントや pre が表の行で閉じる形・表の行の頭に空白がある形も 422。見送りは無い | B81〜B84 は、読む側が選んだ表と描いたときに見える表が食い違う形を 1 つずつ塞いでいたので、確かめを不変条件として書き直した。見出しと表の間の行は問わない（そこで閉じた 1 行のコメントを断らないため）。ai_edu の記録では断る記録が 0 件のまま。対応は R-new50 の「対応」 |
 
 ## 進捗
 
@@ -1191,7 +1193,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 計画 | 計画 v31 | 計画レビュー（検証 1a の URL の形と、書き出しとの比較で期待する結果を、PR 2 の実装に合わせた版） | 承認 | v48 APPROVE |
 | PR | PR 1 | 記録の中核（issueflow を仕様にして Go で書き直す）・照合のテスト・一致の検査（issuehub のリポジトリ） | マージ済み | v7 APPROVE · #2 · #3 |
 | PR | PR 2 | DB の migration・取り込み・書き出し・読む API・コマンドの読む口（issuehub のリポジトリ） | マージ済み | v11 APPROVE · #4 · 人の確認: DB の migration（issuehub 専用の DB） |
-| PR | PR 3 | 書き込み・番号・検査・人が書く状態・版・操作の口・token・メモ・Review の対象版・review-kit・backlog（issuehub のリポジトリ） | レビュー待ち | Claude Code 39 APPROVE · v8 NEEDS WORK（R-new47） · 40 NEEDS WORK（R-new48） · 41 APPROVE（R-new49） · #5 · 人の確認: 認証と書き込みの口 |
+| PR | PR 3 | 書き込み・番号・検査・人が書く状態・版・操作の口・token・メモ・Review の対象版・review-kit・backlog（issuehub のリポジトリ） | 差し戻し | Claude Code 39 APPROVE · v8 NEEDS WORK（R-new47） · 40 NEEDS WORK（R-new48） · 41 APPROVE（R-new49） · v9 NEEDS WORK（R-new50） · #5 · 人の確認: 認証と書き込みの口 |
 | PR | PR 3b | MCP・Gitea の webhook・PR の状態の表・Gitea と GitHub の定期の照会（issuehub のリポジトリ） | 未着手 | — · 人の確認: Gitea に webhook を足す |
 | PR | PR 4 | storage と添付・全文検索・埋め込み・ベクトル検索（issuehub のリポジトリ） | 統合 | P-new-issuehub-storage-search |
 | PR | PR 5 | 棚の画面（SPA。今の棚の画面を移す）と API・保存・forge の OAuth のログイン・自動の更新（issuehub のリポジトリ） | 未着手 | — · 人の確認: Gitea に OAuth2 のアプリ、GitHub に OAuth App を登録する |
