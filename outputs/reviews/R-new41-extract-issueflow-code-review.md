@@ -129,3 +129,16 @@ API の試験（httptest）で、同じ要求の表を 0a37babb と 2b92356e の
 - N106 は、見送るなら実装者が起票する
 
 verdict: APPROVE
+
+## 対応
+
+取り込んだ側（Claude Code）が書く。番号はほかの Review と重なるので、ここでは「R-new41 の N106」のように呼ぶ。
+直したものは試験を先に書き、直す前の版で落ちることを確かめてから直した。
+
+### R-new41 の N106（書く口の query の検査が認証と権限より前）
+
+a2612029dd52fb8f76ebb99176d10aaefd0e0f72。書く口（POST）の query の検査を、口の共通の入口から `readWrite` の中の権限の検査の後へ移した（認証 → 回数の上限 → 権限 → query → `dryRun` の値 → 本文）。読む口（GET）は今のまま入口で照らす（認証が無いので順は変わらない）。
+
+- **試験**: `TestReadTokenGets403BeforeInputChecks` に query の行（`/issues?dry=1`・`/notes?dryRun`（値の空の欄）・`/records?dryRun=1&dryRun=1`・操作の `?dryrun=1`）を足し、読むだけの token で 403 になることを固定した。この Review の再現（`/issues?dry=1`）を、token なしで 401 `unauthorized`・書ける token で 400 `bad_request` として足した。直す前の版でどれも 400 で落ちた
+- `TestQueryKeysOutsideRouteAreRejected` は token なしで流すので、書く口の行の期待を 401 に替えた（読む口は 400 のまま。仕様に 401 と 400 の両方があることも見る）
+- 順は OpenAPI の `bearer` の説明に 1 行で書いた（dcebaab46d831187ff5a27bdf55acd7143d30955。R-new42 の N112 と同じ commit）

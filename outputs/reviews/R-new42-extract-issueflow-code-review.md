@@ -14,6 +14,7 @@
 | 関係 | 相手 | 備考 |
 |---|---|---|
 | 対象 | P-0001 | レビュー 33 の直しの再レビュー。直前の差分は `git diff 0a37babb 2b92356e -- . :!outputs`。HEAD 31db2089 と対象版の差は outputs/ だけ |
+| 派生先 | I-new-fence-marks-after-html-block | 生成 |
 
 ## 依頼
 
@@ -164,3 +165,22 @@ Codex が次に見つけそうな所:
 - [ ] N112: OpenAPI の `bearer` の説明に、予行も write が要ることを足す（見送るなら起票）
 
 verdict: APPROVE
+
+## 対応
+
+取り込んだ側（Claude Code）が書く。番号はほかの Review と重なるので、ここでは「R-new42 の N110」のように呼ぶ。
+直したものは試験を先に書き、直す前の版で落ちることを確かめてから直した。
+
+### R-new42 の N110（詳細の無い誤りの文の末尾に `{}` が付く）
+
+70c49d6b4b0b4aa382c589f4f817bd50361f93fb。CLI の書き込みの誤りの文は、詳細（`details`）に中身があるときだけ後ろに足す（null・空のオブジェクト・空の配列は足さない）。
+
+- **試験**: `TestWriteErrorDetailsOnlyWhenPresent`（cmd/issuehub）。403 の誤りで詳細が `{}`・無い・`[]`・中身のある配列の 4 つを返させ、標準エラーの文を丸ごと固定した。直す前の版で `{}`・`[]` の 2 つが末尾の ` {}`・` []` で落ちた
+
+### R-new42 の N111（フェンスの記号の前の字下げ）
+
+直さない（issueflow と読みを揃える決まり）。起票 I-new-fence-marks-after-html-block に、字下げが空白 4 つ以上・タブ・空白でない JavaScript の空白（改ページ・垂直タブ・NBSP・全角の空白）のフェンスに見える行の形と、この Review の 4 つの入力を足した（`## 系譜` に `派生元 | R-new42-extract-issueflow-code-review`）
+
+### R-new42 の N112（読むだけの token は予行も 403）
+
+dcebaab46d831187ff5a27bdf55acd7143d30955。OpenAPI の `bearer` の説明に「書く口は予行（dryRun）も write が要り、read は 403。認証（401）→ 回数の上限（429）→ 権限（403）→ 入力（query・本文）の検査（400・413・422）の順」を、`dryRun` の説明に「予行も write の token が要る（read は 403）」を足した。CLI の使い方の `records push` の説明に「--dry-run は検査まで行って入れない（予行も write の token が要る。read の token は 403）」を足した。動きは変えていない
