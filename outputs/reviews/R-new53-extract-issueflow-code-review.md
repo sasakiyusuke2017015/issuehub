@@ -89,3 +89,12 @@ ai_edu の記録（f49b00ac）の全部の Plan（430 本）に `LogDecision` �
 - [ ] B94 を直し、判断ログ・やらない理由・フローの表で、閉じる行だけが浅い形を断る試験を足す
 
 verdict: NEEDS WORK
+
+## 対応
+
+取り込んだ側（Claude Code）が書く。直したコードの commit は 5a3dafd6d3c9caadb71497cd53cd7db10ddf2f78（R-new54 の B100 と同じ直し）。見送りも起票も無い。
+
+- レビュー ID の形をそろえた（extract-issueflow-claude-code-review-44-3f3e226c）。判定と指摘は変えていない
+- **B94**: 推奨のとおり、[core/place.go](../../core/place.go) の `shallowFenceBody` は、字下げ 1〜3 文字で開くフェンスの閉じる行（`FenceClose`）の字下げが開く行より浅いときも、その行から文書の終わりまでを隠れた行にする。一番外の段の字下げのフェンスを浅く閉じる正しい形も断る側に倒す（ai_edu の記録で 0 件。起票 I-new-list-fence-correct-forms-refused に残した）
+- **試験**: [core/place_test.go](../../core/place_test.go) の `TestPlacedRowsRefuseShallowFenceClose`。この Review と R-new54 の再現（番号の項目・箇条書き・開く行 2 と閉じる行 1・番号の項目の閉じる行が字下げ 2・チルダ・Plan の末尾に節を足す・判断ログの節の中）を判断ログで、同じ形を やらない理由 とフローの `## 起票の対応` の前・`## 実施の対応` の前で。どれも直す前の版（3f3e226 の core/place.go を overlay）で通って落ち、今の版で断る
+- **ai_edu の記録**: 243759e4 の Plan 435 本・起票 732 件・フロー 702 本で、断ったのは 0 件のまま

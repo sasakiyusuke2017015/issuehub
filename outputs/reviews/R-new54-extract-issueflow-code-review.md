@@ -14,6 +14,7 @@
 | 関係 | 相手 | 備考 |
 |---|---|---|
 | 対象 | P-0001 | レビュー 43（R-new52）の B90〜B93 の直しの再レビュー。直前の差分は `git diff 635cfa7f 3f3e226c -- core internal`。記録の HEAD fd47a0a と対象版の差は outputs/ だけ |
+| 派生先 | I-new-list-fence-correct-forms-refused | 生成 |
 
 ## 依頼
 
@@ -98,3 +99,30 @@ overlay の一時の試験で、次の 3 つを当てた。断ったのは 0 件
 - [ ] N150・N151 は直すか、見送るなら起票する
 
 verdict: NEEDS WORK
+
+## 対応
+
+取り込んだ側（Claude Code）が書く。直したコードの commit は 5a3dafd6d3c9caadb71497cd53cd7db10ddf2f78。
+試験は再現の形で先に書き、直す前の版（3f3e226 の core/place.go を overlay で当てた版）で落ちることを確かめてから直した。
+
+- レビュー ID の形をそろえた（extract-issueflow-claude-code-review-45-3f3e226c）。判定と指摘は変えていない
+
+### B100（字下げ 1〜3 文字で開くフェンスを、浅い閉じる行で閉じたと読む）
+
+R-new53 の B94 と同じ形で、同じ直し（`shallowFenceBody` が浅い `FenceClose` の行からも文書の終わりまでを隠す）。再現の形は `TestPlacedRowsRefuseShallowFenceClose` に入れた。
+引用の中のフェンス（`> ```` / `> make` / `` ``` ``）は、指摘のとおり前から断る。
+
+### NICE-TO-HAVE
+
+| 指摘 | 扱い |
+|---|---|
+| N150（本当の HTML のブロックの中の行の頭のコメントや pre も積み、正しい記録を断る） | 直した。`certainTopBlock` を足し、今開いているブロックが一番外の段で本当に始まったと言えるときは、中の行の頭の種類 1〜5 を積まない。言えるのは、字下げなしで行の頭が < の行で、種類 1〜5 の始まり・種類 6 の決まったタグの行・前の行が空行か見出しの、タグだけの行（種類 7）のどれか。HTML のブロックの始まりは段落を割り込むので、字下げなしのこの行は入れ物の遅延継続にならず、一番外の段にある。言えないとき（字下げのある行・`<span>メモ</span>` のような段落になる行・B91 の項目の中や字下げ 4 文字のコメント）は今までどおり積むので、R-new52 の B90・B91 の試験はそのまま通る。再現の 4 つの形（`<br>` の中のコメント・`<details>` の中のコメント・コメントの中の `<pre>`・`<div>` の中の `<pre>`）を `TestPlacedRowsKeepReadableForms` に足した（直す前の版で 4 つとも断って落ちた） |
+| N151 (2)（項目の中のフェンスのタブで字下げした中身を浅い行と読む） | 直した。`shallowFenceBody` の字下げは、タブを次の 4 の倍数の桁まで進めて数える。試験 `TestPlacedRowsKeepReadableForms` の 1 つ（直す前の版で断って落ちた） |
+| N151 (1)・(3)（項目の印と同じ行で開くフェンス・一番外の段の字下げのフェンスの字下げの無い中身） | 見送り、起票 I-new-list-fence-correct-forms-refused。(1) は項目の印の後ろで開くフェンスを読む作業、(3) は入れ物の中にあるかを読む作業が要り、B94・B100 の直しで浅い閉じる行も断る側に倒したのと同じ区別の問題。ai_edu の記録で 0 件 |
+
+### 確かめたこと
+
+- `gofmt -l .` が空、`go build ./...`、`go vet ./...`（`GOOS=windows`・`GOOS=darwin` の `go vet ./cmd/issuehub/` も）
+- `go test -count=1 -timeout 40m ./...`（DB と ai_edu の環境変数あり）で全 package が ok
+- `go test -race -count=1 ./internal/api/...`・`go test -race -short -count=1 ./core/...`・`go test -race -count=1 ./cmd/...` が ok
+- ai_edu の記録（243759e4。Plan 435 本・起票 732 件・フロー 702 本）に 3 つの書き込みを当てて（overlay の一時の試験）、断ったのは 0 件。直す前の版（3f3e226）でも 0 件で、N150 の形は ai_edu の記録の書き込みには当たっていない
