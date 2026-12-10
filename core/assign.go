@@ -122,7 +122,12 @@ func appendTableRows(text, heading string, header []string, rows [][]string, bef
 		if tables, _ := sectionTables(lines, heading); len(tables) > 0 {
 			return "", fmt.Errorf("%s の表が読めない (見出し行と区切り行をそろえてから回収する)", heading)
 		}
-		return insert(at, at+1, append([]string{""}, table...)...)
+		add := append([]string{""}, table...)
+		// 見出しの直後の行が空行でなければ、表との間に空行を置く (表の直後の地の文の行は GFM では表の行になる)
+		if at+1 < len(lines) && jsTrim(lines[at+1]) != "" {
+			add = append(add, "")
+		}
+		return insert(at, at+1, add...)
 	}
 	if before != "" {
 		if at := headingAt(lines, before); at >= 0 {
@@ -142,6 +147,9 @@ func appendTableRows(text, heading string, header []string, rows [][]string, bef
 		return "", fmt.Errorf("%s が無い", name)
 	}
 	add := append([]string{"", heading, ""}, table...)
+	if anchor.end+1 < len(lines) && jsTrim(lines[anchor.end+1]) != "" {
+		add = append(add, "")
+	}
 	return insert(anchor.end+2, anchor.end+1, add...)
 }
 

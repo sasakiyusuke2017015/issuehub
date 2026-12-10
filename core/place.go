@@ -107,10 +107,16 @@ func hiddenLines(lines []string) []bool {
 			}
 		case htmlRun && blank:
 			htmlRun = false
-		case htmlRun || fenced:
+		case htmlRun:
 			out[i] = true
 		case blank:
 		default:
+			out[i] = fenced
+			// HTML のブロックの始まりは CommonMark の読みでフェンスの外の行で見る (読む側だけがフェンスと読む行も、
+			// CommonMark では地の文か字下げのコードで、その後ろで HTML のブロックが始まりうる)
+			if spec[i] != FenceNone {
+				break
+			}
 			if start, end := rawBlockEnd(line); start {
 				out[i], rawEnd = true, end
 			} else if htmlBlockStartRe.MatchString(line) {
@@ -136,10 +142,15 @@ func placedVisible(lines []string, heading int, added []int) bool {
 	return true
 }
 
-// plainTableAt は、start の行から始まる表が、行の頭の | から始まる cols 列の見出し行と、同じ列の数の区切り行を持つか
-// (区切り行の無い・列の数の違う | の行の塊は GFM の表にならない)。
+// plainTableAt は、start の行から始まる表が、行の頭の | から始まる cols 列の見出し行と、同じ列の数の区切り行を持ち、
+// 見出し行の直前が空行か見出しの行か (区切り行の無い・列の数の違う | の行の塊は GFM の表にならない。直前が箇条書きの項目や
+// 引用の段落の行だと、| の行はその段落の続き (遅延継続) になり、表にならない。地の文の段落の直後の表は描き手によって読みが違うので、
+// 直前の行は空行と見出しだけを受ける)。
 func plainTableAt(lines []string, start, cols int) bool {
 	if start+1 >= len(lines) || !strings.HasPrefix(lines[start], "|") || !strings.HasPrefix(lines[start+1], "|") {
+		return false
+	}
+	if start > 0 && strings.Trim(lines[start-1], " \t") != "" && !isHeadingLine(lines[start-1], 1, 6) {
 		return false
 	}
 	return len(splitTableRow(lines[start])) == cols && isSeparatorRow(lines[start+1]) && len(splitTableRow(lines[start+1])) == cols

@@ -134,8 +134,8 @@ func TestDecideAddsDecisionLog(t *testing.T) {
 	}
 }
 
-// 判断ログが GFM の表として描かれない形 (3 列の見出しと列の数の違う区切り行・区切り行なし) と、足す所が HTML のコメントの中になる形では、
-// 論点の決定と判断ログの操作は予行も保存も 422 で、本文を変えない (Codex v8 の B81・B82)。
+// 判断ログが GFM の表として描かれない形 (3 列の見出しと列の数の違う区切り行・区切り行なし・引用の段落の続き) と、足す所が HTML のコメントの中になる形では、
+// 論点の決定と判断ログの操作は予行も保存も 422 で、本文を変えない。
 func TestDecideRefusesUnreadableLog(t *testing.T) {
 	s := newStore(t)
 	if err := s.CreateProject(ctx, ProjectSpec{ID: "d"}); err != nil {
@@ -146,6 +146,7 @@ func TestDecideRefusesUnreadableLog(t *testing.T) {
 		"区切りの列が違う":   "## 判断ログ\n\n| 日付 | 判断 | 理由 |\n|---|---|\n\n",
 		"区切りなし":      "## 判断ログ\n\n| 日付 | 判断 | 理由 |\n| 2026-12-01 | 作った | 試し |\n\n",
 		"コメントの中の見出し": "<!--\n## 判断ログ\n-->\n\n",
+		"引用の続きの表":    "## 判断ログ\n\n> メモ\n| 日付 | 判断 | 理由 |\n|---|---|---|\n| 2026-12-01 | 作った | 試し |\n\n",
 	} {
 		res, err := s.Submit(ctx, "d", meta(who), ChangesetInput{Changes: []Change{
 			{Op: "create", Kind: "issue", Key: "i", Slug: "i", Body: str(newIssue)},

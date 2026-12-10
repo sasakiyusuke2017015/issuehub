@@ -557,12 +557,22 @@ func TestAppendTableRowsRefusesUnreadablePlace(t *testing.T) {
 	if got, err := add(head); err != nil || !strings.Contains(got, "## 実施の対応\n\n| 条件 | 対象 | 行 | 役割 |\n|---|---|---|---|\n| c1 | P-0001 | — | 実装 · 検証 |\n") {
 		t.Fatalf("節ごと足す: %v\n%s", err, got)
 	}
+	// 足した表の直後に地の文の行が来るときは間に空行を置く (表の直後の地の文の行は GFM では表の行になる)
+	if got, err := add(head + "## 実施の対応\nメモ\n"); err != nil || !strings.HasSuffix(got, "## 実施の対応\n\n| 条件 | 対象 | 行 | 役割 |\n|---|---|---|---|\n| c1 | P-0001 | — | 実装 · 検証 |\n\nメモ\n") {
+		t.Fatalf("見出しの直後の地の文: %v\n%s", err, got)
+	}
+	if got, err := add(strings.TrimSuffix(head, "\n") + "メモ\n"); err != nil || !strings.HasSuffix(got, "| c1 | P-0001 | — | 実装 · 検証 |\n\nメモ\n") {
+		t.Fatalf("前の節の表の直後の地の文: %v\n%s", err, got)
+	}
 	for name, text := range map[string]string{
 		"区切りの列が違う":    head + "## 実施の対応\n\n| 条件 | 対象 | 行 | 役割 |\n|---|---|---|\n",
 		"区切りなし":       head + "## 実施の対応\n\n| 条件 | 対象 | 行 | 役割 |\n| c1 | P-0002 | — | 検証 |\n",
 		"見出しの列が違う":    head + "## 実施の対応\n\n| 条件 | 対象 | 役割 |\n|---|---|---|\n",
 		"コメントの中の見出し":  head + "<!--\n## 実施の対応\n-->\n",
 		"コメントの中の表の後ろ": strings.Replace(head, "## 起票の対応", "<!--\n## 起票の対応", 1) + "-->\n",
+		// 空行を挟まずに引用・箇条書きの段落の後ろに続く表は、その段落の続き (表として描かれない)
+		"引用の続きの表":   head + "## 実施の対応\n\n> メモ\n| 条件 | 対象 | 行 | 役割 |\n|---|---|---|---|\n| c1 | P-0002 | — | 検証 |\n",
+		"箇条書きの続きの表": head + "## 実施の対応\n\n- メモ\n| 条件 | 対象 | 行 | 役割 |\n|---|---|---|---|\n| c1 | P-0002 | — | 検証 |\n",
 	} {
 		if got, err := add(text); err == nil {
 			t.Errorf("%s: 足した\n%s", name, got)
