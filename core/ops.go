@@ -363,6 +363,10 @@ const decisionLogHeading = "## 判断ログ"
 func appendDecisionLog(text, line string) (string, error) {
 	d := newLineDoc(text)
 	if t := firstSectionTable(d.lines, decisionLogHeading); t != nil {
+		// 3 列でない表に 3 つのセルの行を足すと、描いたときに余ったセルが落ちる (issueflow の棚の同じ操作も断る)
+		if len(splitTableRow(d.lines[t.start])) != 3 {
+			return "", &OpError{decisionLogHeading + " の表が 3 列の表になっていない (日付・判断・理由の 3 列にしてから書く)"}
+		}
 		d.insert(t.end+1, line)
 		return d.String(), nil
 	}

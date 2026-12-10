@@ -92,6 +92,28 @@ func lastLine(s string) string {
 	return s[strings.LastIndex(s, "\n")+1:]
 }
 
+// 判断ログの表が 3 列でなければ、行を足さずに断る (issueflow の棚の同じ操作と同じ。足すと描いたときにセルが落ちる)。
+func TestDecisionLogNotThreeColumns(t *testing.T) {
+	logTable := "| 日付 | 判断 | 理由 |\n|---|---|---|\n| 2026-12-01 | 作った | 試し |\n"
+	for name, table := range map[string]string{
+		"2 列":       "| a | b |\n|---|---|\n",
+		"4 列":       "| 日付 | 判断 | 理由 | 備考 |\n|---|---|---|---|\n",
+		"区切りの無い 2 列": "| a | b |\n| c | d |\n",
+	} {
+		text := strings.Replace(opsPlan, logTable, table, 1)
+		for op, run := range map[string]func() (string, error){
+			"decide":       func() (string, error) { return Decide(text, "論点 1", "a", "右にする", "2026-12-10") },
+			"log-decision": func() (string, error) { return LogDecision(text, "2026-12-10", "決めた", "理由") },
+		} {
+			got, err := run()
+			var oe *OpError
+			if !errors.As(err, &oe) || got != "" || !strings.Contains(err.Error(), "## 判断ログ の表が 3 列の表になっていない") {
+				t.Errorf("%s の %s: %q %v", name, op, got, err)
+			}
+		}
+	}
+}
+
 func TestOpsChangeOnlyTheirLine(t *testing.T) {
 	changed := func(a, b string) []string {
 		al, bl := strings.Split(a, "\n"), strings.Split(b, "\n")
