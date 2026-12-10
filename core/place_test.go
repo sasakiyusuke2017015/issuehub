@@ -76,6 +76,44 @@ func TestPlacedRowsRefuseMisreadForms(t *testing.T) {
 	}
 }
 
+// 項目の中で開いたフェンスを、開く行より浅い閉じる行で閉じると、CommonMark ではその行で項目とフェンスが閉じ、閉じる行が
+// 一番外の段で閉じないフェンスを開く。3 つの操作とも書かずに断る。
+func TestPlacedRowsRefuseShallowFenceClose(t *testing.T) {
+	h := "# P-9999: t\n\n| 項目 | 値 |\n|---|---|\n| ステータス | 承認済み |\n\n"
+	table := "| 日付 | 判断 | 理由 |\n|---|---|---|\n| 2026-01-01 | OLDROW | r |\n"
+	log := func(body string) string { return h + body + "\n## 進捗\n" }
+	item := "- 手順\n  ```\n  make\n```\n"
+	for name, text := range map[string]string{
+		"番号の項目の閉じる行が字下げ 0": log("## 使い方\n\n1. 例:\n\n   ```bash\n   echo hi\n```\n\n## 判断ログ\n\n" + table),
+		"箇条書きの閉じる行が字下げ 0":  log("## 背景\n\n" + item + "\n## 判断ログ\n\n" + table),
+		"開く行 2 と閉じる行 1":    log("## 使い方\n\n- 例:\n\n  ```\n  a\n ```\n\n## 判断ログ\n\n" + table),
+		"番号の項目の閉じる行が字下げ 2": log("## 背景\n\n1. 手順\n   ```\n   make\n  ```\n\n## 判断ログ\n\n" + table),
+		"チルダのフェンス":         log("## 背景\n\n- 手順\n  ~~~\n  make\n~~~\n\n## 判断ログ\n\n" + table),
+		"末尾に置いて節を足す":       h + "## 使い方\n\n1. 例:\n\n   ```bash\n   echo hi\n```\n",
+		"判断ログの節の中":         log("## 判断ログ\n\n" + item + "\n" + table),
+	} {
+		got, err := LogDecision(text, "2026-12-10", "ADDEDROW", "理由")
+		if !errors.As(err, new(*OpError)) || got != "" {
+			t.Errorf("判断ログ・%s: %v\n%s", name, err, got)
+		}
+	}
+	issue := "# I-0001: x\n\n| 項目 | 値 |\n|---|---|\n\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n\n"
+	if got, err := AppendIssueNote(issue+item, "やらない理由: a"); !errors.As(err, new(*OpError)) {
+		t.Errorf("起票: %v\n%s", err, got)
+	}
+	flow := "# F-0001: x\n\n| 項目 | 値 |\n|---|---|\n\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n\n"
+	issueMap := "## 起票の対応\n\n| 起票 | 条件 | 理由 | 確認 |\n|---|---|---|---|\n| I-0001 | c1 | | |\n\n"
+	planMap := "## 実施の対応\n\n| 条件 | 対象 | 行 | 役割 |\n|---|---|---|---|\n| c1 | P-0002 | — | 検証 |\n"
+	for name, text := range map[string]string{
+		"起票の対応の前": flow + item + "\n" + issueMap + planMap,
+		"実施の対応の前": flow + issueMap + item + "\n" + planMap,
+	} {
+		if got, err := appendTableRows(text, planMapHeading, planMapHeader, [][]string{{"c1", "P-0001", "—", "実装"}}, "", issueMapHeading); err == nil {
+			t.Errorf("フロー・%s: 足した\n%s", name, got)
+		}
+	}
+}
+
 // 断る文は何を直すかを言う: 字下げした見出しは行の頭から書く・区切り行の - は 3 文字以上・単独の CR は改行をそろえる。
 func TestPlacedRowsRefusalSaysWhatToFix(t *testing.T) {
 	h := "# P-9999: t\n\n| 項目 | 値 |\n|---|---|\n| ステータス | 承認済み |\n\n"
@@ -101,6 +139,12 @@ func TestPlacedRowsKeepReadableForms(t *testing.T) {
 		"同じ行で閉じるダッシュのコメント": h + "## 判断ログ\n\n<!--->\n\n" + table,
 		"項目の中のそろったフェンス":    h + "## 使い方\n\n1. 例:\n\n   ```bash\n   echo hi\n   ```\n\n## 判断ログ\n\n" + table,
 		"タグの段落の後ろの表":       h + "## 判断ログ\n\n<span>メモ</span>\n\n" + table,
+		// 本当の HTML のブロック (行の頭で始まるコメント・種類 6 のタグの行・空行の後ろのタグだけの行) の中の行の頭のコメントや pre は中身
+		"タグだけの行の中のコメント":   h + "## 判断ログ\n\n<br>\n<!--\n\n" + table,
+		"details の中のコメント": h + "## 使い方\n\n<details>\n<summary>メモ</summary>\n<!-- 下書き\n\n</details>\n\n## 判断ログ\n\n" + table,
+		"コメントの中の pre":     h + "## 使い方\n\n<!--\n<pre>\n-->\n\n## 判断ログ\n\n" + table,
+		"div の中の pre":     h + "## 使い方\n\n<div>\n<pre>\n</div>\n\n## 判断ログ\n\n" + table,
+		"項目の中のフェンスのタブの中身": h + "## 使い方\n\n- 例\n  ```\n\tmake\n  ```\n\n## 判断ログ\n\n" + table,
 	} {
 		got, err := LogDecision(text, "2026-12-10", "ADDEDROW", "理由")
 		if err != nil || !strings.Contains(got, "| 2026-01-01 | OLDROW | r |\n| 2026-12-10 | ADDEDROW | 理由 |") {

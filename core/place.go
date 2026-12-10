@@ -22,7 +22,26 @@ var (
 	rawBlockStartRe = regexp.MustCompile(`(?i)^ *(<!--|<\?|<!\[cdata\[|<![a-z]|<(?:pre|script|style|textarea)(?:\s|>|$))`)
 	// htmlBlockStartRe は、HTML のブロックの種類 6・7 を始めうる行 (行の頭の < の後ろに英字か /)。
 	htmlBlockStartRe = regexp.MustCompile(`^ *</?[A-Za-z]`)
+	// type6StartRe は、字下げなしで HTML のブロックの種類 6 を始める行 (CommonMark の決まったタグの名前)。
+	type6StartRe = regexp.MustCompile(`(?i)^</?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?:[ \t]|/?>|$)`)
+	// type7LineRe は、字下げなしで 1 つの開くタグか閉じるタグだけの行 (HTML のブロックの種類 7 になりうる。属性は近似で読む)。
+	type7LineRe = regexp.MustCompile(`^(?:<[A-Za-z][A-Za-z0-9-]*(?:[ \t]+[^<>]*)?/?>|</[A-Za-z][A-Za-z0-9-]*[ \t]*>)[ \t]*$`)
 )
+
+// certainTopBlock は、i の行が文書の一番外の段で本当に始まる HTML のブロックと言えるか (中の行の頭のコメントや pre は中身で、
+// 別のブロックを始めない)。字下げなしで行の頭が < の行は、入れ物 (箇条書きの項目・引用) の遅延継続にならない (HTML のブロックの
+// 始まりは段落を割り込むので段落の続きでない) ので一番外の段にある: 種類 1〜5 の始まり (raw)・種類 6 のタグの行・前の行が
+// 空行か見出しの、タグだけの行 (種類 7。段落を割り込めない)。どれでもなければ偽 (断る側に倒して中の始まりも積む)。
+func certainTopBlock(lines []string, i int, raw bool) bool {
+	l := lines[i]
+	if !strings.HasPrefix(l, "<") {
+		return false
+	}
+	if raw || type6StartRe.MatchString(l) {
+		return true
+	}
+	return type7LineRe.MatchString(l) && (i == 0 || strings.Trim(lines[i-1], " \t") == "" || isHeadingLine(lines[i-1], 1, 6))
+}
 
 // rawBlockEnd は、行が HTML のブロックの種類 1〜5 を始めるか (start) と、同じ行で終わらなければ終わりの印 (end)。
 func rawBlockEnd(line string) (start bool, end *regexp.Regexp) {
@@ -87,12 +106,26 @@ func specFenceMarks(lines []string) []FenceMark {
 	return marks
 }
 
-// shallowFenceBody は、字下げ 1〜3 文字で開くフェンス (marks の読み) の中で、閉じる前に開く行より字下げの浅い空でない行が
-// 最初にある行の添字 (無ければ -1)。CommonMark では、その行で入れ物 (箇条書きの項目・引用) もフェンスも閉じ、後ろの閉じる行が
-// 閉じないフェンスを開きうる。文書の一番外の段の字下げのフェンスでは中身の行として正しいが、どちらか決めずに断る側に倒す
-// (字下げ 4 文字以上で開く行は数えない。箇条書きの中の深いフェンスの浅い中身は正しい記録にある)。
+// shallowFenceBody は、字下げ 1〜3 文字で開くフェンス (marks の読み) の中の行か閉じる行で、開く行より字下げの浅い空でない行が
+// 最初にある行の添字 (無ければ -1)。CommonMark では、その行で入れ物 (箇条書きの項目・引用) もフェンスも閉じ、中身の行の後ろの
+// 閉じる行や、浅い閉じる行そのものが、一番外の段で閉じないフェンスを開きうる。文書の一番外の段の字下げのフェンスでは正しいが、
+// どちらか決めずに断る側に倒す (字下げ 4 文字以上で開く行は数えない。箇条書きの中の深いフェンスの浅い中身は正しい記録にある)。
+// 字下げはタブを次の 4 の倍数の桁まで進めて数える。
 func shallowFenceBody(lines []string, marks []FenceMark) int {
-	indent := func(l string) int { return len(l) - len(strings.TrimLeft(l, " ")) }
+	indent := func(l string) int {
+		col := 0
+		for _, c := range []byte(l) {
+			switch c {
+			case ' ':
+				col++
+			case '\t':
+				col += 4 - col%4
+			default:
+				return col
+			}
+		}
+		return col
+	}
 	open := -1
 	for i, l := range lines {
 		switch marks[i] {
@@ -101,12 +134,13 @@ func shallowFenceBody(lines []string, marks []FenceMark) int {
 			if k := indent(l); k >= 1 && k <= 3 {
 				open = k
 			}
-		case FenceInside:
+		case FenceInside, FenceClose:
 			if open > 0 && strings.Trim(l, " \t") != "" && indent(l) < open {
 				return i
 			}
-		case FenceClose:
-			open = -1
+			if marks[i] == FenceClose {
+				open = -1
+			}
 		}
 	}
 	return -1
@@ -148,7 +182,8 @@ func hiddenLines(lines []string) []bool {
 		}
 		return start
 	}
-	htmlRun := false
+	// rawTop・htmlTop は、今開いている種類 1〜5・種類 6・7 が certainTopBlock か (中の始まりを積まない)
+	htmlRun, rawTop, htmlTop := false, false, false
 	for i, line := range lines {
 		if i == shallow {
 			return hideFrom(i)
@@ -168,12 +203,16 @@ func hiddenLines(lines []string) []bool {
 				}
 			}
 			pending = kept
-			push(line)
+			if len(pending) > 0 && !rawTop {
+				push(line)
+			}
 		case htmlRun && blank:
 			htmlRun = false
 		case htmlRun:
 			out[i] = true
-			push(line)
+			if !htmlTop && push(line) {
+				rawTop = false
+			}
 		case blank:
 		default:
 			out[i] = fenced
@@ -183,9 +222,9 @@ func hiddenLines(lines []string) []bool {
 				break
 			}
 			if push(line) {
-				out[i] = true
+				out[i], rawTop = true, certainTopBlock(lines, i, true)
 			} else if htmlBlockStartRe.MatchString(line) {
-				out[i], htmlRun = true, true
+				out[i], htmlRun, htmlTop = true, true, certainTopBlock(lines, i, false)
 			}
 		}
 	}
