@@ -11,6 +11,129 @@ import (
 	"issuehub/core"
 )
 
+// decidePlan は論点 1 を持つ Plan (logSection に判断ログの節を入れる。空なら節なし)。回収は同じまとまりの起票 {{new:i}}。
+func decidePlan(logSection string) string {
+	return "# Plan: 論点のある Plan\n\n| 項目 | 値 |\n|---|---|\n| ステータス |  |\n| 優先度 |  |\n| 作成日時 | 2026-12-10 10:00 JST |\n\n" +
+		"## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n| 回収 | {{new:i}} | |\n\n" +
+		"## 論点\n\n| ID | 問い | 選択肢 | 決定 | 理由 |\n|---|---|---|---|---|\n| 論点 1 | どちらにするか | a. 甲 b. 乙 |  |  |\n\n" +
+		logSection +
+		"## 進捗\n\n| 種類 | ID | 内容 | 状態 | 参照 |\n|---|---|---|---|---|\n| 計画 | 計画 | 計画レビュー | 承認 | — |\n| PR | PR 1 | 試しの実装 | 未着手 | — |\n| 検証 | 検証 1 | 試しの検証 | 未 | verify・2099-12-31 |\n\n" +
+		"## 検証\n\n### 検証 1\n\n- [ ] 開く → 出る\n- [ ] 保存する → 保存した\n- [ ] 開き直す → 残っている\n"
+}
+
+// 判断ログの表が無い Plan でも、論点の決定と判断ログの操作は表を足して通る。予行と保存は同じ本文になり、もう 1 回の操作は同じ表に足す。
+// 取り込んだ BOM で始まる Plan・CRLF の Plan も同じ。
+func TestDecideAddsDecisionLog(t *testing.T) {
+	s := newStore(t)
+	if err := s.CreateProject(ctx, ProjectSpec{ID: "d"}); err != nil {
+		t.Fatal(err)
+	}
+	who, _ := writerOf(t, s, "d")
+	plans := map[string]string{}
+	for name, section := range map[string]string{
+		"節なし": "",
+		"節だけ": "## 判断ログ\n\nまだ無い\n\n",
+		"表あり": "## 判断ログ\n\n| 日付 | 判断 | 理由 |\n|---|---|---|\n\n",
+	} {
+		res, err := s.Submit(ctx, "d", meta(who), ChangesetInput{Changes: []Change{
+			{Op: "create", Kind: "issue", Key: "i", Slug: "i", Body: str(newIssue)},
+			{Op: "create", Kind: "plan", Key: "p", Slug: "p", Body: str(decidePlan(section))},
+		}})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		plans[name] = res.Created["p"]
+	}
+	// 取り込んだ記録 (BOM で始まる Plan と CRLF の Plan。書く口は BOM の本文を断るので取り込みで入れる)
+	flow := core.Record{ID: "F-0001", Name: "F-0001-i", Kind: core.KindFlow, Text: core.NewFlowText("F-0001", "i", "", "2026-12-10 10:00 JST", "I-0001")}
+	issue := core.Record{ID: "I-0001", Name: "I-0001-i", Kind: core.KindIssue, Text: core.NewIssueText("I-0001", "i", "", "2026-12-10 10:00 JST", "")}
+	imported := func(id, text string) core.Record {
+		text = strings.Replace(text, "{{new:i}}", "I-0001", 1)
+		return core.Record{ID: id, Name: id + "-p", Kind: core.KindPlan, Text: text}
+	}
+	recs := []core.Record{flow, issue,
+		imported("P-0001", "\xef\xbb\xbf"+decidePlan("")),
+		imported("P-0002", strings.ReplaceAll(decidePlan(""), "\n", "\r\n"))}
+	// 取り込みは sync 済みの記録を受けるので、回収をフローへ写し、生成物を書き出してから渡す
+	apply := func(texts map[string]string) {
+		for i := range recs {
+			if t, ok := texts[recs[i].ID]; ok {
+				recs[i].Text = t
+			}
+		}
+	}
+	assigned, err := core.AssignFlows(recs, nil, func(string) (string, string, error) { return "", "", fmt.Errorf("作らない") }, "2026-12-10 10:00 JST")
+	if err != nil || len(assigned.Refusals) > 0 {
+		t.Fatal(err, assigned.Refusals)
+	}
+	apply(assigned.Writes)
+	built, err := core.Build(core.Input{OutputsName: "outputs", Records: recs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	synced := map[string]string{}
+	for _, w := range built.Writes {
+		synced[w.ID] = w.Text
+	}
+	apply(synced)
+	in := core.Input{OutputsName: "outputs", Records: recs}
+	if _, err := s.Import(ctx, ProjectSpec{ID: "imp"}, in, strings.Repeat("1", 40)); err != nil {
+		t.Fatalf("%v %v", err, storeError(t, err).Details)
+	}
+	iwho, _ := writerOf(t, s, "imp")
+	type target struct{ project, id string }
+	targets := map[string]target{"BOM": {"imp", "P-0001"}, "CRLF": {"imp", "P-0002"}}
+	for name, id := range plans {
+		targets[name] = target{"d", id}
+	}
+	for name, tg := range targets {
+		w := who
+		if tg.project == "imp" {
+			w = iwho
+		}
+		for _, c := range []struct {
+			op string
+			in OpInput
+		}{
+			{"decide", OpInput{Issue: "論点 1", Choice: "a", Reason: "確認用"}},
+			{"log-decision", OpInput{Decision: "決めた", Reason: "確認用"}},
+		} {
+			op, in := c.op, c.in
+			before := body(t, s, tg.project, tg.id)
+			dm := meta(w)
+			dm.DryRun = true
+			dry, err := s.Op(ctx, tg.project, tg.id, op, dm, in)
+			if err != nil {
+				t.Fatalf("%s の %s の予行: %v", name, op, err)
+			}
+			res, err := s.Op(ctx, tg.project, tg.id, op, meta(w), in)
+			if err != nil {
+				t.Fatalf("%s の %s: %v", name, op, err)
+			}
+			if strings.Join(dry.Records, ",") != strings.Join(res.Records, ",") || !dry.DryRun {
+				t.Fatalf("%s の %s: 予行 %+v / 保存 %+v", name, op, dry, res)
+			}
+			after := body(t, s, tg.project, tg.id)
+			if after == before || strings.Count(after, "## 判断ログ") != 1 || !strings.Contains(after, "| 確認用 |") {
+				t.Fatalf("%s の %s:\n%s", name, op, after)
+			}
+			// 操作の口は保存済みの本文の先頭の BOM を外して組み立て、BOM なしで保存する
+			if name == "BOM" && !strings.HasPrefix(after, "# Plan: 論点のある Plan\n") {
+				t.Fatalf("BOM の Plan の頭: %q", after[:12])
+			}
+			if name == "CRLF" && strings.Count(after, "\n") != strings.Count(after, "\r\n") {
+				t.Fatalf("CRLF の Plan に LF だけの行ができた: %q", after)
+			}
+		}
+		// 2 回の操作は同じ表の 2 行
+		after := body(t, s, tg.project, tg.id)
+		if !strings.Contains(strings.ReplaceAll(after, "\r\n", "\n"), "| 論点 1: a | 確認用 |\n| "+today()+" | 決めた | 確認用 |\n") {
+			t.Fatalf("%s: 同じ表に足していない:\n%s", name, after)
+		}
+		consistent(t, s, tg.project)
+	}
+}
+
 // changedLines は before と after で違う行 (行数が同じときだけ比べる)。
 func changedLines(t *testing.T, before, after string) []string {
 	t.Helper()

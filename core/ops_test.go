@@ -12,6 +12,86 @@ const opsPlan = "# Plan: x\n\n| 項目 | 値 |\n|---|---|\n| ステータス | �
 	"## 判断ログ\n\n| 日付 | 判断 | 理由 |\n|---|---|---|\n| 2026-12-01 | 作った | 試し |\n\n" +
 	"## 進捗\n\n| 種類 | ID | 内容 | 状態 | 参照 |\n|---|---|---|---|---|\n| PR | PR 1 | 実装 | 実装中 | — |\n|  検証 | 検証 1 | 確かめる | 未 | sasaki・2026-12-31 |\n"
 
+// 判断ログの表が無い Plan では、論点の決定と判断ログの操作が表を足してから 1 行入れる (P-0001 の決まり)。
+// 節が無ければ ## 進捗 の前 (無ければ末尾) に節ごと、節だけなら見出しの直後に表を足す。
+func TestDecisionLogAddedWhenMissing(t *testing.T) {
+	logSection := "## 判断ログ\n\n| 日付 | 判断 | 理由 |\n|---|---|---|\n| 2026-12-01 | 作った | 試し |\n\n"
+	if !strings.Contains(opsPlan, logSection) {
+		t.Fatal("opsPlan の判断ログが変わった")
+	}
+	noSection := strings.Replace(opsPlan, logSection, "", 1)
+	sectionOnly := strings.Replace(opsPlan, logSection, "## 判断ログ\n\nまだ無い\n\n", 1)
+	headingOnly := strings.Replace(opsPlan, logSection, "## 判断ログ\n", 1)
+	noProgress := noSection[:strings.Index(noSection, "## 進捗")]
+	bom := "\xef\xbb\xbf" + noSection
+	crlf := strings.ReplaceAll(noSection, "\n", "\r\n")
+	d := "2026-12-10"
+
+	// 節が無い Plan に足した形は、テンプレートと同じ ## 進捗 の前
+	got, err := Decide(noSection, "論点 1", "a", "右にする", d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := strings.Replace(noSection, "## 進捗", "## 判断ログ\n\n| 日付 | 判断 | 理由 |\n|---|---|---|\n| 2026-12-10 | 論点 1: a | 右にする |\n\n## 進捗", 1)
+	want = strings.Replace(want, "| 論点 1 | どうする | a. 右 b. 左 |  |  |", "| 論点 1 | どうする | a. 右 b. 左 | a | 右にする |", 1)
+	if got != want {
+		t.Fatalf("節なしの decide:\n%s", got)
+	}
+
+	for name, text := range map[string]string{"表あり": opsPlan, "節なし": noSection, "節だけ": sectionOnly, "見出しだけ": headingOnly,
+		"進捗なし": noProgress, "BOM": bom, "CRLF": crlf} {
+		for op, run := range map[string]func(string) (string, error){
+			"decide":       func(s string) (string, error) { return Decide(s, "論点 1", "a", "右にする", d) },
+			"log-decision": func(s string) (string, error) { return LogDecision(s, d, "決めた", "理由") },
+		} {
+			first, err := run(text)
+			if err != nil {
+				t.Errorf("%s の %s: %v", name, op, err)
+				continue
+			}
+			// 足した後のもう 1 回は同じ表に行を足す
+			second, err := LogDecision(first, d, "もう一度", "続ける")
+			if err != nil {
+				t.Errorf("%s の %s の後: %v", name, op, err)
+				continue
+			}
+			if name == "進捗なし" && !strings.HasSuffix(second, "- [ ] 押す → 変わる\n\n## 判断ログ\n\n| 日付 | 判断 | 理由 |\n|---|---|---|\n"+lastLine(first)+"\n| 2026-12-10 | もう一度 | 続ける |\n") {
+				t.Errorf("末尾に足した形が違う (%s):\n%q", op, second)
+			}
+			lines := newLineDoc(second).lines
+			tables, _ := sectionTables(lines, "## 判断ログ")
+			tbl := firstSectionTable(lines, "## 判断ログ")
+			if strings.Count(second, "## 判断ログ") != 1 || len(tables) != 1 || tbl == nil || !strings.HasSuffix(lines[tbl.end], "| もう一度 | 続ける |") {
+				t.Errorf("%s の %s: 判断ログの表が 1 つにならない:\n%s", name, op, second)
+				continue
+			}
+			if p := ParsePlan(second, "P-0001-x.md"); len(validateDecisionLog(p, second)) != 0 || p.Title != ParsePlan(text, "P-0001-x.md").Title {
+				t.Errorf("%s の %s: 読めない: %v", name, op, validateDecisionLog(p, second))
+			}
+			if op == "decide" {
+				if ds := ParsePlan(second, "P-0001-x.md").Decisions; len(ds) != 1 || ds[0].Decision != "a" {
+					t.Errorf("%s: 論点の決定が読めない: %+v", name, ds)
+				}
+			}
+			if name == "BOM" && !strings.HasPrefix(second, "\xef\xbb\xbf# Plan: x") {
+				t.Errorf("BOM の頭が変わった:\n%q", second[:20])
+			}
+			if name == "CRLF" && strings.Count(second, "\n") != strings.Count(second, "\r\n") {
+				t.Errorf("CRLF の Plan に LF だけの行ができた:\n%q", second)
+			}
+			if name == "節だけ" && !strings.Contains(second, "| 2026-12-10 | もう一度 | 続ける |\n\nまだ無い\n") {
+				t.Errorf("節の地の文と表が離れていない:\n%s", second)
+			}
+		}
+	}
+}
+
+// lastLine は末尾の改行を除いた最後の行。
+func lastLine(s string) string {
+	s = strings.TrimSuffix(s, "\n")
+	return s[strings.LastIndex(s, "\n")+1:]
+}
+
 func TestOpsChangeOnlyTheirLine(t *testing.T) {
 	changed := func(a, b string) []string {
 		al, bl := strings.Split(a, "\n"), strings.Split(b, "\n")

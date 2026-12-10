@@ -355,13 +355,43 @@ func LogDecision(text, date, decision, reason string) (string, error) {
 	return appendDecisionLog(text, "| "+date+" | "+decision+" | "+reason+" |")
 }
 
+const decisionLogHeading = "## 判断ログ"
+
+// appendDecisionLog は判断ログの表の末尾に 1 行足す。表が無ければ足してから入れる (P-0001 の決まり。論点の決定が判断ログの無い
+// Plan に通る): 節だけなら見出しの直後に表を、節も無ければ Plan のテンプレートと同じ ## 進捗 の前 (無ければ末尾) に節ごと足す。
+// 節の中に表の形にならない | の行があれば、どれに書くか決まらないので断る。
 func appendDecisionLog(text, line string) (string, error) {
 	d := newLineDoc(text)
-	t := firstSectionTable(d.lines, "## 判断ログ")
-	if t == nil {
-		return "", &NotFoundError{What: "## 判断ログ の表"}
+	if t := firstSectionTable(d.lines, decisionLogHeading); t != nil {
+		d.insert(t.end+1, line)
+		return d.String(), nil
 	}
-	d.insert(t.end+1, line)
+	if tables, _ := sectionTables(d.lines, decisionLogHeading); len(tables) > 0 {
+		return "", &OpError{decisionLogHeading + " の表が読めない (見出し行と区切り行のある表にしてから書く)"}
+	}
+	table := []string{"| 日付 | 判断 | 理由 |", "|---|---|---|", line}
+	if at := headingAt(d.lines, decisionLogHeading); at >= 0 {
+		add := append([]string{""}, table...)
+		if at+1 < len(d.lines) && jsTrim(d.lines[at+1]) != "" {
+			add = append(add, "")
+		}
+		d.insert(at+1, add...)
+		return d.String(), nil
+	}
+	section := append([]string{decisionLogHeading, ""}, table...)
+	if at := headingAt(d.lines, "## 進捗"); at >= 0 {
+		d.insert(at, append(section, "")...)
+		return d.String(), nil
+	}
+	// 末尾に改行がある本文は最後が空の行になるので、その前に足す (足した後も末尾の改行は 1 つ)
+	at := len(d.lines)
+	if at > 1 && d.lines[at-1] == "" && d.ends[at-1] == "" {
+		at--
+	}
+	if at > 0 && jsTrim(d.lines[at-1]) != "" {
+		section = append([]string{""}, section...)
+	}
+	d.insert(at, section...)
 	return d.String(), nil
 }
 
