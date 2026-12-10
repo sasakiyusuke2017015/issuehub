@@ -96,3 +96,44 @@ ai_edu の記録（f49b00ac。対応の確かめは 243759e4 で、版が違う�
 - [ ] N127・N128 は直すか、見送るなら起票する
 
 verdict: NEEDS WORK
+
+## 対応
+
+取り込んだ側（Claude Code）が書く。直したコードの commit は cda2d739bc1c541b786153c43c87e9ef70d9190b（B83・N127・N128 と、同じ型の 1 か所）。
+足した試験は、直す前の版（78f4c72 の core/place.go・core/assign.go を overlay で当てた版）で落ちることを確かめた。見送りは無い（起票なし）。
+
+### B83（箇条書き・引用の段落の続きになる表に足す）
+
+- **直し**: `plainTableAt`（[core/place.go](../../core/place.go)）は、表の見出し行の直前の行が空行か見出しの行（ATX の `#`〜`######`）であることも求める。当たらなければ、判断ログ（decide・log-decision）は今の「## 判断ログ の表が 3 列の表になっていない」の 422、フローの表（`appendTableRows`）は「<見出し> の表が N 列の表になっていない」で断る。既にある表のときの確かめ（`appendDecisionLog`・`appendTableRows` の `plainTableAt`）と、足した後の確かめ（`appendedRowsReadable`）の両方が同じ関数を通る
+- 推奨のとおり、容器の無い地の文の段落の直後の表も断る（GFM の描き手では表になるが、描き手によって読みが違うので、直前の行は空行と見出しだけを受ける側に倒した）。試験には地の文の形を入れていない（描かれない形だと試験が言うと事実と違う）
+- **試験**: `TestDecisionLogRefusesHiddenPlace`（core）に、判断ログの表の直前が `- メモ` と `> メモ` の形を足した（decide と log-decision の両方で `OpError`・本文を返さない）。見出しの直後に空行なしで表がある形は今までどおり足せる（通る側に足した）。`TestAppendTableRowsRefusesUnreadablePlace`（core）に、フローの `## 実施の対応` の表の直前が `> メモ` と `- メモ` の形を足した。`TestDecideRefusesUnreadableLog`（store・DB あり）に `> メモ` の形を足し、予行と保存の両方で 422・本文が変わらない。どれも直す前の版で落ちた
+
+### 同じ型（表の前後の行が表の境目を変える所）の洗い出し
+
+| 所 | 当たるか | 扱い |
+|---|---|---|
+| 既にある表の末尾に足す（`appendDecisionLog`・`appendTableRows`） | B83 | 直した（上） |
+| 表の前の行の形: 箇条書きの項目の段落の続き（`-`・`*`・`1.`）・引用の段落の続き（`>`）・字下げした箇条書きの続きの行 | 当たる | どれも直前の行が空行でも見出しでもないので、`plainTableAt` で断る。字下げした表は前から断る（見出し行が行の頭の `\|` から始まらない） |
+| 表の前の行の形: 地の文の段落・setext の見出しの下線 | 描くと表になる | 断る側に倒した（上）。ai_edu の記録には無い |
+| 節だけある・節も無いときに表を足す（`appendDecisionLog` の 3 経路・`appendTableRows` の見出しの直後・before の前・after の後ろ） | 表の前は当たらない | どの経路も表の前に空行を置く（見出しの直後・節ごと足すときの見出しの後ろの空行）。見出しの行は遅延継続にならない |
+| 足した表の直後の行（`appendTableRows` の見出しの直後と after の後ろの 2 経路） | 当たる（表の後ろ側。GFM では表の直後の地の文の行は表の行になる） | 直した。表の直後の行が空行でなければ間に空行を置く（`appendDecisionLog` は前から置いていた）。試験 `TestAppendTableRowsRefusesUnreadablePlace` に、見出しの直後の地の文・前の節の表の直後の地の文の 2 つを足した（直す前の版では地の文が足した表に続いた） |
+| `AppendIssueNote`（やらない の理由） | 当たらない | 足す行の前に必ず空行を置き、表を足さない |
+
+### N127（読む側だけがフェンスと読む行の <!-- を HTML のブロックの始まりとして見ない）
+
+直した。`hiddenLines` は、HTML のブロックの始まりを CommonMark の読み（`specFenceMarks` がフェンスの外とした行）で見る。隠す印は今までどおり 2 つの読みの OR で付ける。試験 `TestDecisionLogRefusesHiddenPlace` に、字下げ 4 文字の ``` の間の行の頭の `<!--` の後ろに判断ログの節がある形を足した（直す前の版で通って落ちた）。
+
+### N128（試験のコメントがレビューの ID を指す）
+
+直した。[core/ops_test.go](../../core/ops_test.go) と [internal/store/ops_test.go](../../internal/store/ops_test.go) のコメントから括弧の参照を消し、形の説明だけを残した。Go と SQL のファイルのコメントを `Codex v`・`R-new<数字>`・`B<数字>`・`N<数字>`・`I-new-`・`レビュー <数字>` で探し、ほかに当たるものは無い（`R-new` の残りは仮の名前を扱うコードと試験の値で、参照ではない）。
+
+### ai_edu の記録での確かめ
+
+243759e4 の ai_edu の記録（Plan 435 本・起票 732 件・フロー 702 本）に、判断ログの操作・やらない の理由・フローの 2 つの表への足し方を当てて（overlay の一時の試験。リポジトリには置いていない）、断ったのは 0 件のまま。
+
+### 確かめたこと
+
+- `gofmt -l .` が空、`go build ./...`、`go vet ./...`（`GOOS=windows`・`GOOS=darwin` の `go vet ./cmd/issuehub/` も）
+- `go test -count=1 ./core/`・`TestDecideRefusesUnreadableLog`（DB あり）
+- `go test -race -count=1 ./internal/api/...`・`go test -race -short -count=1 ./core/...`
+- `go test -count=1 ./...`（DB と ai_edu の環境変数あり。ISSUEHUB_ISSUEFLOW_BIN は 243759e4 の issueflow に yaml 2.9.1 を入れたもの）
