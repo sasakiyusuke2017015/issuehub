@@ -3,6 +3,7 @@ package store
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestTokenLifecycle(t *testing.T) {
@@ -85,6 +86,48 @@ func TestExpiredTokenIs401(t *testing.T) {
 	}
 	if _, err := s.Authenticate(ctx, value); storeError(t, err).Status != 401 {
 		t.Fatalf("期限切れが通った: %v", err)
+	}
+}
+
+// 期限の日数は 0 (期限なし) か 1〜maxTokenDays。外れたら作らない (期限の計算があふれて、頼んだのと違う期限の token を作らない)。
+func TestTokenExpiresDaysRange(t *testing.T) {
+	s := newStore(t)
+	if err := s.CreateProject(ctx, ProjectSpec{ID: "p"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, days := range []int{-1, maxTokenDays + 1, 106752, 200000, 1 << 31} {
+		if _, err := s.CreateToken(ctx, "p", "a/bad", "write", days); storeError(t, err).Status != 422 || !strings.Contains(err.Error(), "0 (期限なし) か 1〜36500") {
+			t.Errorf("%d: %v", days, err)
+		}
+	}
+	if list, err := s.ListTokens(ctx, "p"); err != nil || len(list) != 0 {
+		t.Fatalf("作った: %+v %v", list, err)
+	}
+	now := time.Now()
+	for name, days := range map[string]int{"a/none": 0, "a/one": 1, "a/max": maxTokenDays} {
+		value, err := s.CreateToken(ctx, "p", name, "write", days)
+		if err != nil {
+			t.Fatalf("%d: %v", days, err)
+		}
+		if _, err := s.Authenticate(ctx, value); err != nil {
+			t.Fatalf("%d: %v", days, err)
+		}
+	}
+	list, err := s.ListTokens(ctx, "p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tk := range list {
+		want := map[string]int{"a/none": 0, "a/one": 1, "a/max": maxTokenDays}[tk.Name]
+		if want == 0 {
+			if tk.ExpiresAt != nil {
+				t.Errorf("%s: 期限 %v", tk.Name, tk.ExpiresAt)
+			}
+			continue
+		}
+		if tk.ExpiresAt == nil || tk.ExpiresAt.Sub(now.AddDate(0, 0, want)).Abs() > 48*time.Hour {
+			t.Errorf("%s: 期限 %v (日数 %d)", tk.Name, tk.ExpiresAt, want)
+		}
 	}
 }
 

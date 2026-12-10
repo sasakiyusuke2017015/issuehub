@@ -73,7 +73,7 @@ const usage = `使い方:
     issuehub projects drop <id> --confirm <id>
                                        プロジェクトの全部を消す (凍結中は消さない)
     issuehub tokens create --project <id> --scope read|write --name <人>/<エージェント> [--expires <日数>]
-                                       値を標準出力に 1 回だけ出す
+                                       値を標準出力に 1 回だけ出す (--expires は 1〜36500。省くか 0 なら期限なし)
     issuehub tokens revoke --project <id> <名前>
     issuehub tokens list --project <id> [--json]
 

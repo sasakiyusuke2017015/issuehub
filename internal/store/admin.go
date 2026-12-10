@@ -36,6 +36,9 @@ type TokenInfo struct {
 
 func unauthorized(msg string) *Error { return &Error{Status: 401, Code: "unauthorized", Message: msg} }
 
+// maxTokenDays は token の期限の日数の上限 (約 100 年。日数を時間に直す計算があふれない範囲に収める)。
+const maxTokenDays = 36500
+
 // CreateToken は token を作り、値を返す (DB にはハッシュだけを置く)。expiresDays が 0 なら期限なし。
 func (s *Store) CreateToken(ctx context.Context, project, name, scope string, expiresDays int) (string, error) {
 	if !twoPart(name) {
@@ -44,8 +47,8 @@ func (s *Store) CreateToken(ctx context.Context, project, name, scope string, ex
 	if scope != "read" && scope != "write" {
 		return "", &Error{Status: 422, Code: "invalid", Message: fmt.Sprintf("権限は read か write: %q", scope)}
 	}
-	if expiresDays < 0 {
-		return "", &Error{Status: 422, Code: "invalid", Message: "期限の日数は 1 以上"}
+	if expiresDays < 0 || expiresDays > maxTokenDays {
+		return "", &Error{Status: 422, Code: "invalid", Message: fmt.Sprintf("期限の日数は 0 (期限なし) か 1〜%d: %d", maxTokenDays, expiresDays)}
 	}
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {

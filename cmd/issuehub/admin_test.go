@@ -15,6 +15,15 @@ func TestAdminCommands(t *testing.T) {
 	if r := runWith(vars, "projects", "create", "p"); r.code != 0 {
 		t.Fatalf("create = %+v", r)
 	}
+	// 期限の日数が範囲の外なら作らない (0 は期限なし)
+	for _, days := range []string{"-1", "36501", "106752"} {
+		if r := runWith(vars, "tokens", "create", "--project", "p", "--scope", "write", "--name", "a/bad", "--expires", days); r.code != 2 || r.stdout != "" || !strings.Contains(r.stderr, "0 (期限なし) か 1〜36500") {
+			t.Fatalf("--expires %s = %+v", days, r)
+		}
+	}
+	if r := runWith(vars, "tokens", "list", "--project", "p"); r.code != 0 || !strings.Contains(r.stdout, "0 件") {
+		t.Fatalf("範囲の外の期限で作った: %+v", r)
+	}
 	r := runWith(vars, "tokens", "create", "--project", "p", "--scope", "write", "--name", "a/cli", "--expires", "30")
 	value := strings.TrimSpace(r.stdout)
 	if r.code != 0 || strings.Count(r.stdout, "\n") != 1 || !strings.HasPrefix(value, "ih_") || strings.Contains(r.stderr, value) {
