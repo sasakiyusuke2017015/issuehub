@@ -14,6 +14,8 @@
 | 関係 | 相手 | 備考 |
 |---|---|---|
 | 対象 | P-0001 | レビュー 30 の直しの再レビュー。直前の差分は `git diff 61f4b55a 0a37babb -- . :!outputs`。HEAD fe8c2da6 と対象版の差は outputs/ だけ |
+| 派生先 | I-new-bare-usage-error-line | 生成 |
+| 派生先 | I-new-bom-plan-title-list-vs-backlog | 生成 |
 
 ## 依頼
 
@@ -155,3 +157,27 @@ Codex が次に見つけそうな所:
 - [ ] N105: 見送るなら起票
 
 verdict: NEEDS WORK
+
+## 対応
+
+取り込んだ側（Claude Code）が書く。番号はほかの Review と重なるので、ここでは「R-new40 の N103」のように呼ぶ。
+直したものは試験を先に書き、直す前の版で落ちることを確かめてから直した。
+
+### B71（行の頭に垂直タブか改ページのある表の区切りの行）
+
+b71e10f8452660febe7fbc3fde6e70e5f24dab39。`plainLine` の「行のどこにも無い」文字に垂直タブ（U+000B）と改ページ（U+000C）を足した（行の頭だけでなく、どこにあっても普通でない行）。
+
+- **cmark-gfm では確かめていない。** cmark-gfm はこのマシンに無く、ネットワークに出ないので動かせない。手元の marked と markdown-it-py はこの行を表と読まない。決まりの「迷う形は組にしない側」に従い、安全な側に倒した（下げるための調べはしていない）
+- **試験**: `TestCodeRangesAcrossLines` にこの Review の 4 つの形（`\f---`・`\v:-:`・`\f:-`・` \v :-: `）を足した（解決できない語として返し、画像の参照も拾う）。比べの試験の行の種類に `\f---` と行の途中に `\v` のある行を「普通でない行」として足した（種類は 52。間引きの 3 と 7 は 52 と互いに素）。直す前の版で 4 つの形が落ちた
+
+### R-new40 の N103（BOM で始まる Plan の題名が一覧と backlog で違う）
+
+見送り。起票 I-new-bom-plan-title-list-vs-backlog（`ParsePlan` の読みは issueflow の `parsePlan` と同じなので、issueflow と同時に変える）。R-new36 の `## 対応` の表の事実と違う 2 か所（「題名が空」は後ろに `# ` の行が無いときだけ・backlog の題名は issueflow と同じ値）は、その表を直した
+
+### R-new40 の N104（readText のコメント）
+
+2b92356e7455f190d22b3aa8a5796b6c45bc3699。「サーバの書く口は BOM で始まる本文を断るので、送る前に取り除く」に直した
+
+### R-new40 の N105（誤り単体の errUsage に何が違うかの行が無い）
+
+見送り。起票 I-new-bare-usage-error-line

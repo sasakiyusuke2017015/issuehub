@@ -14,6 +14,7 @@
 | 関係 | 相手 | 備考 |
 |---|---|---|
 | 対象 | P-0001 | PR 3 のうち「API と store の入力の検査と書き込みの口」の再レビュー。直前の差分は `git diff 61f4b55a 0a37babb -- internal migrations core`。HEAD fe8c2da6 と対象版の差は outputs/ だけ |
+| 派生先 | I-new-imported-double-bom-ops | 生成 |
 
 ## 依頼
 
@@ -129,3 +130,40 @@ B68 を直してからがよい。OpenAPI に書いた 422 を返さない入力
 - N98・N99 は、見送るなら実装者が起票する
 
 verdict: NEEDS WORK
+
+## 対応
+
+取り込んだ側（Claude Code）が書く。番号はほかの Review と重なるので、ここでは「R-new39 の N98」のように呼ぶ。
+直したものは試験を先に書き、直す前の版で落ちることを確かめてから直した。
+
+### B68（記録の口に title を付けると BOM で始まる本文が通る）
+
+fc5624f083fe769e6930bd6bca7b44a13a7b5b95。`CreateRecord` の plan・audit・flow の枝で、title で見出しを書き換える（`SetTitle`）前に、送られた本文の先頭の BOM を 422 `invalid`（書く口と同じ文）にした。
+
+- **試験**: `TestWriteBodiesStartingWithBOM` に、title つきの audit・plan（撤回した Plan。進捗表とフローが要らないので、ほかの検査に掛からない形）・flow と、Review の下書きの本文の BOM の行を足した。対照として、BOM の無い同じ audit と plan が title つきで通ることも見る（上の 422 が BOM の検査のものと分かる）。直す前の版で title つきの行が通って落ちた
+- **送られた本文を検査の前に書き換える所の一覧**（作る口・Review の下書き・変更のまとまり・操作の口を読んで確かめた）:
+
+| 所 | 書き換え | 書く口の BOM の検査との順 | 扱い |
+|---|---|---|---|
+| 記録の口の title（`CreateRecord` → `core.SetTitle`） | BOM の後ろの `# ` を見出しと読まずに、BOM の前に見出しを足す | 書き換えの後（BOM が先頭でなくなる） | **B68。書き換える前の送られた本文で照らすようにした** |
+| 記録の口の本文なし（`NewPlanText`・`NewAuditText`・`NewFlowText`） | 題名だけの本文を作る | 送られた本文が無い | 当たらない |
+| 起票の口・記録の口の issue（`CreateIssue` → `NewIssueText` の見出しとヘッダと系譜の後ろに本文を置く） | 送られた本文は空白を落としてヘッダの後ろへ | 記録の先頭にならない | 当たらない（OpenAPI に「先頭の U+FEFF は文字として残る」と書いてある） |
+| Review の下書き（`CreateReview` → `core.ReviewDraft` のヘッダの欄と系譜の `対象` の差し込み） | ヘッダ表と系譜の表の中に行を足す | 書き換えの後だが、先頭の H1 の前には何も足さない | 当たらない（BOM はそのまま先頭に残り、`apply` が 422。試験の行を足した） |
+| 変更のまとまりの `{{id}}`・`{{new:<key>}}` の置き換え（`writer.placeholders`） | コードの外の語を ID に替える | 置き換えの後に照らすが、置き換えは先頭の BOM を消さない | 当たらない |
+| 作る記録の状態の行と作成日時の差し込み（`EnsureStateRow`・`EnsureCreatedAt`） | ヘッダ表に行を足す | 照らした後 | 当たらない |
+| 起票の操作（`issue-update`・`ng-issue` の本文） | 系譜の表より後ろを替える | 記録の先頭にならない | 当たらない（OpenAPI に書いてある） |
+| 操作の口の全部（保存済みの本文から作る） | 保存済みの本文の先頭の BOM を 1 つ外して書き換える | 送られた本文ではない | 当たらない（B58 の直し） |
+
+### 権限と検査の順（重点 3 に書かれた変化。司令塔の決めで直した）
+
+7cca5c96c0a6dda5f5e29a69881d53c402ef681d。N88 の直しで、読むだけの token が題名か本文に NUL のある起票・メモを送ると 403 でなく 422 になっていた。認証 → 権限 → 入力の検査の順に戻した: API の書く口は認証の直後（要求の本文を読む前）にパスのプロジェクトへの権限を見る。store の作る口（起票・メモ・Review・記録）も欄の検査より先に権限を見る（変更のまとまりと操作の口は前から `write` の頭で見ている）。N88 の狙い（元の欄の誤りを message の誤りより先に返す）はそのまま。
+
+- **試験**: API の `TestReadTokenGets403BeforeInputChecks`（変更のまとまり・起票・メモ・記録・Review・操作の口に、きれいな入力と悪い入力（NUL・空・知らない欄・UTF-8 でない要求・読めない JSON・dryRun の打ち間違い・BOM・語彙の外・世代の無い base・知らない操作）を読むだけの token で送り、全部 403 `forbidden`・版が進まない）と store の `TestReadPrincipalGets403BeforeFieldChecks`。直す前の版で、どちらも 400・404・422 の行が落ちた
+
+### R-new39 の N98（title の無い issue の slug に NUL が「題名が…」）
+
+fc5624f083fe769e6930bd6bca7b44a13a7b5b95（B68 と同じ commit）。記録の口の issue の枝で、slug があれば `core.SlugOK` を題名の検査より先に見る（plan・audit・flow の枝と同じ順）。試験は `TestCreateChecksSourceFieldsBeforeMessage` に「記録 (issue) の slug」（NUL と `\xff`・予行と保存で `invalid_slug`）
+
+### R-new39 の N99（BOM が 2 つで始まる取り込んだ記録）
+
+見送り。起票 I-new-imported-double-bom-ops。ai_edu の取り込み元に BOM が 2 つで始まる記録は無い

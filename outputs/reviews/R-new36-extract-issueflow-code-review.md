@@ -148,7 +148,7 @@ R-new35 の B58 と同じ直し（c84102589f4588920cafd4f0b50254cd4b0bdb96）。
 
 | 所 | BOM で始まる本文の読み | issueflow の読み | 扱い |
 |---|---|---|---|
-| `ParsePlan` の `Title`（[core/plan.go](../../core/plan.go)。`# ` で始まる最初の行） | 題名が空 | `documents.mjs` は `^#\s+(.+)` を複数行で探し、無ければファイルのキー | **読みが違う**。BOM で始まる Plan だけで、backlog の題名の揃い（parity）に効く。ai_edu の記録に BOM で始まる Plan は無い（BOM で始まるのは Review の 19 本だけ）。issueflow と読みを揃えることを先にする決まりなので直していない |
+| `ParsePlan` の `Title`（[core/plan.go](../../core/plan.go)。`# ` で始まる最初の行） | 1 行目の H1 を飛ばし、後ろに `# ` で始まる行（フェンスの中のシェルのコメントなど）があればそれを題名にする。無ければ空 | backlog の題名を読む `parsePlan` は同じ式で、同じ値を返す。検索の題名を読む `documents.mjs` も後ろに `# ` の行があれば同じ値で、違うのは無いときにファイルのキーを返す所だけ | **issueflow の backlog とは同じ読み**（直さない）。BOM で始まる Plan だけ、一覧の題名（`FactsOf`。BOM を外して読む）と backlog・線・あなたの番の題名が違いうる。ai_edu の記録に BOM で始まる Plan は無い（BOM で始まるのは Review の 19 本だけ）。食い違いは起票 I-new-bom-plan-title-list-vs-backlog（R-new40 の N103） |
 | 起票の見出し（`issueTitleRe`。[core/issue.go](../../core/issue.go)） | 見出しが読めず、取り込みの検査で落ちる | `issueflow check` も同じに落ちる | 同じ（取り込みは issueflow の check と同じ判定で断る） |
 | フローの見出し（`flowTitleRe`。[core/flow.go](../../core/flow.go)） | 同上 | 同上 | 同じ |
 | メモの題名（`NoteTitle`） | `FactsOf` の前で外すので題名が読める（直す前は `# メモの題名` の形で残った） | issueflow はメモを持たない | 直した |
