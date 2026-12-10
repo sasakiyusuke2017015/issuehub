@@ -276,23 +276,28 @@ func TestRoutesMatchOpenAPI(t *testing.T) {
 	}
 }
 
-// 口の受ける欄の外の query のキー (打ち間違い・大文字小文字の違い) と、値の空の欄は 400 (認証より前。何も保存しない)。
+// 口の受ける欄の外の query のキー (打ち間違い・大文字小文字の違い) と、値の空の欄は 400 (何も保存しない)。読む口は認証なしで
+// 400、書く口は認証 → 権限の後に見るので token が無ければ 401 (書ける token の 400 は TestReadTokenGets403BeforeInputChecks と
+// TestWritesMatchOpenAPI)。
 func TestQueryKeysOutsideRouteAreRejected(t *testing.T) {
 	srv := httptest.NewServer(New(nil, slog.New(slog.NewTextHandler(io.Discard, nil))))
 	defer srv.Close()
-	for _, c := range []struct{ method, path string }{
-		{"GET", "/api/v1/version?x=1"},
-		{"GET", "/api/v1/projects?limit="},
-		{"GET", "/api/v1/projects/sample/records?Kind=plan"},
-		{"GET", "/api/v1/projects/sample/records?targetsha=abc"},
-		{"GET", "/api/v1/projects/sample/records?noVerdict="},
-		{"GET", "/api/v1/projects/sample/records?noVerdict"},
-		{"GET", "/api/v1/projects/sample/turn?by=flow"},
-		{"POST", "/api/v1/projects/sample/notes?dryrun=1"},
-		{"POST", "/api/v1/projects/sample/notes?dry-run=true"},
-		{"POST", "/api/v1/projects/sample/notes?dryRun"},
-		{"POST", "/api/v1/projects/sample/notes?dryRun="},
-		{"POST", "/api/v1/projects/sample/changesets?dryRun=1&x=1"},
+	for _, c := range []struct {
+		method, path string
+		want         int
+	}{
+		{"GET", "/api/v1/version?x=1", 400},
+		{"GET", "/api/v1/projects?limit=", 400},
+		{"GET", "/api/v1/projects/sample/records?Kind=plan", 400},
+		{"GET", "/api/v1/projects/sample/records?targetsha=abc", 400},
+		{"GET", "/api/v1/projects/sample/records?noVerdict=", 400},
+		{"GET", "/api/v1/projects/sample/records?noVerdict", 400},
+		{"GET", "/api/v1/projects/sample/turn?by=flow", 400},
+		{"POST", "/api/v1/projects/sample/notes?dryrun=1", 401},
+		{"POST", "/api/v1/projects/sample/notes?dry-run=true", 401},
+		{"POST", "/api/v1/projects/sample/notes?dryRun", 401},
+		{"POST", "/api/v1/projects/sample/notes?dryRun=", 401},
+		{"POST", "/api/v1/projects/sample/changesets?dryRun=1&x=1", 401},
 	} {
 		req, _ := http.NewRequest(c.method, srv.URL+c.path, strings.NewReader(`{"body":"note"}`))
 		res, err := http.DefaultClient.Do(req)
@@ -301,11 +306,12 @@ func TestQueryKeysOutsideRouteAreRejected(t *testing.T) {
 		}
 		raw, _ := io.ReadAll(res.Body)
 		res.Body.Close()
-		if res.StatusCode != 400 || !strings.Contains(string(raw), `"bad_request"`) {
+		if res.StatusCode != c.want {
 			t.Errorf("%s %s = %d %s", c.method, c.path, res.StatusCode, raw)
 		}
 	}
-	// どの口も、受けない欄を付けた要求の 400 が定義にあり、応答の本文が定義のスキーマに合う (口を足したときの漏れも拾う)
+	// どの口も、受けない欄を付けた要求の 400 が定義にあり、token の無い要求の応答 (読む口は 400・書く口は 401) の本文が
+	// 定義のスキーマに合う (口を足したときの漏れも拾う)
 	s := loadSpec(t)
 	fill := strings.NewReplacer("{project}", "sample", "{id}", "P-0001", "{op}", "priority")
 	for _, r := range routes {
@@ -317,12 +323,17 @@ func TestQueryKeysOutsideRouteAreRejected(t *testing.T) {
 		var v any
 		json.NewDecoder(res.Body).Decode(&v)
 		res.Body.Close()
-		sc, _ := s.responseSchema(r.Pattern, r.Method, 400)
+		want := 400
+		if r.Method == "POST" {
+			want = 401
+		}
+		sc, _ := s.responseSchema(r.Pattern, r.Method, want)
+		bad, _ := s.responseSchema(r.Pattern, r.Method, 400)
 		switch {
-		case res.StatusCode != 400:
-			t.Errorf("%s %s?zzz=1 = %d", r.Method, r.Pattern, res.StatusCode)
-		case sc == nil:
-			t.Errorf("定義に %s %s の 400 が無い", r.Method, r.Pattern)
+		case res.StatusCode != want:
+			t.Errorf("%s %s?zzz=1 = %d, want %d", r.Method, r.Pattern, res.StatusCode, want)
+		case sc == nil || bad == nil:
+			t.Errorf("定義に %s %s の %d か 400 が無い", r.Method, r.Pattern, want)
 		default:
 			if errs := s.validate(sc, v, "応答"); len(errs) > 0 {
 				t.Errorf("%s %s の 400 が定義に合わない:\n%s", r.Method, r.Pattern, strings.Join(errs, "\n"))

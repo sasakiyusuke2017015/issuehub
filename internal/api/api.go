@@ -119,9 +119,12 @@ func New(st *store.Store, log *slog.Logger) http.Handler {
 				s.fail(w, req, &store.Error{Status: 405, Code: "method_not_allowed", Message: req.Method + " はこの口に無い"})
 				return
 			}
-			if err := checkQuery(req, rs[i].Query); err != nil {
-				s.fail(w, req, err)
-				return
+			// 書く口 (POST) の query は readWrite が認証と権限の後に照らす (書けない token には入力の当否を返さない)
+			if req.Method != "POST" {
+				if err := checkQuery(req, rs[i].Query); err != nil {
+					s.fail(w, req, err)
+					return
+				}
 			}
 			if err := rs[i].Handle(s, w, req); err != nil {
 				s.fail(w, req, err)

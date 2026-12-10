@@ -118,6 +118,9 @@ func (s *server) readWrite(req *http.Request) (store.WriteMeta, []byte, error) {
 	if err := who.Allows(req.PathValue("project")); err != nil {
 		return store.WriteMeta{}, nil, err
 	}
+	if err := checkQuery(req, writeKeys); err != nil {
+		return store.WriteMeta{}, nil, err
+	}
 	q, err := query(req)
 	if err != nil {
 		return store.WriteMeta{}, nil, err

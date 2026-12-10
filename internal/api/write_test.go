@@ -66,6 +66,10 @@ func TestReadTokenGets403BeforeInputChecks(t *testing.T) {
 		{"UTF-8 でない要求", p + "/notes", "{\"body\":\"# bad \xff\"}"},
 		{"読めない JSON", p + "/issues", `{"title":`},
 		{"dryRun の打ち間違い", p + "/notes?dryRun=x", `{"body":"# メモ"}`},
+		{"query の知らない欄", p + "/issues?dry=1", `{"title":"題名"}`},
+		{"query の値が空", p + "/notes?dryRun", `{"body":"# メモ"}`},
+		{"query の重複", p + "/records?dryRun=1&dryRun=1", `{"kind":"audit","slug":"a"}`},
+		{"操作の query の知らない欄", ops + "priority?dryrun=1", `{"priority":"P1"}`},
 		{"起票の題名に NUL", p + "/issues", `{"title":"題\u0000"}`},
 		{"起票の題名が空", p + "/issues", `{"title":""}`},
 		{"メモの本文に NUL", p + "/notes", `{"body":"# メモ\u0000"}`},
@@ -94,6 +98,30 @@ func TestReadTokenGets403BeforeInputChecks(t *testing.T) {
 		res.Body.Close()
 		if res.StatusCode != 403 || !strings.Contains(string(raw), `"code":"forbidden"`) {
 			t.Errorf("%s: %d %.200s", c.name, res.StatusCode, raw)
+		}
+	}
+	// query の誤りも認証の後: token が無ければ 401、書ける token なら 400
+	w, err := st.CreateToken(ctx, "sample", "test/w", "write", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		token string
+		want  int
+		code  string
+	}{{"", 401, "unauthorized"}, {w, 400, "bad_request"}} {
+		req, _ := http.NewRequest("POST", srv.URL+p+"/issues?dry=1", strings.NewReader(`{"title":"題名"}`))
+		if c.token != "" {
+			req.Header.Set("Authorization", "Bearer "+c.token)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if res.StatusCode != c.want || !strings.Contains(string(raw), `"code":"`+c.code+`"`) {
+			t.Errorf("token あり %v の query の誤り: %d %.200s", c.token != "", res.StatusCode, raw)
 		}
 	}
 	if v := projectVersionOf(t, st); v != before {
