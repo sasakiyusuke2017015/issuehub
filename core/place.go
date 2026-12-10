@@ -5,9 +5,13 @@ import (
 	"strings"
 )
 
-// 書く操作が本文に行を足す所の確かめ。読む側 (headingAt・sectionTables・firstSectionTable) はフェンスの中だけを除いて読むので、
-// 足した行が CommonMark ではコードや生の HTML の中になって描かれなくても、読む側は節や表として読み続ける。行を足す操作は、
-// 足した後の本文でここの確かめを通し、当たれば書かずに断る (読み違えうる形は断る側に倒す)。
+// 書く操作が節の表に行を足す所の確かめ。読む側 (headingAt・sectionTables・firstSectionTable) はフェンスの中だけを除いて読むので、
+// 読む側が選んだ表と、描いたときに見える表は食い違いうる (表がコメントや pre の中・段落の続き・途中で隠れるなど)。
+// 行を足す操作は、足した後の本文で次の不変条件を tableIntact で確かめ、成り立たなければ書かずに断る (読み違えうる形は断る側に倒す):
+// 節の見出しの行・表の見出し行・区切り行・既にある表の全行・足した行が、どれも隠れていない行 (hiddenLines に当たらない) で、
+// 表の見出し行から足した最後の行までが、直前が空行か見出しの行の、行の頭の | から始まる行だけで途切れずに続く 1 つの cols 列の表
+// (同じ列の数の見出し行と区切り行を持つ) になり、読む側もその表を節の最初の表として読む。見出しと表の間の行は問わない
+// (そこで閉じたコメントなどは見えないが、表の直前は空行か見出しで、表の行が隠れていなければ表は隠れた所の外にある)。
 
 var (
 	// rawBlockStartRe は、HTML のブロックの種類 1〜5 を始めうる行の頭 (コメント・pre など・処理命令・宣言・CDATA)。
@@ -127,21 +131,6 @@ func hiddenLines(lines []string) []bool {
 	return out
 }
 
-// placedVisible は、節の見出しの行 (heading) と足した行 (added) が、地の文の Markdown として読まれる所にあるか。
-// 見出しは行の頭から書いてあること (字下げのある見出しは箇条書きの項目やインデントのコードの中でありうる)。
-func placedVisible(lines []string, heading int, added []int) bool {
-	hidden := hiddenLines(lines)
-	if heading < 0 || !strings.HasPrefix(lines[heading], "#") || hidden[heading] {
-		return false
-	}
-	for _, i := range added {
-		if hidden[i] {
-			return false
-		}
-	}
-	return true
-}
-
 // plainTableAt は、start の行から始まる表が、行の頭の | から始まる cols 列の見出し行と、同じ列の数の区切り行を持ち、
 // 見出し行の直前が空行か見出しの行か (区切り行の無い・列の数の違う | の行の塊は GFM の表にならない。直前が箇条書きの項目や
 // 引用の段落の行だと、| の行はその段落の続き (遅延継続) になり、表にならない。地の文の段落の直後の表は描き手によって読みが違うので、
@@ -156,18 +145,40 @@ func plainTableAt(lines []string, start, cols int) bool {
 	return len(splitTableRow(lines[start])) == cols && isSeparatorRow(lines[start+1]) && len(splitTableRow(lines[start+1])) == cols
 }
 
-// appendedRowsReadable は、行を足した後の本文で、節の見出しの行 (head) と足した行 (added。空行を含んでよい) が地の文として
-// 読まれる所にあり、読む側が同じ見出しの節の最初の表を cols 列の表として読み、足した最後の表の行がその表の最後の行になるか。
-func appendedRowsReadable(lines []string, heading string, head int, added []int, cols int) bool {
-	if len(added) == 0 || !placedVisible(lines, head, added) || headingAt(lines, heading) != head {
+// tableIntact は、行を足した後の本文 lines で冒頭の不変条件が成り立つか。head は節の見出しの行、added は足した行
+// (節の見出し・空行を含んでよい)。見出しは行の頭から書いてあること (字下げのある見出しは箇条書きの項目やインデントのコードの中でありうる)。
+// 足した行のうち空行でないものは、節の見出しの行か表の行で、足した最後の空行でない行が表の最後の行になる。
+func tableIntact(lines []string, heading string, head int, added []int, cols int) bool {
+	if len(added) == 0 || head < 0 || headingAt(lines, heading) != head || !strings.HasPrefix(lines[head], "#") {
 		return false
 	}
-	last := added[len(added)-1]
-	for last >= 0 && jsTrim(lines[last]) == "" {
-		last--
-	}
 	t := firstSectionTable(lines, heading)
-	return t != nil && t.end == last && plainTableAt(lines, t.start, cols)
+	if t == nil || !plainTableAt(lines, t.start, cols) {
+		return false
+	}
+	hidden := hiddenLines(lines)
+	if hidden[head] {
+		return false
+	}
+	for i := t.start; i <= t.end; i++ {
+		if hidden[i] || !strings.HasPrefix(lines[i], "|") {
+			return false
+		}
+	}
+	last := -1
+	for _, i := range added {
+		if hidden[i] {
+			return false
+		}
+		if jsTrim(lines[i]) == "" {
+			continue
+		}
+		if i != head && (i < t.start || i > t.end) {
+			return false
+		}
+		last = max(last, i)
+	}
+	return last == t.end
 }
 
 // span は from から n 行の添字。

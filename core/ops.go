@@ -359,8 +359,8 @@ const decisionLogHeading = "## 判断ログ"
 
 // appendDecisionLog は判断ログの表の末尾に 1 行足す。表が無ければ足してから入れる (P-0001 の決まり。論点の決定が判断ログの無い
 // Plan に通る): 節だけなら見出しの直後に表を、節も無ければ Plan のテンプレートと同じ ## 進捗 の前 (無ければ末尾) に節ごと足す。
-// 節の中に表の形にならない | の行があれば、どれに書くか決まらないので断る。足した後に、見出しと足した行がコードフェンスや
-// 生の HTML の中でなく、読む側が判断ログの表の最後の行として読み直せなければ、書かずに断る (appendedRowsReadable)。
+// 節の中に表の形にならない | の行があれば、どれに書くか決まらないので断る。足した後に、節の見出しと判断ログの表と足した行が
+// 見える 1 つの表として続かなければ、書かずに断る (tableIntact)。
 func appendDecisionLog(text, line string) (string, error) {
 	d := newLineDoc(text)
 	head, added := -1, []int(nil)
@@ -403,8 +403,8 @@ func appendDecisionLog(text, line string) (string, error) {
 			added = span(at, len(section))
 		}
 	}
-	if !appendedRowsReadable(d.lines, decisionLogHeading, head, added, 3) {
-		return "", &OpError{decisionLogHeading + " を書く所がコードフェンスか HTML (コメント・ブロック) の中になる (閉じていないフェンスや HTML を閉じてから書く)"}
+	if !tableIntact(d.lines, decisionLogHeading, head, added, 3) {
+		return "", &OpError{decisionLogHeading + " の表か書く所がコードフェンスか HTML (コメント・ブロック) の中になる (閉じていないフェンスや HTML を閉じてから書く)"}
 	}
 	return d.String(), nil
 }

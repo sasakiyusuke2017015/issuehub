@@ -147,6 +147,12 @@ func TestDecisionLogRefusesHiddenPlace(t *testing.T) {
 		"引用の続きの表":   strings.Replace(opsPlan, logSection, "## 判断ログ\n\n> メモ\n| 日付 | 判断 | 理由 |\n|---|---|---|\n| 2026-12-01 | 作った | 試し |\n\n", 1),
 		// 読む側は字下げ 4 文字の ``` をフェンスと読みその中の <!-- を飛ばすが、CommonMark では字下げのコードの後ろの HTML のコメントで、閉じないまま末尾まで続く
 		"読む側だけがフェンスと読む所のコメント": strings.Replace(opsPlan, logSection, "## 使い方\n\n    ```\n<!--\n    ```\n\n"+logSection, 1),
+		// 表の前で始まるコメントや pre が表の行で閉じると、そこまでの表は隠れ、足した行は表の外の段落になる (空行はコメントを閉じない)
+		"表の最後の行で閉じるコメント": strings.Replace(opsPlan, logSection, "## 判断ログ\n\n<!--\n\n| 日付 | 判断 | 理由 |\n|---|---|---|\n| 2026-12-01 | 作った | 試し | -->\n\n", 1),
+		"表の途中で閉じるコメント":   strings.Replace(opsPlan, logSection, "## 判断ログ\n\n<!--\n\n| 日付 | 判断 | 理由 |\n|---|---|---|\n| 2026-12-01 | 作った | 試し | -->\n| 2026-12-02 | 次 | 試し |\n\n", 1),
+		"表の最後の行で閉じる pre": strings.Replace(opsPlan, logSection, "## 判断ログ\n\n<pre>\n\n| 日付 | 判断 | 理由 |\n|---|---|---|\n| 2026-12-01 | 作った | 試し | </pre>\n\n", 1),
+		// 読む側は字下げした | の行も表の行と読む。描き方が描き手で揺れうるので断る側に倒す
+		"字下げした表の行": strings.Replace(opsPlan, logSection, "## 判断ログ\n\n| 日付 | 判断 | 理由 |\n|---|---|---|\n  | 2026-12-01 | 作った | 試し |\n\n", 1),
 	} {
 		for op, run := range map[string]func() (string, error){
 			"decide":       func() (string, error) { return Decide(text, "論点 1", "a", "右にする", "2026-12-10") },
@@ -167,9 +173,14 @@ func TestDecisionLogRefusesHiddenPlace(t *testing.T) {
 		"行の中のコメント":     strings.Replace(opsPlan, logSection, "## 判断ログ\n\n前の版 <!-- 消す\n\n| 日付 | 判断 | 理由 |\n|---|---|---|\n| 2026-12-01 | 作った | 試し |\n\n", 1),
 		"箇条書きの中のフェンス":  noProgress + "## 使い方\n\n1. 開く\n\n     ```text\n     例\n     ```\n",
 		"見出しの直後の表":     strings.Replace(opsPlan, logSection, "## 判断ログ\n| 日付 | 判断 | 理由 |\n|---|---|---|\n| 2026-12-01 | 作った | 試し |\n\n", 1),
+		// 見出しと表の間で閉じたコメント・表の途中の空行 (前の塊に足す)・表の後ろで始まるコメント (その前に足す) は、足した行が見える表の中
+		"見出しと表の間の閉じたコメント": strings.Replace(opsPlan, logSection, "## 判断ログ\n\n<!-- メモ -->\n\n| 日付 | 判断 | 理由 |\n|---|---|---|\n| 2026-12-01 | 作った | 試し |\n\n", 1),
+		"表の途中の空行":         strings.Replace(opsPlan, logSection, "## 判断ログ\n\n| 日付 | 判断 | 理由 |\n|---|---|---|\n| 2026-12-01 | 作った | 試し |\n\n| 2026-12-02 | 次 | 試し |\n\n", 1),
+		"表の途中で始まるコメント":    strings.Replace(opsPlan, logSection, "## 判断ログ\n\n| 日付 | 判断 | 理由 |\n|---|---|---|\n| 2026-12-01 | 作った | 試し |\n<!--\n| 2026-12-02 | 次 | 試し |\n-->\n\n", 1),
 	} {
 		got, err := LogDecision(text, "2026-12-10", "決めた", "理由")
-		if err != nil || !strings.Contains(got, "| 2026-12-10 | 決めた | 理由 |") {
+		if err != nil || !strings.Contains(got, "| 2026-12-10 | 決めた | 理由 |") ||
+			strings.Contains(text, "| 2026-12-01 | 作った | 試し |\n") && !strings.Contains(got, "| 2026-12-01 | 作った | 試し |\n| 2026-12-10 | 決めた | 理由 |\n") {
 			t.Errorf("%s: %v\n%s", name, err, got)
 		}
 	}
