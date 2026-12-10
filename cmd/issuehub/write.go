@@ -5,9 +5,11 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"reflect"
@@ -181,6 +183,12 @@ func postOnce(url, token string, body []byte) (store.WriteResult, postOutcome, e
 	req.Header.Set("Authorization", "Bearer "+token)
 	r, err := httpClient.Do(req)
 	if err != nil {
+		// 接続を張る前の失敗 (dial: 接続を断られた・名前が引けない) は要求を送っていないと言えるので、入ったか分からない
+		// 失敗に数えない (同じ opId で送り直す)。ほかの誤りは送った後か区別できないので、入ったか分からない側に倒す
+		var op *net.OpError
+		if errors.As(err, &op) && op.Op == "dial" {
+			return res, postRefused, err
+		}
 		return res, postUnknown, err
 	}
 	defer r.Body.Close()

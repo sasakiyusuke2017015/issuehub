@@ -187,6 +187,33 @@ func TestWriteRetryExhaustedTellsUnknown(t *testing.T) {
 	}
 }
 
+// 接続を張れなかった失敗 (サーバが動いていない・名前が引けない) は要求を送っていないので、「入っているかもしれない」を
+// 付けない。先の試行が応答の前に切れていれば、後の試行が接続できなくても付ける。
+func TestWriteDialFailureIsNotUnknown(t *testing.T) {
+	prev := postRetryWait
+	postRetryWait = 0
+	defer func() { postRetryWait = prev }()
+	down := httptest.NewServer(http.NotFoundHandler())
+	downURL := down.URL
+	down.Close()
+	// 名前が引けない失敗も同じ dial の誤りだが、試験は外の名前の解決に出ないよう、止めたサーバへの接続だけで見る
+	if r := runWith(map[string]string{"ISSUEHUB_URL": downURL, "ISSUEHUB_TOKEN": "ih_test"}, "notes", "add", "sample", "# メモ"); r.code != 2 ||
+		!strings.Contains(r.stderr, "connection refused") || strings.Contains(r.stderr, "入っているかもしれない") {
+		t.Errorf("止めたサーバ: %+v", r)
+	}
+	// 1 回目は応答の前に切り、2 回目からは接続を受けない
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		conn, _, _ := w.(http.Hijacker).Hijack()
+		conn.Close()
+		go srv.Close()
+	}))
+	r := runWith(map[string]string{"ISSUEHUB_URL": srv.URL, "ISSUEHUB_TOKEN": "ih_test"}, "notes", "add", "sample", "# メモ")
+	if r.code != 2 || !strings.Contains(r.stderr, "入っているかもしれない") {
+		t.Errorf("切れた後に接続できない: %+v", r)
+	}
+}
+
 // 操作の照合の欄 (--base・--base-generation) は送るか使い方の誤りにし、黙って捨てない。
 func TestOpBaseFlags(t *testing.T) {
 	var sent []map[string]any
