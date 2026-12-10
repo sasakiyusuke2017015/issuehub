@@ -123,3 +123,31 @@
 - [ ] N83（任意）: 初めての checkout の途中の失敗の文
 
 NEEDS WORK
+
+## 対応
+
+取り込んだ側（Claude Code）が書く。番号はほかの Review と重なるので、ここでは「R-new35 の N81」のように呼ぶ。
+直したものは試験を先に書き、直す前の版で落ちることを確かめてから直した。
+
+### B58（取り込んだ BOM 始まりの記録に操作の口と一式の計画行が 422）
+
+c84102589f4588920cafd4f0b50254cd4b0bdb96。BOM の 422 は送った本文だけに掛かるようにした（R-new36 の N86・R-new37 の N92 と同じ直し）。
+
+- **サーバ**: 操作の口（`Op`）は送られた本文でなく保存済みの本文から次の本文を組み立てるので、保存済みの本文の先頭の BOM を 1 つ外してから書き換え、結果は BOM なしで保存する（置き場から push したときと同じ本文）。予行も同じ組み立てを通るので、予行と保存は同じ結果
+- **CLI**: 一式の push が判定を写す計画行の更新（`planRowChange`）は、サーバの Plan の本文を `serverContent` で中身にしてから読み（画像の参照・進捗表）、書き換える。下書きの判定の有無を見る `checkKitDraft` も中身で読む
+- **CLI がサーバの本文を使う所の一覧**: 中身（`serverContent`）にしてから使うのは、checkout の取り出し（[files.go:489](../../cmd/issuehub/files.go#L489)）・push の後の取り出し直し（[files.go:901](../../cmd/issuehub/files.go#L901)）・一式の取り出し（[files.go:1097](../../cmd/issuehub/files.go#L1097)）・`checkKitDraft`（[files.go:982](../../cmd/issuehub/files.go#L982)）・`planRowChange`（[files.go:1024](../../cmd/issuehub/files.go#L1024)）の 5 か所。生のまま使うのは `records get`（[client.go:122](../../cmd/issuehub/client.go#L122)。保存したバイト列をそのまま見せる）だけ。`notes promote` はサーバの題名（`doc.Title`）を使い、題名は R-new36 の N87 の直しで BOM を外して読む
+- **試験**: cmd の `TestOpsOnImportedBOMRecords`（P-0001 と台帳の先頭に BOM を足して取り込み、API の priority の予行は通って版が進まない。`records row`・`step`・`log-decision`・`priority` と台帳の `due` を、毎回 DB の本文の先頭に BOM を付け直してから流し、どれも通る・本文は BOM なしで期待の行がある・書き出したバイト列が保存した本文と同じ）と `TestKitPlanRowOnImportedBOMPlan`（BOM 始まりの Plan の計画レビューの一式の push が、予行で版を進めず、本番で判定と計画行の `承認` を BOM なしで入れる）。どちらも直す前の版で BOM の 422 で落ちた
+
+### R-new35 の N81（errUsage を包んだ誤りの文が出ない）
+
+c2a01ab12124d7890edbcf778611e8975d02ff84。`errUsage` を包んだ誤り（何が違うかを持つ）は、使い方の全文の後ろ（端末で最後に見える行）に `issuehub <コマンド>: <誤り>` の 1 行を出す。誤り単体の `errUsage` と `-h` は使い方だけ（`parseArgs` は `flag.ErrHelp` を包まずに返す）。
+
+- **試験**: `TestUsageErrorsSayWhatIsWrong`（N76 の 3 つの文・手順の番号・`-m` が無い push・知らないフラグが、使い方の後ろの最後の行に出る。誤り単体と `-h` は出ない）。`TestCheckoutStatusPush` に一式でない置き場の `--draft` の文、`TestKitPushOnlyTheRequestedDraft` の「`--draft` が無い」の期待を文そのもの（使い方の本文にも `--draft` の語があるので、語だけでは文が出たかを見られなかった）にした
+
+### R-new35 の N82（入ったか分からない試行の後に断られて止まると案内が無い）
+
+f8f0e0bf578fea52d857ad46cb52f0f570df278a。先の試行に応答の前に切れたものがあれば、送り直しを使い切ったときに加えて、後の試行が断られて止まったとき（409・422 など）も「入っているかもしれない」の案内を足す。試験は `TestWriteRetryExhaustedTellsUnknown` に「1 回目が切れて 2 回目は 409 / 422」（案内あり）と「切れずに 409」（案内なし）
+
+### R-new35 の N83（初めての checkout の途中の失敗の文）
+
+a4d8a6ca361c75c02ac23d83bbfdc317a6cb044c。前の控えが無い置き場では「控えはまだ無い (この置き場は records status と push で扱えない)」、ある置き場では今までどおり「控えは前のまま」と言う。試験は `TestCheckoutWriteFailureTellsRerun` を 2 通り（初めての置き場・控えのある置き場）にし、控えのファイルの有無が文と合うことも見る

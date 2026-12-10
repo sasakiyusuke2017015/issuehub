@@ -130,3 +130,40 @@ BLOCKER は無い。
 見ていない所: cmd の側の BOM の扱い（checkout・push・一式）・core の `plainLine` の直し（B56）と比べの試験・`images` のキーが実在する場合・MCP と画面からの書き込み・本番の DB のロケール。
 
 verdict: APPROVE
+
+## 対応
+
+取り込んだ側（Claude Code）が書く。番号はほかの Review と重なるので、ここでは「R-new36 の N87」のように呼ぶ。
+直したものは試験を先に書き、直す前の版で落ちることを確かめてから直した。
+
+### R-new36 の N86（BOM 始まりの Plan・台帳への操作の口が 422）
+
+R-new35 の B58 と同じ直し（c84102589f4588920cafd4f0b50254cd4b0bdb96）。操作の口は保存済みの本文の先頭の BOM を 1 つ外してから書き換え、BOM なしで保存する。試験と CLI の側は R-new35 の `## 対応` の B58
+
+### R-new36 の N87（BOM 始まりの記録の一覧の題名が空）
+
+48cf372b5d0a5a6d8157e623c306c8f66c3e8659。表の行を導く入口（core の `FactsOf`）で、本文の先頭の BOM を 1 つ外して読む。保存する本文は変えない（書き出しはバイト列のまま往復する）。試験は core の `TestFactsOfReadsBOMStartedRecords`（Plan・Review・起票・フロー・メモの先頭に BOM を付けても、題名と項目・関係の数が付けないときと同じ。直す前はどれも題名が空）
+
+**core で文書の 1 行目を読む所と、BOM の扱い**（`FactsOf` を通らずに読む所）:
+
+| 所 | BOM で始まる本文の読み | issueflow の読み | 扱い |
+|---|---|---|---|
+| `ParsePlan` の `Title`（[core/plan.go](../../core/plan.go)。`# ` で始まる最初の行） | 題名が空 | `documents.mjs` は `^#\s+(.+)` を複数行で探し、無ければファイルのキー | **読みが違う**。BOM で始まる Plan だけで、backlog の題名の揃い（parity）に効く。ai_edu の記録に BOM で始まる Plan は無い（BOM で始まるのは Review の 19 本だけ）。issueflow と読みを揃えることを先にする決まりなので直していない |
+| 起票の見出し（`issueTitleRe`。[core/issue.go](../../core/issue.go)） | 見出しが読めず、取り込みの検査で落ちる | `issueflow check` も同じに落ちる | 同じ（取り込みは issueflow の check と同じ判定で断る） |
+| フローの見出し（`flowTitleRe`。[core/flow.go](../../core/flow.go)） | 同上 | 同上 | 同じ |
+| メモの題名（`NoteTitle`） | `FactsOf` の前で外すので題名が読める（直す前は `# メモの題名` の形で残った） | issueflow はメモを持たない | 直した |
+| ヘッダ表・系譜・進捗表などの表の読み | 1 行目に掛からないので影響なし | 同じ | — |
+
+### R-new36 の N88（message を送っていない要求に message の誤り）
+
+9c62c7592c994031c102578e7e5bb170b8b3d26b。起票（題名）・メモ（本文）・記録の口（slug）は、store が作る message の元の欄を、message を照らす前に検査する。記録の口の slug は `invalid_slug`（OpenAPI の定義どおり）、起票の題名とメモの本文は `invalid`。利用者が送る message（変更のまとまり）の照らしは `write` の頭に残した（store が作る message の安全網も兼ねる）。
+
+- **試験**: store の `TestCreateChecksSourceFieldsBeforeMessage`（NUL と `\xff` を、予行と保存の両方で。422・定義の code・文に message の語が無い）。API の `TestNonBodyFieldsRejectNULAndInvalidUTF8` は、message を送っていない要求の応答に message の語が無いことと、slug の欄（変更のまとまり・起票・記録）の NUL が `invalid_slug` であることを見る（UTF-8 でない要求の本文は API の入口が 400 `bad_request` で断るので、code を見るのは NUL だけ）
+
+### 表の薄い所（`TestNonBodyFieldsRejectNULAndInvalidUTF8`）
+
+9c62c7592c994031c102578e7e5bb170b8b3d26b（N88 と同じ commit。同じ試験の関数の中で入り組むため）。試験の頭で、Plan に論点・フローに確認待ちの `#5`・検証 1 の手順 2 を不具合・やめてよい起票を用意した。
+
+- きれいな値の予行を見る行: `decide`（P-0001 に当て直した。issue・choice・reason の 3 行）・`skip`・`wontdo`（用意した起票）・`ng-issue`。`confirm` は試しのプロジェクトが forge を持つので、きれいな値でも「PR の状態を確かめられるまで確認できない」の 422 になり、その 422 を期待にした（確認の行の書き換えそのものは core の `ConfirmPR` の試験が見ている）
+- `images` のキー: `issue-update` と `ng-issue` のキーと値
+- row 以外の操作の `row` の欄: `step`・`steps`・`skip`・`due`・`ng-issue`
