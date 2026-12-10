@@ -173,6 +173,19 @@ func newUUID() (string, error) {
 	return h[0:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:], nil
 }
 
+// hasDetails は誤りの details に中身があるか (null・空のオブジェクト・空の配列は無い)。
+func hasDetails(d any) bool {
+	switch v := d.(type) {
+	case nil:
+		return false
+	case map[string]any:
+		return len(v) > 0
+	case []any:
+		return len(v) > 0
+	}
+	return true
+}
+
 // postOnce は 1 回送る。失敗の種類で、同じ opId で送り直すかと、入ったか分からないかを返す。
 func postOnce(url, token string, body []byte) (store.WriteResult, postOutcome, error) {
 	var res store.WriteResult
@@ -203,7 +216,8 @@ func postOnce(url, token string, body []byte) (store.WriteResult, postOutcome, e
 			Details     any
 		}
 		if json.NewDecoder(r.Body).Decode(&e) == nil && e.Error != "" {
-			if e.Details != nil {
+			// サーバは詳細の無い誤りにも空のオブジェクトを返すので、中身のある詳細だけを足す
+			if hasDetails(e.Details) {
 				d, _ := json.Marshal(e.Details)
 				return res, outcome, fmt.Errorf("%s (%d %s) %s", e.Error, r.StatusCode, e.Code, d)
 			}

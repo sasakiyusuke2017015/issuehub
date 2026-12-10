@@ -187,6 +187,27 @@ func TestWriteRetryExhaustedTellsUnknown(t *testing.T) {
 	}
 }
 
+// 書き込みの誤りの文は、詳細 (details) があるときだけ後ろに足す。詳細の無い誤り (サーバは空のオブジェクトを返す) は
+// `(<状態> <code>)` で終わる。
+func TestWriteErrorDetailsOnlyWhenPresent(t *testing.T) {
+	for _, c := range []struct{ body, want string }{
+		{`{"error":"この token は読むだけ (read)","code":"forbidden","details":{}}`, "issuehub notes add: この token は読むだけ (read) (403 forbidden)\n"},
+		{`{"error":"この token は読むだけ (read)","code":"forbidden"}`, "issuehub notes add: この token は読むだけ (read) (403 forbidden)\n"},
+		{`{"error":"この token は読むだけ (read)","code":"forbidden","details":[]}`, "issuehub notes add: この token は読むだけ (read) (403 forbidden)\n"},
+		{`{"error":"記録の検査に落ちた (1 件)","code":"check_failed","details":["P-0001: x"]}`, "issuehub notes add: 記録の検査に落ちた (1 件) (403 check_failed) [\"P-0001: x\"]\n"},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			w.WriteHeader(403)
+			io.WriteString(w, c.body)
+		}))
+		r := runWith(map[string]string{"ISSUEHUB_URL": srv.URL, "ISSUEHUB_TOKEN": "ih_test"}, "notes", "add", "sample", "# メモ")
+		srv.Close()
+		if r.code != 2 || r.stderr != c.want {
+			t.Errorf("%s: %+v", c.body, r)
+		}
+	}
+}
+
 // 接続を張れなかった失敗 (サーバが動いていない・名前が引けない) は要求を送っていないので、「入っているかもしれない」を
 // 付けない。先の試行が応答の前に切れていれば、後の試行が接続できなくても付ける。
 func TestWriteDialFailureIsNotUnknown(t *testing.T) {
