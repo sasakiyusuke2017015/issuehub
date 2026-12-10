@@ -17,6 +17,37 @@ import (
 	"issuehub/internal/store"
 )
 
+// projects create で作った記録 0 件のプロジェクトでも、issues new は起票と最小のフローを同じ版で作る。
+func TestEmptyProjectIssuesNewMakesFlow(t *testing.T) {
+	vars := map[string]string{"ISSUEHUB_DATABASE_URL": dbtest.URL(t), "ISSUEHUB_BACKUP_DIR": t.TempDir()}
+	for _, args := range [][]string{{"migrate"}, {"projects", "create", "trial"}} {
+		if r := runWith(vars, args...); r.code != 0 {
+			t.Fatalf("%v = %+v", args, r)
+		}
+	}
+	r := runWith(vars, "tokens", "create", "--project", "trial", "--scope", "write", "--name", "t/cli")
+	if r.code != 0 {
+		t.Fatalf("tokens create (code %d)", r.code)
+	}
+	st, err := store.Open(context.Background(), vars["ISSUEHUB_DATABASE_URL"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	srv := httptest.NewServer(api.New(st, slog.New(slog.NewTextHandler(io.Discard, nil))))
+	defer srv.Close()
+	client := map[string]string{"ISSUEHUB_URL": srv.URL, "ISSUEHUB_TOKEN": strings.TrimSpace(r.stdout)}
+	for i, want := range []string{"版 1: F-0001 I-0001\n", "版 2: F-0002 I-0002\n"} {
+		r := runWith(client, "issues", "new", "trial", "first", "--title", "最初の起票")
+		if r.code != 0 || r.stdout != "I-000"+string(rune('1'+i))+"\n" || r.stderr != want {
+			t.Fatalf("issues new %d = %+v", i+1, r)
+		}
+	}
+	if r := runWith(client, "records", "line", "trial", "I-0001"); r.code != 0 || !strings.Contains(r.stdout, "F-0001") {
+		t.Fatalf("records line = %+v", r)
+	}
+}
+
 func TestWriteCommands(t *testing.T) {
 	vars := map[string]string{"ISSUEHUB_DATABASE_URL": dbtest.URL(t), "ISSUEHUB_BACKUP_DIR": t.TempDir()}
 	if r := runWith(vars, "migrate"); r.code != 0 {

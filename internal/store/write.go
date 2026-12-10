@@ -895,8 +895,14 @@ func (w *writer) assignFlows() error {
 	for _, r := range w.coreSet(func(r *modelRec) string { return r.stored }) {
 		records = append(records, r)
 	}
+	fresh := map[string]bool{}
+	for _, id := range w.order {
+		if pd := w.pend[id]; pd.created && pd.rec.kind == "issue" {
+			fresh[id] = true
+		}
+	}
 	created := createdAt()
-	res, err := core.AssignFlows(records, func(issueSlug string) (string, string, error) {
+	res, err := core.AssignFlows(records, fresh, func(issueSlug string) (string, string, error) {
 		id, err := w.allocate("F")
 		return id, issueSlug, err
 	}, created)

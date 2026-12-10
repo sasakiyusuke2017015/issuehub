@@ -99,6 +99,108 @@ func TestCreateIssueMakesFlowInSameVersion(t *testing.T) {
 	consistent(t, s, "sample")
 }
 
+// 記録 0 件のプロジェクト (projects create で作ったもの) でも、起票を作る書き込みは起票と最小のフローを同じ版で作る。
+// 戻るのは、この書き込みより前からある起票がフローの無いまま残っているとき (取り込んだ移行の前の記録) だけ。
+func TestEmptyProjectIssueMakesFlow(t *testing.T) {
+	s := newStore(t)
+	empty := func(id string) Principal {
+		t.Helper()
+		if err := s.CreateProject(ctx, ProjectSpec{ID: id}); err != nil {
+			t.Fatal(err)
+		}
+		who, _ := writerOf(t, s, id)
+		return who
+	}
+	records := func(res WriteResult) string { return strings.Join(res.Records, ",") }
+	flowHas := func(project, flow, issue string) {
+		t.Helper()
+		if f := body(t, s, project, flow); !strings.Contains(f, "| "+issue+" |  | 起票 |  |") {
+			t.Fatalf("%s:\n%s", flow, f)
+		}
+	}
+
+	// 起票の口: 1 件目と 2 件目。予行と保存で同じ記録を返す
+	who := empty("e1")
+	dm := meta(who)
+	dm.DryRun = true
+	dry, err := s.CreateIssue(ctx, "e1", dm, IssueInput{Title: "最初の起票"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := s.CreateIssue(ctx, "e1", meta(who), IssueInput{Title: "最初の起票"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if records(res) != "F-0001,I-0001" || records(dry) != records(res) || res.Created["issue"] != "I-0001" || res.Version != 1 {
+		t.Fatalf("予行 %+v / 保存 %+v", dry, res)
+	}
+	flowHas("e1", "F-0001", "I-0001")
+	res, err = s.CreateIssue(ctx, "e1", meta(who), IssueInput{Title: "二つ目の起票"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if records(res) != "F-0002,I-0002" {
+		t.Fatalf("%+v", res)
+	}
+	flowHas("e1", "F-0002", "I-0002")
+	// 記録の口の kind issue
+	res, err = s.CreateRecord(ctx, "e1", meta(who), RecordInput{Kind: "issue", Slug: "third"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if records(res) != "F-0003,I-0003" {
+		t.Fatalf("%+v", res)
+	}
+	consistent(t, s, "e1")
+	// 線と backlog (by flow) が読める
+	line, err := s.Line(ctx, "e1", "I-0001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(line.Lines) != 1 || line.Lines[0].Kind != "flow" || line.Lines[0].ID != "F-0001" {
+		t.Fatalf("%+v", line)
+	}
+	if _, err := s.Backlog(ctx, "e1", true); err != nil {
+		t.Fatal(err)
+	}
+
+	// 変更のまとまりの口: 1 件と複数件
+	for _, c := range []struct {
+		project string
+		keys    []string
+		want    string
+	}{
+		{"e2", []string{"a"}, "F-0001,I-0001"},
+		{"e3", []string{"a", "b"}, "F-0001,F-0002,I-0001,I-0002"},
+	} {
+		who := empty(c.project)
+		changes := func() []Change {
+			out := []Change{}
+			for _, k := range c.keys {
+				out = append(out, Change{Op: "create", Kind: "issue", Key: k, Slug: "s" + k, Body: str(newIssue)})
+			}
+			return out
+		}
+		dm := meta(who)
+		dm.DryRun = true
+		dry, err := s.Submit(ctx, c.project, dm, ChangesetInput{Changes: changes()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := s.Submit(ctx, c.project, meta(who), ChangesetInput{Changes: changes()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if records(res) != c.want || records(dry) != c.want {
+			t.Fatalf("%s: 予行 %+v / 保存 %+v", c.project, dry, res)
+		}
+		for i, k := range c.keys {
+			flowHas(c.project, fmt.Sprintf("F-%04d", i+1), res.Created[k])
+		}
+		consistent(t, s, c.project)
+	}
+}
+
 func TestClientWrittenIDAndBadSlug(t *testing.T) {
 	s := newStore(t)
 	importSample(t, s)

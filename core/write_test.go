@@ -1,6 +1,7 @@
 package core
 
 import (
+	"fmt"
 	"os"
 	"reflect"
 	"slices"
@@ -524,7 +525,7 @@ func TestAssignFlowsCreatesFlowAndCopiesRecovery(t *testing.T) {
 	plan := Record{ID: "P-0003", Name: "P-0003-login", Kind: KindPlan, Text: "# Plan: x\n\n| 項目 | 値 |\n|---|---|\n| ステータス |  |\n\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n| 回収 | I-0002 | |\n"}
 	other := Record{ID: "F-0001", Name: "F-0001-old", Kind: KindFlow, Text: NewFlowText("F-0001", "old", "", "", "I-0001")}
 	old := Record{ID: "I-0001", Name: "I-0001-old", Kind: KindIssue, Text: NewIssueText("I-0001", "old", "", "", "")}
-	res, err := AssignFlows([]Record{issue, plan, other, old}, func(slug string) (string, string, error) { return "F-0007", slug, nil }, "2026-12-08 10:00 JST")
+	res, err := AssignFlows([]Record{issue, plan, other, old}, nil, func(slug string) (string, string, error) { return "F-0007", slug, nil }, "2026-12-08 10:00 JST")
 	if err != nil || len(res.Refusals) > 0 {
 		t.Fatalf("%v %v", err, res.Refusals)
 	}
@@ -537,6 +538,26 @@ func TestAssignFlowsCreatesFlowAndCopiesRecovery(t *testing.T) {
 	}
 	if strings.Contains(res.Writes["P-0003"], "| 回収 |") {
 		t.Fatalf("手書きの回収が残る:\n%s", res.Writes["P-0003"])
+	}
+}
+
+// フローが 1 本も無い集まりで戻るのは、この書き込みより前からある起票があるとき (issueflow の、番号付きの起票があるときと同じ)。
+// この書き込みで作った起票だけなら最小のフローを作る (記録 0 件のプロジェクトの最初の起票)。
+func TestAssignFlowsWithoutFlows(t *testing.T) {
+	issue := func(id string) Record {
+		return Record{ID: id, Name: id + "-x", Kind: KindIssue, Text: NewIssueText(id, "x", "", "2026-12-08 10:00 JST", "")}
+	}
+	n := 0
+	next := func(slug string) (string, string, error) { n++; return fmt.Sprintf("F-%04d", n), slug, nil }
+	res, err := AssignFlows([]Record{issue("I-0001"), issue("I-0002")}, map[string]bool{"I-0001": true, "I-0002": true}, next, "2026-12-08 10:00 JST")
+	if err != nil || len(res.Refusals) > 0 || len(res.Creates) != 2 || res.Creates[0].Name != "F-0001-x" {
+		t.Fatalf("今作った起票だけ: %v %+v", err, res)
+	}
+	for name, fresh := range map[string]map[string]bool{"前からの起票だけ": nil, "前からの起票と今の起票": {"I-0002": true}} {
+		res, err := AssignFlows([]Record{issue("I-0001"), issue("I-0002")}, fresh, next, "2026-12-08 10:00 JST")
+		if err != nil || len(res.Creates) != 0 || len(res.Writes) != 0 || len(res.Refusals) != 0 {
+			t.Errorf("%s: %v %+v", name, err, res)
+		}
 	}
 }
 

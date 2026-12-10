@@ -2,6 +2,7 @@ package core
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -254,12 +255,14 @@ type AssignResult struct {
 }
 
 // AssignFlows は records (生成物を取り除いた集まりでよい) の起票とフローをそろえる変更を組み立てる (書かない)。
-// newFlowID は作るフローの ID と slug を返す。フローが 1 本も無く起票がある集まり (移行の前) では何もしない。
-func AssignFlows(records []Record, newFlowID func(issueSlug string) (id, slug string, err error), createdAt string) (AssignResult, error) {
+// fresh はこの書き込みで作った起票の ID (issueflow の仮の名前の起票にあたる)。newFlowID は作るフローの ID と slug を返す。
+// フローが 1 本も無く、この書き込みより前からある起票がある集まり (移行の前) では何もしない (issueflow と同じ。
+// 作り始めると移行を通さずにフローを持つ記録になる)。今作った起票だけなら、記録 0 件のプロジェクトの最初の起票として最小のフローを作る。
+func AssignFlows(records []Record, fresh map[string]bool, newFlowID func(issueSlug string) (id, slug string, err error), createdAt string) (AssignResult, error) {
 	out := AssignResult{Writes: map[string]string{}}
 	byKind, _ := groupRecords(records)
 	_, _, issues, flows := parseDocs(byKind)
-	if flows.len() == 0 && len(issues.Order) > 0 {
+	if flows.len() == 0 && slices.ContainsFunc(issues.Order, func(id string) bool { return !fresh[id] }) {
 		return out, nil
 	}
 	plans := NewPlans()
