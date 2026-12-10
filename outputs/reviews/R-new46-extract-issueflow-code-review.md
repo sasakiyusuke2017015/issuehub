@@ -14,6 +14,7 @@
 | 関係 | 相手 | 備考 |
 |---|---|---|
 | 対象 | P-0001 | レビュー 38（R-new45）の直しの再レビュー。直前の差分は `git diff 04f179e2 14588d23 -- . :!outputs`。HEAD 48c6d826 と対象版の差は outputs/ だけ |
+| 派生先 | I-new-fence-marks-after-html-block | 生成 |
 
 ## 依頼
 
@@ -150,3 +151,23 @@ fixtures に ai_edu の本文・人の名前・連絡先は無い（担当は `v
 - [ ] 記録整理: 検証 1b の検索の 2 行の行き先（起票 I-new-verify-1b-fixtures）
 
 verdict: APPROVE
+
+## 対応
+
+取り込んだ側（Claude Code）が書く。番号はほかの Review と重なるので、ここでは「R-new46 の N124」のように呼ぶ。
+直したものは試験を先に書き、直す前の版で落ちることを確かめてから直した。
+
+### R-new46 の N123（HTML のコメントの中の ## 判断ログ）
+
+見送り。節の見出しの探し方はフェンスだけを除く前からの読み（`sectionTables`・`headingAt`）なので、同じ型の既にある起票 I-new-fence-marks-after-html-block に形と再現を足した（`## 系譜` に `派生元 | R-new46-extract-issueflow-code-review`）
+
+### R-new46 の N124（3 列でない判断ログの表に足す）
+
+581e33b96a25c86269e71df43e31caf65f12b412（試験の表の並びを gofmt の形にそろえた a1f95669c85adcd47e14dd9d87931d7e59acde85 を続けた）。表の見出し行のセルが 3 つでなければ、行を足さずに 422（「## 判断ログ の表が 3 列の表になっていない (日付・判断・理由の 3 列にしてから書く)」。issueflow の棚の「## 判断ログ の表が 3 列の表になっていません」に近づけた）。区切り行の無い `|` の塊も、見出し行のセルの数で同じに見る。
+
+- **試験**: `TestDecisionLogNotThreeColumns`（core）。2 列・4 列・区切りの無い 2 列の表で、decide と log-decision が `OpError` を返して本文を返さないこと。直す前の版で 6 つとも行を足して落ちた
+- R-new45 の `## 対応` の「判断ログの検査（表が 1 つ・3 列）」は事実と違った（core の `validateDecisionLog` は表の数だけを見る）ので、その文を直した
+
+### R-new46 の N125（TestVerify1bFixtures の照らし方）
+
+076385c166f22690cc3236e41f97fd627dcf7fa1。保留の確認の audit の行を「`検証 1` は `long-hold` だけ・`検証 2` は `overdue` だけ」と行ごとにそろって見る形にした（どちらかが 1 行も出なくなれば落ちる）。`broken.json` の後に版が 2 のままなこと、検証 1b の最後の行（待ち先の `PR 1` を `マージ済み` にすると、待ち先が `✅ 検証完了` になり、保留の確認の `検証 1` が `trigger-reached` で出る）を足した。試験を強めただけで、今の実装で通る（直す前の版の動きも同じ）

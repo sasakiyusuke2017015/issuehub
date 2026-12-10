@@ -141,7 +141,7 @@ verdict: NEEDS WORK
 
 ### B80（判断ログの表の無い Plan で decide・log-decision が 404）
 
-8f0f118c65ffbb01e2f5378625323c7ac1cbf7bd。`appendDecisionLog` は、表があれば末尾に 1 行、節だけなら見出しの直後に表（`| 日付 | 判断 | 理由 |`）を足してから 1 行（節の地の文は表の後ろに空行を挟んで残す）、節も無ければ Plan のテンプレート（core/templates.go の `NewPlanText`・outputs/plans/_template.md）と同じ `## 進捗` の前に節ごと（`## 進捗` も無ければ末尾）足す。節の中に表の形にならない `|` の行があれば、どれに書くか決まらないので 422 で断る。足した後の Plan は判断ログの検査（表が 1 つ・3 列）を通り、論点の決定の読みと題名は変わらない。前回の対応で「fixture の側に表が要る」と読んで起票にしたのは誤りで、起票 I-new-verify-1b-fixtures の該当の項を直した
+8f0f118c65ffbb01e2f5378625323c7ac1cbf7bd。`appendDecisionLog` は、表があれば末尾に 1 行、節だけなら見出しの直後に表（`| 日付 | 判断 | 理由 |`）を足してから 1 行（節の地の文は表の後ろに空行を挟んで残す）、節も無ければ Plan のテンプレート（core/templates.go の `NewPlanText`・outputs/plans/_template.md）と同じ `## 進捗` の前に節ごと（`## 進捗` も無ければ末尾）足す。節の中に表の形にならない `|` の行があれば、どれに書くか決まらないので 422 で断る。足した後の Plan は判断ログの検査（core の `validateDecisionLog` が見るのは表の数だけで、列の数は見ない）を通り、論点の決定の読みと題名は変わらない（3 列でない既存の表に足さない直しは R-new46 の N124）。前回の対応で「fixture の側に表が要る」と読んで起票にしたのは誤りで、起票 I-new-verify-1b-fixtures の該当の項を直した
 
 - **試験**: `TestDecisionLogAddedWhenMissing`（core）: 表あり・節なし・節だけ・見出しだけ・`## 進捗` なし・BOM で始まる・CRLF の 7 つで decide と log-decision を流し、続けてもう 1 回の log-decision が同じ表に足すこと、節なしの decide の全文、末尾に足した形、BOM と CRLF が保たれることを固定した。`TestDecideAddsDecisionLog`（store）: 節なし・節だけ・表あり（書く口で作った Plan）と、取り込んだ BOM で始まる Plan・CRLF の Plan で、decide と log-decision の予行と保存が同じ記録を返し、2 回の操作が同じ表の 2 行になり、導き直した文書が写しと同じこと（操作の口は保存済みの本文の先頭の BOM を外して保存する。前からの決まり）。`TestVerify1bFixtures`（cmd）: 検証 1b の説明どおりの `plan-with-issue.json`（判断ログなし）を送り、`records decide` が通って判断ログの節が `## 進捗` の前にでき、人の番から論点が消えること（この Review の再現と同じ流れ）。直す前の版で 3 つとも 404 で落ちた
 - **同じ型の一覧**（操作が、対象の節や表が無いとき 404 にしている所を、P-0001 の操作の表・判断ログと照らした）:
