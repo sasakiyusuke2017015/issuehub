@@ -14,6 +14,10 @@
 | 関係 | 相手 | 備考 |
 |---|---|---|
 | 対象 | P-0001 | Codex に出す前の最後の Claude Code のレビュー。直前の差分は `git diff 2b92356e dcebaab4 -- . :!outputs`。HEAD d2f7ef6b と対象版の差は outputs/ だけ |
+| 派生先 | I-new-assign-flows-recovery-scan | 生成 |
+| 派生先 | I-new-pre-migration-project-guidance | 生成 |
+| 派生先 | I-new-title-block-marker-check-error | 生成 |
+| 派生先 | I-new-verify-1b-fixtures | 生成 |
 
 ## 依頼
 
@@ -131,3 +135,42 @@ B79 を直してからがよい。Codex は P-0001 の検証の手順と突き�
 - [ ] N120: 題名だけの `plans new` の usage（見送るなら起票）
 
 verdict: NEEDS WORK
+
+## 対応
+
+取り込んだ側（Claude Code）が書く。番号はほかの Review と重なるので、ここでは「R-new44 の N118」のように呼ぶ。
+直したものは試験を先に書き、直す前の版で落ちることを確かめてから直した。
+
+### B79（記録 0 件のプロジェクトで起票がフローを作らない）
+
+6df2e797da518bd2fb565abb07ba632f55fc2937。`AssignFlows` に、この書き込みで作った起票の ID（issueflow の仮の名前の起票にあたる）を渡し、先頭で戻るのは「フローが 1 本も無く、この書き込みより前からある起票がある」ときだけにした（issueflow の `planFlowAssign` の `!isProvisional(id)` と同じ読み）。store の `assignFlows` は、この書き込みで作った起票を渡す。
+
+- **試験**: `TestEmptyProjectIssueMakesFlow`（store）。`projects create` と同じ空のプロジェクトで、起票の口の 1 件目（予行と保存が同じ `F-0001,I-0001` で、版 1・フローの `## 起票の対応` に起票）・2 件目・記録の口の kind issue、変更のまとまりの口の 1 件と 2 件（予行と保存が同じ）、その後の `Line`（フロー F-0001 の線）と `Backlog`（by flow）を固定した。`TestAssignFlowsWithoutFlows`（core）は、今作った起票だけならフローを作り、前からの起票があれば（今の起票と混ざっていても）何もしないことを固定した。`TestEmptyProjectIssuesNewMakesFlow`（cmd）は `projects create` → `issues new` 2 回が「版 1: F-0001 I-0001」「版 2: F-0002 I-0002」と出し、`records line` が F-0001 を出すことを固定した。直す前の版で store と cmd の試験が落ちた（core の試験は引数を足したので直す前の版では組み立たない）
+- **あわせて確かめた形**（手元の DB。試験の形で流して消した）:
+
+| 形 | 結果 | 決まりどおりか |
+|---|---|---|
+| 空のプロジェクトに題名だけの Plan（`plans new`） | 422 `check_failed`「どの起票の線にも乗っていない。起票 (outputs/issues/I-new-<slug>.md) を作り、## 系譜 に「回収 \| I-new-<slug>」を書く」 | 決まりどおり（Plan は起票の線に乗る）。文はファイルと仮の名前の手順で、issuehub の手順でない（起票 I-new-pre-migration-project-guidance） |
+| 空のプロジェクトに進捗表のある Plan（`回収` なし） | 同じ 422 | 同上 |
+| 空のプロジェクトに起票と、その起票を `回収` に書いた Plan を 1 つのまとまりで | 201・`F-0001 I-0001 P-0001` | 決まりどおり |
+| 空のプロジェクトにメモだけ | 201・`N-0001`。続く起票は `F-0001 I-0001` | 決まりどおり |
+| 空のプロジェクトに Review の下書き（対象 `P-0001` は無い） | 422「対象版は <Plan か Audit の ID>@<改訂>: P-0001」 | 決まりどおり（対象の無い下書きは作れない） |
+| フローの無いまま起票だけがあるプロジェクト（取り込んだ形）に起票・メモ・優先度の操作 | どれも 201。起票はフローなしで入る。`records line` は「issueflow flows migrate …」の案内、`backlog --by flow` は 422 | issueflow の `assign` と同じく入れる（issueflow は止めずに「flows migrate の前なのでフローは作らない」と知らせる）。issuehub は知らせず、案内が issuehub に無いコマンドを指すので起票 I-new-pre-migration-project-guidance |
+
+- **P-0001 の検証 1b を手元で流した**（`serve` を立てて CLI と curl。本文は手順の説明から作った）: 流せた行は、次を除いて手順のとおりだった。`fixtures/write/` がリポジトリに無い・`plan-with-issue.json` には `## 判断ログ` の表が要る・`records search`・`similar` は PR 3 に無い・生成物の誤りの字が違う・保留の行は `long-hold` として出る・`timing-check` の 1 回目が 3.02 秒。起票 I-new-verify-1b-fixtures に書いた（Plan の検証の節は変えていない）
+
+### R-new44 の N118（題名がブロックの記号の形のとき送っていない記録の誤り）
+
+見送り。起票 I-new-title-block-marker-check-error（issueflow の `flowFileText` と同じ前からの読み）
+
+### R-new44 の N119（AssignFlows の時間が 回収 を手で書いた Plan の数で伸びる）
+
+見送り。起票 I-new-assign-flows-recovery-scan
+
+### R-new44 の N120（題名だけの plans new は必ず 422）
+
+04f179e27b0aaadd5905b365a902357d810ca0ee。振る舞いは変えず、使い方に「Plan は ## 系譜 に「回収 | <起票の ID>」を書いた本文を --from で渡す (題名だけの Plan はどのフローにも入らないので 422)」を足した
+
+### 起票と判断ログの突き合わせ
+
+`outputs/issues/I-new-*.md` の全部（この対応で足した 5 件を除く 24 件）を、P-0001 の `## 判断ログ` の節の中だけで ID ごとに引いた。載っていないのは要望の起票 I-new-verify-confirm-single-page だけで、足すものは無かった。この対応で足した 5 件は、今回の判断ログの行に書いた
