@@ -21,6 +21,7 @@
 | 関係 | 相手 | 備考 |
 |---|---|---|
 | 対象 | P-0001 | PR 3 の再レビュー（Codex の 9 回目）。前回は R-new47-extract-issueflow-code-review（Codex の v8・NEEDS WORK・対象版 076385c1）。その後に Claude Code の途中のレビュー R-new48・R-new49 がある（最後の R-new49 は APPROVE） |
+| 派生先 | I-new-code-ranges-timing-test-flaky | 生成 |
 
 ## 依頼
 

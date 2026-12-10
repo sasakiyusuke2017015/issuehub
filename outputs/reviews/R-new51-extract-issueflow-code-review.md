@@ -103,3 +103,15 @@ ai_edu の記録（f49b00ac）の全部の Plan（430 本）に `LogDecision` �
 - [ ] B85 を直し、判断ログ・フローの表・やらない理由で、箇条書きの中のフェンスの中身が浅い形を予行と保存で 422・本文が変わらないことを試験で固定する
 
 verdict: NEEDS WORK
+
+## 対応
+
+取り込んだ側（Claude Code）が書く。直したコードの commit は 3f3e226c14975c174dcbac8e1bbbc9b244e54809（R-new52 の B90〜B93 と一緒）。
+人の決定 D11 = b（書く側の見える表の確かめは、近似の `hiddenLines` を個別に直して保つ。断る方式とライブラリの導入は採らない）に従って直した。見送りも起票も無い。
+
+### B85（箇条書きの項目の中のフェンスの中身が浅いと、CommonMark では閉じる行が閉じないフェンスを開く）
+
+- **直し**: 推奨のとおり、[core/place.go](../../core/place.go) に `shallowFenceBody` を足した。字下げ 1〜3 文字で開くフェンス（読む側の読みと CommonMark の行の頭の決まりの読みのどちらか）の中で、閉じる前に開く行より字下げの浅い空でない行があれば、`hiddenLines` はその行から文書の終わりまでを隠れた行にする。字下げ 4 文字以上で開く行は数えない（数えると ai_edu の正しい Plan を断る）
+- place.go の冒頭の不変条件の段落に、`hiddenLines` が入れ物（箇条書き・引用）を読まない近似で、入れ物の中のフェンスの閉じ方を字下げの浅い行で断る側に読むことを足した
+- **試験**: 新しい [core/place_test.go](../../core/place_test.go) の `TestPlacedRowsRefuseMisreadForms` に、再現の 4 つの形（判断ログの前・Plan の末尾に節を足す・中身の途中の空行と浅い行・`- foo` の項目の中の浅い `<!--`）を判断ログで、同じ形をやらない理由（起票の末尾）とフローの `## 起票の対応` の前で足した。どれも直す前の版（635cfa7 の core/place.go・core/ops.go・core/assign.go を overlay）で通って落ち、今の版で `OpError`（フローは誤り）。字下げのそろった項目の中のフェンスは今までどおり足せる（`TestPlacedRowsKeepReadableForms`）。store の予行と保存の 422 は、同じ core の関数を通る別の形（`TestDecideRefusesUnreadableLog`）で固定している
+- **ai_edu の記録**: 243759e4 の Plan 435 本・起票 732 件・フロー 702 本で、断ったのは 0 件のまま
