@@ -141,6 +141,10 @@ func TestCheckoutStatusPush(t *testing.T) {
 		t.Fatalf("status = %+v", r)
 	}
 	before := projectVersion(t, client)
+	if r := runWith(client, "records", "push", dir, "--draft", "R-0001", "-m", "目的を書き足す"); r.code != 2 ||
+		!strings.HasSuffix(r.stderr, "issuehub records push: 使い方が違う: --draft は一式 (reviews kit) の置き場だけで使う\n") || projectVersion(t, client) != before {
+		t.Fatalf("一式でない置き場の --draft = %+v", r)
+	}
 	mustRun(t, client, "records", "push", dir, "-m", "目的を書き足す", "--dry-run")
 	if projectVersion(t, client) != before {
 		t.Fatal("dry-run で版が進んだ")
@@ -500,7 +504,7 @@ func TestKitPushOnlyTheRequestedDraft(t *testing.T) {
 		{"draft はそのまま・別の Review の控えの版を進めた", idA, st.Version + 1, false, []string{"--draft", idA}, "版"},
 		{"draft はそのまま・別の Review の控えを足した", idA, st.Version, false, []string{"--draft", idA}, "下書きでないファイルが変わっている"},
 		{"下書きの控えが 2 つ", idA, st.Version, true, []string{"--draft", idA}, "kit.json が壊れている"},
-		{"--draft が無い", idB, st.Version, false, nil, "--draft"},
+		{"--draft が無い", idB, st.Version, false, nil, "使い方が違う: 一式の置き場の push は送る下書きの ID を --draft <ID> で渡す"},
 	} {
 		tamper(c.draft, c.ver, c.dup)
 		args := append([]string{"records", "push", dirA, "-m", "判定"}, c.args...)

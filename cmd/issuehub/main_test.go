@@ -56,6 +56,33 @@ func TestUsage(t *testing.T) {
 	}
 }
 
+// 何が違うかを持つ使い方の誤りは、使い方の後ろにその 1 行を出す (使い方の本文だけで、何が違うかを捨てない)。
+func TestUsageErrorsSayWhatIsWrong(t *testing.T) {
+	vars := map[string]string{"ISSUEHUB_URL": "http://127.0.0.1:1", "ISSUEHUB_TOKEN": "t"}
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"records", "priority", "p", "P-0001", "P1", "--base", "0", "--base-generation", "g"}, "issuehub records priority: 使い方が違う: --base は 1 以上の版: 0\n"},
+		{[]string{"records", "priority", "p", "P-0001", "P1", "--base-generation", ""}, "issuehub records priority: 使い方が違う: --base-generation が空\n"},
+		{[]string{"records", "priority", "p", "P-0001", "P1", "--base", "3"}, "issuehub records priority: 使い方が違う: --base には --base-generation (読んだときの世代) も付ける\n"},
+		{[]string{"records", "step", "p", "P-0001", "検証 1", "0", "--ok"}, "issuehub records step: 使い方が違う: 手順の番号は 1 からの整数: \"0\"\n"},
+		{[]string{"records", "push", t.TempDir()}, "issuehub records push: 使い方が違う: -m <メッセージ> が要る\n"},
+		{[]string{"records", "list", "p", "--nope"}, "issuehub records list: 使い方が違う: flag provided but not defined: -nope\n"},
+	} {
+		r := runWith(vars, c.args...)
+		if r.code != 2 || !strings.HasPrefix(r.stderr, "使い方:") || !strings.HasSuffix(r.stderr, c.want) {
+			t.Errorf("%v = %+v", c.args, r)
+		}
+	}
+	// 何も持たない誤りと -h は使い方だけ
+	for _, args := range [][]string{{"records", "get", "only-project"}, {"records", "list", "p", "-h"}} {
+		if r := runWith(vars, args...); r.code != 2 || !strings.HasPrefix(r.stderr, "使い方:") || strings.Contains(r.stderr, "使い方が違う") || strings.Contains(r.stderr, "help requested") {
+			t.Errorf("%v = %+v", args, r)
+		}
+	}
+}
+
 func TestCommandsNeedTheirEnvironment(t *testing.T) {
 	for _, c := range []struct {
 		args []string

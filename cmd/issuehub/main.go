@@ -158,6 +158,10 @@ func run(args []string, e env) int {
 		return int(code)
 	case errors.Is(err, errUsage), errors.Is(err, flag.ErrHelp):
 		fmt.Fprint(e.stderr, usage)
+		// errUsage を包んだ誤りは何が違うかを持つので、使い方の後ろ (端末で最後に見える行) に出す
+		if err != errUsage && !errors.Is(err, flag.ErrHelp) {
+			fmt.Fprintf(e.stderr, "issuehub %s: %v\n", commandName(args), err)
+		}
 		return 2
 	}
 	fmt.Fprintf(e.stderr, "issuehub %s: %v\n", commandName(args), err)
@@ -177,6 +181,9 @@ func parseArgs(fs *flag.FlagSet, args []string, positional int) ([]string, error
 	pos := []string{}
 	for {
 		if err := fs.Parse(args); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return nil, err
+			}
 			return nil, fmt.Errorf("%w: %v", errUsage, err)
 		}
 		args = fs.Args()
