@@ -60,7 +60,8 @@ var (
 // plainLine は行をまたぐコードの組を作れる塊の普通の地の文の行: 字下げが空白 3 文字まで (タブなし) で、中身の
 // 最初の文字がブロックの印になりうる文字 (# > - * + = _ ~ と、表の区切りの行の頭の :) でなく、番号の印 (数字の
 // 後ろに . か )) で始まらず、行のどこにも \ と < と | と ]: と ]( と ][ が無い (リンク・画像の行き先と題名、参照の
-// ラベルはコードのスパンより先に読まれ、中のバッククォートはコードを始めない)。行の中に残った \r (CommonMark では単独でも行の
+// ラベルはコードのスパンより先に読まれ、中のバッククォートはコードを始めない)。:// と www. (大文字小文字を問わない) のある行も
+// 普通でない (GFM の拡張の自動リンクは空白と < の前までをリンクに取り、中のバッククォートはコードを始めない)。行の中に残った \r (CommonMark では単独でも行の
 // 終わり。\r だけの行は空行) と BOM (cmark は文書の頭の BOM を読み飛ばす) のある行も普通でない。当たらない行のある
 // 塊は全部、行ごとに判定する (迷う形は組にしない側)。
 func plainLine(line string) bool {
@@ -78,7 +79,8 @@ func plainLine(line string) bool {
 	if digits > at && digits < len(line) && (line[digits] == '.' || line[digits] == ')') {
 		return false
 	}
-	return !strings.ContainsAny(line, "\\<|\r\uFEFF") && !strings.Contains(line, "]:") && !strings.Contains(line, "](") && !strings.Contains(line, "][")
+	return !strings.ContainsAny(line, "\\<|\r\uFEFF") && !strings.Contains(line, "]:") && !strings.Contains(line, "](") && !strings.Contains(line, "][") &&
+		!strings.Contains(line, "://") && !strings.Contains(strings.ToLower(line), "www.")
 }
 
 // fenceOpen は、容器の印 (引用の >・箇条書きの印と番号) の後ろでフェンスが始まる行 (fenceMarks は見ない) か。
