@@ -359,43 +359,53 @@ const decisionLogHeading = "## 判断ログ"
 
 // appendDecisionLog は判断ログの表の末尾に 1 行足す。表が無ければ足してから入れる (P-0001 の決まり。論点の決定が判断ログの無い
 // Plan に通る): 節だけなら見出しの直後に表を、節も無ければ Plan のテンプレートと同じ ## 進捗 の前 (無ければ末尾) に節ごと足す。
-// 節の中に表の形にならない | の行があれば、どれに書くか決まらないので断る。
+// 節の中に表の形にならない | の行があれば、どれに書くか決まらないので断る。足した後に、見出しと足した行がコードフェンスや
+// 生の HTML の中でなく、読む側が判断ログの表の最後の行として読み直せなければ、書かずに断る (appendedRowsReadable)。
 func appendDecisionLog(text, line string) (string, error) {
 	d := newLineDoc(text)
-	if t := firstSectionTable(d.lines, decisionLogHeading); t != nil {
-		// 3 列でない表に 3 つのセルの行を足すと、描いたときに余ったセルが落ちる (issueflow の棚の同じ操作も断る)
-		if len(splitTableRow(d.lines[t.start])) != 3 {
-			return "", &OpError{decisionLogHeading + " の表が 3 列の表になっていない (日付・判断・理由の 3 列にしてから書く)"}
-		}
-		d.insert(t.end+1, line)
-		return d.String(), nil
-	}
-	if tables, _ := sectionTables(d.lines, decisionLogHeading); len(tables) > 0 {
-		return "", &OpError{decisionLogHeading + " の表が読めない (見出し行と区切り行のある表にしてから書く)"}
-	}
+	head, added := -1, []int(nil)
 	table := []string{"| 日付 | 判断 | 理由 |", "|---|---|---|", line}
-	if at := headingAt(d.lines, decisionLogHeading); at >= 0 {
+	if t := firstSectionTable(d.lines, decisionLogHeading); t != nil {
+		// 3 列の見出し行と 3 列の区切り行の無い表に 3 つのセルの行を足すと、表として描かれないか、余ったセルが落ちる
+		// (issueflow の棚の同じ操作も断る)
+		if !plainTableAt(d.lines, t.start, 3) {
+			return "", &OpError{decisionLogHeading + " の表が 3 列の表になっていない (行の頭の | から始まる日付・判断・理由の見出し行と、3 列の区切り行のある表にしてから書く)"}
+		}
+		head = headingAt(d.lines, decisionLogHeading)
+		d.insert(t.end+1, line)
+		added = span(t.end+1, 1)
+	} else if tables, _ := sectionTables(d.lines, decisionLogHeading); len(tables) > 0 {
+		return "", &OpError{decisionLogHeading + " の表が読めない (見出し行と区切り行のある表にしてから書く)"}
+	} else if at := headingAt(d.lines, decisionLogHeading); at >= 0 {
 		add := append([]string{""}, table...)
 		if at+1 < len(d.lines) && jsTrim(d.lines[at+1]) != "" {
 			add = append(add, "")
 		}
 		d.insert(at+1, add...)
-		return d.String(), nil
+		head, added = at, span(at+1, len(add))
+	} else {
+		section := append([]string{decisionLogHeading, ""}, table...)
+		if at := headingAt(d.lines, "## 進捗"); at >= 0 {
+			d.insert(at, append(section, "")...)
+			head, added = at, span(at, len(section)+1)
+		} else {
+			// 末尾に改行がある本文は最後が空の行になるので、その前に足す (足した後も末尾の改行は 1 つ)
+			at := len(d.lines)
+			if at > 1 && d.lines[at-1] == "" && d.ends[at-1] == "" {
+				at--
+			}
+			head = at
+			if at > 0 && jsTrim(d.lines[at-1]) != "" {
+				section = append([]string{""}, section...)
+				head++
+			}
+			d.insert(at, section...)
+			added = span(at, len(section))
+		}
 	}
-	section := append([]string{decisionLogHeading, ""}, table...)
-	if at := headingAt(d.lines, "## 進捗"); at >= 0 {
-		d.insert(at, append(section, "")...)
-		return d.String(), nil
+	if !appendedRowsReadable(d.lines, decisionLogHeading, head, added, 3) {
+		return "", &OpError{decisionLogHeading + " を書く所がコードフェンスか HTML (コメント・ブロック) の中になる (閉じていないフェンスや HTML を閉じてから書く)"}
 	}
-	// 末尾に改行がある本文は最後が空の行になるので、その前に足す (足した後も末尾の改行は 1 つ)
-	at := len(d.lines)
-	if at > 1 && d.lines[at-1] == "" && d.ends[at-1] == "" {
-		at--
-	}
-	if at > 0 && jsTrim(d.lines[at-1]) != "" {
-		section = append([]string{""}, section...)
-	}
-	d.insert(at, section...)
 	return d.String(), nil
 }
 
@@ -430,7 +440,8 @@ func SetIssueTitle(text, id, title string) (string, error) {
 // AppendIssueNote は起票の本文の末尾に空行と 1 行を足す (やらない の理由など)。今の本文の行と改行は変えない
 // (末尾に改行が無い本文は、足した後も末尾に改行が無い。RemoveLastIssueNote で外すと元のバイト列に戻る)。
 // 足した行が起票の本文のコードフェンスの外に来ない (`## 系譜` が無い・末尾のフェンスが閉じていない) ときは、
-// RemoveLastIssueNote で外せないので誤り。
+// RemoveLastIssueNote で外せないので誤り。末尾の生の HTML (コメント・ブロック) が閉じていないときも、足した行が
+// 描かれないので誤り。
 func AppendIssueNote(text, line string) (string, error) {
 	d := newLineDoc(text)
 	at := len(d.lines)
@@ -444,6 +455,9 @@ func AppendIssueNote(text, line string) (string, error) {
 	}
 	if fencedLineIndexes(d.lines)[at+1] {
 		return "", &OpError{"本文の末尾のコードフェンスが閉じていない (閉じてから書く)"}
+	}
+	if hiddenLines(d.lines)[at+1] {
+		return "", &OpError{"本文の末尾に足す行がコードフェンスか HTML (コメント・ブロック) の中になる (閉じていないフェンスや HTML を閉じてから書く)"}
 	}
 	return d.String(), nil
 }

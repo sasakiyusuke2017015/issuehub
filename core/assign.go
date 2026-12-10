@@ -94,7 +94,9 @@ func mapTableRows(text, heading string, fn func(cells []string, i int) []string)
 }
 
 // appendTableRows は見出しの節の表の末尾に行を足す。表が無ければ見出しの直後に、見出しも無ければ before の見出しの前
-// (before が無ければ after の節の表の後ろ) に節ごと足す。見出しの下に読めない表があれば誤り。
+// (before が無ければ after の節の表の後ろ) に節ごと足す。見出しの下に読めない表 (見出し行と同じ列の数の区切り行の無い表を
+// 含む) があれば誤り。足した後に、見出しと足した行がコードフェンスや生の HTML の中でなく、読む側が表の最後の行として
+// 読み直せなければ誤り (appendedRowsReadable)。
 func appendTableRows(text, heading string, header []string, rows [][]string, before, after string) (string, error) {
 	d := newLineDoc(text)
 	lines := d.lines
@@ -102,24 +104,30 @@ func appendTableRows(text, heading string, header []string, rows [][]string, bef
 	for _, r := range rows {
 		body = append(body, tableRowOf(r))
 	}
-	insert := func(at int, add ...string) (string, error) {
+	insert := func(head, at int, add ...string) (string, error) {
 		d.insert(at, add...)
+		if !appendedRowsReadable(d.lines, heading, head, span(at, len(add)), len(header)) {
+			return "", fmt.Errorf("%s を書く所がコードフェンスか HTML (コメント・ブロック) の中になる (閉じていないフェンスや HTML を閉じてから回収する)", heading)
+		}
 		return d.String(), nil
 	}
 	if t := firstSectionTable(lines, heading); t != nil {
-		return insert(t.end+1, body...)
+		if !plainTableAt(lines, t.start, len(header)) {
+			return "", fmt.Errorf("%s の表が %d 列の表になっていない (行の頭の | から始まる見出し行と、同じ列の数の区切り行をそろえてから回収する)", heading, len(header))
+		}
+		return insert(headingAt(lines, heading), t.end+1, body...)
 	}
 	table := append([]string{tableRowOf(header), separatorOf(header)}, body...)
 	if at := headingAt(lines, heading); at >= 0 {
 		if tables, _ := sectionTables(lines, heading); len(tables) > 0 {
 			return "", fmt.Errorf("%s の表が読めない (見出し行と区切り行をそろえてから回収する)", heading)
 		}
-		return insert(at+1, append([]string{""}, table...)...)
+		return insert(at, at+1, append([]string{""}, table...)...)
 	}
 	if before != "" {
 		if at := headingAt(lines, before); at >= 0 {
 			add := append(append([]string{heading, ""}, table...), "")
-			return insert(at, add...)
+			return insert(at, at, add...)
 		}
 	}
 	anchor := (*sectionTable)(nil)
@@ -134,7 +142,7 @@ func appendTableRows(text, heading string, header []string, rows [][]string, bef
 		return "", fmt.Errorf("%s が無い", name)
 	}
 	add := append([]string{"", heading, ""}, table...)
-	return insert(anchor.end+1, add...)
+	return insert(anchor.end+2, anchor.end+1, add...)
 }
 
 func unionList(a, b []string) []string {

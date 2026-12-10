@@ -134,6 +134,49 @@ func TestDecideAddsDecisionLog(t *testing.T) {
 	}
 }
 
+// 判断ログが GFM の表として描かれない形 (3 列の見出しと列の数の違う区切り行・区切り行なし) と、足す所が HTML のコメントの中になる形では、
+// 論点の決定と判断ログの操作は予行も保存も 422 で、本文を変えない (Codex v8 の B81・B82)。
+func TestDecideRefusesUnreadableLog(t *testing.T) {
+	s := newStore(t)
+	if err := s.CreateProject(ctx, ProjectSpec{ID: "d"}); err != nil {
+		t.Fatal(err)
+	}
+	who, _ := writerOf(t, s, "d")
+	for name, section := range map[string]string{
+		"区切りの列が違う":   "## 判断ログ\n\n| 日付 | 判断 | 理由 |\n|---|---|\n\n",
+		"区切りなし":      "## 判断ログ\n\n| 日付 | 判断 | 理由 |\n| 2026-12-01 | 作った | 試し |\n\n",
+		"コメントの中の見出し": "<!--\n## 判断ログ\n-->\n\n",
+	} {
+		res, err := s.Submit(ctx, "d", meta(who), ChangesetInput{Changes: []Change{
+			{Op: "create", Kind: "issue", Key: "i", Slug: "i", Body: str(newIssue)},
+			{Op: "create", Kind: "plan", Key: "p", Slug: "p", Body: str(decidePlan(section))},
+		}})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		id := res.Created["p"]
+		for _, c := range []struct {
+			op string
+			in OpInput
+		}{
+			{"decide", OpInput{Issue: "論点 1", Choice: "a", Reason: "確認用"}},
+			{"log-decision", OpInput{Decision: "決めた", Reason: "確認用"}},
+		} {
+			before := body(t, s, "d", id)
+			for _, dry := range []bool{true, false} {
+				m := meta(who)
+				m.DryRun = dry
+				if _, err := s.Op(ctx, "d", id, c.op, m, c.in); storeError(t, err).Status != 422 {
+					t.Errorf("%s の %s (予行 %v): %v", name, c.op, dry, err)
+				}
+			}
+			if after := body(t, s, "d", id); after != before {
+				t.Errorf("%s の %s: 本文が変わった:\n%s", name, c.op, after)
+			}
+		}
+	}
+}
+
 // changedLines は before と after で違う行 (行数が同じときだけ比べる)。
 func changedLines(t *testing.T, before, after string) []string {
 	t.Helper()

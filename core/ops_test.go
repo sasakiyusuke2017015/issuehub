@@ -99,6 +99,11 @@ func TestDecisionLogNotThreeColumns(t *testing.T) {
 		"2 列":        "| a | b |\n|---|---|\n",
 		"4 列":        "| 日付 | 判断 | 理由 | 備考 |\n|---|---|---|---|\n",
 		"区切りの無い 2 列": "| a | b |\n| c | d |\n",
+		// 見出し行が 3 列でも、区切り行が同じ 3 列でなければ GFM の表にならない
+		"3 列の見出しと 2 列の区切り": "| 日付 | 判断 | 理由 |\n|---|---|\n",
+		"3 列の見出しと 4 列の区切り": "| 日付 | 判断 | 理由 |\n|---|---|---|---|\n",
+		"3 列の見出しと区切りなし":    "| 日付 | 判断 | 理由 |\n| 2026-12-01 | 作った | 試し |\n",
+		"字下げした 3 列の表":      "  | 日付 | 判断 | 理由 |\n  |---|---|---|\n",
 	} {
 		text := strings.Replace(opsPlan, logTable, table, 1)
 		for op, run := range map[string]func() (string, error){
@@ -110,6 +115,56 @@ func TestDecisionLogNotThreeColumns(t *testing.T) {
 			if !errors.As(err, &oe) || got != "" || !strings.Contains(err.Error(), "## 判断ログ の表が 3 列の表になっていない") {
 				t.Errorf("%s の %s: %q %v", name, op, got, err)
 			}
+		}
+	}
+}
+
+// 判断ログの節や表を足す所・行を足す表が、コードフェンスや生の HTML の中 (描くと見えないが、読む側は判断ログとして読む) になるなら、
+// 書かずに断る。閉じていないフェンス (Codex v8 の B81)・HTML のコメントの中の見出し (R-new46 の N123)・HTML のブロックの続き・
+// 読む側と CommonMark でフェンスの読みが違う形・字下げした見出し。
+func TestDecisionLogRefusesHiddenPlace(t *testing.T) {
+	logSection := "## 判断ログ\n\n| 日付 | 判断 | 理由 |\n|---|---|---|\n| 2026-12-01 | 作った | 試し |\n\n"
+	noSection := strings.Replace(opsPlan, logSection, "", 1)
+	noProgress := noSection[:strings.Index(noSection, "## 進捗")]
+	for name, text := range map[string]string{
+		// 節も ## 進捗 も無く、末尾のフェンスが閉じていない (末尾に足すとフェンスの中)
+		"末尾の閉じていないフェンス":     noProgress + "## 使い方\n\n```text\n例\n",
+		"末尾の閉じていないチルダのフェンス": noProgress + "## 使い方\n\n~~~\n例\n",
+		// HTML のコメントの中の見出しに表を足す
+		"コメントの中の見出し":   strings.Replace(opsPlan, logSection, "<!--\n## 判断ログ\n-->\n\n", 1),
+		"コメントの中の見出しと表": strings.Replace(opsPlan, logSection, "<!--\n"+logSection+"-->\n\n", 1),
+		// ## 進捗 の前に足すと、コメントの中
+		"コメントの中の進捗": strings.Replace(noSection, "## 進捗", "<!--\n## 進捗", 1) + "-->\n",
+		// 表が HTML のブロック (空行で終わる) の続き
+		"HTML のブロックの中の表": strings.Replace(opsPlan, logSection, "## 判断ログ\n\n<div>\n| 日付 | 判断 | 理由 |\n|---|---|---|\n| 2026-12-01 | 作った | 試し |\n\n", 1),
+		"pre の中の見出し":     strings.Replace(opsPlan, logSection, "<pre>\n## 判断ログ\n</pre>\n\n", 1),
+		// 読む側は全角の空白の後ろの ``` をフェンスと読むが、CommonMark では地の文。後ろの ``` は CommonMark では閉じないフェンスの始まり
+		"読みの違うフェンス": noProgress + "## 使い方\n\n　```\n例\n```\n",
+		// 字下げ 4 文字の見出しはインデントのコード
+		"字下げした見出し": strings.Replace(opsPlan, logSection, "    ## 判断ログ\n\n| 日付 | 判断 | 理由 |\n|---|---|---|\n| 2026-12-01 | 作った | 試し |\n\n", 1),
+	} {
+		for op, run := range map[string]func() (string, error){
+			"decide":       func() (string, error) { return Decide(text, "論点 1", "a", "右にする", "2026-12-10") },
+			"log-decision": func() (string, error) { return LogDecision(text, "2026-12-10", "決めた", "理由") },
+		} {
+			got, err := run()
+			var oe *OpError
+			if !errors.As(err, &oe) || got != "" {
+				t.Errorf("%s の %s: %v\n%s", name, op, err, got)
+			}
+		}
+	}
+	// 閉じたフェンス・閉じた HTML の後ろ・行の中のコメントは足せる
+	for name, text := range map[string]string{
+		"閉じたフェンスの後ろ":   noProgress + "## 使い方\n\n```text\n例\n```\n",
+		"閉じたコメントの後ろ":   strings.Replace(noSection, "## 進捗", "<!--\nメモ\n-->\n\n## 進捗", 1),
+		"空行で終わった HTML": strings.Replace(noSection, "## 進捗", "<div>\nx\n</div>\n\n## 進捗", 1),
+		"行の中のコメント":     strings.Replace(opsPlan, logSection, "## 判断ログ\n\n前の版 <!-- 消す\n\n| 日付 | 判断 | 理由 |\n|---|---|---|\n| 2026-12-01 | 作った | 試し |\n\n", 1),
+		"箇条書きの中のフェンス":  noProgress + "## 使い方\n\n1. 開く\n\n     ```text\n     例\n     ```\n",
+	} {
+		got, err := LogDecision(text, "2026-12-10", "決めた", "理由")
+		if err != nil || !strings.Contains(got, "| 2026-12-10 | 決めた | 理由 |") {
+			t.Errorf("%s: %v\n%s", name, err, got)
 		}
 	}
 }
@@ -258,6 +313,9 @@ func TestAppendIssueNoteKeepsTextAndRefusesFence(t *testing.T) {
 	for name, text := range map[string]string{
 		"閉じていないフェンス": head + "\n```\n例\n",
 		"系譜が無い":      "# I-0001: x\n\n本文\n",
+		// 足した行が HTML のコメントやブロックの中になると描かれない
+		"閉じていないコメント": head + "\n<!--\n例\n",
+		"閉じていない pre": head + "\n<pre>\n例\n",
 	} {
 		if _, err := AppendIssueNote(text, "理由: a"); !errors.As(err, new(*OpError)) {
 			t.Errorf("%s: %v", name, err)

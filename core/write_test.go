@@ -541,6 +541,35 @@ func TestAssignFlowsCreatesFlowAndCopiesRecovery(t *testing.T) {
 	}
 }
 
+// フローの表に行を足す所 (appendTableRows) も、判断ログと同じに、列の数の合う見出し行と区切り行のある表だけに足し、
+// コードフェンスや生の HTML の中になる所には足さない。
+func TestAppendTableRowsRefusesUnreadablePlace(t *testing.T) {
+	head := "# F-0001: x\n\n| 項目 | 値 |\n|---|---|\n\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n\n" +
+		"## 起票の対応\n\n| 起票 | 条件 | 理由 | 確認 |\n|---|---|---|---|\n| I-0001 | c1 | | |\n\n"
+	row := [][]string{{"c1", "P-0001", "—", "実装 · 検証"}}
+	add := func(text string) (string, error) {
+		return appendTableRows(text, planMapHeading, planMapHeader, row, "", issueMapHeading)
+	}
+	got, err := add(head + "## 実施の対応\n\n| 条件 | 対象 | 行 | 役割 |\n|---|---|---|---|\n| c1 | P-0002 | — | 検証 |\n")
+	if err != nil || !strings.HasSuffix(got, "| c1 | P-0002 | — | 検証 |\n| c1 | P-0001 | — | 実装 · 検証 |\n") {
+		t.Fatalf("表に足す: %v\n%s", err, got)
+	}
+	if got, err := add(head); err != nil || !strings.Contains(got, "## 実施の対応\n\n| 条件 | 対象 | 行 | 役割 |\n|---|---|---|---|\n| c1 | P-0001 | — | 実装 · 検証 |\n") {
+		t.Fatalf("節ごと足す: %v\n%s", err, got)
+	}
+	for name, text := range map[string]string{
+		"区切りの列が違う":    head + "## 実施の対応\n\n| 条件 | 対象 | 行 | 役割 |\n|---|---|---|\n",
+		"区切りなし":       head + "## 実施の対応\n\n| 条件 | 対象 | 行 | 役割 |\n| c1 | P-0002 | — | 検証 |\n",
+		"見出しの列が違う":    head + "## 実施の対応\n\n| 条件 | 対象 | 役割 |\n|---|---|---|\n",
+		"コメントの中の見出し":  head + "<!--\n## 実施の対応\n-->\n",
+		"コメントの中の表の後ろ": strings.Replace(head, "## 起票の対応", "<!--\n## 起票の対応", 1) + "-->\n",
+	} {
+		if got, err := add(text); err == nil {
+			t.Errorf("%s: 足した\n%s", name, got)
+		}
+	}
+}
+
 // フローが 1 本も無い集まりで戻るのは、この書き込みより前からある起票があるとき (issueflow の、番号付きの起票があるときと同じ)。
 // この書き込みで作った起票だけなら最小のフローを作る (記録 0 件のプロジェクトの最初の起票)。
 func TestAssignFlowsWithoutFlows(t *testing.T) {
