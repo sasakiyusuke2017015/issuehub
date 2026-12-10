@@ -14,6 +14,8 @@
 | 関係 | 相手 | 備考 |
 |---|---|---|
 | 対象 | P-0001 | レビュー 40（R-new48）の直しの再レビュー。直前の差分は `git diff 78f4c728 cda2d739 -- . :!outputs`。HEAD 5d8887a と対象版の差は outputs/ だけ |
+| 派生先 | I-new-hidden-lines-list-fence-html | 生成 |
+| 派生先 | I-new-table-preceding-line-message | 生成 |
 
 ## 依頼
 
@@ -98,3 +100,11 @@ Go のファイルのコメントにレビューの ID は残っていない。
 - [ ] N129・N130 は直すか、見送るなら起票する
 
 verdict: APPROVE
+
+## 対応
+
+取り込んだ側（Claude Code）が書く。コードは変えていない（対象版 cda2d739bc1c541b786153c43c87e9ef70d9190b から、この取り込みの commit までの差は outputs/ だけ）。
+N129・N130 は、直すと APPROVE の対象版が変わるので今回は直さず、起票した。どちらも正しい記録を断る側で、ai_edu の記録では当たるものが 0 件。
+
+- **N129**（箇条書きの中のフェンスの中の行の頭の HTML を HTML の始まりと読み、正しい Plan を断る）: 見送り、起票 I-new-hidden-lines-list-fence-html
+- **N130**（表の直前の行で断るときの文が「N 列の表になっていない」）: 見送り、起票 I-new-table-preceding-line-message
