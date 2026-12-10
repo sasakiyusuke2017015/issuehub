@@ -96,8 +96,8 @@ func lastLine(s string) string {
 func TestDecisionLogNotThreeColumns(t *testing.T) {
 	logTable := "| 日付 | 判断 | 理由 |\n|---|---|---|\n| 2026-12-01 | 作った | 試し |\n"
 	for name, table := range map[string]string{
-		"2 列":       "| a | b |\n|---|---|\n",
-		"4 列":       "| 日付 | 判断 | 理由 | 備考 |\n|---|---|---|---|\n",
+		"2 列":        "| a | b |\n|---|---|\n",
+		"4 列":        "| 日付 | 判断 | 理由 | 備考 |\n|---|---|---|---|\n",
 		"区切りの無い 2 列": "| a | b |\n| c | d |\n",
 	} {
 		text := strings.Replace(opsPlan, logTable, table, 1)
