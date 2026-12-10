@@ -144,6 +144,24 @@ func TestVerify1bFixtures(t *testing.T) {
 	if r := send("broken.json", w); r.status != 422 || r.err.Code != "check_failed" || !strings.Contains(fmt.Sprint(r.err.Details), "## 系譜 が無い") {
 		t.Fatalf("broken.json: %d %s", r.status, r.raw)
 	}
+	projectVersion := func() int64 {
+		t.Helper()
+		resp, err := http.Get(srv.URL + "/api/v1/projects/trial")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var p struct {
+			Version int64 `json:"version"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&p); err != nil {
+			t.Fatal(err)
+		}
+		return p.Version
+	}
+	if v := projectVersion(); v != 2 {
+		t.Fatalf("broken.json の後に版が進んだ: %d", v)
+	}
 	// 論点の決定 (判断ログの無い Plan に表を足して入れる)
 	ok("records", "decide", "trial", "P-0001", "論点 1", "a", "--reason", "確認用")
 	if p := ok("records", "get", "trial", "P-0001"); !strings.Contains(p, "| 論点 1 | どちらで進めるか | a. 甲 b. 乙 | a | 確認用 |") ||
@@ -162,27 +180,41 @@ func TestVerify1bFixtures(t *testing.T) {
 	if p := ok("records", "get", "trial", a); !strings.Contains(p, "| ステータス | 🟢 マージ済み（検証中） |") {
 		t.Fatalf("台帳 A:\n%s", p)
 	}
-	audit := ok("audit", "list", "trial", "--json")
-	var rep struct {
-		Reports []struct{ Kind, Plan, ID string } `json:"reports"`
-	}
-	if err := json.Unmarshal([]byte(audit), &rep); err != nil {
-		t.Fatal(err)
-	}
-	kinds := map[string]string{}
-	for _, x := range rep.Reports {
-		if x.Plan == hold {
-			kinds[x.ID] += x.Kind + " "
+	// 保留の確認の audit の行の種類 (行 ID → 種類)
+	holdKinds := func() map[string]string {
+		t.Helper()
+		var rep struct {
+			Reports []struct{ Kind, Plan, ID string } `json:"reports"`
 		}
+		if err := json.Unmarshal([]byte(ok("audit", "list", "trial", "--json")), &rep); err != nil {
+			t.Fatal(err)
+		}
+		kinds := map[string]string{}
+		for _, x := range rep.Reports {
+			if x.Plan == hold {
+				kinds[x.ID] += x.Kind + " "
+			}
+		}
+		return kinds
 	}
-	if !strings.Contains(kinds["検証 2"], "overdue") || strings.Contains(kinds["検証 1"], "overdue") || strings.Contains(kinds["検証 1"], "trigger-reached") {
-		t.Fatalf("保留の確認の audit: %v", kinds)
+	// 検証 1 はトリガー未到達の保留 (長い保留) として出て、期限超過にもトリガー到達にも出ない。検証 2 は期限超過
+	if k := holdKinds(); k["検証 1"] != "long-hold " || k["検証 2"] != "overdue " {
+		t.Fatalf("保留の確認の audit: %v", k)
 	}
 	ok("records", "row", "trial", "V", "V-001", "--state", "済み", "--ref", "2026-12-10 verify 確認用")
 	for _, id := range []string{a, b} {
 		if p := ok("records", "get", "trial", id); !strings.Contains(p, "| ステータス | ✅ 検証完了 |") {
 			t.Fatalf("%s:\n%s", id, p)
 		}
+	}
+	// 待ち先をマージ済みにすると、待ち先は検証完了になり、保留の確認の検証 1 はトリガー到達として出る
+	wait := r.res.Created["wait"]
+	ok("records", "row", "trial", wait, "PR 1", "--state", "マージ済み")
+	if p := ok("records", "get", "trial", wait); !strings.Contains(p, "| ステータス | ✅ 検証完了 |") {
+		t.Fatalf("待ち先:\n%s", p)
+	}
+	if k := holdKinds(); !strings.Contains(k["検証 1"], "trigger-reached") {
+		t.Fatalf("待ち先をマージ済みにした後の audit: %v", k)
 	}
 }
 
