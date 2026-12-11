@@ -135,14 +135,14 @@ func flowOf(r Record) *Flow {
 	return c
 }
 
-// parseDocs は Plan と台帳のほかの記録を読む。
+// parseDocs は Plan と台帳のほかの記録を読む。Review と Audit は覚えた値そのもの (読むだけ。外へ出すときは写す)。
 func parseDocs(byKind map[Kind][]Record) (reviews, audits []*Review, issues *Issues, flows *Flows) {
 	reviews, audits = []*Review{}, []*Review{}
 	for _, r := range byKind[KindReview] {
-		reviews = append(reviews, cachedReview(r.ID, r.Name, r.Text))
+		reviews = append(reviews, sharedReview(r.ID, r.Name, r.Text))
 	}
 	for _, r := range byKind[KindAudit] {
-		audits = append(audits, cachedReview(r.ID, r.Name, r.Text))
+		audits = append(audits, sharedReview(r.ID, r.Name, r.Text))
 	}
 	issues = NewIssues()
 	for _, r := range byKind[KindIssue] {
@@ -157,7 +157,7 @@ func parseDocs(byKind map[Kind][]Record) (reviews, audits []*Review, issues *Iss
 
 // Build は記録の集まりから生成物と入力エラーを導く。内部の不整合で書き出しを決められなければ err を返す。
 func Build(in Input) (res Result, err error) {
-	nextMemoEpoch()
+	defer endMemoEpoch(beginMemoEpoch())
 	return build(in)
 }
 

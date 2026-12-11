@@ -531,13 +531,38 @@ type Plans struct {
 	ByID  map[string]*Plan
 	// branches は `<親> / <行>` → 切り出した子 Plan (branchIndex の覚え)
 	branches map[string][]string
+	// pos は Plan の ID → Order の中の位置 (Add が書く。読む側は書き換えないので、同時に読んでよい)
+	pos map[string]int
 }
 
-func NewPlans() *Plans { return &Plans{ByID: map[string]*Plan{}} }
+// inOrder は ids (重なりなし) を Order の順に並べる。ids の数に比例する (Order を回さない)。
+// Order を外から並べ替えて pos と合わないときだけ、その場で位置を作り直す。
+func (ps *Plans) inOrder(ids []string) []*Plan {
+	pos := ps.pos
+	for _, id := range ids {
+		if i, ok := pos[id]; !ok || i >= len(ps.Order) || ps.Order[i] != id {
+			pos = make(map[string]int, len(ps.Order))
+			for i, x := range ps.Order {
+				pos[x] = i
+			}
+			break
+		}
+	}
+	sorted := slices.Clone(ids)
+	slices.SortFunc(sorted, func(a, b string) int { return pos[a] - pos[b] })
+	out := make([]*Plan, len(sorted))
+	for i, id := range sorted {
+		out[i] = ps.ByID[id]
+	}
+	return out
+}
+
+func NewPlans() *Plans { return &Plans{ByID: map[string]*Plan{}, pos: map[string]int{}} }
 
 func (ps *Plans) Add(p *Plan) {
 	if _, ok := ps.ByID[p.ID]; !ok {
 		ps.Order = append(ps.Order, p.ID)
+		ps.pos[p.ID] = len(ps.Order) - 1
 	}
 	ps.ByID[p.ID] = p
 	ps.branches = nil

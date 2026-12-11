@@ -34,7 +34,8 @@ func NewLineContext(in Input) (*LineContext, error) {
 		return nil, err
 	}
 	byKind, ledgerRec := groupRecords(in.Records)
-	reviews, audits, issues, flows := parseDocs(byKind)
+	shared, audits, issues, flows := parseDocs(byKind)
+	reviews := deepCopy(shared) // 文脈は公開の欄で Review を出すので、覚えた値を写す
 	plans := NewPlans()
 	for _, r := range byKind[KindPlan] {
 		plans.Add(planOf(r, r.Text))

@@ -161,6 +161,64 @@ func TestReturnedValuesDoNotChangeMemo(t *testing.T) {
 	}
 }
 
+// 線の文脈 (NewLineContext) が出す Review を呼び手が書き換えても、次の Build と文脈は覚えなしと同じ (R-new66 の B270 の形:
+// 対象版と判定を書き換える。覚えの鍵の本文だけは残して、ほかを全部書き換える)。
+func TestLineContextReviewsDoNotChangeMemo(t *testing.T) {
+	defer SetMemo(true)
+	review := Record{ID: "R-0001", Name: "R-0001-x-code-review", Kind: KindReview, Text: "# Review: x\n\n| 項目 | 値 |\n|---|---|\n" +
+		"| 作成日時 | 2026-12-11 10:00 JST |\n| レビュアー | Codex |\n| 対象版 | " + strings.Repeat("ab", 20) + " |\n| レビュー種別 | 実装 |\n\n" +
+		"## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n| 対象 | P-0001 | |\n\n" +
+		"## 判定\n\n| 項目 | 判定 | スコープ / 意味 |\n|---|---|---|\n| 最終判定 | APPROVE | |\n\nverdict: APPROVE\n"}
+	in := Input{Records: append(copyFixture(), review), ReviewTargetSince: "2026-01-01"}
+	SetMemo(false)
+	wantRes, err := Build(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantCtx, err := NewLineContext(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	SetMemo(true)
+	same := func(when string) {
+		t.Helper()
+		res, err := Build(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(res, wantRes) {
+			t.Fatalf("%s: Build が覚えなしと違う\n%v\n%v", when, res.Errors, wantRes.Errors)
+		}
+		ctx, err := NewLineContext(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(ctx.Reviews, wantCtx.Reviews) {
+			t.Fatalf("%s: 文脈の Review が覚えなしと違う: %+v", when, ctx.Reviews[0])
+		}
+	}
+	same("書き換える前")
+	ctx, err := NewLineContext(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ctx.Reviews) != 1 {
+		t.Fatalf("Review %d 本", len(ctx.Reviews))
+	}
+	*ctx.Reviews[0].TargetVersion, ctx.Reviews[0].Verdict = "zz", "BLOCKED"
+	same("対象版と判定を書き換えた後")
+	ctx, err = NewLineContext(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range ctx.Reviews {
+		text := r.Text
+		scribble(reflect.ValueOf(r), map[uintptr]bool{})
+		r.Text = text
+	}
+	same("本文のほかを全部書き換えた後")
+}
+
 // deepCopy は、slice・map・ポインタ・interface の先まで、元と同じ番地を 1 つも持たない。
 func TestDeepCopySharesNothing(t *testing.T) {
 	records := copyFixture()

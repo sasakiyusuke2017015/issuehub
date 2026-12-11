@@ -42,7 +42,7 @@ func fenceLine(line string) (run, rest string, ok bool) {
 }
 
 // fenceMarks は CommonMark のとおり記号と長さで開閉を見る。閉じずに終わったフェンスは最後まで中とする。
-// 結果は行の並びごとに覚えて使い回す (fenceCache)。返す印は読むだけにする。
+// 結果は行の並びごとに覚えて使い回す (cachedFence)。返す印は読むだけにする。
 func fenceMarks(lines []string) []FenceMark {
 	return cachedFence(lines).marks
 }

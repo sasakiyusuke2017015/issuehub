@@ -210,7 +210,7 @@ func Render(in Input) ([]Record, []string, error) {
 	for i, r := range cur {
 		index[string(r.Kind)+"\x00"+r.ID] = i
 	}
-	nextMemoEpoch()
+	defer endMemoEpoch(beginMemoEpoch())
 	for pass := 0; pass < renderPasses; pass++ {
 		step := in
 		step.Records = cur

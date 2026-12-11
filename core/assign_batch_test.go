@@ -238,3 +238,85 @@ func TestAssignFlowsScansProportional(t *testing.T) {
 		t.Errorf("条件を倍にすると %d → %d", base, byConds)
 	}
 }
+
+// alternatingRecords は起票 flows 本 (それぞれ自分のフロー) と、Plan を順に別々のフローの起票へ回収させる集まり。
+// branch なら、Plan の一部を前の Plan の行の切り出し (分岐元) にする。
+func alternatingRecords(rng *rand.Rand, flows, plans int, branch bool) []Record {
+	records := []Record{}
+	for f := 1; f <= flows; f++ {
+		issue := fmt.Sprintf("I-%04d", f)
+		records = append(records,
+			Record{ID: issue, Name: issue + "-x", Kind: KindIssue, Text: NewIssueText(issue, "x", "", "", "")},
+			Record{ID: fmt.Sprintf("F-%04d", f), Name: fmt.Sprintf("F-%04d-x", f), Kind: KindFlow, Text: fmt.Sprintf("# F-%04d: x\n\n| 項目 | 値 |\n|---|---|\n\n", f) +
+				"## 完了条件\n\n| ID | 条件 | 備考 |\n|---|---|---|\n| c1 | a | |\n\n" +
+				"## 起票の対応\n\n| 起票 | 条件 | 理由 | 確認 |\n|---|---|---|---|\n| " + issue + " | c1 | 起票 | |\n\n" +
+				"## 実施の対応\n\n| 条件 | 対象 | 行 | 役割 |\n|---|---|---|---|\n"})
+	}
+	for p := 1; p <= plans; p++ {
+		id := fmt.Sprintf("P-%04d", p)
+		var b strings.Builder
+		b.WriteString("# Plan: x\n\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n")
+		target := 1 + (p-1)%flows
+		if rng != nil {
+			target = 1 + rng.Intn(flows)
+		}
+		fmt.Fprintf(&b, "| 回収 | I-%04d | |\n", target)
+		if branch && rng != nil && p > 1 && rng.Intn(3) == 0 {
+			fmt.Fprintf(&b, "| 分岐元 | P-%04d / PR %d | |\n", 1+rng.Intn(plans), 1+rng.Intn(2))
+		}
+		if rng != nil && rng.Intn(10) == 0 {
+			fmt.Fprintf(&b, "| 回収 | I-%04d | |\n", 1+rng.Intn(flows))
+		}
+		b.WriteString("\n## 進捗\n\n| 種類 | ID | 内容 | 状態 | 参照 |\n|---|---|---|---|---|\n| PR | PR 1 | a | 未着手 | — |\n| PR | PR 2 | b | 未着手 | — |\n")
+		records = append(records, Record{ID: id, Name: id + "-x", Kind: KindPlan, Text: b.String()})
+	}
+	return records
+}
+
+// 別々のフローへ交互に写しても、見る行と条件の数は Plan の本数に比例する (R-new66 の B271 の形)。
+func TestAssignFlowsAlternatingScansProportional(t *testing.T) {
+	scans := func(flows, plans int) int64 {
+		records := alternatingRecords(nil, flows, plans, false)
+		before := assignScans.Load()
+		res, err := assignFlows(records, nil, nil, "", false)
+		if err != nil || len(res.Refusals) > 0 {
+			t.Fatalf("%v %v", err, res.Refusals)
+		}
+		for f := 1; f <= flows; f++ {
+			if n := strings.Count(res.Writes[fmt.Sprintf("F-%04d", f)], "| 実装 · 検証 |"); n != plans/flows {
+				t.Fatalf("F-%04d に %d 本", f, n)
+			}
+		}
+		return assignScans.Load() - before
+	}
+	for _, flows := range []int{2, 20} {
+		base := scans(flows, 400)
+		if double := scans(flows, 800); double > base*22/10 {
+			t.Errorf("フロー %d 本: Plan を倍にすると %d → %d", flows, base, double)
+		}
+	}
+}
+
+// 別々のフローへ交互に写す形 (分岐元の子・2 つのフローの起票の回収を混ぜる) でも、まとめて写す手順は 1 本ずつの手順と同じ。
+func TestAssignFlowsAlternatingBatchSameAsSequential(t *testing.T) {
+	rng := rand.New(rand.NewSource(11))
+	other := 0
+	for n := 0; n < 300; n++ {
+		records := alternatingRecords(rng, 2+rng.Intn(3), 4+rng.Intn(12), true)
+		batch, err1 := assignFlows(records, nil, nil, "", false)
+		seq, err2 := assignFlows(records, nil, nil, "", true)
+		if fmt.Sprint(err1) != fmt.Sprint(err2) || !reflect.DeepEqual(batch, seq) {
+			t.Fatalf("%d: batch と sequential が違う\nbatch: %v %+v\nseq: %v %+v", n, err1, batch, err2, seq)
+		}
+		for _, r := range batch.Refusals {
+			if strings.Contains(r, "が実装として持っている") {
+				other++
+			}
+		}
+	}
+	// ほかのフローが実装として持つ (分岐元の継承を含む) 断りが十分に混ざっていること
+	t.Logf("ほかのフローの実装で断った %d", other)
+	if other < 50 {
+		t.Fatal("混ざり方が足りない")
+	}
+}

@@ -179,17 +179,66 @@ func unionList(a, b []string) []string {
 	return out
 }
 
-// implCoverage はフローが実装の役割で持つ Plan の範囲 (分岐元の継承を含む。取り下げた条件だけの対応は数えない)。
-func implCoverage(c *Flow, plans *Plans, issues *Issues) *coverage {
-	impl := []PlanMapEntry{}
+// implRanges はフローが実装の役割で持つ Plan と行の範囲 (分岐元の継承を含む。取り下げた条件だけの対応は数えない)。
+// flowPlans に実装の行だけを渡したときと同じ集まりを、継承は children で親から子へ辿って導く (全 Plan を回さない)。
+func implRanges(c *Flow, plans *Plans, issues *Issues, children map[string][]string) map[string]*rowRange {
+	out := map[string]*rowRange{}
+	withdrawn := withdrawnConditions(c, issues)
+	assignScans.Add(int64(len(c.PlanMap)))
 	for _, e := range c.PlanMap {
-		if e.Roles.Impl {
-			impl = append(impl, e)
+		if !e.Roles.Impl || e.Kind != "plan" || !plans.has(e.Target) || allIn(e.Conditions, withdrawn) {
+			continue
+		}
+		addImpl(out, e.Target, e.Rows, plans, children)
+	}
+	return out
+}
+
+// addImpl は Plan を実装の範囲に足し (rows が nil なら全行)、範囲が広がった Plan から分岐元の子へ継承を辿る。
+// 新しく範囲に入った Plan を返す。
+func addImpl(out map[string]*rowRange, planID string, rows []string, plans *Plans, children map[string][]string) []string {
+	added := []string{}
+	cover := func(id string, rows []string) {
+		r := out[id]
+		if r == nil {
+			r = &rowRange{rows: map[string]bool{}}
+			out[id] = r
+			added = append(added, id)
+		}
+		if rows == nil {
+			r.all = true
+		}
+		for _, x := range rows {
+			r.rows[x] = true
 		}
 	}
-	assignScans.Add(int64(len(c.PlanMap)))
-	cv, _ := flowPlans(impl, func() map[string]bool { return withdrawnConditions(c, issues) }, plans, true)
-	return cv
+	cover(planID, rows)
+	stack := []string{planID}
+	for len(stack) > 0 {
+		id := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		for _, ch := range children[id] {
+			assignScans.Add(1)
+			if r := out[ch]; r != nil && r.all {
+				continue
+			}
+			p := plans.ByID[ch]
+			if p == nil {
+				continue
+			}
+			for _, l := range p.Lineage.Rows {
+				if l.Generated || l.Rel != "分岐元" || l.ID == nil || !l.hasRow() {
+					continue
+				}
+				if rng := out[*l.ID]; rng != nil && rng.has(*l.Row) {
+					cover(ch, nil)
+					stack = append(stack, ch)
+					break
+				}
+			}
+		}
+	}
+	return added
 }
 
 // assignScans は、回収を写す判断で見た行と条件の数 (試験が、Plan と条件の数に比例して収まることを見る)。
@@ -662,17 +711,28 @@ func assignFlows(records []Record, fresh map[string]bool, newFlowID func(issueSl
 			}
 			return batch[id].flow
 		}
-		// 実装の範囲は読んだ形ごとに 1 回だけ導く。batch で写した先は同じ読んだ形を進めるので、写したら捨てる
-		// (sequential は本文が変われば読み直して別の読んだ形になる)
-		covered := map[*Flow]*coverage{}
-		implements := func(c *Flow, planID string) bool {
-			cv := covered[c]
-			if cv == nil {
-				cv = implCoverage(c, plans, issues)
-				covered[c] = cv
-			}
-			return cv.get(planID) != nil
+		// 実装の範囲はフローごとに 1 回だけ導き、Plan の ID → 実装として持つフローの索引で引く。batch で写した先は、写した Plan を
+		// 範囲に足して進める (c1 を足して条件が変わったときだけ導き直す)。sequential は写すたびに本文を読み直すので導き直す
+		pos := map[string]int{}
+		for i, id := range currentIDs {
+			pos[id] = i
 		}
+		ranges := map[string]map[string]*rowRange{}
+		implBy := map[string][]string{}
+		index := func(id string) {
+			r := implRanges(model(id), plans, issues, children)
+			ranges[id] = r
+			for pid := range r {
+				implBy[pid] = append(implBy[pid], id)
+			}
+		}
+		reindex := func(id string) {
+			for pid := range ranges[id] {
+				implBy[pid] = slices.DeleteFunc(implBy[pid], func(f string) bool { return f == id })
+			}
+			index(id)
+		}
+		indexed := false
 		refusals := []string{}
 		writes := map[string]string{}
 		for _, planID := range planIDs {
@@ -703,32 +763,49 @@ func assignFlows(records []Record, fresh map[string]bool, newFlowID func(issueSl
 			for _, p := range lineDescendants([]string{planID}, plans, children) {
 				carried = append(carried, p.ID)
 			}
-			otherImpl := []string{}
-			for _, id := range currentIDs {
-				if id == flowID {
-					continue
+			if !indexed {
+				for _, id := range currentIDs {
+					index(id)
 				}
-				for _, pid := range carried {
-					if implements(model(id), pid) {
+				indexed = true
+			}
+			otherImpl := []string{}
+			seen := map[string]bool{}
+			for _, pid := range carried {
+				for _, id := range implBy[pid] {
+					if id != flowID && !seen[id] {
+						seen[id] = true
 						otherImpl = append(otherImpl, id)
-						break
 					}
 				}
 			}
+			sort.Slice(otherImpl, func(i, j int) bool { return pos[otherImpl[i]] < pos[otherImpl[j]] })
 			var refusal string
 			if sequential {
 				var text string
 				text, refusal = copyRecovery(model(flowID), texts[flowID], planID, recovered, otherImpl, issues)
 				if refusal == "" {
 					texts[flowID] = text
+					reindex(flowID)
 				}
 			} else {
 				model(flowID)
-				if batch[flowID].unsure {
+				b := batch[flowID]
+				if b.unsure {
 					return nil, nil, nil, false
 				}
-				refusal = batch[flowID].copy(planID, recovered, otherImpl, issues)
-				delete(covered, batch[flowID].flow)
+				hadC1 := b.c1
+				refusal = b.copy(planID, recovered, otherImpl, issues)
+				if refusal == "" {
+					if b.c1 != hadC1 {
+						reindex(flowID)
+					} else {
+						e := b.flow.PlanMap[b.implRow[planID]]
+						for _, pid := range addImpl(ranges[flowID], planID, e.Rows, plans, children) {
+							implBy[pid] = append(implBy[pid], flowID)
+						}
+					}
+				}
 			}
 			if refusal != "" {
 				refuse(refusal)

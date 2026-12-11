@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
-	"sync"
 )
 
 // Review の判定 (verdict) と依頼文 (`## 依頼`)・対象版。判定の無い Review が下書き。仕様: issueflow の review-draft.mjs。
@@ -282,42 +281,8 @@ func validateTargetVersions(reviews []*Review, since string) []string {
 	return errs
 }
 
-// reviewCache は読んだ Review を ID と名前ごとに、最近読んだ本文を reviewCacheVariants 個まで持つ (書き込みのたびに全記録を
-// 検査し直すので、変わらない Review を読み直さない)。同じ ID と名前で本文の違う Review を持つプロジェクトが同じサーバに
-// いくつかあっても (取り込みの予行の写しなど) 置き換え合わない。本文が変われば古いものから捨てるので、古い本文を抱え続けない。
-// 読んだ *Review は読むだけで書き換えない前提で共有する。全体で上限を超えたら捨てて読み直す。
-var reviewCache = struct {
-	sync.Mutex
-	m     map[[2]string][]*Review
-	count int
-}{m: map[[2]string][]*Review{}}
-
-const (
-	reviewCacheMax      = 20000
-	reviewCacheVariants = 4
-)
-
-func cachedReview(id, name, text string) *Review {
-	key := [2]string{id, name}
-	reviewCache.Lock()
-	for _, r := range reviewCache.m[key] {
-		if r.Text == text {
-			reviewCache.Unlock()
-			return r
-		}
-	}
-	reviewCache.Unlock()
-	r := ParseReview(id, name, text)
-	reviewCache.Lock()
-	defer reviewCache.Unlock()
-	if reviewCache.count >= reviewCacheMax {
-		reviewCache.m, reviewCache.count = map[[2]string][]*Review{}, 0
-	}
-	kept := append([]*Review{r}, reviewCache.m[key]...)
-	if len(kept) > reviewCacheVariants {
-		kept = kept[:reviewCacheVariants]
-	}
-	reviewCache.count += len(kept) - len(reviewCache.m[key])
-	reviewCache.m[key] = kept
-	return r
+// sharedReview は読んだ Review を ID・名前・本文ごとに覚えた値そのもの (書き込みのたびに全記録を検査し直すので、
+// 変わらない Review を読み直さない)。導出の中で読むだけの所が使い、書き換えない。外へ出す所 (NewLineContext) は写す。
+func sharedReview(id, name, text string) *Review {
+	return reviewMemo.shared(id+"\x00"+name, text, func() *Review { return ParseReview(id, name, text) })
 }

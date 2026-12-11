@@ -124,6 +124,7 @@ func lineDescendants(roots []string, plans *Plans, children map[string][]string)
 		children = childIndex(plans)
 	}
 	seen := map[string]bool{}
+	ids := []string{}
 	stack := append([]string{}, roots...)
 	for len(stack) > 0 {
 		id := stack[len(stack)-1]
@@ -132,15 +133,10 @@ func lineDescendants(roots []string, plans *Plans, children map[string][]string)
 			continue
 		}
 		seen[id] = true
+		ids = append(ids, id)
 		stack = append(stack, children[id]...)
 	}
-	out := []*Plan{}
-	plans.each(func(p *Plan) {
-		if seen[p.ID] {
-			out = append(out, p)
-		}
-	})
-	return out
+	return plans.inOrder(ids)
 }
 
 // lineIndex は起票 ID → その起票の線に乗る Plan。

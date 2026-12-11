@@ -139,3 +139,52 @@ func TestOtherWritesDoNotRereadLedger(t *testing.T) {
 		}
 	}
 }
+
+// 上限を超えている間にほかの導出が何回走っても、走っている導出が読んだ分は捨てない (R-new65 の N260 の形)。
+func TestMemoKeepsWhatRunningDerivationRead(t *testing.T) {
+	defer func(n int) { memoMaxBytes = n }(memoMaxBytes)
+	memoMaxBytes = 1 << 16
+	mine := memoPlan("P-0001", "## 背景\n\n"+strings.Repeat("走っている導出の本文\n\n", 2000))
+	e := beginMemoEpoch()
+	ParsePlan(mine.Text, mine.Name)
+	// ほかのプロジェクトの導出が重なって、世代を何度も進める
+	for k := range 4 {
+		other := []Record{memoPlan("P-0002", "## 背景\n\n"+strings.Repeat(fmt.Sprintf("ほかの本文 %d\n\n", k), 2000))}
+		if _, _, err := Render(Input{Records: other}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := planMemo.computes.Load()
+	ParsePlan(mine.Text, mine.Name)
+	endMemoEpoch(e)
+	if n := planMemo.computes.Load() - before; n != 0 {
+		t.Fatalf("走っている導出が読んだ Plan を捨てて %d 回読み直した", n)
+	}
+	// 終わった後は、上限を超えた分として捨てられる
+	for range 3 {
+		if _, _, err := Render(Input{Records: []Record{memoPlan("P-0003", "")}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, bytes, _ := memoStats(); bytes > memoMaxBytes {
+		t.Fatalf("導出が終わった後も上限を超えたまま: %d", bytes)
+	}
+}
+
+// 同じ本文を種類の違う覚えで読んでも、本文の文字列は 1 回だけ数える (R-new66 の N270 の形)。
+func TestMemoCountsSameTextOnce(t *testing.T) {
+	r := memoPlan("P-0001", "## 背景\n\n"+strings.Repeat("一度だけ数える本文の行\n\n", 20000))
+	p := ParsePlan(r.Text, r.Name)
+	// 本文はもう数えてあるので、結果の小さい読みを足しても、増えるのは値の分だけ
+	for name, read := range map[string]func(){
+		"手順のフェンス": func() { validateStepFence(r.Text, "## 検証", "## 検証") },
+		"判断ログ":    func() { validateDecisionLog(p, r.Text) },
+		"ヘッダの状態":  func() { writeHeaderStatus(r.Text, p.status()) },
+	} {
+		_, before, _ := memoStats()
+		read()
+		if _, after, _ := memoStats(); after-before > 4<<10 {
+			t.Errorf("%s: 本文 %d バイトの読みを足して %d バイト増えた", name, len(r.Text), after-before)
+		}
+	}
+}
