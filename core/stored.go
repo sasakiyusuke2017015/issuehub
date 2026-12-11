@@ -100,8 +100,8 @@ func blankMergedRef(text string, row ProgressRow) string {
 	return next
 }
 
-// stripRecord は記録 1 本から生成物を取り除く。plans は集まりの全 Plan (`統合` 行の子を引く)。
-func stripRecord(r Record, plans *Plans) Record {
+// stripRecord は記録 1 本から生成物を取り除く。plans は集まりの全 Plan を返す (`統合` 行の子を引くときだけ呼ぶ)。
+func stripRecord(r Record, plans func() *Plans) Record {
 	out := r
 	text := r.Text
 	switch r.Kind {
@@ -117,7 +117,7 @@ func stripRecord(r Record, plans *Plans) Record {
 			if row.State != "統合" || row.Ref == "" {
 				continue
 			}
-			if children := mergeChildren(p, row, plans); len(children) == 1 && children[0] == row.Ref {
+			if children := mergeChildren(p, row, plans()); len(children) == 1 && children[0] == row.Ref {
 				text = blankMergedRef(text, row)
 			}
 		}
@@ -142,15 +142,22 @@ func Strip(records []Record) []Record {
 
 // StripSome は targets から生成物を取り除く。`統合` 行の子は records の Plan から引く (targets を records に含めて渡す)。
 func StripSome(targets, records []Record) []Record {
-	plans := NewPlans()
-	for _, r := range records {
-		if r.Kind == KindPlan {
-			plans.Add(planOf(r, r.Text))
+	// 全部の Plan を読むのは、`統合` 行の子を引くときだけ (変えた記録が `統合` 行を持たなければ、変えていない Plan を読まない)
+	var plans *Plans
+	allPlans := func() *Plans {
+		if plans == nil {
+			plans = NewPlans()
+			for _, r := range records {
+				if r.Kind == KindPlan {
+					plans.Add(planOf(r, r.Text))
+				}
+			}
 		}
+		return plans
 	}
 	out := make([]Record, len(targets))
 	for i, r := range targets {
-		out[i] = stripRecord(r, plans)
+		out[i] = stripRecord(r, allPlans)
 	}
 	return out
 }
@@ -203,10 +210,11 @@ func Render(in Input) ([]Record, []string, error) {
 	for i, r := range cur {
 		index[string(r.Kind)+"\x00"+r.ID] = i
 	}
+	nextMemoEpoch()
 	for pass := 0; pass < renderPasses; pass++ {
 		step := in
 		step.Records = cur
-		res, err := Build(step)
+		res, err := build(step)
 		if err != nil {
 			return nil, nil, err
 		}

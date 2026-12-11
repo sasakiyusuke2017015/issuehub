@@ -2,7 +2,6 @@ package core
 
 import (
 	"fmt"
-	"maps"
 	"regexp"
 	"sort"
 	"strings"
@@ -283,12 +282,9 @@ func planMapEntryOf(r []string) PlanMapEntry {
 }
 
 // ParseFlow はフロー 1 本を読む。name は `<ID>-<slug>` か仮の ID。
-// 読んだ結果は本文ごとに覚え、写しを返す (呼び出し側は上の段の値を書き換えてよい。中の slice と map は読むだけにする)。
+// 読んだ結果は本文ごとに覚え、呼ぶたびに全部を写した値を返す (呼び出し側は書き換えてよい)。
 func ParseFlow(text, name string) *Flow {
-	cp := *flowMemo.get(name, text, func() *Flow { return parseFlow(text, name) })
-	cp.Header = maps.Clone(cp.Header)
-	cp.Lineage = cloneLineage(cp.Lineage)
-	return &cp
+	return flowMemo.get(name, text, func() *Flow { return parseFlow(text, name) })
 }
 
 func parseFlow(text, name string) *Flow {
@@ -421,20 +417,21 @@ func isRefusedIssue(issues *Issues, id string) bool {
 	return ok && i.State == issueRefused
 }
 
+// refusedConditions は、扱う起票 (起票の対応の行) がすべて やらない の条件。起票の対応を 1 回だけ見て、条件ごとに数える。
 func refusedConditions(c *Flow, issues *Issues) map[string]bool {
+	open := map[string]bool{} // 条件 → やらない でない起票が扱う (鍵が無ければ扱う起票が無い)
+	seen := len(c.Conditions)
+	for _, e := range c.IssueMap {
+		refused := isRefusedIssue(issues, e.Issue)
+		seen += 1 + len(e.Conditions)
+		for _, cid := range e.Conditions {
+			open[cid] = open[cid] || !refused
+		}
+	}
+	assignScans.Add(int64(seen))
 	out := map[string]bool{}
 	for _, x := range c.Conditions {
-		handlers := 0
-		all := true
-		for _, e := range c.IssueMap {
-			if contains(e.Conditions, x.ID) {
-				handlers++
-				if !isRefusedIssue(issues, e.Issue) {
-					all = false
-				}
-			}
-		}
-		if handlers > 0 && all {
+		if o, ok := open[x.ID]; ok && !o {
 			out[x.ID] = true
 		}
 	}

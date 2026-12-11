@@ -2,7 +2,6 @@ package core
 
 import (
 	"fmt"
-	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -120,23 +119,9 @@ func (p *Plan) status() string { return p.Header["ステータス"] }
 var planTitlePrefixRe = regexp.MustCompile(`^#` + reS + `*(Plan:` + reS + `*)?`)
 
 // ParsePlan は Plan の本文を構造にする。name はファイル名から `.md` を外したもの (`P-0028-deps-modernization`)。
-// 読んだ結果は本文と名前ごとに覚え (planMemo)、呼ぶたびに写しを返す (呼び出し側は書き換えてよい)。
+// 読んだ結果は本文と名前ごとに覚え (planMemo)、呼ぶたびに全部を写した値を返す (呼び出し側は書き換えてよい)。
 func ParsePlan(text, name string) *Plan {
-	return clonePlan(planMemo.get(name, text, func() *Plan { return parsePlan(text, name) }))
-}
-
-// clonePlan は覚えた Plan を書き換えられないように、書き換えうる所を全部写す。
-func clonePlan(p *Plan) *Plan {
-	cp := *p
-	cp.Header = maps.Clone(p.Header)
-	cp.Progress = slices.Clone(p.Progress)
-	cp.Decisions = slices.Clone(p.Decisions)
-	for i := range cp.Decisions {
-		cp.Decisions[i].Choices = slices.Clone(cp.Decisions[i].Choices)
-	}
-	cp.Lineage = cloneLineage(p.Lineage)
-	cp.Verify = maps.Clone(p.Verify)
-	return &cp
+	return planMemo.get(name, text, func() *Plan { return parsePlan(text, name) })
 }
 
 func parsePlan(text, name string) *Plan {
@@ -397,7 +382,18 @@ func (l *Ledger) set(row *LedgerRow) {
 var ledgerIDCellRe = regexp.MustCompile(`^V-\d{3,}$`)
 
 // ParseLedger は検証台帳 (`| ID | 内容 | 担当 | 期限 / トリガー | 状態 | 実施記録 |`) を読む。
+// 読んだ結果は本文ごとに覚え、呼ぶたびに全部を写した値を返す。
 func ParseLedger(text string) *Ledger {
+	return ledgerMemo.get("", text, func() *Ledger { return parseLedger(text) })
+}
+
+// sharedLedger は ParseLedger の覚えた値そのもの。導出 (build) の中で読むだけの所が使い、書き換えない
+// (上の段の欄を書くときは構造体を写してから書く)。
+func sharedLedger(text string) *Ledger {
+	return ledgerMemo.shared("", text, func() *Ledger { return parseLedger(text) })
+}
+
+func parseLedger(text string) *Ledger {
 	lines := splitLineBreaks(text)
 	l := newLedger()
 	for _, line := range lines {

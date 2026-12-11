@@ -157,6 +157,12 @@ func parseDocs(byKind map[Kind][]Record) (reviews, audits []*Review, issues *Iss
 
 // Build は記録の集まりから生成物と入力エラーを導く。内部の不整合で書き出しを決められなければ err を返す。
 func Build(in Input) (res Result, err error) {
+	nextMemoEpoch()
+	return build(in)
+}
+
+// build は Build の中身で、覚えの世代を進めない (Render が 1 回の書き込みで何回 Build しても 1 世代に数える)。
+func build(in Input) (res Result, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("生成物を書けない: %v", r)
@@ -175,8 +181,9 @@ func Build(in Input) (res Result, err error) {
 	// 検証の手順: 全手順 [x] の 未 を 済み に上げる。以降の導出は上げた後の行で行う
 	ledger := newLedger()
 	if ledgerRec != nil {
-		loaded := ParseLedger(ledgerRec.Text)
-		sections := parseStepSections(ledgerRec.Text, "## 手順")
+		// 台帳と節は覚えた値をそのまま読む (書き換えない。上の段の欄は写した構造体に書く)
+		loaded := sharedLedger(ledgerRec.Text)
+		sections := sharedStepSections(ledgerRec.Text, "## 手順")
 		errs = append(errs, validateLedgerSteps(loaded, sections)...)
 		errs = append(errs, validateStepFence(ledgerRec.Text, "## 手順", "検証台帳 ## 手順")...)
 		errs = append(errs, validateLedgerAssets(ledgerRec.Text, in.OutputsName, files)...)
@@ -187,7 +194,8 @@ func Build(in Input) (res Result, err error) {
 			}
 			return promoteLedgerSteps(t, loaded, sections)
 		})
-		ledger = loaded
+		cp := *loaded
+		ledger = &cp
 		if promoted != ledgerRec.Text {
 			ledger = ParseLedger(promoted)
 		}
@@ -211,7 +219,7 @@ func Build(in Input) (res Result, err error) {
 		closed := isClosedPlan(p)
 		sections := []*StepSection{}
 		if !closed {
-			sections = parseStepSections(r.Text, "## 検証")
+			sections = sharedStepSections(r.Text, "## 検証")
 		}
 		for _, e := range validatePlanSteps(p, sections) {
 			errs = append(errs, p.ID+": "+e)

@@ -286,9 +286,15 @@ func computeStepFence(text, heading, where string) []string {
 }
 
 // parseStepSections は heading (`## 検証` / `## 手順`) の節にある `### <ID>` の見出しを、前提・手順・続きの行に分ける。
-// 読んだ節は本文ごとに覚えて使い回す (節と手順は読むだけにする)。
+// 読んだ節は本文ごとに覚え、写しを返す (手順を外へ出す FactsOf と、手順を書く操作が使う)。
 func parseStepSections(text, heading string) []*StepSection {
 	return stepSectionsMemo.get(heading, text, func() []*StepSection { return slices.Clip(computeStepSections(text, heading)) })
+}
+
+// sharedStepSections は parseStepSections の覚えた値そのもの。導出 (build) の中で読むだけの所が使い、書き換えない。
+// 変えていない台帳や Plan の節を、書き込みのたびに写さないため。
+func sharedStepSections(text, heading string) []*StepSection {
+	return stepSectionsMemo.shared(heading, text, func() []*StepSection { return slices.Clip(computeStepSections(text, heading)) })
 }
 
 func computeStepSections(text, heading string) []*StepSection {

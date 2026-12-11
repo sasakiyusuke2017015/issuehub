@@ -1,0 +1,141 @@
+package core
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// memoPlan は回収を持つ小さい Plan に extra を足した本文。
+func memoPlan(id, extra string) Record {
+	return Record{ID: id, Name: id + "-x", Kind: KindPlan, Text: "# Plan: x\n\n| 項目 | 値 |\n|---|---|\n| ステータス |  |\n| 作成日時 | 2026-12-11 10:00 JST |\n\n" +
+		"## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n| 回収 | I-0001 | |\n\n" + extra +
+		"## 判断ログ\n\n| 日付 | 決定 | 理由 |\n|---|---|---|\n\n" +
+		"## 進捗\n\n| 種類 | ID | 内容 | 状態 | 参照 |\n|---|---|---|---|---|\n| PR | PR 1 | 実装 | 未着手 | — |\n| 検証 | 検証 1 | 検証 | 未 | verify・2099-12-31 |\n\n" +
+		"## 検証\n\n### 検証 1\n\n- [ ] 開く → 出る\n"}
+}
+
+// memoWrite は書き込みと同じ手順 (変えた記録だけ生成物を取り除き、全部の記録で Render) で、ids の Plan の判断ログに 1 行足す。
+func memoWrite(t *testing.T, rendered []Record, ids []string, salt *int) []Record {
+	t.Helper()
+	next := slices.Clone(rendered)
+	changed := []Record{}
+	at := []int{}
+	for _, id := range ids {
+		i := slices.IndexFunc(next, func(r Record) bool { return r.ID == id })
+		*salt++
+		old := next[i].Text
+		next[i].Text = strings.Replace(old, "\n\n## 進捗", fmt.Sprintf("\n| 2026-12-11 | 決定 %d | 理由 |\n\n## 進捗", *salt), 1)
+		if next[i].Text == old {
+			t.Fatalf("書き換えられない: %s", id)
+		}
+		changed = append(changed, next[i])
+		at = append(at, i)
+	}
+	for k, c := range StripSome(changed, next) {
+		next[at[k]] = c
+	}
+	out, _, err := Render(Input{Records: next})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// 覚えの上限を超える集まりでも、書き込みで読み直す Plan の数は書き換えた Plan の数に比例する (R-new64 の B253 の形)。
+// 書き込みは毎回全部の記録を読むので、使った順に捨てると上限を超えた集まりでは全部が外れる。今の導出と 1 つ前の導出で
+// 使ったものは捨てない。別の集まり (ほかのプロジェクト) を読んだ後は、前の集まりの分を捨てて上限の中に戻る。
+func TestMemoOverLimitRereadsOnlyChanged(t *testing.T) {
+	defer func(n int) { memoMaxBytes = n }(memoMaxBytes)
+	memoMaxBytes = 1 << 20
+	project := func(prefix string, n, lines int) []Record {
+		records := []Record{
+			{ID: "I-0001", Name: "I-0001-x", Kind: KindIssue, Text: NewIssueText("I-0001", "x", "P2", "2026-12-11 10:00 JST", "")},
+			{ID: "F-0001", Name: "F-0001-x", Kind: KindFlow, Text: NewFlowText("F-0001", "x", "P2", "2026-12-11 10:00 JST", "I-0001")},
+		}
+		for i := 1; i <= n; i++ {
+			records = append(records, memoPlan(fmt.Sprintf("P-%04d", i), "## 背景\n\n"+strings.Repeat(prefix+" の本文の行\n\n", lines)))
+		}
+		return records
+	}
+	a := project("甲", 40, 2000) // 1 本約 40 KB・本文だけで約 1.6 MB (上限の 1 MiB を超える)
+	salt := 0
+	rendered, _, err := Render(Input{Records: a})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reread := func(ids ...string) int64 {
+		before := planMemo.computes.Load()
+		rendered = memoWrite(t, rendered, ids, &salt)
+		return planMemo.computes.Load() - before
+	}
+	reread("P-0001") // 1 回目は読んだ値の段 (状態を書いた本文) を覚える
+	one := reread("P-0002")
+	four := reread("P-0003", "P-0004", "P-0005", "P-0006")
+	if one == 0 || one > 8 || four > 4*one || four < 4 {
+		t.Fatalf("1 本の書き込みで %d 回・4 本で %d 回読み直した (全部は 40 本)", one, four)
+	}
+	if _, bytes, _ := memoStats(); bytes <= memoMaxBytes {
+		t.Fatalf("上限を超えた集まりの分を持っていない: %d", bytes)
+	}
+	// 上限に収まる別の集まりを続けて読むと、前の集まりの分は捨てられ、持つ量は上限の中に戻る
+	b := project("乙", 3, 20)
+	for range 3 {
+		if _, _, err := Render(Input{Records: b}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, bytes, evicted := memoStats(); bytes > memoMaxBytes || evicted == 0 {
+		t.Fatalf("前の集まりの分を捨てていない: %d バイト・捨てた %d", bytes, evicted)
+	}
+}
+
+// 変えていない検証台帳は、ほかの記録の書き込みで読み直さない (R-new64 の B252 の形)。台帳を大きくしても、
+// 台帳の表・手順の節・画像と URL の読みを作り直す回数は 0 のまま。
+func TestOtherWritesDoNotRereadLedger(t *testing.T) {
+	ledger := func(kb int) Record {
+		var b strings.Builder
+		b.WriteString("# 検証台帳\n\n| ID | 内容 | 担当 | 期限 / トリガー | 状態 | 実施記録 |\n|---|---|---|---|---|---|\n")
+		rows := 1 + kb*4
+		for i := 1; i <= rows; i++ {
+			fmt.Fprintf(&b, "| V-%03d | 共有 | a | 2099-12-31 | 未 |  |\n", i)
+		}
+		b.WriteString("\n## 手順\n\n")
+		for i := 1; i <= rows; i++ {
+			fmt.Fprintf(&b, "### V-%03d\n\n- [ ] 画面 https://example.com/a を開く → 出る\n\n", i)
+		}
+		return Record{ID: "ledger", Name: "verification-ledger", Kind: KindLedger, Text: b.String()}
+	}
+	salt := 0
+	reads := func(kb, writes int) int64 {
+		records := []Record{
+			{ID: "I-0001", Name: "I-0001-x", Kind: KindIssue, Text: NewIssueText("I-0001", "x", "P2", "2026-12-11 10:00 JST", "")},
+			{ID: "F-0001", Name: "F-0001-x", Kind: KindFlow, Text: NewFlowText("F-0001", "x", "P2", "2026-12-11 10:00 JST", "I-0001")},
+			memoPlan("P-0001", ""), ledger(kb),
+		}
+		rendered, _, err := Render(Input{Records: records})
+		if err != nil {
+			t.Fatal(err)
+		}
+		computes := func() int64 {
+			return ledgerMemo.computes.Load() + stepSectionsMemo.computes.Load() + assetScanMemo.computes.Load()
+		}
+		before := computes()
+		for range writes {
+			// 起票を 1 本足す
+			salt++
+			id := fmt.Sprintf("I-%04d", 100+salt)
+			rendered = append(rendered, Record{ID: id, Name: id + "-x", Kind: KindIssue, Text: NewIssueText(id, "足した", "P2", "2026-12-11 10:00 JST", "")})
+			if rendered, _, err = Render(Input{Records: rendered}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return computes() - before
+	}
+	for _, kb := range []int{0, 32, 128} {
+		if n := reads(kb, 5); n != 0 {
+			t.Errorf("台帳 %d KB: 5 回の書き込みで台帳を %d 回読み直した", kb, n)
+		}
+	}
+}

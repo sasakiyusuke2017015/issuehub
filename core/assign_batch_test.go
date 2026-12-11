@@ -194,3 +194,47 @@ func TestAssignFlowsRereadsFlowOncePerFlow(t *testing.T) {
 		t.Fatalf("1 本ずつの手順: 読み %d・書き %d", sp, sr)
 	}
 }
+
+// 回収を写す判断で見る行と条件の数は、Plan の本数と条件の数のそれぞれに比例する (R-new64 の B251 の形)。
+// 起票 1 件が条件を全部扱い、Plan が全部その起票を回収する。ほかのフロー (実装の行を持つ) も、写すたびに実装の範囲を見る。
+func TestAssignFlowsScansProportional(t *testing.T) {
+	scans := func(plans, conds int) int64 {
+		condRows := []string{}
+		ids := []string{}
+		for i := 1; i <= conds; i++ {
+			condRows = append(condRows, fmt.Sprintf("| c%d | a | |", i))
+			ids = append(ids, fmt.Sprintf("c%d", i))
+		}
+		flow := "# F-0001: x\n\n| 項目 | 値 |\n|---|---|\n\n## 完了条件\n\n| ID | 条件 | 備考 |\n|---|---|---|\n" + strings.Join(condRows, "\n") + "\n\n" +
+			"## 起票の対応\n\n| 起票 | 条件 | 理由 | 確認 |\n|---|---|---|---|\n| I-0001 | " + strings.Join(ids, "、") + " | 起票 | |\n\n" +
+			"## 実施の対応\n\n| 条件 | 対象 | 行 | 役割 |\n|---|---|---|---|\n"
+		other := "# F-0002: y\n\n| 項目 | 値 |\n|---|---|\n\n## 完了条件\n\n| ID | 条件 | 備考 |\n|---|---|---|\n| c1 | a | |\n\n" +
+			"## 起票の対応\n\n| 起票 | 条件 | 理由 | 確認 |\n|---|---|---|---|\n| I-0002 | c1 | 起票 | |\n\n" +
+			"## 実施の対応\n\n| 条件 | 対象 | 行 | 役割 |\n|---|---|---|---|\n| c1 | P-9999 | — | 実装 · 検証 |\n"
+		records := []Record{
+			{ID: "I-0001", Name: "I-0001-x", Kind: KindIssue, Text: NewIssueText("I-0001", "x", "", "", "")},
+			{ID: "I-0002", Name: "I-0002-y", Kind: KindIssue, Text: NewIssueText("I-0002", "y", "", "", "")},
+			{ID: "F-0001", Name: "F-0001-x", Kind: KindFlow, Text: flow},
+			{ID: "F-0002", Name: "F-0002-y", Kind: KindFlow, Text: other},
+			{ID: "P-9999", Name: "P-9999-x", Kind: KindPlan, Text: "# Plan: x\n"},
+		}
+		for p := 1; p <= plans; p++ {
+			id := fmt.Sprintf("P-%04d", p)
+			records = append(records, Record{ID: id, Name: id + "-x", Kind: KindPlan,
+				Text: "# Plan: x\n\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n| 回収 | I-0001 | |\n"})
+		}
+		before := assignScans.Load()
+		res, err := assignFlows(records, nil, nil, "", false)
+		if err != nil || len(res.Refusals) > 0 || strings.Count(res.Writes["F-0001"], "| 実装 · 検証 |") != plans {
+			t.Fatalf("%v %v", err, res.Refusals)
+		}
+		return assignScans.Load() - before
+	}
+	base := scans(50, 64)
+	if byPlans := scans(100, 64); byPlans > base*22/10 {
+		t.Errorf("Plan を倍にすると %d → %d", base, byPlans)
+	}
+	if byConds := scans(50, 128); byConds > base*22/10 {
+		t.Errorf("条件を倍にすると %d → %d", base, byConds)
+	}
+}

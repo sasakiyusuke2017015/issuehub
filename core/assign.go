@@ -179,17 +179,21 @@ func unionList(a, b []string) []string {
 	return out
 }
 
-// implementsPlan はフローが Plan を実装の役割で持つか (分岐元の継承を含む。取り下げた条件だけの対応は数えない)。
-func implementsPlan(c *Flow, planID string, plans *Plans, issues *Issues) bool {
+// implCoverage はフローが実装の役割で持つ Plan の範囲 (分岐元の継承を含む。取り下げた条件だけの対応は数えない)。
+func implCoverage(c *Flow, plans *Plans, issues *Issues) *coverage {
 	impl := []PlanMapEntry{}
 	for _, e := range c.PlanMap {
 		if e.Roles.Impl {
 			impl = append(impl, e)
 		}
 	}
+	assignScans.Add(int64(len(c.PlanMap)))
 	cv, _ := flowPlans(impl, func() map[string]bool { return withdrawnConditions(c, issues) }, plans, true)
-	return cv.get(planID) != nil
+	return cv
 }
+
+// assignScans は、回収を写す判断で見た行と条件の数 (試験が、Plan と条件の数に比例して収まることを見る)。
+var assignScans atomic.Int64
 
 // copyRecovery は Plan の手書きの回収を、起票のフロー c (本文 text) の実施の対応へ写した本文。写せなければ refusal。
 func copyRecovery(c *Flow, text, planID string, recovered, otherImpl []string, issues *Issues) (string, string) {
@@ -239,12 +243,14 @@ func copyRecovery(c *Flow, text, planID string, recovered, otherImpl []string, i
 	} else {
 		withdrawn := withdrawnConditions(c, issues)
 		conds = []string{}
+		seen := map[string]bool{}
 		for _, e := range c.IssueMap {
 			if !contains(recovered, e.Issue) {
 				continue
 			}
 			for _, cid := range e.Conditions {
-				if !withdrawn[cid] && !contains(conds, cid) {
+				if !withdrawn[cid] && !seen[cid] {
+					seen[cid] = true
 					conds = append(conds, cid)
 				}
 			}
@@ -298,6 +304,23 @@ type recoveryFlow struct {
 	edits    map[int]string // 実施の対応の行の番号 → 書き換えた条件のセル
 	appends  [][]string
 	unsure   bool // 表の行と読んだ形の行が 1 対 1 でない (写すと読んだ形を進められない)
+
+	// 写す Plan ごとに表を探し直さない索引。起票の対応の行の起票は写しても変わらない (c1 は条件だけを書く)
+	issueRows  map[string][]int // 起票の ID → 起票の対応の行の番号 (昇順)
+	implRow    map[string]int   // Plan の ID → 実施の対応の、実装の役割の最初の行の番号
+	allRefused *bool            // 起票の対応のすべての起票が やらない
+	withdrawn  map[string]bool  // 取り下げた条件 (nil は未計算。c1 を足したら計算し直す)
+}
+
+// indexImplRow は実施の対応の i 行目を索引に入れる (同じ Plan の行が先にあればそちらを残す)。
+func (r *recoveryFlow) indexImplRow(i int) {
+	e := r.flow.PlanMap[i]
+	if e.Kind != "plan" || !e.Roles.Impl {
+		return
+	}
+	if _, ok := r.implRow[e.Target]; !ok {
+		r.implRow[e.Target] = i
+	}
 }
 
 func newRecoveryFlow(c *Flow, text string) *recoveryFlow {
@@ -313,6 +336,15 @@ func newRecoveryFlow(c *Flow, text string) *recoveryFlow {
 		r.planRaw = slices.Clone(t.body)
 	}
 	r.unsure = len(r.issueRaw) != len(cp.IssueMap) || len(r.planRaw) != len(cp.PlanMap)
+	r.issueRows = map[string][]int{}
+	for i, e := range cp.IssueMap {
+		r.issueRows[e.Issue] = append(r.issueRows[e.Issue], i)
+	}
+	r.implRow = map[string]int{}
+	for i := range cp.PlanMap {
+		r.indexImplRow(i)
+	}
+	assignScans.Add(int64(len(cp.IssueMap) + len(cp.PlanMap)))
 	return r
 }
 
@@ -386,7 +418,12 @@ func (r *recoveryFlow) copy(planID string, recovered, otherImpl []string, issues
 			refused = append(refused, id)
 		}
 	}
-	if allIssuesRefused(c, issues) || len(refused) > 0 {
+	if r.allRefused == nil {
+		all := allIssuesRefused(c, issues)
+		r.allRefused = &all
+		assignScans.Add(int64(len(c.IssueMap)))
+	}
+	if *r.allRefused || len(refused) > 0 {
 		list := refused
 		if len(list) == 0 {
 			list = recovered
@@ -400,14 +437,23 @@ func (r *recoveryFlow) copy(planID string, recovered, otherImpl []string, issues
 			return fmt.Sprintf("フロー %s に写せない: %v", c.ID, err)
 		}
 	} else {
-		withdrawn := withdrawnConditions(c, issues)
+		if r.withdrawn == nil {
+			r.withdrawn = withdrawnConditions(c, issues)
+		}
+		// 起票の対応の表の順に、回収した起票の行の条件を集める (copyRecovery と同じ順)
+		rows := []int{}
+		for _, id := range unionList(recovered, nil) {
+			rows = append(rows, r.issueRows[id]...)
+		}
+		slices.Sort(rows)
 		conds = []string{}
-		for _, e := range c.IssueMap {
-			if !contains(recovered, e.Issue) {
-				continue
-			}
+		seen := map[string]bool{}
+		for _, i := range rows {
+			e := c.IssueMap[i]
+			assignScans.Add(int64(1 + len(e.Conditions)))
 			for _, cid := range e.Conditions {
-				if !withdrawn[cid] && !contains(conds, cid) {
+				if !r.withdrawn[cid] && !seen[cid] {
+					seen[cid] = true
 					conds = append(conds, cid)
 				}
 			}
@@ -417,12 +463,10 @@ func (r *recoveryFlow) copy(planID string, recovered, otherImpl []string, issues
 		}
 	}
 	implAt := -1
-	for i, e := range c.PlanMap {
-		if e.Kind == "plan" && e.Target == planID && e.Roles.Impl {
-			implAt = i
-			break
-		}
+	if i, ok := r.implRow[planID]; ok {
+		implAt = i
 	}
+	assignScans.Add(1)
 	row := []string{strings.Join(conds, "、"), planID, "—", implVerify}
 	if implAt < 0 {
 		if err := r.canAppend(addC1 || r.c1, row); err != nil {
@@ -438,17 +482,32 @@ func (r *recoveryFlow) copy(planID string, recovered, otherImpl []string, issues
 				c.IssueMap[i] = issueMapEntryOf(r.issueRaw[i])
 			}
 		}
+		// 条件が変わったので取り下げた条件は計算し直す。起票の列は c1Mapped が写すだけだが、読み直した形で索引を作り直す
+		r.withdrawn = nil
+		r.issueRows = map[string][]int{}
+		for i, e := range c.IssueMap {
+			r.issueRows[e.Issue] = append(r.issueRows[e.Issue], i)
+		}
+		assignScans.Add(int64(len(c.IssueMap)))
 	}
 	if implAt >= 0 {
 		cond := strings.Join(unionList(c.PlanMap[implAt].Conditions, conds), "、")
 		r.edits[implAt] = cond
 		r.planRaw[implAt] = rowCells(append([]string{cond}, r.planRaw[implAt][1:]...))
 		c.PlanMap[implAt] = planMapEntryOf(r.planRaw[implAt])
+		if e := c.PlanMap[implAt]; e.Kind != "plan" || e.Target != planID || !e.Roles.Impl {
+			// 条件のセルだけを書いたので起こらないはずだが、起きたら索引を読んだ形から作り直す
+			r.implRow = map[string]int{}
+			for i := range c.PlanMap {
+				r.indexImplRow(i)
+			}
+		}
 		return ""
 	}
 	r.appends = append(r.appends, row)
 	r.planRaw = append(r.planRaw, rowCells(row))
 	c.PlanMap = append(c.PlanMap, planMapEntryOf(rowCells(row)))
+	r.indexImplRow(len(c.PlanMap) - 1)
 	return ""
 }
 
@@ -603,6 +662,17 @@ func assignFlows(records []Record, fresh map[string]bool, newFlowID func(issueSl
 			}
 			return batch[id].flow
 		}
+		// 実装の範囲は読んだ形ごとに 1 回だけ導く。batch で写した先は同じ読んだ形を進めるので、写したら捨てる
+		// (sequential は本文が変われば読み直して別の読んだ形になる)
+		covered := map[*Flow]*coverage{}
+		implements := func(c *Flow, planID string) bool {
+			cv := covered[c]
+			if cv == nil {
+				cv = implCoverage(c, plans, issues)
+				covered[c] = cv
+			}
+			return cv.get(planID) != nil
+		}
 		refusals := []string{}
 		writes := map[string]string{}
 		for _, planID := range planIDs {
@@ -639,7 +709,7 @@ func assignFlows(records []Record, fresh map[string]bool, newFlowID func(issueSl
 					continue
 				}
 				for _, pid := range carried {
-					if implementsPlan(model(id), pid, plans, issues) {
+					if implements(model(id), pid) {
 						otherImpl = append(otherImpl, id)
 						break
 					}
@@ -658,6 +728,7 @@ func assignFlows(records []Record, fresh map[string]bool, newFlowID func(issueSl
 					return nil, nil, nil, false
 				}
 				refusal = batch[flowID].copy(planID, recovered, otherImpl, issues)
+				delete(covered, batch[flowID].flow)
 			}
 			if refusal != "" {
 				refuse(refusal)

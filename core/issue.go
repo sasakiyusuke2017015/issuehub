@@ -29,11 +29,9 @@ type Issue struct {
 }
 
 // ParseIssue は起票 1 本 (`# <ID>: <課題>` + ヘッダ表 + `## 系譜`) を読む。id は記録の ID。
-// 読んだ結果は本文ごとに覚え、写しを返す (呼び出し側は上の段の値を書き換えてよい。中の slice と系譜は読むだけにする)。
+// 読んだ結果は本文ごとに覚え、呼ぶたびに全部を写した値を返す (呼び出し側は書き換えてよい)。
 func ParseIssue(id, text string) *Issue {
-	cp := *issueMemo.get(id, text, func() *Issue { return parseIssue(id, text) })
-	cp.Lineage = cloneLineage(cp.Lineage)
-	return &cp
+	return issueMemo.get(id, text, func() *Issue { return parseIssue(id, text) })
 }
 
 func parseIssue(id, text string) *Issue {
