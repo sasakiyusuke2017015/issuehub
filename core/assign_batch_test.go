@@ -1,0 +1,196 @@
+package core
+
+import (
+	"fmt"
+	"math/rand"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+// 回収を写すとき、写す先のフローごとにまとめて 1 回だけ書く手順 (batch) は、1 本ずつ書いて読み直す手順と同じ結果になる。
+// 条件の無いフロー (c1 を足す)・実装の行のあるフロー・取り下げた条件・やらない の起票・表の無い節・書けない所・CRLF を混ぜる。
+func TestAssignFlowsBatchSameAsSequential(t *testing.T) {
+	rng := rand.New(rand.NewSource(7))
+	fallbacks := assignFallbacks.Load()
+	wrote, many, refused := 0, 0, 0
+	for n := 0; n < 600; n++ {
+		records := randomAssignRecords(rng)
+		next := func() func(string) (string, string, error) {
+			k := 0
+			return func(s string) (string, string, error) { k++; return fmt.Sprintf("F-%04d", 900+k), s, nil }
+		}
+		batch, err1 := assignFlows(records, nil, next(), "2026-12-11 10:00 JST", false)
+		seq, err2 := assignFlows(records, nil, next(), "2026-12-11 10:00 JST", true)
+		if fmt.Sprint(err1) != fmt.Sprint(err2) || !reflect.DeepEqual(batch, seq) {
+			t.Fatalf("%d: batch と sequential が違う\nbatch: %v %+v\nseq: %v %+v\n記録: %+v", n, err1, batch, err2, seq, records)
+		}
+		for id, text := range batch.Writes {
+			if strings.HasPrefix(id, "F-") {
+				wrote++
+				if strings.Count(text, "| 実装 · 検証 |") > 1 {
+					many++
+				}
+			}
+		}
+		if len(batch.Refusals) > 0 {
+			refused++
+		}
+	}
+	// 写す・2 本以上を同じフローへ写す・断る、のどれも十分に混ざっていること
+	t.Logf("写した %d・2 本以上 %d・断った %d", wrote, many, refused)
+	if wrote < 100 || many < 30 || refused < 100 {
+		t.Fatal("混ざり方が足りない")
+	}
+	// 読み直しと合わずにやり直すのは、表の行と読んだ形が 1 対 1 でない形だけ (ほとんどは batch で終わる)
+	got := assignFallbacks.Load() - fallbacks
+	t.Logf("やり直し %d / 600", got)
+	if got > 150 {
+		t.Fatalf("やり直しが多すぎる: %d", got)
+	}
+}
+
+func randomAssignRecords(rng *rand.Rand) []Record {
+	pick := func(xs ...string) string { return xs[rng.Intn(len(xs))] }
+	nIssues := 1 + rng.Intn(6)
+	records := []Record{}
+	for i := 1; i <= nIssues; i++ {
+		id := fmt.Sprintf("I-%04d", i)
+		text := NewIssueText(id, "x", "", "2026-12-11 10:00 JST", "")
+		if rng.Intn(6) == 0 {
+			text = strings.Replace(text, "| 状態 | 未着手 |", "| 状態 | やらない |", 1)
+		}
+		records = append(records, Record{ID: id, Name: id + "-x", Kind: KindIssue, Text: text})
+	}
+	// 起票をフローに分ける (どのフローにも入らない起票は、AssignFlows が最小のフローを作る)
+	nFlows := 1 + rng.Intn(3)
+	owner := map[int]int{}
+	for i := 1; i <= nIssues; i++ {
+		owner[i] = rng.Intn(nFlows + 1)
+	}
+	for f := 1; f <= nFlows; f++ {
+		id := fmt.Sprintf("F-%04d", f)
+		withConds := rng.Intn(3) != 0
+		var b strings.Builder
+		b.WriteString("# " + id + ": x\n\n| 項目 | 値 |\n|---|---|\n| 状態 | 未整理 |\n\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n\n## 問題\n\nx\n\n")
+		if withConds {
+			b.WriteString("## 完了条件\n\n| ID | 条件 | 備考 |\n|---|---|---|\n| c1 | a | |\n| c2 | b | |\n\n")
+		} else if rng.Intn(3) == 0 {
+			b.WriteString("## 完了条件\n\n")
+		}
+		b.WriteString("## 起票の対応\n\n| 起票 | 条件 | 理由 | 確認 |\n|---|---|---|---|\n")
+		for i := 1; i <= nIssues; i++ {
+			if owner[i] != f {
+				continue
+			}
+			cond := ""
+			if withConds {
+				cond = pick("c1", "c2", "c1、c2", "")
+			} else if rng.Intn(4) == 0 {
+				cond = "c1"
+			}
+			fmt.Fprintf(&b, "| I-%04d | %s | 起票 | |\n", i, cond)
+		}
+		// 読めない行 (読んだ形に入らないかもしれない行) を混ぜる
+		if rng.Intn(8) == 0 {
+			b.WriteString(pick("| メモ | | | |\n", "| | | | |\n", "| I-0001 \\| x | c1 | | |\n"))
+		}
+		b.WriteString("\n")
+		if withConds && rng.Intn(4) == 0 {
+			b.WriteString("## 置換\n\n| 元の条件 | 先のフロー | 先の条件 | 取り下げ理由 |\n|---|---|---|---|\n| c2 | | | 要らない |\n\n")
+		}
+		switch rng.Intn(6) {
+		case 0:
+		case 1:
+			b.WriteString("## 実施の対応\n\nメモ\n")
+		case 2:
+			b.WriteString("## 実施の対応\n\n```\n| 条件 | 対象 | 行 | 役割 |\n```\n")
+		default:
+			b.WriteString("## 実施の対応\n\n| 条件 | 対象 | 行 | 役割 |\n|---|---|---|---|\n")
+			for p := 1; p <= 4; p++ {
+				if rng.Intn(3) == 0 {
+					fmt.Fprintf(&b, "| %s | P-%04d | — | %s |\n", pick("c1", "c2", "c1、c2", ""), p, pick(implVerify, "検証", "実装"))
+				}
+			}
+			if rng.Intn(8) == 0 {
+				b.WriteString(pick("| | | | |\n", "| c1 | メモ | — | 実装 · 検証 |\n", "| c1 | P-0001 | 1 | 実装 · 検証 |\n"))
+			}
+			if rng.Intn(4) == 0 {
+				b.WriteString("\n後ろの地の文\n")
+			}
+		}
+		text := b.String()
+		if rng.Intn(5) == 0 {
+			text = strings.ReplaceAll(text, "\n", "\r\n")
+		}
+		records = append(records, Record{ID: id, Name: id + "-x", Kind: KindFlow, Text: text})
+	}
+	nPlans := 1 + rng.Intn(6)
+	for p := 1; p <= nPlans; p++ {
+		id := fmt.Sprintf("P-%04d", p)
+		var b strings.Builder
+		b.WriteString("# Plan: x\n\n| 項目 | 値 |\n|---|---|\n| ステータス |  |\n\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n")
+		for k := 0; k < 1+rng.Intn(2); k++ {
+			fmt.Fprintf(&b, "| 回収 | I-%04d | |\n", 1+rng.Intn(nIssues))
+		}
+		records = append(records, Record{ID: id, Name: id + "-x", Kind: KindPlan, Text: b.String()})
+	}
+	return records
+}
+
+// まとめて書いた本文を読み直した形が進めた形と違えば apply は失敗を返し、表の行と読んだ形が 1 対 1 でなければ書かない
+// (呼び手は 1 本ずつ写す手順でやり直す)。
+func TestRecoveryFlowApplyRefusesMismatch(t *testing.T) {
+	text := "# F-0001: x\n\n## 完了条件\n\n| ID | 条件 | 備考 |\n|---|---|---|\n| c1 | a | |\n\n" +
+		"## 起票の対応\n\n| 起票 | 条件 | 理由 | 確認 |\n|---|---|---|---|\n| I-0001 | c1 | 起票 | |\n"
+	issues := NewIssues()
+	r := newRecoveryFlow(ParseFlow(text, "F-0001-x"), text)
+	if msg := r.copy("P-0001", []string{"I-0001"}, nil, issues); msg != "" {
+		t.Fatal(msg)
+	}
+	if got, ok := r.apply("F-0001-x"); !ok || !strings.Contains(got, "| c1 | P-0001 | — | 実装 · 検証 |") {
+		t.Fatalf("%v\n%s", ok, got)
+	}
+	r.flow.PlanMap[0].Target = "P-0002"
+	if _, ok := r.apply("F-0001-x"); ok {
+		t.Fatal("読んだ形と違う本文を書いた")
+	}
+	r = newRecoveryFlow(ParseFlow(text, "F-0001-x"), text)
+	r.copy("P-0001", []string{"I-0001"}, nil, issues)
+	r.unsure = true
+	if _, ok := r.apply("F-0001-x"); ok {
+		t.Fatal("1 対 1 でない表に書いた")
+	}
+}
+
+// 同じフローへ写す Plan の数を倍にしても、フローを読み直す回数と表を書き直す回数は伸びない (R-new60 の形)。
+func TestAssignFlowsRereadsFlowOncePerFlow(t *testing.T) {
+	counts := func(plans int, sequential bool) (parses, rewrites int64) {
+		issue := Record{ID: "I-0001", Name: "I-0001-x", Kind: KindIssue, Text: NewIssueText("I-0001", "x", "", "", "")}
+		flow := "# F-0001: x\n\n| 項目 | 値 |\n|---|---|\n\n## 完了条件\n\n| ID | 条件 | 備考 |\n|---|---|---|\n| c1 | a | |\n\n" +
+			"## 起票の対応\n\n| 起票 | 条件 | 理由 | 確認 |\n|---|---|---|---|\n| I-0001 | c1 | 起票 | |\n\n" +
+			"## 実施の対応\n\n| 条件 | 対象 | 行 | 役割 |\n|---|---|---|---|\n\n" + strings.Repeat("本文の行\n\n", 2000)
+		records := []Record{issue, {ID: "F-0001", Name: "F-0001-x", Kind: KindFlow, Text: flow}}
+		for p := 1; p <= plans; p++ {
+			id := fmt.Sprintf("P-%04d", p)
+			records = append(records, Record{ID: id, Name: id + "-x", Kind: KindPlan,
+				Text: "# Plan: x\n\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n| 回収 | I-0001 | |\n"})
+		}
+		p0, r0 := flowMemo.computes.Load(), tableRewrites.Load()
+		res, err := assignFlows(records, nil, nil, "", sequential)
+		if err != nil || len(res.Refusals) > 0 || strings.Count(res.Writes["F-0001"], "| 実装 · 検証 |") != plans {
+			t.Fatalf("%v %v", err, res.Refusals)
+		}
+		return flowMemo.computes.Load() - p0, tableRewrites.Load() - r0
+	}
+	p1, r1 := counts(50, false)
+	p2, r2 := counts(100, false)
+	// 読みは記録ごとの覚えで 0〜2 回 (写す前のフローと書いた本文)。書きは表の確かめ 1 回と書く 1 回
+	if p1 > 2 || p2 > 2 || r1 != r2 || r2 > 2 {
+		t.Fatalf("Plan 50 本: 読み %d・書き %d / 100 本: 読み %d・書き %d", p1, r1, p2, r2)
+	}
+	// 1 本ずつ書いて読み直す手順は Plan の数に比例する (この試験が伸びを見分けられること)
+	if sp, sr := counts(100, true); sp < 90 || sr < 100 {
+		t.Fatalf("1 本ずつの手順: 読み %d・書き %d", sp, sr)
+	}
+}

@@ -2,9 +2,12 @@ package core
 
 import (
 	"fmt"
+	"maps"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
+	"sync/atomic"
 )
 
 // 書き込みの前段: 起票とフローの対応をそろえる。仕様: issueflow の flows-assign.mjs (planFlowAssign)。
@@ -14,6 +17,10 @@ import (
 // 写せない申し込みがあれば Refusals に理由を並べる (呼び手は何も入れない)。
 
 const implVerify = "実装 · 検証"
+
+// tableRewrites は表を書き換えた回数 (本文を行に分けて書き直す回数。試験が、写す Plan の数に比例しないことを見る)。
+// assignFallbacks は、まとめて写した結果が読み直しと合わず、1 本ずつ写す手順でやり直した回数。
+var tableRewrites, assignFallbacks atomic.Int64
 
 var flowFields = []string{"優先度", "状態", "担当", "作成日時"}
 var issueFields = []string{"優先度", "状態", "作成日時"}
@@ -79,6 +86,7 @@ func headingAt(lines []string, heading string) int {
 
 // mapTableRows は見出しの節の表の本文の行に fn を当てる (fn が nil を返せば変えない)。
 func mapTableRows(text, heading string, fn func(cells []string, i int) []string) string {
+	tableRewrites.Add(1)
 	d := newLineDoc(text)
 	lines := d.lines
 	t := firstSectionTable(lines, heading)
@@ -97,6 +105,7 @@ func mapTableRows(text, heading string, fn func(cells []string, i int) []string)
 // (before が無ければ after の節の表の後ろ) に節ごと足す。見出しの下に読めない表 (見出し行と同じ列の数の区切り行の無い表を
 // 含む) があれば誤り。足した後に、節の見出しと表と足した行が見える 1 つの表として続かなければ誤り (tableIntact)。
 func appendTableRows(text, heading string, header []string, rows [][]string, before, after string) (string, error) {
+	tableRewrites.Add(1)
 	d := newLineDoc(text)
 	lines := d.lines
 	if loneCR(lines) {
@@ -266,6 +275,218 @@ func copyRecovery(c *Flow, text, planID string, recovered, otherImpl []string, i
 	return out, ""
 }
 
+// recoveryFlow は、回収を写す先のフロー 1 本に写した行を、本文を書かずに読んだ形 (flow) へ当てていくもの。
+// copy は copyRecovery と同じ判断を、写した後の本文を読み直す代わりに flow で行う。本文は apply で 1 回だけ書く。
+//
+// 1 本ずつ本文に書いて読み直すのと同じになる理由:
+//   - 写す行は、表の今ある行の書き換え (`## 起票の対応` の空の条件・`## 実施の対応` の実装の行の条件) と、表の末尾への足し算だけ。
+//     書いた行を読んだ形は、その行のセルを表の行に書いて読み直した形 (rowCells) を、同じ読み (parseFlow の行の読み) に通して作る
+//   - 足せるか (appendTableRows が誤りを返すか) は、足す行の中身によらない (誤りの文は見出しと列だけで決まり、行の頭が | の行は
+//     フェンスや HTML のブロックを始めない)。表の行が見えれば、今ある行の書き換えや末尾に足した行の後でも見える。
+//     だから、足せるかは c1 を足す前と後の本文で 1 回ずつ確かめれば決まる
+//   - apply は書いた本文を読み直し、読んだ形が flow と違えば失敗を返す (呼び手は 1 本ずつ読み直す手順でやり直す)
+type recoveryFlow struct {
+	flow     *Flow
+	base     string
+	issueRaw [][]string // `## 起票の対応` の行のセル (flow.IssueMap と同じ順)
+	planRaw  [][]string // `## 実施の対応` の行のセル (flow.PlanMap と同じ順)
+	c1       bool       // c1 の条件を足した
+	c1Text   string
+	c1Err    error
+	c1Done   bool
+	canAdd   [2]*error      // 実施の対応に行を足せるか (c1 を足す前・後の本文)
+	edits    map[int]string // 実施の対応の行の番号 → 書き換えた条件のセル
+	appends  [][]string
+	unsure   bool // 表の行と読んだ形の行が 1 対 1 でない (写すと読んだ形を進められない)
+}
+
+func newRecoveryFlow(c *Flow, text string) *recoveryFlow {
+	cp := *c
+	cp.Conditions = slices.Clone(c.Conditions)
+	cp.IssueMap = slices.Clone(c.IssueMap)
+	cp.PlanMap = slices.Clone(c.PlanMap)
+	r := &recoveryFlow{flow: &cp, base: text, edits: map[int]string{}}
+	if t := c.tables[issueMapHeading]; t != nil {
+		r.issueRaw = slices.Clone(t.body)
+	}
+	if t := c.tables[planMapHeading]; t != nil {
+		r.planRaw = slices.Clone(t.body)
+	}
+	r.unsure = len(r.issueRaw) != len(cp.IssueMap) || len(r.planRaw) != len(cp.PlanMap)
+	return r
+}
+
+// changed は写した行があるか。
+func (r *recoveryFlow) changed() bool { return r.c1 || len(r.edits) > 0 || len(r.appends) > 0 }
+
+// rowCells は cells を表の行に書いて読み直したセル。
+func rowCells(cells []string) []string { return splitTableRow(tableRowOf(cells)) }
+
+// c1Row は条件の無いフローに足す c1 の行。
+func c1Row(c *Flow) []string {
+	ids := []string{}
+	for _, e := range c.IssueMap {
+		ids = append(ids, e.Issue)
+	}
+	return []string{"c1", "起票 " + strings.Join(ids, "・") + " の内容が解決している", "仮: Plan 作成"}
+}
+
+// c1Mapped は `## 起票の対応` の行に c1 を入れたセル (条件が空でなければ nil)。
+func c1Mapped(cells []string) []string {
+	if jsTrim(cellAt(cells, 1)) != "" {
+		return nil
+	}
+	out := []string{cellAt(cells, 0), "c1"}
+	if len(cells) > 2 {
+		out = append(out, cells[2:]...)
+	}
+	return out
+}
+
+func (r *recoveryFlow) withC1() (string, error) {
+	if !r.c1Done {
+		r.c1Done = true
+		next, err := appendTableRows(r.base, conditionsHeading, conditionsHeader, [][]string{c1Row(r.flow)}, issueMapHeading, "")
+		if err != nil {
+			r.c1Err = err
+		} else {
+			r.c1Text = mapTableRows(next, issueMapHeading, func(cells []string, _ int) []string { return c1Mapped(cells) })
+		}
+	}
+	return r.c1Text, r.c1Err
+}
+
+func (r *recoveryFlow) canAppend(withC1 bool, row []string) error {
+	at := 0
+	text := r.base
+	if withC1 {
+		at = 1
+		text, _ = r.withC1()
+	}
+	if r.canAdd[at] == nil {
+		_, err := appendTableRows(text, planMapHeading, planMapHeader, [][]string{row}, "", issueMapHeading)
+		r.canAdd[at] = &err
+	}
+	return *r.canAdd[at]
+}
+
+// copy は copyRecovery と同じ判断をし、写せれば flow に当てる。写せなければ refusal を返す。
+func (r *recoveryFlow) copy(planID string, recovered, otherImpl []string, issues *Issues) string {
+	c := r.flow
+	if c.Migration != nil {
+		return fmt.Sprintf("回収した起票のフロー %s は 移行で閉じた。閉じた課題が動き出したら新しく起票する (## 系譜 に「派生元 | %s」)", c.ID, recovered[0])
+	}
+	if len(otherImpl) > 0 {
+		return "別のフロー " + strings.Join(otherImpl, " / ") + " が実装として持っている。" +
+			"フローを吸収でまとめるか、Plan の行を分けてそれぞれの ## 実施の対応 に書く (コード行の実装は 1 本のフローだけ)"
+	}
+	refused := []string{}
+	for _, id := range recovered {
+		if isRefusedIssue(issues, id) {
+			refused = append(refused, id)
+		}
+	}
+	if allIssuesRefused(c, issues) || len(refused) > 0 {
+		list := refused
+		if len(list) == 0 {
+			list = recovered
+		}
+		return fmt.Sprintf("回収した起票 %s は やらない (フロー %s)。起票の やらない を外すか、別の起票を回収する", strings.Join(list, ", "), c.ID)
+	}
+	conds := []string{"c1"}
+	addC1 := len(c.Conditions) == 0
+	if addC1 {
+		if _, err := r.withC1(); err != nil {
+			return fmt.Sprintf("フロー %s に写せない: %v", c.ID, err)
+		}
+	} else {
+		withdrawn := withdrawnConditions(c, issues)
+		conds = []string{}
+		for _, e := range c.IssueMap {
+			if !contains(recovered, e.Issue) {
+				continue
+			}
+			for _, cid := range e.Conditions {
+				if !withdrawn[cid] && !contains(conds, cid) {
+					conds = append(conds, cid)
+				}
+			}
+		}
+		if len(conds) == 0 {
+			return fmt.Sprintf("回収した起票 %s のフロー %s の行の条件は、どれも取り下げた条件か やらない の起票だけが扱う条件。取り下げていない条件の起票を回収する", strings.Join(recovered, ", "), c.ID)
+		}
+	}
+	implAt := -1
+	for i, e := range c.PlanMap {
+		if e.Kind == "plan" && e.Target == planID && e.Roles.Impl {
+			implAt = i
+			break
+		}
+	}
+	row := []string{strings.Join(conds, "、"), planID, "—", implVerify}
+	if implAt < 0 {
+		if err := r.canAppend(addC1 || r.c1, row); err != nil {
+			return fmt.Sprintf("フロー %s に写せない: %v", c.ID, err)
+		}
+	}
+	if addC1 {
+		r.c1 = true
+		c.Conditions = []Condition{conditionOf(rowCells(c1Row(c)))}
+		for i, cells := range r.issueRaw {
+			if next := c1Mapped(cells); next != nil {
+				r.issueRaw[i] = rowCells(next)
+				c.IssueMap[i] = issueMapEntryOf(r.issueRaw[i])
+			}
+		}
+	}
+	if implAt >= 0 {
+		cond := strings.Join(unionList(c.PlanMap[implAt].Conditions, conds), "、")
+		r.edits[implAt] = cond
+		r.planRaw[implAt] = rowCells(append([]string{cond}, r.planRaw[implAt][1:]...))
+		c.PlanMap[implAt] = planMapEntryOf(r.planRaw[implAt])
+		return ""
+	}
+	r.appends = append(r.appends, row)
+	r.planRaw = append(r.planRaw, rowCells(row))
+	c.PlanMap = append(c.PlanMap, planMapEntryOf(rowCells(row)))
+	return ""
+}
+
+// apply は写した行を本文に 1 回だけ書く。書いた本文を読み直した形が flow と違えば ok が偽。
+func (r *recoveryFlow) apply(name string) (string, bool) {
+	if !r.changed() {
+		return r.base, true
+	}
+	if r.unsure {
+		return "", false
+	}
+	text := r.base
+	if r.c1 {
+		text = r.c1Text
+	}
+	if len(r.edits) > 0 {
+		text = mapTableRows(text, planMapHeading, func(cells []string, i int) []string {
+			cond, ok := r.edits[i]
+			if !ok {
+				return nil
+			}
+			return append([]string{cond}, cells[1:]...)
+		})
+	}
+	if len(r.appends) > 0 {
+		next, err := appendTableRows(text, planMapHeading, planMapHeader, r.appends, "", issueMapHeading)
+		if err != nil {
+			return "", false
+		}
+		text = next
+	}
+	got := ParseFlow(text, name)
+	if !reflect.DeepEqual(got.Conditions, r.flow.Conditions) || !reflect.DeepEqual(got.IssueMap, r.flow.IssueMap) || !reflect.DeepEqual(got.PlanMap, r.flow.PlanMap) {
+		return "", false
+	}
+	return text, true
+}
+
 // AssignResult は起票とフローをそろえる変更。
 type AssignResult struct {
 	// Creates は作ったフロー (ID は newFlowID が振ったもの)
@@ -280,6 +501,11 @@ type AssignResult struct {
 // フローが 1 本も無く、この書き込みより前からある起票がある集まり (移行の前) では何もしない (issueflow と同じ。
 // 作り始めると移行を通さずにフローを持つ記録になる)。今作った起票だけなら、記録 0 件のプロジェクトの最初の起票として最小のフローを作る。
 func AssignFlows(records []Record, fresh map[string]bool, newFlowID func(issueSlug string) (id, slug string, err error), createdAt string) (AssignResult, error) {
+	return assignFlows(records, fresh, newFlowID, createdAt, false)
+}
+
+// assignFlows の sequentialOnly は、写す 1 本ごとにフローを書いて読み直す手順だけで進める (試験で batch と比べる)。
+func assignFlows(records []Record, fresh map[string]bool, newFlowID func(issueSlug string) (id, slug string, err error), createdAt string, sequentialOnly bool) (AssignResult, error) {
 	out := AssignResult{Writes: map[string]string{}}
 	byKind, _ := groupRecords(records)
 	_, _, issues, flows := parseDocs(byKind)
@@ -350,66 +576,129 @@ func AssignFlows(records []Record, fresh map[string]bool, newFlowID func(issueSl
 
 	planIDs := append([]string{}, plans.Order...)
 	sort.Slice(planIDs, func(i, j int) bool { return CompareIDs(planIDs[i], planIDs[j]) < 0 })
-	for _, planID := range planIDs {
-		plan := plans.ByID[planID]
-		recovered := []string{}
-		for _, id := range lineageTargets(plan.Lineage, "回収") {
-			if issues.has(id) {
-				recovered = append(recovered, id)
+	children := childIndex(plans)
+	origPlanText := maps.Clone(planText)
+	// 写す 1 本ごとに写す先のフローを読み直して書き直すと、写す Plan の数 × フローの大きさになる。写す先ごとに読んだ形を
+	// 進めて判断し、本文はフローごとに 1 回だけ書く (batch)。書いた本文を読み直した形が進めた形と違えば、1 本ずつ読み直して
+	// 書く手順 (sequential) でやり直す (読んだ形の進め方が本文の読みとずれる形に、結果を合わせるため)
+	steps := func(sequential bool) (map[string]string, []string, map[string]string, bool) {
+		texts := map[string]string{}
+		for id, s := range state {
+			texts[id] = s.text
+		}
+		batch := map[string]*recoveryFlow{}
+		reread := map[string]*Flow{}
+		model := func(id string) *Flow {
+			if sequential {
+				if texts[id] == state[id].text {
+					return parsed(id)
+				}
+				if c := reread[id]; c == nil || c.Text != texts[id] {
+					reread[id] = flowOf(Record{ID: id, Name: state[id].name, Kind: KindFlow, Text: texts[id]})
+				}
+				return reread[id]
 			}
-		}
-		if len(recovered) == 0 {
-			continue
-		}
-		refuse := func(msg string) { out.Refusals = append(out.Refusals, planID+": "+msg) }
-		owners := []string{}
-		for _, id := range recovered {
-			if f := issueFlow[id]; !contains(owners, f) {
-				owners = append(owners, f)
+			if batch[id] == nil {
+				batch[id] = newRecoveryFlow(parsed(id), texts[id])
 			}
+			return batch[id].flow
 		}
-		if len(owners) > 1 {
-			refuse(fmt.Sprintf("回収 (%s) の起票が別々のフロー %s に入っている。", strings.Join(recovered, ", "), strings.Join(owners, " / ")) +
-				"フローを吸収でまとめるか、Plan の行を分けてそれぞれの ## 実施の対応 に書く (— で両方に入れると、コード行の実装が 2 本のフローになる)")
-			continue
-		}
-		flowID := owners[0]
-		carried := []string{}
-		for _, p := range lineDescendants([]string{planID}, plans, nil) {
-			carried = append(carried, p.ID)
-		}
-		otherImpl := []string{}
-		for _, id := range currentIDs {
-			if id == flowID {
-				continue
-			}
-			for _, pid := range carried {
-				if implementsPlan(parsed(id), pid, plans, issues) {
-					otherImpl = append(otherImpl, id)
-					break
+		refusals := []string{}
+		writes := map[string]string{}
+		for _, planID := range planIDs {
+			plan := plans.ByID[planID]
+			recovered := []string{}
+			for _, id := range lineageTargets(plan.Lineage, "回収") {
+				if issues.has(id) {
+					recovered = append(recovered, id)
 				}
 			}
+			if len(recovered) == 0 {
+				continue
+			}
+			refuse := func(msg string) { refusals = append(refusals, planID+": "+msg) }
+			owners := []string{}
+			for _, id := range recovered {
+				if f := issueFlow[id]; !contains(owners, f) {
+					owners = append(owners, f)
+				}
+			}
+			if len(owners) > 1 {
+				refuse(fmt.Sprintf("回収 (%s) の起票が別々のフロー %s に入っている。", strings.Join(recovered, ", "), strings.Join(owners, " / ")) +
+					"フローを吸収でまとめるか、Plan の行を分けてそれぞれの ## 実施の対応 に書く (— で両方に入れると、コード行の実装が 2 本のフローになる)")
+				continue
+			}
+			flowID := owners[0]
+			carried := []string{}
+			for _, p := range lineDescendants([]string{planID}, plans, children) {
+				carried = append(carried, p.ID)
+			}
+			otherImpl := []string{}
+			for _, id := range currentIDs {
+				if id == flowID {
+					continue
+				}
+				for _, pid := range carried {
+					if implementsPlan(model(id), pid, plans, issues) {
+						otherImpl = append(otherImpl, id)
+						break
+					}
+				}
+			}
+			var refusal string
+			if sequential {
+				var text string
+				text, refusal = copyRecovery(model(flowID), texts[flowID], planID, recovered, otherImpl, issues)
+				if refusal == "" {
+					texts[flowID] = text
+				}
+			} else {
+				model(flowID)
+				if batch[flowID].unsure {
+					return nil, nil, nil, false
+				}
+				refusal = batch[flowID].copy(planID, recovered, otherImpl, issues)
+			}
+			if refusal != "" {
+				refuse(refusal)
+				continue
+			}
+			set := map[string]bool{}
+			for _, id := range recovered {
+				set[id] = true
+			}
+			planText[planID] = removeLineageRows(planText[planID], "回収", set)
+			writes[planID] = planText[planID]
 		}
-		text, refusal := copyRecovery(parsed(flowID), state[flowID].text, planID, recovered, otherImpl, issues)
-		if refusal != "" {
-			refuse(refusal)
-			continue
+		for id, r := range batch {
+			text, ok := r.apply(state[id].name)
+			if !ok {
+				return nil, nil, nil, false
+			}
+			texts[id] = text
 		}
-		state[flowID].text, state[flowID].parsed = text, nil
-		set := map[string]bool{}
-		for _, id := range recovered {
-			set[id] = true
-		}
-		planText[planID] = removeLineageRows(planText[planID], "回収", set)
-		out.Writes[planID] = planText[planID]
+		return texts, refusals, writes, true
 	}
+	texts, refusals, writes, ok := map[string]string(nil), []string(nil), map[string]string(nil), false
+	if !sequentialOnly {
+		texts, refusals, writes, ok = steps(false)
+		if !ok {
+			assignFallbacks.Add(1)
+		}
+	}
+	if !ok {
+		planText = maps.Clone(origPlanText)
+		texts, refusals, writes, _ = steps(true)
+	}
+	out.Refusals = append(out.Refusals, refusals...)
+	maps.Copy(out.Writes, writes)
 	for i, c := range out.Creates {
-		out.Creates[i].Text = state[c.ID].text
+		out.Creates[i].Text = texts[c.ID]
 	}
 	for id, s := range state {
 		if !s.created {
-			if c := flows.ByID[id]; c != nil && s.text != c.Text {
-				out.Writes[id] = s.text
+			if c := flows.ByID[id]; c != nil && texts[id] != c.Text {
+				out.Writes[id] = texts[id]
 			}
 		}
 	}

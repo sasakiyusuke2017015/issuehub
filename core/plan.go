@@ -2,7 +2,9 @@ package core
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -118,7 +120,26 @@ func (p *Plan) status() string { return p.Header["ステータス"] }
 var planTitlePrefixRe = regexp.MustCompile(`^#` + reS + `*(Plan:` + reS + `*)?`)
 
 // ParsePlan は Plan の本文を構造にする。name はファイル名から `.md` を外したもの (`P-0028-deps-modernization`)。
+// 読んだ結果は本文と名前ごとに覚え (planMemo)、呼ぶたびに写しを返す (呼び出し側は書き換えてよい)。
 func ParsePlan(text, name string) *Plan {
+	return clonePlan(planMemo.get(name, text, func() *Plan { return parsePlan(text, name) }))
+}
+
+// clonePlan は覚えた Plan を書き換えられないように、書き換えうる所を全部写す。
+func clonePlan(p *Plan) *Plan {
+	cp := *p
+	cp.Header = maps.Clone(p.Header)
+	cp.Progress = slices.Clone(p.Progress)
+	cp.Decisions = slices.Clone(p.Decisions)
+	for i := range cp.Decisions {
+		cp.Decisions[i].Choices = slices.Clone(cp.Decisions[i].Choices)
+	}
+	cp.Lineage = cloneLineage(p.Lineage)
+	cp.Verify = maps.Clone(p.Verify)
+	return &cp
+}
+
+func parsePlan(text, name string) *Plan {
 	file := ParseFileName(name + ".md")
 	lines := splitLineBreaks(text)
 	header := map[string]string{}
@@ -322,6 +343,11 @@ func validateDecisions(plan *Plan) []string {
 
 // validateDecisionLog は、決まった形の論点の表を持つ Plan で、判断ログの表がフェンスの外に 1 つかを見る。
 func validateDecisionLog(plan *Plan, text string) []string {
+	return decisionLogMemo.get(plan.ID, text, func() []string { return slices.Clip(computeDecisionLog(plan.ID, text)) })
+}
+
+func computeDecisionLog(id, text string) []string {
+	plan := &Plan{ID: id}
 	lines := splitLineBreaks(text)
 	if _, _, ok := decisionTableOf(lines); !ok {
 		return []string{}

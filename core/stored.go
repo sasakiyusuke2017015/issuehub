@@ -137,14 +137,19 @@ func stripRecord(r Record, plans *Plans) Record {
 
 // Strip は記録の集まりから生成物を取り除く。
 func Strip(records []Record) []Record {
+	return StripSome(records, records)
+}
+
+// StripSome は targets から生成物を取り除く。`統合` 行の子は records の Plan から引く (targets を records に含めて渡す)。
+func StripSome(targets, records []Record) []Record {
 	plans := NewPlans()
 	for _, r := range records {
 		if r.Kind == KindPlan {
 			plans.Add(planOf(r, r.Text))
 		}
 	}
-	out := make([]Record, len(records))
-	for i, r := range records {
+	out := make([]Record, len(targets))
+	for i, r := range targets {
 		out[i] = stripRecord(r, plans)
 	}
 	return out

@@ -510,6 +510,14 @@ func replaceLineageRows(text string, build func([]currentLineageRow) []currentLi
 
 // writeLineage は生成行だけを差し替える。人の行は書いたまま残す。
 func writeLineage(text string, generated []GeneratedRow) string {
+	var key strings.Builder
+	for _, g := range generated {
+		key.WriteString(g.Rel + "\x00" + g.Target + "\x00" + g.Note + "\x01")
+	}
+	return lineageWriteMemo.get(key.String(), text, func() string { return computeLineage(text, generated) })
+}
+
+func computeLineage(text string, generated []GeneratedRow) string {
 	return replaceLineageRows(text, func(current []currentLineageRow) []currentLineageRow {
 		out := []currentLineageRow{}
 		for _, r := range current {

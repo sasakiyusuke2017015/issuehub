@@ -2,6 +2,7 @@ package core
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
 	"sort"
 	"strings"
@@ -249,8 +250,48 @@ func parseFlowTarget(cell string) (string, string) {
 	return t, ""
 }
 
+// conditionOf は `## 完了条件` の表の 1 行 (セル) を読む。
+func conditionOf(r []string) Condition {
+	note := cellAt(r, 2)
+	cond := Condition{ID: cellAt(r, 0), Body: cellAt(r, 1), Note: note, Provisional: provisionalNoteRe.MatchString(note)}
+	if m := noImplNoteRe.FindStringSubmatch(note); m != nil {
+		v := m[1]
+		cond.NoImpl = &v
+	}
+	return cond
+}
+
+// issueMapEntryOf は `## 起票の対応` の表の 1 行を読む。
+func issueMapEntryOf(r []string) IssueMapEntry {
+	confirmed := cellAt(r, 3)
+	e := IssueMapEntry{Issue: cellAt(r, 0), Conditions: splitList(cellAt(r, 1)), Reason: cellAt(r, 2), ConfirmedRaw: confirmed}
+	if confirmedRe.MatchString(confirmed) {
+		e.Confirmed = confirmed
+	}
+	return e
+}
+
+// planMapEntryOf は `## 実施の対応` の表の 1 行を読む。
+func planMapEntryOf(r []string) PlanMapEntry {
+	rows := cellAt(r, 2)
+	target, kind := parseFlowTarget(cellAt(r, 1))
+	e := PlanMapEntry{Conditions: splitList(cellAt(r, 0)), Target: target, Kind: kind, RowsRaw: rows, Roles: parseRoles(cellAt(r, 3))}
+	if !isAllRows(jsTrim(rows)) {
+		e.Rows = splitList(rows)
+	}
+	return e
+}
+
 // ParseFlow はフロー 1 本を読む。name は `<ID>-<slug>` か仮の ID。
+// 読んだ結果は本文ごとに覚え、写しを返す (呼び出し側は上の段の値を書き換えてよい。中の slice と map は読むだけにする)。
 func ParseFlow(text, name string) *Flow {
+	cp := *flowMemo.get(name, text, func() *Flow { return parseFlow(text, name) })
+	cp.Header = maps.Clone(cp.Header)
+	cp.Lineage = cloneLineage(cp.Lineage)
+	return &cp
+}
+
+func parseFlow(text, name string) *Flow {
 	lines := splitLineBreaks(text)
 	base := ParsePlan(text, name)
 	h1 := ""
@@ -273,34 +314,17 @@ func ParseFlow(text, name string) *Flow {
 	}
 	if t := c.tables[conditionsHeading]; t != nil {
 		for _, r := range t.body {
-			note := cellAt(r, 2)
-			cond := Condition{ID: cellAt(r, 0), Body: cellAt(r, 1), Note: note, Provisional: provisionalNoteRe.MatchString(note)}
-			if m := noImplNoteRe.FindStringSubmatch(note); m != nil {
-				v := m[1]
-				cond.NoImpl = &v
-			}
-			c.Conditions = append(c.Conditions, cond)
+			c.Conditions = append(c.Conditions, conditionOf(r))
 		}
 	}
 	if t := c.tables[issueMapHeading]; t != nil {
 		for _, r := range t.body {
-			confirmed := cellAt(r, 3)
-			e := IssueMapEntry{Issue: cellAt(r, 0), Conditions: splitList(cellAt(r, 1)), Reason: cellAt(r, 2), ConfirmedRaw: confirmed}
-			if confirmedRe.MatchString(confirmed) {
-				e.Confirmed = confirmed
-			}
-			c.IssueMap = append(c.IssueMap, e)
+			c.IssueMap = append(c.IssueMap, issueMapEntryOf(r))
 		}
 	}
 	if t := c.tables[planMapHeading]; t != nil {
 		for _, r := range t.body {
-			rows := cellAt(r, 2)
-			target, kind := parseFlowTarget(cellAt(r, 1))
-			e := PlanMapEntry{Conditions: splitList(cellAt(r, 0)), Target: target, Kind: kind, RowsRaw: rows, Roles: parseRoles(cellAt(r, 3))}
-			if !isAllRows(jsTrim(rows)) {
-				e.Rows = splitList(rows)
-			}
-			c.PlanMap = append(c.PlanMap, e)
+			c.PlanMap = append(c.PlanMap, planMapEntryOf(r))
 		}
 	}
 	if t := c.tables[replacementHeading]; t != nil {

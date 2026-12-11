@@ -967,7 +967,7 @@ func (w *writer) render(images map[string]string) error {
 	}
 	// 生成物を取り除く (統合 行の子を引くために全 Plan を一緒に渡す)
 	stripped := map[string]string{}
-	for _, r := range core.Strip(append(changed, plans...))[:len(changed)] {
+	for _, r := range core.StripSome(changed, append(changed, plans...)) {
 		stripped[dbID(r)] = r.Text
 	}
 	for id, text := range stripped {
@@ -1024,7 +1024,7 @@ func (w *writer) render(images map[string]string) error {
 		}
 	}
 	if len(reshaped) > 0 {
-		for _, r := range core.Strip(append(reshaped, plans...))[:len(reshaped)] {
+		for _, r := range core.StripSome(reshaped, append(reshaped, plans...)) {
 			if pd := w.pend[dbID(r)]; r.Text != pd.rec.stored {
 				pd.rec.stored = r.Text
 				pd.touched = true

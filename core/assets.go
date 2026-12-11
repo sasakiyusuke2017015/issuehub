@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -207,7 +208,12 @@ type assetLine struct {
 	sub  *string
 }
 
+// 読んだ行は本文ごとに覚えて使い回す (読むだけにする)。
 func assetSectionLines(text, heading string) []assetLine {
+	return assetLinesMemo.get(heading, text, func() []assetLine { return slices.Clip(computeAssetSectionLines(text, heading)) })
+}
+
+func computeAssetSectionLines(text, heading string) []assetLine {
 	lines := splitLineBreaks(text)
 	marks := fenceMarks(lines)
 	at := -1

@@ -3,6 +3,7 @@ package core
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -273,6 +274,10 @@ func unclosedStepFence(text, heading string) int {
 
 // validateStepFence は節の中で閉じないフェンスの検査。where は `## 検証` / `検証台帳 ## 手順`。
 func validateStepFence(text, heading, where string) []string {
+	return stepFenceMemo.get(heading+"\x00"+where, text, func() []string { return slices.Clip(computeStepFence(text, heading, where)) })
+}
+
+func computeStepFence(text, heading, where string) []string {
 	n := unclosedStepFence(text, heading)
 	if n == 0 {
 		return []string{}
@@ -281,7 +286,12 @@ func validateStepFence(text, heading, where string) []string {
 }
 
 // parseStepSections は heading (`## 検証` / `## 手順`) の節にある `### <ID>` の見出しを、前提・手順・続きの行に分ける。
+// 読んだ節は本文ごとに覚えて使い回す (節と手順は読むだけにする)。
 func parseStepSections(text, heading string) []*StepSection {
+	return stepSectionsMemo.get(heading, text, func() []*StepSection { return slices.Clip(computeStepSections(text, heading)) })
+}
+
+func computeStepSections(text, heading string) []*StepSection {
 	lines := splitLineBreaks(text)
 	marks := fenceMarks(lines)
 	at := -1

@@ -19,22 +19,42 @@ const (
 	FenceInside
 )
 
-var fenceLineRe = regexp.MustCompile(`^(` + reS + `*)(` + "`{3,}|~{3,}" + `)(` + reDot + `*)$`)
+// fenceLine は行を /^(\s*)(`{3,}|~{3,})(.*)$/ (JavaScript の \s と .) で読む: 記号の連なりと、その後ろ。
+// 当たらなければ ok が偽。
+func fenceLine(line string) (run, rest string, ok bool) {
+	s := jsTrimStart(line)
+	if len(s) < 3 || (s[0] != '`' && s[0] != '~') {
+		return "", "", false
+	}
+	n := 1
+	for n < len(s) && s[n] == s[0] {
+		n++
+	}
+	if n < 3 {
+		return "", "", false
+	}
+	rest = s[n:]
+	// JavaScript の . は行の終わりの文字 (\n・\r・U+2028・U+2029) に当たらない
+	if strings.ContainsAny(rest, "\n\r") || strings.Contains(rest, " ") || strings.Contains(rest, " ") {
+		return "", "", false
+	}
+	return s[:n], rest, true
+}
 
 // fenceMarks は CommonMark のとおり記号と長さで開閉を見る。閉じずに終わったフェンスは最後まで中とする。
+// 結果は行の並びごとに覚えて使い回す (fenceCache)。返す印は読むだけにする。
 func fenceMarks(lines []string) []FenceMark {
+	return cachedFence(lines).marks
+}
+
+func computeFenceMarks(lines []string) []FenceMark {
 	marks := make([]FenceMark, len(lines))
 	var openChar byte
 	openLen := 0
 	for i, line := range lines {
-		var m []string
-		// 正規表現は遅いので、フェンスの記号で始まりうる行にだけ当てる (結果は全行に当てたときと同じ)
-		if rest := jsTrimStart(line); strings.HasPrefix(rest, "```") || strings.HasPrefix(rest, "~~~") {
-			m = fenceLineRe.FindStringSubmatch(line)
-		}
+		run, rest, ok := fenceLine(line)
 		if openLen > 0 {
-			closes := m != nil && m[2][0] == openChar && len(m[2]) >= openLen && jsTrim(m[3]) == ""
-			if closes {
+			if ok && run[0] == openChar && len(run) >= openLen && jsTrim(rest) == "" {
 				marks[i] = FenceClose
 				openLen = 0
 			} else {
@@ -43,19 +63,23 @@ func fenceMarks(lines []string) []FenceMark {
 			continue
 		}
 		// バッククォートのフェンスの情報文字列にはバッククォートを書けない (インラインのコードと見分ける)
-		if m != nil && !(m[2][0] == '`' && strings.Contains(m[3], "`")) {
+		if ok && !(run[0] == '`' && strings.Contains(rest, "`")) {
 			marks[i] = FenceOpen
-			openChar = m[2][0]
-			openLen = len(m[2])
+			openChar = run[0]
+			openLen = len(run)
 		}
 	}
 	return marks
 }
 
-// fencedLineIndexes はコードフェンスの行 (開く・中・閉じる行) の添字。
+// fencedLineIndexes はコードフェンスの行 (開く・中・閉じる行) の添字。返す map は読むだけにする。
 func fencedLineIndexes(lines []string) map[int]bool {
+	return cachedFence(lines).fencedSet()
+}
+
+func fencedSetOf(marks []FenceMark) map[int]bool {
 	out := map[int]bool{}
-	for i, m := range fenceMarks(lines) {
+	for i, m := range marks {
 		if m != FenceNone {
 			out[i] = true
 		}
@@ -322,6 +346,10 @@ func setHeaderField(text, key, value string) (string, error) {
 
 // writeHeaderStatus は Plan ヘッダの `ステータス` 行を書く (無ければ `作成日時` の直前に挿入)。
 func writeHeaderStatus(text, status string) string {
+	return headerStatusMemo.get(status, text, func() string { return computeHeaderStatus(text, status) })
+}
+
+func computeHeaderStatus(text, status string) string {
 	d := newLineDoc(text)
 	lines := d.lines
 	line := "| ステータス | " + status + " |"
