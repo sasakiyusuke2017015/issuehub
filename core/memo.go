@@ -3,6 +3,8 @@ package core
 import (
 	"hash/maphash"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"unsafe"
@@ -16,7 +18,8 @@ import (
 // 書き出した本文) を数える。同じ本文を種類ごとに覚えても文字列は 1 つの配列を指すので、文字列は配列ごとに 1 回だけ数える。
 // 上限を超えたら、使ってから時間の経ったものから捨てる。ただし、走っている導出 (Build か Render) のうち一番古いものの世代と、
 // その 1 つ前の世代より後に使ったものは捨てない (書き込みは毎回プロジェクトの全部の記録を読むので、使った順に捨てると、
-// 上限を超えたプロジェクトでは全部が外れる)。上限を超えても、走っている導出が読む記録の分は持つ。
+// 上限を超えたプロジェクトでは全部が外れる)。上限を超えても、走っている導出が読む記録の分は持つ。導出が 1 つも走っていない間に
+// だけ使ったもの (公開の読みを直接呼ぶ・AssignFlows の読み) は守らず、上限を超えれば古いものから捨てる。
 //
 // 外へ返す値は deepCopy で写す (呼び手が書き換えても覚えた値は変わらない)。core の中で読むだけの所は写さずに使う:
 // フェンスの印 (fenceMarks・fencedLineIndexes)・節の画像と URL の読み (assetScanMemo)・導出 (build) が読む台帳と手順の節
@@ -40,9 +43,13 @@ type memoEntry struct {
 	v          any
 	size       int      // 本文と held を除いた大きさの目安
 	held       []string // 持つ文字列 (本文と、文字列の値)。同じ配列を指す文字列は、覚え全体で 1 回だけ数える
-	used       uint64   // 最後に使った導出の番号
+	used       uint64   // 最後に使った導出の番号 (導出の中で使ったときだけ進む)
+	list       *memoList
 	prev, next *memoEntry
 }
+
+// memoList は使った順の並び (head が最近使ったもの)。
+type memoList struct{ head, tail *memoEntry }
 
 // strRef は文字列の配列の先頭と長さ (同じ配列を指す文字列を 1 つに数える鍵)。
 type strRef struct {
@@ -105,13 +112,15 @@ const (
 
 var memo = struct {
 	sync.Mutex
-	seed       maphash.Seed
-	m          map[memoSlot][]*memoEntry
-	head, tail *memoEntry // head が最近使ったもの
-	bytes      int
-	evicted    int64
-	strs       map[strRef]int // 持つ文字列の配列 → それを持つ覚えの数
-	active     map[uint64]int // 走っている導出が始めた世代 → 数
+	seed maphash.Seed
+	m    map[memoSlot][]*memoEntry
+	// inside は導出が走っている間に使ったもの (used の順に並ぶ)。outside は導出が 1 つも走っていない間にだけ使ったもの
+	// (守らない。導出の中で使えば inside へ移る)
+	inside, outside memoList
+	bytes           int
+	evicted         int64
+	strs            map[strRef]int // 持つ文字列の配列 → それを持つ覚えの数
+	active          map[uint64]int // 走っている導出が始めた世代 → 数
 }{seed: maphash.MakeSeed(), m: map[memoSlot][]*memoEntry{}, strs: map[strRef]int{}, active: map[uint64]int{}}
 
 // memoEpoch は導出の世代。Build と Render (中で何回 Build しても 1 世代) のたびに 1 つ進む。
@@ -149,35 +158,51 @@ func SetMemo(on bool) { memoOff.Store(!on) }
 
 // unlink は e を使った順の並びから外す (memo の鍵を持って呼ぶ)。
 func unlink(e *memoEntry) {
+	l := e.list
+	if l == nil {
+		return
+	}
 	if e.prev != nil {
 		e.prev.next = e.next
 	} else {
-		memo.head = e.next
+		l.head = e.next
 	}
 	if e.next != nil {
 		e.next.prev = e.prev
 	} else {
-		memo.tail = e.prev
+		l.tail = e.prev
 	}
-	e.prev, e.next = nil, nil
+	e.prev, e.next, e.list = nil, nil, nil
 }
 
-// touch は e を最近使ったものにする (memo の鍵を持って呼ぶ)。
-func touch(e *memoEntry) {
-	e.used = memoEpoch.Load()
-	if memo.head == e {
+// pushHead は e を l の頭に置く (memo の鍵を持って呼ぶ)。
+func pushHead(l *memoList, e *memoEntry) {
+	if e.list == l && l.head == e {
 		return
 	}
-	if e.prev != nil || e.next != nil || memo.tail == e {
-		unlink(e)
+	unlink(e)
+	e.list = l
+	e.next = l.head
+	if l.head != nil {
+		l.head.prev = e
 	}
-	e.next = memo.head
-	if memo.head != nil {
-		memo.head.prev = e
+	l.head = e
+	if l.tail == nil {
+		l.tail = e
 	}
-	memo.head = e
-	if memo.tail == nil {
-		memo.tail = e
+}
+
+// touch は e を使ったものにする (memo の鍵を持って呼ぶ)。導出が走っている間なら、今の世代で使ったものとして inside の頭へ。
+// 走っていなければ、inside のものはそのまま (世代を進めない。守る範囲を導出の外で延ばさない)、ほかは outside の頭へ。
+// 導出が走っているかはプロセス全体で見る (同じ時に導出の外で読んだものも、その導出が終わって世代が 2 つ進むまでは守る)。
+func touch(e *memoEntry) {
+	if len(memo.active) > 0 {
+		e.used = memoEpoch.Load()
+		pushHead(&memo.inside, e)
+		return
+	}
+	if e.list != &memo.inside {
+		pushHead(&memo.outside, e)
 	}
 }
 
@@ -200,15 +225,22 @@ func remember(e *memoEntry, same func(*memoEntry) bool) *memoEntry {
 	return e
 }
 
-// trim は上限を超えた分を、古いものから捨てる。走っている導出のうち一番古いもの (無ければ今) の世代と、その 1 つ前の世代
-// より後に使ったものは捨てない (導出が重なって世代が進んでも、走っている導出が読んだ分は持つ)。memo の鍵を持って呼ぶ。
+// trim は上限を超えた分を、古いものから捨てる。inside のうち、走っている導出のうち一番古いもの (無ければ今) の世代と、
+// その 1 つ前の世代より後に使ったものは捨てない (導出が重なって世代が進んでも、走っている導出が読んだ分は持つ)。
+// 捨ててよい inside の古いものを先に、次に outside の古いものを捨てる。memo の鍵を持って呼ぶ。
 func trim() {
 	low := memoEpoch.Load()
 	for e := range memo.active {
 		low = min(low, e)
 	}
-	for memo.bytes > memoMaxBytes && memo.tail != nil && memo.tail.used+1 < low {
-		forget(memo.tail)
+	for memo.bytes > memoMaxBytes {
+		if t := memo.inside.tail; t != nil && t.used+1 < low {
+			forget(t)
+		} else if t := memo.outside.tail; t != nil {
+			forget(t)
+		} else {
+			return
+		}
 	}
 }
 
@@ -293,6 +325,18 @@ func (c *textMemo[T]) shared(key, text string, compute func() T) T {
 	}
 	e := remember(&memoEntry{kind: c.kind, sum: slot.sum, key: key, text: text, held: held, v: v, size: len(key) + size + entryOverhead}, same)
 	return e.v.(T)
+}
+
+// memoKeyOf は覚えの鍵を、欄ごとに長さを前に置いてつなぐ。欄の中にどの文字があっても、欄の境が 1 つに決まるので、
+// 別の欄の並びと同じ鍵にならない (区切りの文字でつなぐだけだと、欄の中の区切りの文字で別の並びと重なる)。
+func memoKeyOf(parts ...string) string {
+	var b strings.Builder
+	for _, p := range parts {
+		b.WriteString(strconv.Itoa(len(p)))
+		b.WriteByte(':')
+		b.WriteString(p)
+	}
+	return b.String()
 }
 
 func stringsSize(s []string) int {

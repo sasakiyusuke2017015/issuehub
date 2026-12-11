@@ -106,10 +106,21 @@ func randomAssignRecords(rng *rand.Rand) []Record {
 		case 2:
 			b.WriteString("## 実施の対応\n\n```\n| 条件 | 対象 | 行 | 役割 |\n```\n")
 		default:
-			b.WriteString("## 実施の対応\n\n| 条件 | 対象 | 行 | 役割 |\n|---|---|---|---|\n")
+			// 写すと書き直す行の形を混ぜる (行の頭の空白・列の数・区切り行の書き方・条件のセルの記号)
+			b.WriteString("## 実施の対応\n\n" + pick("", "", "", "", "<!-- x\n", "```\n") + "| 条件 | 対象 | 行 | 役割 |\n" +
+				pick("|---|---|---|---|", "|---|---|---|---|", "| --- | --- | --- | --- |", "|:---|---:|:---:|---|", "|---|---|---|---|---|", "---|---|---|---") + "\n")
 			for p := 1; p <= 4; p++ {
 				if rng.Intn(3) == 0 {
-					fmt.Fprintf(&b, "| %s | P-%04d | — | %s |\n", pick("c1", "c2", "c1、c2", ""), p, pick(implVerify, "検証", "実装"))
+					lead := pick("", "", "", " ", "  ", "   ", "\t")
+					cond := pick("c1", "c2", "c1、c2", "", "c1", "c1 <b>", "c1`", "c1 -->", "c1 ```")
+					switch rng.Intn(6) {
+					case 0:
+						fmt.Fprintf(&b, "%s| %s | P-%04d | — |\n", lead, cond, p)
+					case 1:
+						fmt.Fprintf(&b, "%s| %s | P-%04d | — | %s | 余り |\n", lead, cond, p, pick(implVerify, "実装"))
+					default:
+						fmt.Fprintf(&b, "%s| %s | P-%04d | — | %s |\n", lead, cond, p, pick(implVerify, "検証", "実装"))
+					}
 				}
 			}
 			if rng.Intn(8) == 0 {
@@ -266,6 +277,10 @@ func alternatingRecords(rng *rand.Rand, flows, plans int, branch bool) []Record 
 		fmt.Fprintf(&b, "| 回収 | I-%04d | |\n", target)
 		if branch && rng != nil && p > 1 && rng.Intn(3) == 0 {
 			fmt.Fprintf(&b, "| 分岐元 | P-%04d / PR %d | |\n", 1+rng.Intn(plans), 1+rng.Intn(2))
+			// 親を 2 つ持つ形 (共有の親・循環を含む)
+			if rng.Intn(3) == 0 {
+				fmt.Fprintf(&b, "| 分岐元 | P-%04d / PR %d | |\n", 1+rng.Intn(plans), 1+rng.Intn(2))
+			}
 		}
 		if rng != nil && rng.Intn(10) == 0 {
 			fmt.Fprintf(&b, "| 回収 | I-%04d | |\n", 1+rng.Intn(flows))
@@ -386,6 +401,125 @@ func TestAssignFlowsRebuildsLiftedImplAfterRangeShrinks(t *testing.T) {
 	// 作り直した覚えでは、P-0003 の子孫を実装するフローに F-0001 は残らない
 	if len(batch.Refusals) != 0 || !strings.Contains(batch.Writes["F-0002"], "| P-0003 |") {
 		t.Fatalf("P-0003 を F-0002 へ写していない: %v\n%s", batch.Refusals, batch.Writes["F-0002"])
+	}
+}
+
+// withAssign は records に assignFlows の結果 (書き換えと作ったフロー) を当てた集まり。
+func withAssign(records []Record, res AssignResult) []Record {
+	out := []Record{}
+	for _, r := range records {
+		if text, ok := res.Writes[r.ID]; ok {
+			r.Text = text
+		}
+		out = append(out, r)
+	}
+	return append(out, res.Creates...)
+}
+
+// まとめる手順で先に既存の行を書き直すと、足せるかの判断は書き直した後の表で決まる (R-new70 の B320 の形)。
+// 実施の対応の P-0001 の行は行の頭に空白があり、P-0001 を写すと書き直されて空白が消える。その後に P-0002 を足す。
+// 書き直す前の本文で確かめると、行の頭の空白の行の直後に足すことになり、足せないと誤って断る。
+func TestAssignFlowsAppendAfterRewrittenRow(t *testing.T) {
+	for _, lead := range []string{" ", "  ", "\t", "   "} {
+		flow := "# F-0001: x\n\n| 項目 | 値 |\n|---|---|\n| 優先度 | P2 |\n| 状態 |  |\n| 作成日時 | 2026-12-11 10:00 JST |\n\n" +
+			"## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n\n## 問題\n\nx\n\n" +
+			"## 完了条件\n\n| ID | 条件 | 備考 |\n|---|---|---|\n| c1 | a | |\n| c2 | b | |\n\n" +
+			"## 起票の対応\n\n| 起票 | 条件 | 理由 | 確認 |\n|---|---|---|---|\n| I-0001 | c1、c2 | 起票 | 2026-12-11 a |\n\n" +
+			"## 実施の対応\n\n| 条件 | 対象 | 行 | 役割 |\n|---|---|---|---|\n" + lead + "| c1 | P-0001 | — | 実装 · 検証 |\n"
+		records := []Record{
+			{ID: "I-0001", Name: "I-0001-x", Kind: KindIssue, Text: NewIssueText("I-0001", "x", "P2", "2026-12-11 10:00 JST", "")},
+			{ID: "F-0001", Name: "F-0001-x", Kind: KindFlow, Text: flow},
+		}
+		for _, id := range []string{"P-0001", "P-0002"} {
+			records = append(records, Record{ID: id, Name: id + "-x", Kind: KindPlan,
+				Text: "# Plan: x\n\n| 項目 | 値 |\n|---|---|\n| ステータス |  |\n| 作成日時 | 2026-12-11 10:00 JST |\n\n" +
+					"## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n| 回収 | I-0001 | |\n\n" +
+					"## 進捗\n\n| 種類 | ID | 内容 | 状態 | 参照 |\n|---|---|---|---|---|\n| PR | PR 1 | a | 未着手 | — |\n| 検証 | 検証 1 | b | 未 | a・2099-12-31 |\n"})
+		}
+		batch, err1 := assignFlows(records, nil, nil, "", false)
+		seq, err2 := assignFlows(records, nil, nil, "", true)
+		if err1 != nil || err2 != nil || !reflect.DeepEqual(batch, seq) {
+			t.Fatalf("%q: batch と sequential が違う\nbatch: %v %+v\nseq: %v %+v", lead, err1, batch, err2, seq)
+		}
+		if len(batch.Refusals) > 0 || !strings.Contains(batch.Writes["F-0001"], "| P-0002 |") {
+			t.Fatalf("%q: P-0002 を足していない: %v\n%s", lead, batch.Refusals, batch.Writes["F-0001"])
+		}
+		strict := func(res AssignResult) []string {
+			_, errs, err := Render(Input{Records: withAssign(records, res), Strict: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return errs
+		}
+		if b, s := strict(batch), strict(seq); !reflect.DeepEqual(b, s) || len(b) > 0 {
+			t.Fatalf("%q: 厳格な検査: batch %v / sequential %v", lead, b, s)
+		}
+	}
+}
+
+// chainManyFlowsRecords は分岐元の鎖 P-0001〜P-n (P-i が P-(i-1) / PR 1 を切り出す) と、それぞれ P-i の PR 2 だけを実装として持つ
+// フロー F-i (n 本) に、鎖の外の P-9999 が別のフロー F-9999 の起票を回収する 1 件を足した集まり。
+func chainManyFlowsRecords(n int) []Record {
+	flow := func(f int, impl string) Record {
+		id := fmt.Sprintf("F-%04d", f)
+		return Record{ID: id, Name: id + "-x", Kind: KindFlow, Text: "# " + id + ": x\n\n| 項目 | 値 |\n|---|---|\n\n" +
+			"## 完了条件\n\n| ID | 条件 | 備考 |\n|---|---|---|\n| c1 | a | |\n\n" +
+			fmt.Sprintf("## 起票の対応\n\n| 起票 | 条件 | 理由 | 確認 |\n|---|---|---|---|\n| I-%04d | c1 | 起票 | |\n\n", f) +
+			"## 実施の対応\n\n| 条件 | 対象 | 行 | 役割 |\n|---|---|---|---|\n" + impl}
+	}
+	issue := func(f int) Record {
+		id := fmt.Sprintf("I-%04d", f)
+		return Record{ID: id, Name: id + "-x", Kind: KindIssue, Text: NewIssueText(id, "x", "", "", "")}
+	}
+	plan := func(id, lineage string) Record {
+		return Record{ID: id, Name: id + "-x", Kind: KindPlan, Text: "# Plan: x\n\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n" + lineage +
+			"\n## 進捗\n\n| 種類 | ID | 内容 | 状態 | 参照 |\n|---|---|---|---|---|\n| PR | PR 1 | a | 未着手 | — |\n| PR | PR 2 | b | 未着手 | — |\n"}
+	}
+	records := []Record{issue(9999), flow(9999, ""), plan("P-9999", "| 回収 | I-9999 | |\n")}
+	for i := 1; i <= n; i++ {
+		lineage := ""
+		if i > 1 {
+			lineage = fmt.Sprintf("| 分岐元 | P-%04d / PR 1 | |\n", i-1)
+		}
+		records = append(records, issue(i), flow(i, fmt.Sprintf("| c1 | P-%04d | PR 2 | 実装 · 検証 |\n", i)), plan(fmt.Sprintf("P-%04d", i), lineage))
+	}
+	return records
+}
+
+// 分岐元の鎖の深さとフローの本数が一緒に増えても、回収 1 件を確かめる手間は比例する (R-new70 の B321 の形)。
+// 確かめない鎖の祖先とフローの組を作らない。
+func TestAssignFlowsChainManyFlowsScansProportional(t *testing.T) {
+	scans := func(n int) int64 {
+		records := chainManyFlowsRecords(n)
+		before := assignScans.Load()
+		res, err := assignFlows(records, nil, nil, "", false)
+		if err != nil || len(res.Refusals) != 0 || len(res.Writes) != 2 || !strings.Contains(res.Writes["F-9999"], "| P-9999 |") {
+			t.Fatalf("%v %v %d", err, res.Refusals, len(res.Writes))
+		}
+		return assignScans.Load() - before
+	}
+	base := scans(200)
+	if double := scans(400); double > base*22/10 {
+		t.Errorf("鎖とフローを倍にすると %d → %d", base, double)
+	}
+	// 1 本ずつの手順と同じ (鎖の根が回収する形も)
+	for _, root := range []bool{false, true} {
+		records := chainManyFlowsRecords(30)
+		if root {
+			for i, r := range records {
+				if r.ID == "P-0001" {
+					records[i].Text = strings.Replace(r.Text, "|---|---|---|\n", "|---|---|---|\n| 回収 | I-9999 | |\n", 1)
+				}
+			}
+		}
+		batch, err1 := assignFlows(records, nil, nil, "", false)
+		seq, err2 := assignFlows(records, nil, nil, "", true)
+		if err1 != nil || err2 != nil || !reflect.DeepEqual(batch, seq) {
+			t.Fatalf("根 %v: batch と sequential が違う\nbatch: %v\nseq: %v", root, batch.Refusals, seq.Refusals)
+		}
+		if root && (len(batch.Refusals) != 1 || !strings.Contains(batch.Refusals[0], "F-0001 / F-0002 / F-0003")) {
+			t.Fatalf("鎖の根は鎖のフローの全部を順に挙げて断る: %v", batch.Refusals)
+		}
 	}
 }
 

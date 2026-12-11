@@ -171,6 +171,58 @@ func TestMemoKeepsWhatRunningDerivationRead(t *testing.T) {
 	}
 }
 
+// 導出が 1 つも走っていない間に読んだもの (公開の読みを直接呼ぶ・AssignFlows の読み) は守らず、読み続けても上限の中に収まる
+// (R-new70 の B323 の形)。導出の中で読んだものは、導出の外の読みが続いても捨てずに使い回す。
+func TestMemoOutsideDerivationStaysUnderLimit(t *testing.T) {
+	defer func(n int) { memoMaxBytes = n }(memoMaxBytes)
+	memoMaxBytes = 1 << 16
+	// 前の導出を終えた状態から始める (ほかの試験の覚えを、この上限で捨てさせる)
+	if _, _, err := Render(Input{Records: []Record{memoPlan("P-0001", "")}}); err != nil {
+		t.Fatal(err)
+	}
+	salt := 0
+	outside := func(n int) int {
+		for range n {
+			salt++
+			r := memoPlan("P-0002", "## 背景\n\n"+strings.Repeat(fmt.Sprintf("導出の外の本文 %d\n\n", salt), 1000)) // 約 25 KB
+			ParsePlan(r.Text, r.Name)
+		}
+		_, bytes, _ := memoStats()
+		return bytes
+	}
+	for _, n := range []int{16, 32, 64} {
+		// 最後に足した 1 つは、上限を超えても足した直後には残りうる (足してから捨てる)
+		if bytes := outside(n); bytes > memoMaxBytes+64<<10 {
+			t.Fatalf("導出の外で %d 回読むと %d バイト (上限 %d)", n, bytes, memoMaxBytes)
+		}
+	}
+	// AssignFlows の読みも導出の外
+	for k := range 16 {
+		records := []Record{
+			{ID: "I-0001", Name: "I-0001-x", Kind: KindIssue, Text: NewIssueText("I-0001", "x", "P2", "2026-12-11 10:00 JST", "")},
+			{ID: "F-0001", Name: "F-0001-x", Kind: KindFlow, Text: NewFlowText("F-0001", strings.Repeat(fmt.Sprintf("回収の写し %d ", k), 2000), "P2", "2026-12-11 10:00 JST", "I-0001")},
+			memoPlan("P-0003", "## 背景\n\n"+strings.Repeat(fmt.Sprintf("回収の写しの本文 %d\n\n", k), 1000)),
+		}
+		if _, err := AssignFlows(records, nil, nil, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, bytes, _ := memoStats(); bytes > memoMaxBytes+64<<10 {
+		t.Fatalf("AssignFlows を続けると %d バイト (上限 %d)", bytes, memoMaxBytes)
+	}
+	// 導出の中で読んだ大きな Plan は、導出の外の読みが続いても捨てずに使い回す
+	mine := memoPlan("P-0004", "## 背景\n\n"+strings.Repeat("導出の中の本文\n\n", 3000))
+	e := beginMemoEpoch()
+	ParsePlan(mine.Text, mine.Name)
+	outside(8)
+	before := planMemo.computes.Load()
+	ParsePlan(mine.Text, mine.Name)
+	endMemoEpoch(e)
+	if n := planMemo.computes.Load() - before; n != 0 {
+		t.Fatalf("導出の中で読んだ Plan を %d 回読み直した", n)
+	}
+}
+
 // 同じ本文を種類の違う覚えで読んでも、本文の文字列は 1 回だけ数える (R-new66 の N270 の形)。
 func TestMemoCountsSameTextOnce(t *testing.T) {
 	r := memoPlan("P-0001", "## 背景\n\n"+strings.Repeat("一度だけ数える本文の行\n\n", 20000))

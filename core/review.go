@@ -284,5 +284,5 @@ func validateTargetVersions(reviews []*Review, since string) []string {
 // sharedReview は読んだ Review を ID・名前・本文ごとに覚えた値そのもの (書き込みのたびに全記録を検査し直すので、
 // 変わらない Review を読み直さない)。導出の中で読むだけの所が使い、書き換えない。外へ出す所 (NewLineContext) は写す。
 func sharedReview(id, name, text string) *Review {
-	return reviewMemo.shared(id+"\x00"+name, text, func() *Review { return ParseReview(id, name, text) })
+	return reviewMemo.shared(memoKeyOf(id, name), text, func() *Review { return ParseReview(id, name, text) })
 }

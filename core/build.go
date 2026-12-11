@@ -233,7 +233,7 @@ func build(in Input) (res Result, err error) {
 			}
 		}
 		// p と sections は記録の ID・名前・本文だけで決まるので、昇格した本文もそれごとに覚える
-		promoted := promoteMemo.get(r.ID+"\x00"+r.Name, r.Text, func() string { return promotePlanSteps(r.Text, p, sections) })
+		promoted := promoteMemo.get(memoKeyOf(r.ID, r.Name), r.Text, func() string { return promotePlanSteps(r.Text, p, sections) })
 		orig := r.Text
 		pp := p
 		out.put(KindPlan, p.ID, orig, "手順のある検証行の昇格", func(t string) string {

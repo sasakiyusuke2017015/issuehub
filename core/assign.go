@@ -241,6 +241,176 @@ func addImpl(out map[string]*rowRange, planID string, rows []string, plans *Plan
 	return added
 }
 
+// liftIndex は「Plan とその分岐元の子孫のどれかを実装として持つフロー」を、回収を確かめる Plan (cand) についてだけ覚える。
+// 実装の範囲に入った Plan から、分岐元の祖先のうち一番近い cand へ跳んで持ち上げる。cand が既に持つフローはその先の cand も
+// 持つので、cand とフローの組ごとに 1 回で止まる。cand でない祖先には覚えを置かないので、確かめない鎖の祖先と全フローの組は作らない。
+// 分岐元の循環 (強連結成分) は 1 つの組にまとめる (組のどの Plan からも同じ子孫に届く)。
+type liftIndex struct {
+	comp   map[string]int    // Plan → 組の番号
+	up     [][]int           // 組 → 分岐元の親の組
+	cand   []bool            // 組に cand の Plan がある
+	candUp [][]int           // 組 → 一番近い cand の祖先の組 (自分を含まない)
+	done   []bool            // candUp を導いた
+	under  []map[string]bool // cand の組 → 子孫のどれかを実装として持つフロー
+}
+
+func newLiftIndex(plans *Plans, children map[string][]string, cand map[string]bool) *liftIndex {
+	parents := map[string][]string{}
+	for p, chs := range children {
+		if !plans.has(p) {
+			continue
+		}
+		for _, ch := range chs {
+			parents[ch] = append(parents[ch], p)
+		}
+	}
+	// 強連結成分 (Tarjan を積みで書いたもの)。辺は子から分岐元の親へ
+	l := &liftIndex{comp: map[string]int{}}
+	order, low := map[string]int{}, map[string]int{}
+	onStack := map[string]bool{}
+	stack := []string{}
+	type frame struct {
+		id   string
+		next int
+	}
+	visit := func(id string) {
+		order[id], low[id] = len(order), len(order)
+		stack = append(stack, id)
+		onStack[id] = true
+	}
+	n := 0
+	for _, root := range plans.Order {
+		if _, ok := order[root]; ok || !plans.has(root) {
+			continue
+		}
+		visit(root)
+		work := []frame{{root, 0}}
+		for len(work) > 0 {
+			top := len(work) - 1
+			v := work[top].id
+			if ps := parents[v]; work[top].next < len(ps) {
+				w := ps[work[top].next]
+				work[top].next++
+				if _, ok := order[w]; !ok {
+					visit(w)
+					work = append(work, frame{w, 0})
+				} else if onStack[w] {
+					low[v] = min(low[v], order[w])
+				}
+				continue
+			}
+			work = work[:top]
+			if top > 0 {
+				u := work[top-1].id
+				low[u] = min(low[u], low[v])
+			}
+			if low[v] == order[v] {
+				for {
+					w := stack[len(stack)-1]
+					stack = stack[:len(stack)-1]
+					onStack[w] = false
+					l.comp[w] = n
+					if w == v {
+						break
+					}
+				}
+				n++
+			}
+		}
+	}
+	assignScans.Add(int64(len(l.comp)))
+	l.up = make([][]int, n)
+	l.cand = make([]bool, n)
+	l.candUp = make([][]int, n)
+	l.done = make([]bool, n)
+	l.under = make([]map[string]bool, n)
+	seen := map[[2]int]bool{}
+	for id, s := range l.comp {
+		if cand[id] {
+			l.cand[s] = true
+		}
+		for _, p := range parents[id] {
+			if t := l.comp[p]; t != s && !seen[[2]int{s, t}] {
+				seen[[2]int{s, t}] = true
+				l.up[s] = append(l.up[s], t)
+			}
+		}
+	}
+	return l
+}
+
+// candUpOf は組 s の一番近い cand の祖先の組。親が 1 つで cand でなければ、親の答えをそのまま使う (写さない)。
+func (l *liftIndex) candUpOf(s int) []int {
+	if l.done[s] {
+		return l.candUp[s]
+	}
+	l.done[s] = true
+	assignScans.Add(1)
+	var out []int
+	if len(l.up[s]) == 1 && !l.cand[l.up[s][0]] {
+		out = l.candUpOf(l.up[s][0])
+	} else {
+		seen := map[int]bool{}
+		add := func(c int) {
+			if !seen[c] {
+				seen[c] = true
+				out = append(out, c)
+			}
+		}
+		for _, p := range l.up[s] {
+			if l.cand[p] {
+				add(p)
+				continue
+			}
+			for _, c := range l.candUpOf(p) {
+				add(c)
+			}
+		}
+	}
+	l.candUp[s] = out
+	return out
+}
+
+// mark は Plan pid を実装として持つフロー f を、pid と祖先の cand へ持ち上げる。
+func (l *liftIndex) mark(pid, f string) {
+	s, ok := l.comp[pid]
+	if !ok {
+		return
+	}
+	stack := []int{}
+	if l.cand[s] {
+		stack = append(stack, s)
+	} else {
+		stack = append(stack, l.candUpOf(s)...)
+	}
+	for len(stack) > 0 {
+		c := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		assignScans.Add(1)
+		if l.under[c][f] {
+			continue
+		}
+		if l.under[c] == nil {
+			l.under[c] = map[string]bool{}
+		}
+		l.under[c][f] = true
+		stack = append(stack, l.candUpOf(c)...)
+	}
+}
+
+// flows は cand の Plan の子孫 (自分を含む) のどれかを実装として持つフロー。
+func (l *liftIndex) flows(planID string) map[string]bool {
+	if s, ok := l.comp[planID]; ok {
+		return l.under[s]
+	}
+	return nil
+}
+
+// reset は持ち上げた覚えを空にする (組と cand の祖先はそのまま使う)。
+func (l *liftIndex) reset() {
+	l.under = make([]map[string]bool, len(l.under))
+}
+
 // assignScans は、回収を写す判断で見た行と条件の数 (試験が、Plan と条件の数に比例して収まることを見る)。
 var assignScans atomic.Int64
 
@@ -337,8 +507,12 @@ func copyRecovery(c *Flow, text, planID string, recovered, otherImpl []string, i
 //   - 写す行は、表の今ある行の書き換え (`## 起票の対応` の空の条件・`## 実施の対応` の実装の行の条件) と、表の末尾への足し算だけ。
 //     書いた行を読んだ形は、その行のセルを表の行に書いて読み直した形 (rowCells) を、同じ読み (parseFlow の行の読み) に通して作る
 //   - 足せるか (appendTableRows が誤りを返すか) は、足す行の中身によらない (誤りの文は見出しと列だけで決まり、行の頭が | の行は
-//     フェンスや HTML のブロックを始めない)。表の行が見えれば、今ある行の書き換えや末尾に足した行の後でも見える。
-//     だから、足せるかは c1 を足す前と後の本文で 1 回ずつ確かめれば決まる
+//     フェンスや HTML のブロックを始めない)。末尾に足した行も、行の頭が | で、その後ろの行の見え方を変えない
+//   - 今ある行の書き換えは、行の頭の空白を消し (表の行はどれも行の頭が | でないと足せない)、条件のセルを書き換える。
+//     表の行は空白と | で始まるのでフェンスや HTML のブロックを始めず、表の行が隠れるか (足せないか) は表より前の行だけで決まる
+//     (表の最初の行に届いた時点で開いたブロックがあれば、どの書き換えの後でも最初の行が隠れる)。だから書き換えで変わるのは
+//     行の頭が | かだけで、足せるかは「行の頭の空白を全部消した本文で足せる」かつ「行の頭が | でない行がどれも書き換え済み」で
+//     決まる。c1 を足す前と後の本文で 1 回ずつ確かめれば足りる
 //   - apply は書いた本文を読み直し、読んだ形が flow と違えば失敗を返す (呼び手は 1 本ずつ読み直す手順でやり直す)
 type recoveryFlow struct {
 	flow     *Flow
@@ -350,6 +524,9 @@ type recoveryFlow struct {
 	c1Err    error
 	c1Done   bool
 	canAdd   [2]*error      // 実施の対応に行を足せるか (c1 を足す前・後の本文)
+	relaxed  [2]*error      // 同じ本文の、実施の対応の行の頭の空白を全部消した形に行を足せるか
+	lead     map[int]bool   // 実施の対応の行のうち、行の頭が | でない行の番号
+	leadLeft int            // lead のうち、まだ書き換えていない行の数
 	edits    map[int]string // 実施の対応の行の番号 → 書き換えた条件のセル
 	appends  [][]string
 	unsure   bool // 表の行と読んだ形の行が 1 対 1 でない (写すと読んだ形を進められない)
@@ -385,6 +562,22 @@ func newRecoveryFlow(c *Flow, text string) *recoveryFlow {
 		r.planRaw = slices.Clone(t.body)
 	}
 	r.unsure = len(r.issueRaw) != len(cp.IssueMap) || len(r.planRaw) != len(cp.PlanMap)
+	r.lead = map[int]bool{}
+	if lines := newLineDoc(text).lines; !r.unsure {
+		if t := firstSectionTable(lines, planMapHeading); t != nil {
+			for i := t.bodyStart; i <= t.end; i++ {
+				if !strings.HasPrefix(lines[i], "|") {
+					r.lead[i-t.bodyStart] = true
+				}
+			}
+			if t.end-t.bodyStart+1 != len(r.planRaw) {
+				r.unsure = true
+			}
+		} else if len(r.planRaw) > 0 {
+			r.unsure = true
+		}
+	}
+	r.leadLeft = len(r.lead)
 	r.issueRows = map[string][]int{}
 	for i, e := range cp.IssueMap {
 		r.issueRows[e.Issue] = append(r.issueRows[e.Issue], i)
@@ -437,12 +630,30 @@ func (r *recoveryFlow) withC1() (string, error) {
 	return r.c1Text, r.c1Err
 }
 
+// canAppend は実施の対応に row を足せるか。今までに書き換えた行を映した表で決める (recoveryFlow の説明)。
 func (r *recoveryFlow) canAppend(withC1 bool, row []string) error {
 	at := 0
 	text := r.base
 	if withC1 {
 		at = 1
 		text, _ = r.withC1()
+	}
+	if r.relaxed[at] == nil {
+		relaxed := text
+		if len(r.lead) > 0 {
+			d := newLineDoc(text)
+			if t := firstSectionTable(d.lines, planMapHeading); t != nil {
+				for i := range r.lead {
+					d.lines[t.bodyStart+i] = strings.TrimLeft(d.lines[t.bodyStart+i], " \t")
+				}
+			}
+			relaxed = d.String()
+		}
+		_, err := appendTableRows(relaxed, planMapHeading, planMapHeader, [][]string{row}, "", issueMapHeading)
+		r.relaxed[at] = &err
+	}
+	if *r.relaxed[at] != nil || r.leadLeft == 0 {
+		return *r.relaxed[at]
 	}
 	if r.canAdd[at] == nil {
 		_, err := appendTableRows(text, planMapHeading, planMapHeader, [][]string{row}, "", issueMapHeading)
@@ -541,6 +752,9 @@ func (r *recoveryFlow) copy(planID string, recovered, otherImpl []string, issues
 	}
 	if implAt >= 0 {
 		cond := strings.Join(unionList(c.PlanMap[implAt].Conditions, conds), "、")
+		if _, done := r.edits[implAt]; !done && r.lead[implAt] {
+			r.leadLeft--
+		}
 		r.edits[implAt] = cond
 		r.planRaw[implAt] = rowCells(append([]string{cond}, r.planRaw[implAt][1:]...))
 		c.PlanMap[implAt] = planMapEntryOf(r.planRaw[implAt])
@@ -685,6 +899,14 @@ func assignFlows(records []Record, fresh map[string]bool, newFlowID func(issueSl
 	planIDs := append([]string{}, plans.Order...)
 	sort.Slice(planIDs, func(i, j int) bool { return CompareIDs(planIDs[i], planIDs[j]) < 0 })
 	children := childIndex(plans)
+	recovering := map[string]bool{}
+	for _, id := range planIDs {
+		for _, issueID := range lineageTargets(plans.ByID[id].Lineage, "回収") {
+			if issues.has(issueID) {
+				recovering[id] = true
+			}
+		}
+	}
 	origPlanText := maps.Clone(planText)
 	// 写す 1 本ごとに写す先のフローを読み直して書き直すと、写す Plan の数 × フローの大きさになる。写す先ごとに読んだ形を
 	// 進めて判断し、本文はフローごとに 1 回だけ書く (batch)。書いた本文を読み直した形が進めた形と違えば、1 本ずつ読み直して
@@ -719,33 +941,15 @@ func assignFlows(records []Record, fresh map[string]bool, newFlowID func(issueSl
 		}
 		ranges := map[string]map[string]*rowRange{}
 		implBy := map[string][]string{}
-		// batch は「Plan とその分岐元の子孫のどれかを実装として持つフロー」(under) を、実装の範囲に入った Plan から分岐元の親へ
-		// 持ち上げて覚える。親が既に持つフローはその先の祖先も持つので、Plan とフローの組ごとに 1 回で止まり、深い分岐元の鎖でも
-		// 子孫を Plan ごとに数え直さない。sequential は子孫を辿って引く (batch の覚えと別の道で同じ答えを出し、試験が 2 つを比べる)
-		parents := map[string][]string{}
-		for p, chs := range children {
-			for _, ch := range chs {
-				parents[ch] = append(parents[ch], p)
-			}
-		}
-		under := map[string]map[string]bool{}
+		// batch は「Plan とその分岐元の子孫のどれかを実装として持つフロー」を、回収を確かめる Plan についてだけ覚える (liftIndex)。
+		// sequential は子孫を辿って引く (batch の覚えと別の道で同じ答えを出し、試験が 2 つを比べる)
+		var lift *liftIndex
 		mark := func(pid, f string) {
-			if sequential {
-				return
-			}
-			stack := []string{pid}
-			for len(stack) > 0 {
-				x := stack[len(stack)-1]
-				stack = stack[:len(stack)-1]
-				if !plans.has(x) || under[x][f] {
-					continue
+			if !sequential {
+				if lift == nil {
+					lift = newLiftIndex(plans, children, recovering)
 				}
-				assignScans.Add(1)
-				if under[x] == nil {
-					under[x] = map[string]bool{}
-				}
-				under[x][f] = true
-				stack = append(stack, parents[x]...)
+				lift.mark(pid, f)
 			}
 		}
 		index := func(id string) {
@@ -764,8 +968,8 @@ func assignFlows(records []Record, fresh map[string]bool, newFlowID func(issueSl
 			index(id)
 			// 範囲から外れた Plan があれば、持ち上げた覚えを作り直す (外れた Plan だけを祖先から引くと、ほかの子孫の分が分からない)
 			for pid := range old {
-				if ranges[id][pid] == nil {
-					under = map[string]map[string]bool{}
+				if ranges[id][pid] == nil && lift != nil {
+					lift.reset()
 					for p, fs := range implBy {
 						for _, f := range fs {
 							mark(p, f)
@@ -820,8 +1024,8 @@ func assignFlows(records []Record, fresh map[string]bool, newFlowID func(issueSl
 						}
 					}
 				}
-			} else {
-				for id := range under[planID] {
+			} else if lift != nil {
+				for id := range lift.flows(planID) {
 					if id != flowID {
 						otherImpl = append(otherImpl, id)
 					}

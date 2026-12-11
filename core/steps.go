@@ -274,7 +274,7 @@ func unclosedStepFence(text, heading string) int {
 
 // validateStepFence は節の中で閉じないフェンスの検査。where は `## 検証` / `検証台帳 ## 手順`。
 func validateStepFence(text, heading, where string) []string {
-	return stepFenceMemo.get(heading+"\x00"+where, text, func() []string { return slices.Clip(computeStepFence(text, heading, where)) })
+	return stepFenceMemo.get(memoKeyOf(heading, where), text, func() []string { return slices.Clip(computeStepFence(text, heading, where)) })
 }
 
 func computeStepFence(text, heading, where string) []string {

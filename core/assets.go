@@ -337,7 +337,7 @@ func assetItemsSize(items []assetItem) int {
 // validateAssetSection は節の画像と裸の URL を検査する。本文だけで決まる所 (行の読み・URL・画像の参照) は本文ごとに覚え、
 // 書き込みのたびに変えていない記録の節を読み直さない。置き場のファイルは毎回確かめる。
 func validateAssetSection(s assetSection, files Files) []string {
-	items := assetScanMemo.shared(s.memoKey+"\x00"+s.heading+"\x00"+s.recordDir+"\x00"+s.missingID, s.text, func() []assetItem { return scanAssetSection(s) })
+	items := assetScanMemo.shared(memoKeyOf(s.memoKey, s.heading, s.recordDir, s.missingID), s.text, func() []assetItem { return scanAssetSection(s) })
 	errs := []string{}
 	type count struct {
 		where string
@@ -416,7 +416,7 @@ func scanAssetSection(s assetSection) []assetItem {
 // validatePlanAssets は Plan の `## 検証` の画像と裸の URL の検査。閉じた Plan は呼ばない。
 func validatePlanAssets(id, text, outputsName string, files Files) []string {
 	return validateAssetSection(assetSection{
-		text: text, recordDir: PrefixDirs["P"], outputsName: outputsName, heading: "## 検証", memoKey: "P\x00" + id,
+		text: text, recordDir: PrefixDirs["P"], outputsName: outputsName, heading: "## 検証", memoKey: memoKeyOf("P", id),
 		idOf: func(*string) string { return id }, whereOf: func(*string) string { return "## 検証" },
 	}, files)
 }
