@@ -33,6 +33,8 @@ func memoWrite(t *testing.T, rendered []Record, ids []string, salt *int) []Recor
 		changed = append(changed, next[i])
 		at = append(at, i)
 	}
+	// store の書き込みと同じく、取り除きと Render を 1 つの導出で囲む
+	defer Derivation()()
 	for k, c := range StripSome(changed, next) {
 		next[at[k]] = c
 	}
@@ -73,7 +75,8 @@ func TestMemoOverLimitRereadsOnlyChanged(t *testing.T) {
 	reread("P-0001") // 1 回目は読んだ値の段 (状態を書いた本文) を覚える
 	one := reread("P-0002")
 	four := reread("P-0003", "P-0004", "P-0005", "P-0006")
-	if one == 0 || one > 8 || four > 4*one || four < 4 {
+	// 変えた Plan を読むのは、取り除きと Render の 1 回ずつ (取り除きで読んだ本文を Render の前に捨てない。R-new72 の N340)
+	if one != 2 || four != 8 {
 		t.Fatalf("1 本の書き込みで %d 回・4 本で %d 回読み直した (全部は 40 本)", one, four)
 	}
 	if _, bytes, _ := memoStats(); bytes <= memoMaxBytes {

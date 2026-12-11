@@ -44,10 +44,12 @@ func (s *Store) Import(ctx context.Context, spec ProjectSpec, in core.Input, com
 		return ImportResult{}, &Error{Status: 422, Code: "check_failed",
 			Message: fmt.Sprintf("記録の検査に落ちたので取り込まない (%d 件)", len(lines)), Details: lines}
 	}
+	end := core.Derivation()
 	stripped := core.Strip(in.Records)
 	strippedIn := in
 	strippedIn.Records = stripped
 	rendered, _, err := core.Render(strippedIn)
+	end()
 	if err != nil {
 		return ImportResult{}, err
 	}

@@ -137,6 +137,14 @@ func beginMemoEpoch() uint64 {
 	return e
 }
 
+// Derivation は、Render の前に記録を読む一続きの処理 (書き込みの生成物の取り除き・回収の写し・Render) を 1 つの導出として囲む。
+// 返る関数で終える。囲んだ間に読んだものは中の Render の世代と一緒に守られるので、上限を超えた集まりでも、Render の前に読んだ
+// 本文が Render より先に捨てられて読み直しにならない。中の Render の前の世代 (1 つ前の書き込み) も、囲んだ世代から数えて守る。
+func Derivation() (end func()) {
+	e := beginMemoEpoch()
+	return func() { endMemoEpoch(e) }
+}
+
 // endMemoEpoch は beginMemoEpoch で始めた導出を終える。
 func endMemoEpoch(e uint64) {
 	memo.Lock()
