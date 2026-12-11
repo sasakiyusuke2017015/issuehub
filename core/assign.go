@@ -719,18 +719,61 @@ func assignFlows(records []Record, fresh map[string]bool, newFlowID func(issueSl
 		}
 		ranges := map[string]map[string]*rowRange{}
 		implBy := map[string][]string{}
+		// batch は「Plan とその分岐元の子孫のどれかを実装として持つフロー」(under) を、実装の範囲に入った Plan から分岐元の親へ
+		// 持ち上げて覚える。親が既に持つフローはその先の祖先も持つので、Plan とフローの組ごとに 1 回で止まり、深い分岐元の鎖でも
+		// 子孫を Plan ごとに数え直さない。sequential は子孫を辿って引く (batch の覚えと別の道で同じ答えを出し、試験が 2 つを比べる)
+		parents := map[string][]string{}
+		for p, chs := range children {
+			for _, ch := range chs {
+				parents[ch] = append(parents[ch], p)
+			}
+		}
+		under := map[string]map[string]bool{}
+		mark := func(pid, f string) {
+			if sequential {
+				return
+			}
+			stack := []string{pid}
+			for len(stack) > 0 {
+				x := stack[len(stack)-1]
+				stack = stack[:len(stack)-1]
+				if !plans.has(x) || under[x][f] {
+					continue
+				}
+				assignScans.Add(1)
+				if under[x] == nil {
+					under[x] = map[string]bool{}
+				}
+				under[x][f] = true
+				stack = append(stack, parents[x]...)
+			}
+		}
 		index := func(id string) {
 			r := implRanges(model(id), plans, issues, children)
 			ranges[id] = r
 			for pid := range r {
 				implBy[pid] = append(implBy[pid], id)
+				mark(pid, id)
 			}
 		}
 		reindex := func(id string) {
-			for pid := range ranges[id] {
+			old := ranges[id]
+			for pid := range old {
 				implBy[pid] = slices.DeleteFunc(implBy[pid], func(f string) bool { return f == id })
 			}
 			index(id)
+			// 範囲から外れた Plan があれば、持ち上げた覚えを作り直す (外れた Plan だけを祖先から引くと、ほかの子孫の分が分からない)
+			for pid := range old {
+				if ranges[id][pid] == nil {
+					under = map[string]map[string]bool{}
+					for p, fs := range implBy {
+						for _, f := range fs {
+							mark(p, f)
+						}
+					}
+					break
+				}
+			}
 		}
 		indexed := false
 		refusals := []string{}
@@ -759,10 +802,6 @@ func assignFlows(records []Record, fresh map[string]bool, newFlowID func(issueSl
 				continue
 			}
 			flowID := owners[0]
-			carried := []string{}
-			for _, p := range lineDescendants([]string{planID}, plans, children) {
-				carried = append(carried, p.ID)
-			}
 			if !indexed {
 				for _, id := range currentIDs {
 					index(id)
@@ -770,11 +809,20 @@ func assignFlows(records []Record, fresh map[string]bool, newFlowID func(issueSl
 				indexed = true
 			}
 			otherImpl := []string{}
-			seen := map[string]bool{}
-			for _, pid := range carried {
-				for _, id := range implBy[pid] {
-					if id != flowID && !seen[id] {
-						seen[id] = true
+			if sequential {
+				seen := map[string]bool{}
+				for _, p := range lineDescendants([]string{planID}, plans, children) {
+					assignScans.Add(1)
+					for _, id := range implBy[p.ID] {
+						if id != flowID && !seen[id] {
+							seen[id] = true
+							otherImpl = append(otherImpl, id)
+						}
+					}
+				}
+			} else {
+				for id := range under[planID] {
+					if id != flowID {
 						otherImpl = append(otherImpl, id)
 					}
 				}
@@ -803,6 +851,7 @@ func assignFlows(records []Record, fresh map[string]bool, newFlowID func(issueSl
 						e := b.flow.PlanMap[b.implRow[planID]]
 						for _, pid := range addImpl(ranges[flowID], planID, e.Rows, plans, children) {
 							implBy[pid] = append(implBy[pid], flowID)
+							mark(pid, flowID)
 						}
 					}
 				}

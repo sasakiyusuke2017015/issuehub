@@ -133,6 +133,9 @@ func randomAssignRecords(rng *rand.Rand) []Record {
 		for k := 0; k < 1+rng.Intn(2); k++ {
 			fmt.Fprintf(&b, "| 回収 | I-%04d | |\n", 1+rng.Intn(nIssues))
 		}
+		if p > 1 && rng.Intn(3) == 0 {
+			fmt.Fprintf(&b, "| 分岐元 | P-%04d / PR 1 | |\n", 1+rng.Intn(p-1))
+		}
 		records = append(records, Record{ID: id, Name: id + "-x", Kind: KindPlan, Text: b.String()})
 	}
 	return records
@@ -314,9 +317,150 @@ func TestAssignFlowsAlternatingBatchSameAsSequential(t *testing.T) {
 			}
 		}
 	}
+	// 分岐元の鎖 (途中で切れる鎖・2 つのフローの起票の回収を混ぜる)。まとめて写す手順は子孫を持ち上げた覚えで、1 本ずつの手順は
+	// 子孫を辿って、ほかのフローの実装を引く
+	for n := 0; n < 300; n++ {
+		records := chainRecords(rng, 2+rng.Intn(3), 4+rng.Intn(20))
+		batch, err1 := assignFlows(records, nil, nil, "", false)
+		seq, err2 := assignFlows(records, nil, nil, "", true)
+		if fmt.Sprint(err1) != fmt.Sprint(err2) || !reflect.DeepEqual(batch, seq) {
+			t.Fatalf("鎖 %d: batch と sequential が違う\nbatch: %v %+v\nseq: %v %+v", n, err1, batch, err2, seq)
+		}
+		for _, r := range batch.Refusals {
+			if strings.Contains(r, "が実装として持っている") {
+				other++
+			}
+		}
+	}
 	// ほかのフローが実装として持つ (分岐元の継承を含む) 断りが十分に混ざっていること
 	t.Logf("ほかのフローの実装で断った %d", other)
 	if other < 50 {
+		t.Fatal("混ざり方が足りない")
+	}
+}
+
+// chainRecords は alternatingRecords の Plan を、P-i が P-(i-1) の行を切り出した分岐元の鎖にした集まり。rng があれば、鎖を
+// ところどころで切り、切り出す行と回収する起票を選ぶ。
+func chainRecords(rng *rand.Rand, flows, plans int) []Record {
+	records := alternatingRecords(rng, flows, plans, false)
+	for i, r := range records {
+		if r.Kind != KindPlan || r.ID == "P-0001" {
+			continue
+		}
+		var p int
+		fmt.Sscanf(r.ID, "P-%d", &p)
+		row := 1
+		if rng != nil {
+			if rng.Intn(6) == 0 {
+				continue
+			}
+			row = 1 + rng.Intn(2)
+		}
+		records[i].Text = strings.Replace(r.Text, "|---|---|---|\n", fmt.Sprintf("|---|---|---|\n| 分岐元 | P-%04d / PR %d | |\n", p-1, row), 1)
+	}
+	return records
+}
+
+// 分岐元の鎖が深くても、ほかのフローが実装として持つかを引く手間は Plan の本数に比例する (R-new68 の N290 の形)。
+// どの Plan も回収を持ち、2 本のフローへ交互に写す。
+func TestAssignFlowsChainScansProportional(t *testing.T) {
+	scans := func(plans int, sequential bool) int64 {
+		records := chainRecords(nil, 2, plans)
+		before := assignScans.Load()
+		res, err := assignFlows(records, nil, nil, "", sequential)
+		// P-0001 が鎖の全部を F-0001 の実装の範囲に入れるので、F-0002 へ写す Plan はどれも断る
+		if err != nil || len(res.Refusals) != plans/2 {
+			t.Fatalf("%v %d", err, len(res.Refusals))
+		}
+		return assignScans.Load() - before
+	}
+	base := scans(400, false)
+	if double := scans(800, false); double > base*22/10 {
+		t.Errorf("Plan を倍にすると %d → %d", base, double)
+	}
+	// 1 本ずつの手順は Plan ごとに子孫を辿り直すので、鎖の長さの二乗になる (この試験が伸びを見分けられること)
+	if s1, s2 := scans(100, true), scans(200, true); s2 < s1*3 {
+		t.Fatalf("1 本ずつの手順: %d → %d", s1, s2)
+	}
+}
+
+// implRanges (継承を親から子へ辿る) は、実装の行だけを渡した flowPlans (全 Plan を繰り返し回す) の実装の範囲と同じ
+// (R-new67 の N280)。分岐元の子・孫・行の範囲が部分の対応・取り下げた条件・無い Plan・分岐元の循環を混ぜる。
+func TestImplRangesSameAsFlowPlans(t *testing.T) {
+	rng := rand.New(rand.NewSource(13))
+	pick := func(xs ...string) string { return xs[rng.Intn(len(xs))] }
+	inherited, deep := 0, 0
+	for n := 0; n < 3000; n++ {
+		nPlans := 2 + rng.Intn(9)
+		plans := NewPlans()
+		for p := 1; p <= nPlans; p++ {
+			id := fmt.Sprintf("P-%04d", p)
+			var b strings.Builder
+			b.WriteString("# Plan: x\n\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n")
+			for k := rng.Intn(3); k > 0; k-- {
+				parent := 1 + rng.Intn(nPlans+1)
+				if rng.Intn(3) != 0 && p > 1 {
+					parent = 1 + rng.Intn(p-1)
+				}
+				if rng.Intn(8) == 0 {
+					fmt.Fprintf(&b, "| 分岐元 | P-%04d | |\n", parent)
+				} else {
+					fmt.Fprintf(&b, "| 分岐元 | P-%04d / PR %d | |\n", parent, 1+rng.Intn(3))
+				}
+			}
+			b.WriteString("\n## 進捗\n\n| 種類 | ID | 内容 | 状態 | 参照 |\n|---|---|---|---|---|\n" +
+				"| PR | PR 1 | a | 未着手 | — |\n| PR | PR 2 | b | 未着手 | — |\n| PR | PR 3 | c | 未着手 | — |\n")
+			plans.Add(planOf(Record{ID: id, Name: id + "-x", Kind: KindPlan}, b.String()))
+		}
+		var f strings.Builder
+		f.WriteString("# F-0001: x\n\n| 項目 | 値 |\n|---|---|\n\n## 完了条件\n\n| ID | 条件 | 備考 |\n|---|---|---|\n| c1 | a | |\n| c2 | b | |\n\n" +
+			"## 起票の対応\n\n| 起票 | 条件 | 理由 | 確認 |\n|---|---|---|---|\n| I-0001 | c1、c2 | 起票 | |\n\n")
+		if rng.Intn(3) == 0 {
+			f.WriteString("## 置換\n\n| 元の条件 | 先のフロー | 先の条件 | 取り下げ理由 |\n|---|---|---|---|\n| c2 | | | 要らない |\n\n")
+		}
+		f.WriteString("## 実施の対応\n\n| 条件 | 対象 | 行 | 役割 |\n|---|---|---|---|\n")
+		for k := 1 + rng.Intn(4); k > 0; k-- {
+			fmt.Fprintf(&f, "| %s | P-%04d | %s | %s |\n", pick("c1", "c2", "c1、c2", ""), 1+rng.Intn(nPlans+1),
+				pick("—", "PR 1", "PR 2", "PR 3", "PR 1、PR 2"), pick(implVerify, "実装", "検証"))
+		}
+		c := ParseFlow(f.String(), "F-0001-x")
+		issues := NewIssues()
+		got := implRanges(c, plans, issues, childIndex(plans))
+		implOnly := []PlanMapEntry{}
+		direct := map[string]bool{}
+		for _, e := range c.PlanMap {
+			if e.Roles.Impl {
+				implOnly = append(implOnly, e)
+				direct[e.Target] = true
+			}
+		}
+		cv, _ := flowPlans(implOnly, func() map[string]bool { return withdrawnConditions(c, issues) }, plans, true)
+		want := map[string]rowRange{}
+		for id, r := range cv.byID {
+			want[id] = r.impl
+		}
+		gotV := map[string]rowRange{}
+		for id, r := range got {
+			gotV[id] = *r
+		}
+		if !reflect.DeepEqual(gotV, want) {
+			t.Fatalf("%d: implRanges %+v\nflowPlans %+v\nフロー:\n%s", n, gotV, want, f.String())
+		}
+		for id := range got {
+			if !direct[id] {
+				inherited++
+				// 継承した子のうち、分岐元の親も継承で入ったもの (孫)
+				for _, l := range plans.ByID[id].Lineage.Rows {
+					if l.Rel == "分岐元" && l.ID != nil && got[*l.ID] != nil && !direct[*l.ID] {
+						deep++
+						break
+					}
+				}
+			}
+		}
+	}
+	t.Logf("継承で入った %d・孫 %d", inherited, deep)
+	if inherited < 500 || deep < 100 {
 		t.Fatal("混ざり方が足りない")
 	}
 }
