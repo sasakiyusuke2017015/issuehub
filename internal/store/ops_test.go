@@ -166,7 +166,7 @@ func TestDecideRefusesUnreadableLog(t *testing.T) {
 			{"decide", OpInput{Issue: "論点 1", Choice: "a", Reason: "確認用"}},
 			{"log-decision", OpInput{Decision: "決めた", Reason: "確認用"}},
 		} {
-			before := body(t, s, "d", id)
+			before, beforeVersion := body(t, s, "d", id), version(t, s, "d")
 			for _, dry := range []bool{true, false} {
 				m := meta(who)
 				m.DryRun = dry
@@ -176,6 +176,9 @@ func TestDecideRefusesUnreadableLog(t *testing.T) {
 			}
 			if after := body(t, s, "d", id); after != before {
 				t.Errorf("%s の %s: 本文が変わった:\n%s", name, c.op, after)
+			}
+			if v := version(t, s, "d"); v != beforeVersion {
+				t.Errorf("%s の %s: プロジェクトの版が変わった: %d → %d", name, c.op, beforeVersion, v)
 			}
 		}
 	}

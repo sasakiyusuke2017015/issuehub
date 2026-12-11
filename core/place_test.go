@@ -208,3 +208,28 @@ func TestPlacedRowsKeepReadableForms(t *testing.T) {
 		t.Errorf("表の後ろの全角の空白の見出し: %v\n%s", err, got)
 	}
 }
+
+// 待っている終わりの印に当てる回数は行数に比例する: 同じ印で始まる行がいくら続いても、印は種類ごとに 1 つだけ待つ。
+// 時間ではなく当てた回数で見るので、ほかの試験と並べて流しても揺れない。
+func TestHiddenLinesLinearInStackedStarts(t *testing.T) {
+	for name, block := range map[string][]string{
+		"閉じないコメント":      {"<!-- メモ"},
+		"閉じない処理命令とコメント": {"<? a", "<!-- b"},
+		"5 種類":    {"<!-- a", "<? b", "<!DOCTYPE c", "<![CDATA[ d", "<pre> e"},
+		"タグの段落の中": {"<div>", "<!-- a"},
+	} {
+		count := func(n int) int {
+			lines := make([]string, 0, n)
+			for len(lines) < n {
+				lines = append(lines, block...)
+			}
+			_, checks := hiddenLinesCounted(lines[:n])
+			return checks
+		}
+		small, large := count(2000), count(4000)
+		// 倍の行数で回数がおおむね倍 (2.1 倍まで)・1 行あたり種類の数 (5) まで
+		if small == 0 || large*10 > small*21 || large > 5*4000 {
+			t.Errorf("%s: 2000 行で %d 回・4000 行で %d 回", name, small, large)
+		}
+	}
+}

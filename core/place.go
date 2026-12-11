@@ -2,6 +2,7 @@ package core
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -142,23 +143,32 @@ func shallowFenceBody(lines []string, marks []FenceMark) int {
 // 行の途中で始まる生の HTML (段落の中のコメントなど) は当てない: 段落は空行と見出しで終わり、表の行はセルごとに読むので、
 // 足す操作が置く行 (空行の後ろか見出し・表の行) までは届かない。単独の CR は行を分けないので、使う側が別に断る (loneCR)。
 func hiddenLines(lines []string) []bool {
+	out, _ := hiddenLinesCounted(lines)
+	return out
+}
+
+// hiddenLinesCounted は hiddenLines と、終わりの印を行に当てた回数 (試験が行数に比例することを見る)。
+func hiddenLinesCounted(lines []string) ([]bool, int) {
 	marks, spec := fenceMarks(lines), specFenceMarks(lines)
 	out := make([]bool, len(lines))
-	hideFrom := func(i int) []bool {
+	checks := 0
+	hideFrom := func(i int) ([]bool, int) {
 		for j := i; j < len(out); j++ {
 			out[j] = true
 		}
-		return out
+		return out, checks
 	}
 	shallow := shallowFenceBody(lines, marks)
 	if s := shallowFenceBody(lines, spec); s >= 0 && (shallow < 0 || s < shallow) {
 		shallow = s
 	}
+	// pending は待っている終わりの印で、種類ごとに 1 つ (同じ印は同じ行で全部外れるので、重ねて積んでも外れ方は変わらない。
+	// 重ねると行ごとに当てる数が行数に比例して増え、全体が二乗になる)
 	var pending []*regexp.Regexp
 	// push は行の頭で始まる種類 1〜5 を積む (同じ行で閉じれば積まない)
 	push := func(line string) bool {
 		start, end := rawBlockEnd(line)
-		if end != nil {
+		if end != nil && !slices.Contains(pending, end) {
 			pending = append(pending, end)
 		}
 		return start
@@ -178,6 +188,7 @@ func hiddenLines(lines []string) []bool {
 			out[i] = true
 			kept := pending[:0]
 			for _, end := range pending {
+				checks++
 				if !end.MatchString(line) {
 					kept = append(kept, end)
 				}
@@ -204,7 +215,7 @@ func hiddenLines(lines []string) []bool {
 			}
 		}
 	}
-	return out
+	return out, checks
 }
 
 // loneCR は、行の中に単独の CR (後ろに LF の無い \r) があるか。CommonMark では単独の CR も行を終えるが、
