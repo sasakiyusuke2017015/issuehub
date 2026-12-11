@@ -162,6 +162,8 @@
 | レビュー | R-new64-extract-issueflow-code-review | 生成 |
 | レビュー | R-new65-extract-issueflow-code-review | 生成 |
 | レビュー | R-new66-extract-issueflow-code-review | 生成 |
+| レビュー | R-new67-extract-issueflow-code-review | 生成 |
+| レビュー | R-new68-extract-issueflow-code-review | 生成 |
 | レビュー | R-new7-extract-issueflow-code-review | 生成 |
 | レビュー | R-new7-extract-issueflow-review | 生成 |
 | レビュー | R-new8-extract-issueflow-code-review | 生成 |
@@ -1207,6 +1209,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 2026-12-11 | PR 3 の Claude Code のコードレビュー 52（R-new62）・53（R-new63）が 50dffafb を APPROVE した。NICE-TO-HAVE は見送って起票した: R-new62 の N230（I-new-lineage-memo-key-separator）・N231（I-new-memo-limit-per-memo）、R-new63 の N240（I-new-memo-eviction-all-at-once）。PR 3 をレビュー待ちにし、Codex v11 を依頼する | N230 は store から届かない（DB の本文は NUL を持てない）。N231・N240 は覚えの上限の件で、足りなくなっても結果は変わらず、今の大きさでは届かない。大きな記録そのものの書き込みが 1 秒を超える形は、1 回の操作の中の比例の処理で、R-new60 と同じ線引きで BLOCKER にしない。対応は R-new62・R-new63 の「対応」 |
 | 2026-12-11 | PR 3 の Codex のコードレビュー v11（R-new64・NEEDS WORK）の B250〜B253 を直した。覚えた値は公開の読みへ全部写して返し、導出の中で読むだけの所は写さない。回収の写しは Plan と起票の索引をフローごとに持つ。台帳と節の画像と URL の読みも本文ごとに覚える。覚えは全体で 1 つの上限と古いものから捨てる形にし、今と 1 つ前の導出で使ったものは捨てない。同じ直しで N231（I-new-memo-limit-per-memo）・N240（I-new-memo-eviction-all-at-once）も片付き、2 本の起票は #5 で直したフローに入れた | D12（b）のとおり速さの件も根から直す。B250 は返った値の書き換えが Render の本文と検査を変える正しさの件。B253 は全部捨てると上限を超えたプロジェクトで毎回全部を読み直す。対応は R-new64 の「対応」 |
 | 2026-12-11 | PR 3 の Claude Code のコードレビュー 54（R-new65・APPROVE）と 55（R-new66・NEEDS WORK）を取り込んだ。B270（Review の覚えが線の文脈から写さずに出る）は Review を memo.go の覚えへ移して文脈では写し、B271（別々のフローへ交互に写す回収の二乗）は実装の範囲を捨てずに写した Plan を足して進める形に直した。NICE-TO-HAVE の N260（導出が重なると走っている導出の読んだ分も捨てうる）と N270（同じ本文を種類ごとに数える）も直したので、起票しない | B270・B271 は B250・B251 と同じ形の残りで、同じ扱いにする。N260・N270 は覚えの置き場の数え方だけで直せた。対応は R-new65・R-new66 の「対応」 |
+| 2026-12-11 | PR 3 の Claude Code のコードレビュー 56（R-new67・APPROVE）と 57（R-new68・APPROVE）を取り込んだ。NICE-TO-HAVE の N290（分岐元の鎖が深いと回収の写しが鎖の長さの二乗）は、子孫を実装するフローを親へ持ち上げて覚える形に直し、N280（実装の範囲を前の読みと比べる試験が無い）は試験を足した。N291（1 本ずつの手順に落ちると二乗）は見送って起票した（I-new-assign-sequential-fallback-quadratic）。コードを変えたので PR 3 は差し戻しのまま、Claude Code のレビューを 1 回回してから Codex に進む | Codex は作った入力で起きる二乗を BLOCKER にしてきた（B251・B271）ので、安く直せる N290 は PR 3 で直す。N291 は落ちる形が見つかっていない。対応は R-new67・R-new68 の「対応」 |
 
 ## 進捗
 
@@ -1218,7 +1221,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 計画 | 計画 v31 | 計画レビュー（検証 1a の URL の形と、書き出しとの比較で期待する結果を、PR 2 の実装に合わせた版） | 承認 | v48 APPROVE |
 | PR | PR 1 | 記録の中核（issueflow を仕様にして Go で書き直す）・照合のテスト・一致の検査（issuehub のリポジトリ） | マージ済み | v7 APPROVE · #2 · #3 |
 | PR | PR 2 | DB の migration・取り込み・書き出し・読む API・コマンドの読む口（issuehub のリポジトリ） | マージ済み | v11 APPROVE · #4 · 人の確認: DB の migration（issuehub 専用の DB） |
-| PR | PR 3 | 書き込み・番号・検査・人が書く状態・版・操作の口・token・メモ・Review の対象版・review-kit・backlog（issuehub のリポジトリ） | 差し戻し | Claude Code 39 APPROVE · v8 NEEDS WORK（R-new47） · 40 NEEDS WORK（R-new48） · 41 APPROVE（R-new49） · v9 NEEDS WORK（R-new50） · 42 NEEDS WORK（R-new51） · 43 NEEDS WORK（R-new52） · 44 NEEDS WORK（R-new53） · 45 NEEDS WORK（R-new54） · 46 NEEDS WORK（R-new55） · 47 NEEDS WORK（R-new56） · 48 APPROVE（R-new57） · 49 APPROVE（R-new58） · v10 NEEDS WORK（R-new59） · 50 NEEDS WORK（R-new60） · 51 NEEDS WORK（R-new61） · 52 APPROVE（R-new62） · 53 APPROVE（R-new63） · v11 NEEDS WORK（R-new64） · 54 APPROVE（R-new65） · 55 NEEDS WORK（R-new66） · #5 · 人の確認: 認証と書き込みの口 |
+| PR | PR 3 | 書き込み・番号・検査・人が書く状態・版・操作の口・token・メモ・Review の対象版・review-kit・backlog（issuehub のリポジトリ） | 差し戻し | Claude Code 39 APPROVE · v8 NEEDS WORK（R-new47） · 40 NEEDS WORK（R-new48） · 41 APPROVE（R-new49） · v9 NEEDS WORK（R-new50） · 42 NEEDS WORK（R-new51） · 43 NEEDS WORK（R-new52） · 44 NEEDS WORK（R-new53） · 45 NEEDS WORK（R-new54） · 46 NEEDS WORK（R-new55） · 47 NEEDS WORK（R-new56） · 48 APPROVE（R-new57） · 49 APPROVE（R-new58） · v10 NEEDS WORK（R-new59） · 50 NEEDS WORK（R-new60） · 51 NEEDS WORK（R-new61） · 52 APPROVE（R-new62） · 53 APPROVE（R-new63） · v11 NEEDS WORK（R-new64） · 54 APPROVE（R-new65） · 55 NEEDS WORK（R-new66） · 56 APPROVE（R-new67） · 57 APPROVE（R-new68） · #5 · 人の確認: 認証と書き込みの口 |
 | PR | PR 3b | MCP・Gitea の webhook・PR の状態の表・Gitea と GitHub の定期の照会（issuehub のリポジトリ） | 未着手 | — · 人の確認: Gitea に webhook を足す |
 | PR | PR 4 | storage と添付・全文検索・埋め込み・ベクトル検索（issuehub のリポジトリ） | 統合 | P-new-issuehub-storage-search |
 | PR | PR 5 | 棚の画面（SPA。今の棚の画面を移す）と API・保存・forge の OAuth のログイン・自動の更新（issuehub のリポジトリ） | 未着手 | — · 人の確認: Gitea に OAuth2 のアプリ、GitHub に OAuth App を登録する |
