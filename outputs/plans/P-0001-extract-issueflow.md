@@ -4,7 +4,7 @@
 
 | 項目 | 値 |
 |---|---|
-| ステータス | 🟧 コード差し戻し |
+| ステータス | 🟡 実装中 |
 | 作成日時 | 2026-12-05 02:25 JST |
 | 担当 | Claude Code + 笹木さん |
 | ブランチ | issuehub のリポジトリの作業ブランチ（PR 1〜PR 6。PR 4 は P-new-issuehub-storage-search、PR 6 は P-new-issuehub-deploy-backup）・ai_edu の作業ブランチ（PR 7・PR 8 は P-new-issuehub-cutover） |
@@ -157,6 +157,8 @@
 | レビュー | R-new6-extract-issueflow-review | 生成 |
 | レビュー | R-new60-extract-issueflow-code-review | 生成 |
 | レビュー | R-new61-extract-issueflow-code-review | 生成 |
+| レビュー | R-new62-extract-issueflow-code-review | 生成 |
+| レビュー | R-new63-extract-issueflow-code-review | 生成 |
 | レビュー | R-new7-extract-issueflow-code-review | 生成 |
 | レビュー | R-new7-extract-issueflow-review | 生成 |
 | レビュー | R-new8-extract-issueflow-code-review | 生成 |
@@ -1199,6 +1201,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 2026-12-11 | PR 3 の Claude Code のコードレビュー 48（R-new57）・49（R-new58）が 2633051d を APPROVE した。R-new58 の N190・N191（種類 6 の HTML のブロックの中のフェンスの記号・段落の続きの字下げ 4 文字の `<!--` で正しい記録を断る）は見送って起票した（I-new-html-fence-and-indented-comment-refused）。PR 3 の行をレビュー待ちにし、Codex のコードレビュー（v10）に進む | どちらも断る側の判断で、ai_edu の記録で 0 件。同じ製品の APPROVE は最後の APPROVE に数えないので、別の製品（Codex）の APPROVE を待つ。対応は R-new57・R-new58 の「対応」 |
 | 2026-12-11 | PR 3 の Codex のコードレビュー v10（R-new59・NEEDS WORK）の B150 を直した。行を足す確かめ（hiddenLines）は、待っている HTML の終わりの印を種類ごとに 1 つだけ持ち、行数に比例して終わる。N200（B84 の store の試験でプロジェクトの版も照合する）も直した | 同じ印は同じ行で全部外れるので、まとめても拒否の判定は変わらない（直す前の版との突き合わせで同じ）。速さの試験は時間ではなく印を当てた回数で見て、並べて流しても揺れないようにした。対応は R-new59 の「対応」 |
 | 2026-12-11 | D12: 作った入力で起きる速さの BLOCKER（B160・B170）も、PR 3 で根から直す（b）。PR 3 の Claude Code のコードレビュー 50（R-new60・NEEDS WORK）の B160 と 51（R-new61・NEEDS WORK）の B170 を直し、R-new61 の N220 も同じ直しで片付けた。B160: 回収を写すとき、写す先のフローごとに読んだ形を進めて判断し、本文はフローごとに 1 回だけ書く（書いた本文を読み直した形が進めた形と違えば、1 本ずつ書いて読み直す手順でやり直す）。B170: 記録の読み（Plan・起票・フローの読み、フェンスの印、節の読みなど）を、本文の中身そのものを鍵にプロセスの中で覚えて使い回し、書き込みは変えた記録だけ生成物を取り除く | D12 は人の決定。覚えは中身で引き、当たったときも中身を比べるので、版・凍結・取り込み・再起動・複数のプロセスで古い結果を使う経路が無い（DB の状態を持たない）。P-0001 の検査の範囲（変えた記録とつながる記録だけを読み直す）と合う。覚えを使う書き込みと毎回読み直す書き込みで結果が同じことを、ai_edu の記録と混ぜた書き込みの列で確かめた。対応は R-new60・R-new61 の「対応」 |
+| 2026-12-11 | PR 3 の Claude Code のコードレビュー 52（R-new62）・53（R-new63）が 50dffafb を APPROVE した。NICE-TO-HAVE は見送って起票した: R-new62 の N230（I-new-lineage-memo-key-separator）・N231（I-new-memo-limit-per-memo）、R-new63 の N240（I-new-memo-eviction-all-at-once）。PR 3 をレビュー待ちにし、Codex v11 を依頼する | N230 は store から届かない（DB の本文は NUL を持てない）。N231・N240 は覚えの上限の件で、足りなくなっても結果は変わらず、今の大きさでは届かない。大きな記録そのものの書き込みが 1 秒を超える形は、1 回の操作の中の比例の処理で、R-new60 と同じ線引きで BLOCKER にしない。対応は R-new62・R-new63 の「対応」 |
 
 ## 進捗
 
@@ -1210,7 +1213,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 計画 | 計画 v31 | 計画レビュー（検証 1a の URL の形と、書き出しとの比較で期待する結果を、PR 2 の実装に合わせた版） | 承認 | v48 APPROVE |
 | PR | PR 1 | 記録の中核（issueflow を仕様にして Go で書き直す）・照合のテスト・一致の検査（issuehub のリポジトリ） | マージ済み | v7 APPROVE · #2 · #3 |
 | PR | PR 2 | DB の migration・取り込み・書き出し・読む API・コマンドの読む口（issuehub のリポジトリ） | マージ済み | v11 APPROVE · #4 · 人の確認: DB の migration（issuehub 専用の DB） |
-| PR | PR 3 | 書き込み・番号・検査・人が書く状態・版・操作の口・token・メモ・Review の対象版・review-kit・backlog（issuehub のリポジトリ） | 差し戻し | Claude Code 39 APPROVE · v8 NEEDS WORK（R-new47） · 40 NEEDS WORK（R-new48） · 41 APPROVE（R-new49） · v9 NEEDS WORK（R-new50） · 42 NEEDS WORK（R-new51） · 43 NEEDS WORK（R-new52） · 44 NEEDS WORK（R-new53） · 45 NEEDS WORK（R-new54） · 46 NEEDS WORK（R-new55） · 47 NEEDS WORK（R-new56） · 48 APPROVE（R-new57） · 49 APPROVE（R-new58） · v10 NEEDS WORK（R-new59） · 50 NEEDS WORK（R-new60） · 51 NEEDS WORK（R-new61） · #5 · 人の確認: 認証と書き込みの口 |
+| PR | PR 3 | 書き込み・番号・検査・人が書く状態・版・操作の口・token・メモ・Review の対象版・review-kit・backlog（issuehub のリポジトリ） | レビュー待ち | Claude Code 39 APPROVE · v8 NEEDS WORK（R-new47） · 40 NEEDS WORK（R-new48） · 41 APPROVE（R-new49） · v9 NEEDS WORK（R-new50） · 42 NEEDS WORK（R-new51） · 43 NEEDS WORK（R-new52） · 44 NEEDS WORK（R-new53） · 45 NEEDS WORK（R-new54） · 46 NEEDS WORK（R-new55） · 47 NEEDS WORK（R-new56） · 48 APPROVE（R-new57） · 49 APPROVE（R-new58） · v10 NEEDS WORK（R-new59） · 50 NEEDS WORK（R-new60） · 51 NEEDS WORK（R-new61） · 52 APPROVE（R-new62） · 53 APPROVE（R-new63） · #5 · 人の確認: 認証と書き込みの口 |
 | PR | PR 3b | MCP・Gitea の webhook・PR の状態の表・Gitea と GitHub の定期の照会（issuehub のリポジトリ） | 未着手 | — · 人の確認: Gitea に webhook を足す |
 | PR | PR 4 | storage と添付・全文検索・埋め込み・ベクトル検索（issuehub のリポジトリ） | 統合 | P-new-issuehub-storage-search |
 | PR | PR 5 | 棚の画面（SPA。今の棚の画面を移す）と API・保存・forge の OAuth のログイン・自動の更新（issuehub のリポジトリ） | 未着手 | — · 人の確認: Gitea に OAuth2 のアプリ、GitHub に OAuth App を登録する |
