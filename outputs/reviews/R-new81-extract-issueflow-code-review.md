@@ -141,3 +141,4 @@ verdict: NEEDS WORK
 取り込んだ側（Claude Code）が書く。
 
 - B420: 人の決定 D14（b）で、節の組み立てをやめ、組ごとに届く cand の集まりを bitset で求める作りに替える。E1・E1tri・E5・E3 を手間の上限の式の試験に足す
+- 直した版は c6500a1d1aa3fb03f19dd43fc235c465f4ceb8b0。作りと試験は R-new80 の「対応」に書いた。E 形の数（`assignScans`・`containsScans`・`bitsetWords` の和。n=800）: E1 2,047,528 → 50,050、E1tri 2,653,009 → 31,508、E5 2,309,927 → 114,039、E3 10,429 → 49,628（E3 は組の数 × cand の数 ÷ 64 の項で増え、上限の式の 1.49 倍）
