@@ -697,6 +697,160 @@ func TestAssignFlowsShrinkAndSplitOwnersScansProportional(t *testing.T) {
 	}
 }
 
+// wideRecords は B390・B392・B393 の形の部品。plan は PR 行を rows 本持つ Plan、issueFlow は起票 1 件だけを持つ (実装の無い)
+// フローとその起票、tail は鎖の外で写す回収 1 件 (P-9999 が F-9999 の起票 I-9999 を回収する)。
+func widePlan(id, lineage string, rows int) Record {
+	var b strings.Builder
+	b.WriteString("# Plan: x\n\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n" + lineage +
+		"\n## 進捗\n\n| 種類 | ID | 内容 | 状態 | 参照 |\n|---|---|---|---|---|\n")
+	for r := 1; r <= rows; r++ {
+		fmt.Fprintf(&b, "| PR | PR %d | a | 未着手 | — |\n", r)
+	}
+	return Record{ID: id, Name: id + "-x", Kind: KindPlan, Text: b.String()}
+}
+
+func issueFlow(f int) []Record {
+	issue, flow := fmt.Sprintf("I-%04d", f), fmt.Sprintf("F-%04d", f)
+	return []Record{{ID: issue, Name: issue + "-x", Kind: KindIssue, Text: NewIssueText(issue, "x", "", "", "")},
+		{ID: flow, Name: flow + "-x", Kind: KindFlow, Text: NewFlowText(flow, "x", "", "", issue)}}
+}
+
+func implFlow(f int, impl string) []Record {
+	issue, flow := fmt.Sprintf("I-%04d", f), fmt.Sprintf("F-%04d", f)
+	return []Record{{ID: issue, Name: issue + "-x", Kind: KindIssue, Text: NewIssueText(issue, "x", "", "", "")},
+		{ID: flow, Name: flow + "-x", Kind: KindFlow, Text: "# " + flow + ": x\n\n| 項目 | 値 |\n|---|---|\n\n" +
+			"## 完了条件\n\n| ID | 条件 | 備考 |\n|---|---|---|\n| c1 | a | |\n\n" +
+			"## 起票の対応\n\n| 起票 | 条件 | 理由 | 確認 |\n|---|---|---|---|\n| " + issue + " | c1 | 起票 | |\n\n" +
+			"## 実施の対応\n\n| 条件 | 対象 | 行 | 役割 |\n|---|---|---|---|\n" + impl}}
+}
+
+func wideTail() []Record {
+	return append(implFlow(9999, ""), widePlan("P-9999", "| 回収 | I-9999 | |\n", 2))
+}
+
+// mergeSplitRecords は分岐元が合流した後に分かれる形 (R-new77 の B390)。P-i (1〜n) がそれぞれ F-i の起票を回収し、
+// 中間の P-4000 が P-i / PR 1 をどれも切り出し、P-(4000+j) が P-4000 / PR j を切り出す。F-9002 が P-4000 を全行で実装する。
+func mergeSplitRecords(n int) []Record {
+	records := wideTail()
+	middle := ""
+	for i := 1; i <= n; i++ {
+		records = append(records, issueFlow(i)...)
+		records = append(records, widePlan(fmt.Sprintf("P-%04d", i), fmt.Sprintf("| 回収 | I-%04d | |\n", i), 2))
+		middle += fmt.Sprintf("| 分岐元 | P-%04d / PR 1 | |\n", i)
+	}
+	records = append(records, widePlan("P-4000", middle, n))
+	for j := 1; j <= n; j++ {
+		records = append(records, widePlan(fmt.Sprintf("P-%04d", 4000+j), fmt.Sprintf("| 分岐元 | P-4000 / PR %d | |\n", j), 2))
+	}
+	return append(records, implFlow(9002, "| c1 | P-4000 | — | 実装 · 検証 |\n")...)
+}
+
+// rowSplitRecords は親の行ごとに実装を指定する形 (R-new77 の B392)。P-(4000+j) が P-4000 / PR j を切り出し、F-9002 が
+// P-4000 の行を 1 行ずつ別の実施の対応の行で持つ。子の P-4001 が F-9001 の起票を回収する (F-9002 が継承で実装として持つので断る)。
+func rowSplitRecords(n int) []Record {
+	records := append(wideTail(), issueFlow(9001)...)
+	records = append(records, widePlan("P-4000", "", n))
+	impl := ""
+	for j := 1; j <= n; j++ {
+		lineage := fmt.Sprintf("| 分岐元 | P-4000 / PR %d | |\n", j)
+		if j == 1 {
+			lineage += "| 回収 | I-9001 | |\n"
+		}
+		records = append(records, widePlan(fmt.Sprintf("P-%04d", 4000+j), lineage, 2))
+		impl += fmt.Sprintf("| c1 | P-4000 | PR %d | 実装 · 検証 |\n", j)
+	}
+	return append(records, implFlow(9002, impl)...)
+}
+
+// manyOwnersRecords は 1 本の Plan が別々のフローの起票を回収する形 (R-new77 の B393)。P-4000 が F-i (1〜n) の起票 I-i を
+// どれも回収し、I-1 は 2 度書く (既出のフローが混ざる)。
+func manyOwnersRecords(n int) []Record {
+	records := wideTail()
+	lineage := "| 回収 | I-0001 | |\n"
+	for i := 1; i <= n; i++ {
+		records = append(records, issueFlow(i)...)
+		lineage += fmt.Sprintf("| 回収 | I-%04d | |\n", i)
+	}
+	return append(records, widePlan("P-4000", lineage, 2))
+}
+
+// 合流した後に分かれる分岐元 (B390)・親の行ごとの実装 (B392)・別々のフローの起票の回収 (B393) でも、形の大きさを倍にすると
+// 手間は比例し、結果は 1 本ずつの手順と同じ。
+func TestAssignFlowsMergeRowsOwnersScansProportional(t *testing.T) {
+	forms := []struct {
+		name    string
+		records func(n int) []Record
+		refuse  func(n int, refusals []string) bool
+	}{
+		{"合流した後に分かれる", mergeSplitRecords, func(n int, rs []string) bool {
+			return len(rs) == n && strings.Contains(rs[0], "F-9002") && strings.Contains(rs[n-1], "F-9002")
+		}},
+		{"親の行ごとの実装", rowSplitRecords, func(n int, rs []string) bool {
+			return len(rs) == 1 && strings.Contains(rs[0], "F-9002")
+		}},
+		{"別々のフローの起票", manyOwnersRecords, func(n int, rs []string) bool {
+			// 既出のフローは 1 度だけ、初めて出た順に挙げる
+			return len(rs) == 1 && strings.Count(rs[0], "F-0001") == 1 &&
+				strings.Index(rs[0], "F-0001") < strings.Index(rs[0], "F-0002") && strings.Contains(rs[0], fmt.Sprintf("F-%04d", n))
+		}},
+	}
+	for _, f := range forms {
+		scans := func(n int) int64 {
+			records := f.records(n)
+			before := assignScans.Load()
+			res, err := assignFlows(records, nil, nil, "", false)
+			if err != nil || !f.refuse(n, res.Refusals) || len(res.Writes) != 2 || !strings.Contains(res.Writes["F-9999"], "| P-9999 |") {
+				t.Fatalf("%s %d: %v %v %d", f.name, n, err, res.Refusals, len(res.Writes))
+			}
+			return assignScans.Load() - before
+		}
+		base := scans(200)
+		if double := scans(400); double > base*22/10 {
+			t.Errorf("%s: 形を倍にすると %d → %d", f.name, base, double)
+		}
+		records := f.records(20)
+		batch, err1 := assignFlows(records, nil, nil, "", false)
+		seq, err2 := assignFlows(records, nil, nil, "", true)
+		if err1 != nil || err2 != nil || !reflect.DeepEqual(batch, seq) {
+			t.Fatalf("%s: batch と sequential が違う\nbatch: %v\nseq: %v", f.name, batch.Refusals, seq.Refusals)
+		}
+	}
+}
+
+// 範囲が縮んで drop したフローは、通った印も消えるので、同じ共有の経路を通って持ち上げ直せる (B390)。
+func TestLiftIndexRemarksAfterDropThroughSharedPath(t *testing.T) {
+	records := mergeSplitRecords(3)
+	plans := NewPlans()
+	for _, r := range records {
+		if r.Kind == KindPlan {
+			plans.Add(planOf(r, r.Text))
+		}
+	}
+	cand := map[string]bool{"P-0001": true, "P-0002": true, "P-0003": true}
+	l := newLiftIndex(plans, childIndex(plans), cand)
+	for _, p := range []string{"P-4001", "P-4002", "P-4003"} {
+		l.mark(p, "F-9002")
+	}
+	for _, c := range []string{"P-0001", "P-0002", "P-0003"} {
+		if !l.flows(c)["F-9002"] {
+			t.Fatalf("%s に F-9002 が持ち上がっていない", c)
+		}
+	}
+	l.drop("F-9002")
+	for _, c := range []string{"P-0001", "P-0002", "P-0003"} {
+		if l.flows(c)["F-9002"] {
+			t.Fatalf("drop の後も %s に F-9002 が残る", c)
+		}
+	}
+	// 同じ共有の経路を通る子から mark し直すと、もう一度持ち上がる (通った印が残っていると止まってしまう)
+	l.mark("P-4002", "F-9002")
+	for _, c := range []string{"P-0001", "P-0002", "P-0003"} {
+		if !l.flows(c)["F-9002"] {
+			t.Fatalf("mark し直した後に %s に F-9002 が無い", c)
+		}
+	}
+}
+
 // 分岐元の循環は 1 つの組にまとまる (R-new71 の N330)。組にまとまらないと、循環の中の Plan から一番近い cand の祖先を
 // 導く途中で、導き途中の組の答え (空) を使ってしまい、ほかのフローが実装として持つことを見落とす。
 func TestLiftIndexGroupsBranchCycles(t *testing.T) {
@@ -846,7 +1000,7 @@ func TestImplRangesSameAsFlowPlans(t *testing.T) {
 		}
 		c := ParseFlow(f.String(), "F-0001-x")
 		issues := NewIssues()
-		got := implRanges(c, plans, issues, childIndex(plans))
+		got := implRanges(c, plans, issues, newBranchIndex(plans))
 		implOnly := []PlanMapEntry{}
 		direct := map[string]bool{}
 		for _, e := range c.PlanMap {

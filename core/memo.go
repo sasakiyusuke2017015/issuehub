@@ -405,12 +405,34 @@ func cachedFence(lines []string) *fenceEntry {
 		return e.v.(*fenceEntry)
 	}
 	fenceComputes.Add(1)
-	// 呼び出し側が行の並びを後で書き換えても覚えた鍵が変わらないように、並びを写して持つ (行の文字列は変わらない)。
-	// 値の目安は、印 (1 行 8 バイト) と、行の番号の集まり (1 行 16 バイトまで) と、写した並び (1 行 16 バイト)。
-	// 行の文字列は本文の一部で、本文はその本文の読みの覚えが数えるので、ここでは数えない
+	// 鍵の行は 1 つの文字列に写して持ち、その文字列を held で数える。渡された行は本文の一部で本文の配列を指すが、本文の読みの
+	// 覚えが無い入口 (ParseLineage・GeneratedOf を直接読む) もあるので、本文の配列を持ったまま数えないことにはしない。
+	// 値の目安は、印 (1 行 8 バイト) と、行の番号の集まり (1 行 16 バイトまで) と、写した並び (1 行 16 バイト)
 	v := &fenceEntry{marks: computeFenceMarks(lines)}
-	e := remember(&memoEntry{kind: kindFence, sum: sum, lines: slices.Clone(lines), v: v, size: 40*len(lines) + entryOverhead}, same)
+	own, buf := ownLines(lines)
+	e := remember(&memoEntry{kind: kindFence, sum: sum, lines: own, held: []string{buf}, v: v, size: 40*len(lines) + entryOverhead}, same)
 	return e.v.(*fenceEntry)
+}
+
+// ownLines は行の並びを、1 つの新しい文字列 buf を指す並びに写す (渡した行の配列を持たない)。
+func ownLines(lines []string) ([]string, string) {
+	n := 0
+	for _, l := range lines {
+		n += len(l)
+	}
+	var b strings.Builder
+	b.Grow(n)
+	for _, l := range lines {
+		b.WriteString(l)
+	}
+	buf := b.String()
+	own := make([]string, len(lines))
+	at := 0
+	for i, l := range lines {
+		own[i] = buf[at : at+len(l)]
+		at += len(l)
+	}
+	return own, buf
 }
 
 // memoStats は覚えの今の量 (試験が見る)。

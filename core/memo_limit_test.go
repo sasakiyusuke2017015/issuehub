@@ -178,6 +178,52 @@ func TestMemoKeepsWhatRunningDerivationRead(t *testing.T) {
 	}
 }
 
+// フェンスの印の覚えが持つ行の文字列は、本文の読みの覚えが無い入口 (ParseLineage・GeneratedOf を直接読む) でも上限に入る
+// (R-new77 の B391)。本文の読みの覚えが先に捨てられても、フェンスの覚えが本文の配列を数えずに持ち続けない。
+func TestMemoFenceHeldTextCountsUnderLimit(t *testing.T) {
+	defer func(n int) { memoMaxBytes = n }(memoMaxBytes)
+	memoMaxBytes = 1 << 16
+	if _, _, err := Render(Input{Records: []Record{memoPlan("P-0001", "")}}); err != nil {
+		t.Fatal(err)
+	}
+	fenceHeld := func() (n int) {
+		memo.Lock()
+		defer memo.Unlock()
+		for slot, l := range memo.m {
+			if slot.kind != kindFence {
+				continue
+			}
+			for _, e := range l {
+				for _, s := range e.lines {
+					n += len(s)
+				}
+			}
+		}
+		return n
+	}
+	size := 0
+	for k := range 32 {
+		// 約 1 MiB の、ほかと重ならない本文。行は 100 本ほどの長い行 (行の数で決まる値の目安は小さい)
+		line := strings.Repeat(fmt.Sprintf("フェンスの覚えの本文 %d ", k), 400)
+		text := memoPlan("P-0002", "## 背景\n\n"+strings.Repeat(line+"\n", 100)).Text
+		size = len(text)
+		switch k % 3 {
+		case 0:
+			ParseLineage(text)
+		case 1:
+			GeneratedOf(KindPlan, text)
+		default:
+			// 本文の読みの覚えも作ってから、その覚えが先に捨てられる
+			ParsePlan(text, "P-0002-x")
+		}
+	}
+	_, bytes, _ := memoStats()
+	// 最後に足した 1 つは、上限を超えても足した直後には残りうる (足してから捨てる)
+	if held := fenceHeld(); held > memoMaxBytes+size || held > bytes {
+		t.Fatalf("フェンスの覚えが %d バイトの行を持ち、数えたのは全体で %d バイト (上限 %d)", held, bytes, memoMaxBytes)
+	}
+}
+
 // 導出が 1 つも走っていない間に読んだもの (公開の読みを直接呼ぶ・AssignFlows の読み) は守らず、読み続けても上限の中に収まる
 // (R-new70 の B323 の形)。導出の中で読んだものは、導出の外の読みが続いても捨てずに使い回す。
 func TestMemoOutsideDerivationStaysUnderLimit(t *testing.T) {

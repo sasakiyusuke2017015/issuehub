@@ -181,7 +181,7 @@ func unionList(a, b []string) []string {
 
 // implRanges はフローが実装の役割で持つ Plan と行の範囲 (分岐元の継承を含む。取り下げた条件だけの対応は数えない)。
 // flowPlans に実装の行だけを渡したときと同じ集まりを、継承は children で親から子へ辿って導く (全 Plan を回さない)。
-func implRanges(c *Flow, plans *Plans, issues *Issues, children map[string][]string) map[string]*rowRange {
+func implRanges(c *Flow, plans *Plans, issues *Issues, branches *branchIndex) map[string]*rowRange {
 	out := map[string]*rowRange{}
 	withdrawn := withdrawnConditions(c, issues)
 	assignScans.Add(int64(len(c.PlanMap)))
@@ -189,15 +189,48 @@ func implRanges(c *Flow, plans *Plans, issues *Issues, children map[string][]str
 		if !e.Roles.Impl || e.Kind != "plan" || !plans.has(e.Target) || allIn(e.Conditions, withdrawn) {
 			continue
 		}
-		addImpl(out, e.Target, e.Rows, plans, children)
+		addImpl(out, e.Target, e.Rows, branches)
 	}
 	return out
 }
 
-// addImpl は Plan を実装の範囲に足し (rows が nil なら全行)、範囲が広がった Plan から分岐元の子へ継承を辿る。
-// 新しく範囲に入った Plan を返す。
-func addImpl(out map[string]*rowRange, planID string, rows []string, plans *Plans, children map[string][]string) []string {
+// branchIndex は分岐元の親と行 ID から、その行を切り出した子 Plan を引く索引 (人が書いた `分岐元 | <親> / <行>` の行だけ)。
+type branchIndex struct {
+	byRow map[string]map[string][]string // 親 → 行 ID → 子
+	any   map[string][]string            // 親 → 親のどれかの行を切り出した子
+}
+
+func newBranchIndex(plans *Plans) *branchIndex {
+	b := &branchIndex{byRow: map[string]map[string][]string{}, any: map[string][]string{}}
+	plans.each(func(p *Plan) {
+		seen := map[string]bool{}
+		for _, l := range p.Lineage.Rows {
+			if l.Generated || l.Rel != "分岐元" || l.ID == nil || !l.hasRow() {
+				continue
+			}
+			if b.byRow[*l.ID] == nil {
+				b.byRow[*l.ID] = map[string][]string{}
+			}
+			b.byRow[*l.ID][*l.Row] = append(b.byRow[*l.ID][*l.Row], p.ID)
+			if !seen[*l.ID] {
+				seen[*l.ID] = true
+				b.any[*l.ID] = append(b.any[*l.ID], p.ID)
+			}
+		}
+	})
+	return b
+}
+
+// addImpl は Plan を実装の範囲に足し (rows が nil なら全行)、範囲に新しく入った行 (全行になったときは全部の行) を切り出した
+// 分岐元の子へ継承を辿る (子は全行が範囲に入る)。親の行ごとに足しても、同じ行と同じ子を 2 度見ない。新しく範囲に入った Plan を返す。
+func addImpl(out map[string]*rowRange, planID string, rows []string, branches *branchIndex) []string {
 	added := []string{}
+	type grown struct {
+		id   string
+		all  bool     // 全行になった
+		rows []string // 新しく入った行 (all のときは見ない)
+	}
+	work := []grown{}
 	cover := func(id string, rows []string) {
 		r := out[id]
 		if r == nil {
@@ -206,36 +239,39 @@ func addImpl(out map[string]*rowRange, planID string, rows []string, plans *Plan
 			added = append(added, id)
 		}
 		if rows == nil {
-			r.all = true
+			if !r.all {
+				r.all = true
+				work = append(work, grown{id: id, all: true})
+			}
+			return
 		}
+		fresh := []string{}
 		for _, x := range rows {
-			r.rows[x] = true
+			if !r.rows[x] {
+				r.rows[x] = true
+				fresh = append(fresh, x)
+			}
+		}
+		// 全行になった後に足した行は覚えるだけ (flowPlans と同じ形)。子はもう全行で辿った
+		if len(fresh) > 0 && !r.all {
+			work = append(work, grown{id: id, rows: fresh})
 		}
 	}
 	cover(planID, rows)
-	stack := []string{planID}
-	for len(stack) > 0 {
-		id := stack[len(stack)-1]
-		stack = stack[:len(stack)-1]
-		for _, ch := range children[id] {
+	for len(work) > 0 {
+		g := work[len(work)-1]
+		work = work[:len(work)-1]
+		var kids []string
+		if g.all {
+			kids = branches.any[g.id]
+		} else {
+			for _, x := range g.rows {
+				kids = append(kids, branches.byRow[g.id][x]...)
+			}
+		}
+		for _, ch := range kids {
 			assignScans.Add(1)
-			if r := out[ch]; r != nil && r.all {
-				continue
-			}
-			p := plans.ByID[ch]
-			if p == nil {
-				continue
-			}
-			for _, l := range p.Lineage.Rows {
-				if l.Generated || l.Rel != "分岐元" || l.ID == nil || !l.hasRow() {
-					continue
-				}
-				if rng := out[*l.ID]; rng != nil && rng.has(*l.Row) {
-					cover(ch, nil)
-					stack = append(stack, ch)
-					break
-				}
-			}
+			cover(ch, nil)
 		}
 	}
 	return added
@@ -245,14 +281,20 @@ func addImpl(out map[string]*rowRange, planID string, rows []string, plans *Plan
 // 実装の範囲に入った Plan から、分岐元の祖先のうち一番近い cand へ跳んで持ち上げる。cand が既に持つフローはその先の cand も
 // 持つので、cand とフローの組ごとに 1 回で止まる。cand でない祖先には覚えを置かないので、確かめない鎖の祖先と全フローの組は作らない。
 // 分岐元の循環 (強連結成分) は 1 つの組にまとめる (組のどの Plan からも同じ子孫に届く)。
+// 一番近い cand の祖先の並び (candUp) は、親が 1 つで cand でない組では親の並びを共有する。同じフローで同じ並びを 2 度積まない
+// (合流した後に分かれる分岐元では、多くの子が同じ並びに届く。並びを積むたびに、並びの cand を全部見直すことになる)。
 type liftIndex struct {
 	comp   map[string]int    // Plan → 組の番号
 	up     [][]int           // 組 → 分岐元の親の組
 	cand   []bool            // 組に cand の Plan がある
 	candUp [][]int           // 組 → 一番近い cand の祖先の組 (自分を含まない)
+	from   []int             // 組 → candUp の並びを作った組 (並びを共有する組は同じ値)
 	done   []bool            // candUp を導いた
 	under  []map[string]bool // cand の組 → 子孫のどれかを実装として持つフロー
 	held   map[string][]int  // フロー → under にそのフローを持つ cand の組 (drop がそのフローの分だけを消す)
+	pushed map[string][]int  // フロー → そのフローで candUp の並びを積んだ、並びを作った組 (drop が消す)
+	seen   map[[2]int]bool   // (並びを作った組, フローの番号) を積んだか
+	flowNo map[string]int    // フロー → 番号
 }
 
 func newLiftIndex(plans *Plans, children map[string][]string, cand map[string]bool) *liftIndex {
@@ -266,7 +308,7 @@ func newLiftIndex(plans *Plans, children map[string][]string, cand map[string]bo
 		}
 	}
 	// 強連結成分 (Tarjan を積みで書いたもの)。辺は子から分岐元の親へ
-	l := &liftIndex{comp: map[string]int{}, held: map[string][]int{}}
+	l := &liftIndex{comp: map[string]int{}, held: map[string][]int{}, pushed: map[string][]int{}, seen: map[[2]int]bool{}, flowNo: map[string]int{}}
 	order, low := map[string]int{}, map[string]int{}
 	onStack := map[string]bool{}
 	stack := []string{}
@@ -323,6 +365,7 @@ func newLiftIndex(plans *Plans, children map[string][]string, cand map[string]bo
 	l.up = make([][]int, n)
 	l.cand = make([]bool, n)
 	l.candUp = make([][]int, n)
+	l.from = make([]int, n)
 	l.done = make([]bool, n)
 	l.under = make([]map[string]bool, n)
 	seen := map[[2]int]bool{}
@@ -348,8 +391,10 @@ func (l *liftIndex) candUpOf(s int) []int {
 	l.done[s] = true
 	assignScans.Add(1)
 	var out []int
+	l.from[s] = s
 	if len(l.up[s]) == 1 && !l.cand[l.up[s][0]] {
 		out = l.candUpOf(l.up[s][0])
+		l.from[s] = l.from[l.up[s][0]]
 	} else {
 		seen := map[int]bool{}
 		add := func(c int) {
@@ -378,11 +423,28 @@ func (l *liftIndex) mark(pid, f string) {
 	if !ok {
 		return
 	}
+	no, ok := l.flowNo[f]
+	if !ok {
+		no = len(l.flowNo)
+		l.flowNo[f] = no
+	}
 	stack := []int{}
+	// up は組 x の一番近い cand の祖先の並びを積む。同じ並びをこのフローで積んだことがあれば、並びの cand はもう持ち上げてある
+	up := func(x int) {
+		list := l.candUpOf(x)
+		key := [2]int{l.from[x], no}
+		assignScans.Add(1)
+		if len(list) == 0 || l.seen[key] {
+			return
+		}
+		l.seen[key] = true
+		l.pushed[f] = append(l.pushed[f], l.from[x])
+		stack = append(stack, list...)
+	}
 	if l.cand[s] {
 		stack = append(stack, s)
 	} else {
-		stack = append(stack, l.candUpOf(s)...)
+		up(s)
 	}
 	for len(stack) > 0 {
 		c := stack[len(stack)-1]
@@ -396,7 +458,7 @@ func (l *liftIndex) mark(pid, f string) {
 		}
 		l.under[c][f] = true
 		l.held[f] = append(l.held[f], c)
-		stack = append(stack, l.candUpOf(c)...)
+		up(c)
 	}
 }
 
@@ -411,11 +473,17 @@ func (l *liftIndex) flows(planID string) map[string]bool {
 // drop はフロー f を持ち上げた覚えを消す (ほかのフローの覚えはそのまま)。f の持ち上げは f の今の範囲だけから決まるので、
 // 呼び手は消した後に f の今の範囲を mark し直す。
 func (l *liftIndex) drop(f string) {
-	assignScans.Add(int64(len(l.held[f])))
+	assignScans.Add(int64(len(l.held[f]) + len(l.pushed[f])))
 	for _, c := range l.held[f] {
 		delete(l.under[c], f)
 	}
 	delete(l.held, f)
+	if no, ok := l.flowNo[f]; ok {
+		for _, o := range l.pushed[f] {
+			delete(l.seen, [2]int{o, no})
+		}
+	}
+	delete(l.pushed, f)
 }
 
 // assignScans は、回収を写す判断で見た行と条件の数 (試験が、Plan と条件の数に比例して収まることを見る)。
@@ -908,6 +976,7 @@ func assignFlows(records []Record, fresh map[string]bool, newFlowID func(issueSl
 	planIDs := append([]string{}, plans.Order...)
 	sort.Slice(planIDs, func(i, j int) bool { return CompareIDs(planIDs[i], planIDs[j]) < 0 })
 	children := childIndex(plans)
+	branches := newBranchIndex(plans)
 	closedByMigration := func(id string) bool { return state[id] != nil && parsed(id).Migration != nil }
 	// 回収を確かめる Plan (ほかのフローが実装として持つかを見るところまで進む Plan)。1 本ずつの手順は、それより前に次の順で断る:
 	// 回収の起票が別々のフローに分かれる (owners) → 起票のフローが移行で閉じた (copyRecovery の Migration)。どちらかに当たる
@@ -977,7 +1046,7 @@ func assignFlows(records []Record, fresh map[string]bool, newFlowID func(issueSl
 			}
 		}
 		index := func(id string) {
-			r := implRanges(model(id), plans, issues, children)
+			r := implRanges(model(id), plans, issues, branches)
 			ranges[id] = r
 			for pid := range r {
 				implBy[pid] = append(implBy[pid], id)
@@ -1017,9 +1086,13 @@ func assignFlows(records []Record, fresh map[string]bool, newFlowID func(issueSl
 				continue
 			}
 			refuse := func(msg string) { refusals = append(refusals, planID+": "+msg) }
+			// 起票のフロー (初めて出た順。断りの文の順に使う)
 			owners := []string{}
+			ownerSeen := map[string]bool{}
 			for _, id := range recovered {
-				if f := issueFlow[id]; !contains(owners, f) {
+				assignScans.Add(1)
+				if f := issueFlow[id]; !ownerSeen[f] {
+					ownerSeen[f] = true
 					owners = append(owners, f)
 				}
 			}
@@ -1076,7 +1149,7 @@ func assignFlows(records []Record, fresh map[string]bool, newFlowID func(issueSl
 						reindex(flowID)
 					} else {
 						e := b.flow.PlanMap[b.implRow[planID]]
-						for _, pid := range addImpl(ranges[flowID], planID, e.Rows, plans, children) {
+						for _, pid := range addImpl(ranges[flowID], planID, e.Rows, branches) {
 							implBy[pid] = append(implBy[pid], flowID)
 							mark(pid, flowID)
 						}
