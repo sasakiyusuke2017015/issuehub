@@ -961,11 +961,78 @@ func chainsTimesCandsRecords(n int) []Record {
 	return records
 }
 
+// sharedRangeRecords は R-new83 の G1m1 (chain なら G2m1) の形。P-0500 が cand の P-0001 / PR 1 を切り出し、P-0500 の行 k を
+// P-(1000+k) が切り出す (chain なら P-0500 の行は 1 つで、P-(1000+k) が 1 つ前を切り出す鎖)。フロー F-(7000+i) (n 本) が
+// それぞれ P-0500 (chain なら鎖の頭の P-1001) を — で実装する (どのフローの範囲も n 本の Plan)。
+func sharedRangeRecords(chain bool) func(n int) []Record {
+	return func(n int) []Record {
+		records := append(wideTail(), issueFlow(1)...)
+		rows := n
+		if chain {
+			rows = 1
+		}
+		records = append(records, widePlan("P-0001", "| 回収 | I-0001 | |\n", 1), widePlan("P-0500", "| 分岐元 | P-0001 / PR 1 | |\n", rows))
+		for k := 1; k <= n; k++ {
+			parent := fmt.Sprintf("P-0500 / PR %d", k)
+			if chain {
+				parent = "P-0500 / PR 1"
+				if k > 1 {
+					parent = fmt.Sprintf("P-%04d / PR 1", 1000+k-1)
+				}
+			}
+			records = append(records, widePlan(fmt.Sprintf("P-%04d", 1000+k), "| 分岐元 | "+parent+" | |\n", 1))
+		}
+		target := "P-0500"
+		if chain {
+			target = "P-1001"
+		}
+		for i := 1; i <= n; i++ {
+			records = append(records, implFlow(7000+i, "| c1 | "+target+" | — | 実装 · 検証 |\n")...)
+		}
+		return records
+	}
+}
+
+// closedSharedRangeRecords は R-new83 の G4 の形。sharedRangeRecords(false) の P-0001 の PR 1 と P-0500 の行を、切り出した子へ
+// `統合` にし、子を `マージ済み` にし、どの Plan にも検証行 (スキップ) を、フローに `## 系譜` を置く (閉じた Plan は何本の
+// フローが実装として持ってもよいので、sync の後なら検査を通る記録)。
+func closedSharedRangeRecords(n int) []Record {
+	records := sharedRangeRecords(false)(n)
+	for i, r := range records {
+		switch {
+		case r.ID == "P-0001":
+			records[i].Text = strings.Replace(widePlan("P-0001", "| 回収 | I-0001 | |\n", 2).Text, "| PR 1 | a | 未着手 | — |", "| PR 1 | a | 統合 | P-0500 |", 1)
+		case r.ID == "P-0500":
+			text := r.Text
+			for k := 1; k <= n; k++ {
+				text = strings.Replace(text, fmt.Sprintf("| PR %d | a | 未着手 | — |", k), fmt.Sprintf("| PR %d | a | 統合 | P-%04d |", k, 1000+k), 1)
+			}
+			records[i].Text = text
+		case r.Kind == KindPlan && r.ID > "P-1000" && r.ID < "P-5000":
+			records[i].Text = strings.ReplaceAll(r.Text, "| 未着手 |", "| マージ済み |")
+		case r.Kind == KindFlow:
+			records[i].Text = strings.Replace(r.Text, "|---|---|\n\n## 完了条件", "|---|---|\n\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n\n## 完了条件", 1)
+		}
+	}
+	for i, r := range records {
+		if r.Kind == KindPlan {
+			records[i].Text = r.Text + "| 検証 | 検証 1 | b | スキップ | 対象なし |\n"
+		}
+	}
+	return records
+}
+
+// sharedRangeRefused は sharedRangeRecords と closedSharedRangeRecords の断り: I-0001 を F-7001 から F-(7000+n) のどれへ写すかを決めない 1 行。
+func sharedRangeRefused(n int, rs []string) bool {
+	return len(rs) == 1 && strings.Contains(rs[0], "F-7001 / F-7002") && strings.Contains(rs[0], fmt.Sprintf("F-%04d", 7000+n))
+}
+
 // 回収の写しの手間 (assignScans・contains が見た要素の数・bitset の語の数の和) は、分岐元の形によらず
-// 「(Plan の数 + フローの数) × cand の数 ÷ 64 (切り上げ) + 断りの数と断りが挙げたフローの数 + 書いた本文のバイト数」の定数倍に収まり、
-// 結果は 1 本ずつの手順と同じ。形は、合流した後に分かれる分岐元 (B390。子か孫が親をもう 1 つ持つ形も: B400)・親の多い組を通る
+// 「(Plan の数 + フローの数 + 分岐元の辺の数) × cand の数 ÷ 64 (切り上げ) + 断りの数と断りが挙げたフローの数 + 書いた本文のバイト数」の
+// 定数倍に収まり、結果は 1 本ずつの手順と同じ。形は、合流した後に分かれる分岐元 (B390。子か孫が親をもう 1 つ持つ形も: B400)・親の多い組を通る
 // フローが多い形 (B400)・届く cand が同じで入れ子だけが違う祖先 (B410)・親ごとに違う cand の組み合わせを持つ組を多くのフローが通る形と、
-// 鎖を掛け合わせた形 (B420)・段ごとに cand が増える鎖・親の行ごとの実装 (B392)・別々のフローの起票の回収 (B393)。
+// 鎖を掛け合わせた形 (B420)・段ごとに cand が増える鎖・親の行ごとの実装 (B392)・別々のフローの起票の回収 (B393)・多くのフローが
+// 同じ大きな範囲を実装する形 (切り出しの扇・鎖・閉じた Plan: B440)。
 // contains を数えるので、重複除けを並びの見直しに戻すと二乗になって落ちる。
 func TestAssignFlowsMergeRowsOwnersScansProportional(t *testing.T) {
 	forms := []struct {
@@ -1008,6 +1075,9 @@ func TestAssignFlowsMergeRowsOwnersScansProportional(t *testing.T) {
 		{"段ごとに cand が増える鎖", growingChainRecords, func(n int, rs []string) bool {
 			return len(rs) == n && strings.Contains(rs[0], "F-9002") && strings.Contains(rs[n-1], "F-9002")
 		}},
+		{"同じ大きな範囲を多くのフローが実装する", sharedRangeRecords(false), sharedRangeRefused},
+		{"切り出しの鎖の頭を多くのフローが実装する", sharedRangeRecords(true), sharedRangeRefused},
+		{"閉じた Plan の大きな範囲を多くのフローが実装する", closedSharedRangeRecords, sharedRangeRefused},
 	}
 	for _, f := range forms {
 		for _, n := range []int{400, 800} {
@@ -1016,6 +1086,9 @@ func TestAssignFlowsMergeRowsOwnersScansProportional(t *testing.T) {
 			for _, r := range records {
 				if r.Kind == KindPlan || r.Kind == KindFlow {
 					plansFlows++
+				}
+				if r.Kind == KindPlan {
+					plansFlows += strings.Count(r.Text, "| 分岐元 |")
 				}
 				if r.Kind == KindPlan && strings.Contains(r.Text, "| 回収 |") {
 					cands++
@@ -1057,7 +1130,7 @@ func TestLiftIndexRemarksAfterDropThroughSharedPath(t *testing.T) {
 		}
 	}
 	cand := map[string]bool{"P-0001": true, "P-0002": true, "P-0003": true}
-	l := newLiftIndex(plans, childIndex(plans), cand)
+	l := newLiftIndex(plans, childIndex(plans), cand, newBranchIndex(plans))
 	for _, p := range []string{"P-4001", "P-4002", "P-4003"} {
 		l.mark(p, "F-9002")
 	}
@@ -1099,7 +1172,7 @@ func TestLiftIndexGroupsBranchCycles(t *testing.T) {
 	for _, r := range records {
 		plans.Add(planOf(r, r.Text))
 	}
-	l := newLiftIndex(plans, childIndex(plans), map[string]bool{"P-0001": true})
+	l := newLiftIndex(plans, childIndex(plans), map[string]bool{"P-0001": true}, newBranchIndex(plans))
 	if l.comp["P-0001"] != l.comp["P-0002"] || l.comp["P-0002"] != l.comp["P-0003"] || l.comp["P-0004"] == l.comp["P-0001"] {
 		t.Fatalf("循環が 1 つの組にまとまっていない: %v", l.comp)
 	}
@@ -1118,7 +1191,7 @@ func TestLiftIndexGroupsBranchCycles(t *testing.T) {
 	} {
 		cyc.Add(planOf(r, r.Text))
 	}
-	l = newLiftIndex(cyc, childIndex(cyc), map[string]bool{"P-0011": true})
+	l = newLiftIndex(cyc, childIndex(cyc), map[string]bool{"P-0011": true}, newBranchIndex(cyc))
 	l.mark("P-0012", "F-0012")
 	l.mark("P-0013", "F-0013")
 	if got := l.flows("P-0011"); !got["F-0012"] || !got["F-0013"] {

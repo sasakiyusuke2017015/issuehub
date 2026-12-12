@@ -184,13 +184,21 @@ func unionList(a, b []string) []string {
 // flowPlans に実装の行だけを渡したときと同じ集まりを、継承は children で親から子へ辿って導く (全 Plan を回さない)。
 func implRanges(c *Flow, plans *Plans, issues *Issues, branches *branchIndex) map[string]*rowRange {
 	out := map[string]*rowRange{}
+	for _, e := range implEntries(c, plans, issues) {
+		addImpl(out, e.Target, e.Rows, branches)
+	}
+	return out
+}
+
+// implEntries はフローの実施の対応のうち、Plan を実装の役割で持つ行 (取り下げた条件だけの行は除く)。
+func implEntries(c *Flow, plans *Plans, issues *Issues) []PlanMapEntry {
 	withdrawn := withdrawnConditions(c, issues)
 	assignScans.Add(int64(len(c.PlanMap)))
+	out := []PlanMapEntry{}
 	for _, e := range c.PlanMap {
-		if !e.Roles.Impl || e.Kind != "plan" || !plans.has(e.Target) || allIn(e.Conditions, withdrawn) {
-			continue
+		if e.Roles.Impl && e.Kind == "plan" && plans.has(e.Target) && !allIn(e.Conditions, withdrawn) {
+			out = append(out, e)
 		}
-		addImpl(out, e.Target, e.Rows, branches)
 	}
 	return out
 }
@@ -283,32 +291,33 @@ func addImpl(out map[string]*rowRange, planID string, rows []string, branches *b
 // 分岐元の循環 (強連結成分) は 1 つの組にまとめる (組のどの Plan からも同じ子孫に届く)。
 //
 // 組ごとに、自分と分岐元の祖先のうち cand の組の集まり (reach) を bitset で 1 度だけ求める (祖先の組から順に、親の集まりの OR に、
-// 自分が cand なら自分のビットを足す。フローには依らない)。フローの持ち上げは、実装の範囲の Plan の組の reach の OR (lifted) で、
-// 新しく立ったビットの cand にフローを足す。手間は、組の数 × cand の数 ÷ 64 と、範囲の Plan の数 × cand の数 ÷ 64 と、
-// 持ち上げた cand とフローの組の数で決まり、分岐元の形には依らない。
+// 自分が cand なら自分のビットを足す。フローには依らない)。
+// 実装の範囲の継承 (人が書いた `分岐元 | <親> / <行>` の行。子は全行を継ぐ) でも循環を 1 つの組にまとめ、組ごとに、自分と範囲の
+// 継承で届く子孫の reach の OR (below) を 1 度だけ求める。実装の行 (Plan と行) の範囲の reach の OR は、Plan の reach と、
+// 行を切り出した子の below の OR で、同じ実装の行はフローどうしで使い回す (範囲の Plan を 1 本ずつ見ない)。
+// フローの持ち上げは、実装の行の OR の OR (lifted) で、新しく立ったビットの cand にフローを足す。
+// 手間は、(組の数 + 分岐元の辺の数) × cand の数 ÷ 64 と、実装の行の数 × cand の数 ÷ 64 と、持ち上げた cand とフローの組の数で
+// 決まり、分岐元の形と範囲の大きさには依らない。
 type liftIndex struct {
-	comp   map[string]int      // Plan → 組の番号 (祖先の組ほど小さい)
-	bit    []int               // 組 → cand のビットの番号 (cand でなければ -1)
-	reach  [][]uint64          // 組 → 自分と祖先の cand のビット (無ければ nil。同じ集まりは 1 つの slice を共有する。書き換えない)
-	under  []map[string]bool   // ビット → 持ち上げたフロー
-	lifted map[string][]uint64 // フロー → 持ち上げたビット
+	comp     map[string]int      // Plan → 組の番号 (祖先の組ほど小さい)
+	bit      []int               // 組 → cand のビットの番号 (cand でなければ -1)
+	words    int                 // bitset の語の数
+	reach    [][]uint64          // 組 → 自分と祖先の cand のビット (無ければ nil。同じ集まりは 1 つの slice を共有する。書き換えない)
+	branches *branchIndex        // 範囲の継承の辺
+	sub      map[string]int      // Plan → 範囲の継承の組の番号 (子孫の組ほど小さい)
+	below    [][]uint64          // 範囲の継承の組 → 自分と子孫の reach の OR (書き換えない)
+	rowOR    map[string][]uint64 // 実装の行 (Plan と行) → 範囲の reach の OR (書き換えない)
+	under    []map[string]bool   // ビット → 持ち上げたフロー
+	lifted   map[string][]uint64 // フロー → 持ち上げたビット
 }
 
 // bitsetWords は liftIndex が bitset の語を読み書きした数 (試験が、組と範囲の数 × cand の数 ÷ 64 に収まることを見る)。
 var bitsetWords atomic.Int64
 
-func newLiftIndex(plans *Plans, children map[string][]string, cand map[string]bool) *liftIndex {
-	parents := map[string][]string{}
-	for p, chs := range children {
-		if !plans.has(p) {
-			continue
-		}
-		for _, ch := range chs {
-			parents[ch] = append(parents[ch], p)
-		}
-	}
-	// 強連結成分 (Tarjan を積みで書いたもの)。辺は子から分岐元の親へ
-	l := &liftIndex{comp: map[string]int{}, lifted: map[string][]uint64{}}
+// components は plans の Plan を、next が返す辺 (plans にある Plan へのものだけを辿る) で強連結成分に分ける (Tarjan を積みで
+// 書いたもの)。成分は辺の先から先に閉じるので、番号は辺の先の成分ほど小さい。
+func components(plans *Plans, next func(string) []string) (map[string]int, int) {
+	comp := map[string]int{}
 	order, low := map[string]int{}, map[string]int{}
 	onStack := map[string]bool{}
 	stack := []string{}
@@ -331,9 +340,12 @@ func newLiftIndex(plans *Plans, children map[string][]string, cand map[string]bo
 		for len(work) > 0 {
 			top := len(work) - 1
 			v := work[top].id
-			if ps := parents[v]; work[top].next < len(ps) {
+			if ps := next(v); work[top].next < len(ps) {
 				w := ps[work[top].next]
 				work[top].next++
+				if !plans.has(w) {
+					continue
+				}
 				if _, ok := order[w]; !ok {
 					visit(w)
 					work = append(work, frame{w, 0})
@@ -352,7 +364,7 @@ func newLiftIndex(plans *Plans, children map[string][]string, cand map[string]bo
 					w := stack[len(stack)-1]
 					stack = stack[:len(stack)-1]
 					onStack[w] = false
-					l.comp[w] = n
+					comp[w] = n
 					if w == v {
 						break
 					}
@@ -361,7 +373,53 @@ func newLiftIndex(plans *Plans, children map[string][]string, cand map[string]bo
 			}
 		}
 	}
-	assignScans.Add(int64(len(l.comp)))
+	assignScans.Add(int64(len(comp)))
+	return comp, n
+}
+
+// orOf は parts の OR (nil は空)。同じ slice は 1 つに数え、1 つしか無ければ写さずにそれを返す (bit が 0 以上なら、そのビットを
+// 足した新しい slice を作る)。
+func orOf(parts [][]uint64, bit, words int) []uint64 {
+	var from [][]uint64
+	have := map[*uint64]bool{}
+	for _, r := range parts {
+		if r != nil && !have[&r[0]] {
+			have[&r[0]] = true
+			from = append(from, r)
+		}
+	}
+	if bit < 0 && len(from) <= 1 {
+		if len(from) == 1 {
+			return from[0]
+		}
+		return nil
+	}
+	r := make([]uint64, words)
+	bitsetWords.Add(int64(words * (1 + len(from))))
+	for _, x := range from {
+		for i, w := range x {
+			r[i] |= w
+		}
+	}
+	if bit >= 0 {
+		r[bit/64] |= 1 << (bit % 64)
+	}
+	return r
+}
+
+func newLiftIndex(plans *Plans, children map[string][]string, cand map[string]bool, branches *branchIndex) *liftIndex {
+	parents := map[string][]string{}
+	for p, chs := range children {
+		if !plans.has(p) {
+			continue
+		}
+		for _, ch := range chs {
+			parents[ch] = append(parents[ch], p)
+		}
+	}
+	// 辺は子から分岐元の親へ
+	comp, n := components(plans, func(id string) []string { return parents[id] })
+	l := &liftIndex{comp: comp, branches: branches, rowOR: map[string][]uint64{}, lifted: map[string][]uint64{}}
 	up := make([][]int, n)
 	isCand := make([]bool, n)
 	seen := map[[2]int]bool{}
@@ -386,51 +444,89 @@ func newLiftIndex(plans *Plans, children map[string][]string, cand map[string]bo
 		}
 	}
 	l.under = make([]map[string]bool, m)
-	words := (m + 63) / 64
+	l.words = (m + 63) / 64
 	l.reach = make([][]uint64, n)
 	if m == 0 {
 		return l
 	}
-	// Tarjan は辺の先 (分岐元の親) の組を先に閉じるので、組の番号の順に回すと親の集まりは先にできている
+	// components は辺の先 (分岐元の親) の組を先に閉じるので、組の番号の順に回すと親の集まりは先にできている
 	for s := range n {
 		assignScans.Add(int64(1 + len(up[s])))
-		// 親の集まりは、共有している slice を 1 つに数える
-		var from [][]uint64
-		have := map[*uint64]bool{}
+		parts := make([][]uint64, 0, len(up[s]))
 		for _, p := range up[s] {
-			if r := l.reach[p]; r != nil && !have[&r[0]] {
-				have[&r[0]] = true
-				from = append(from, r)
+			parts = append(parts, l.reach[p])
+		}
+		l.reach[s] = orOf(parts, l.bit[s], l.words)
+	}
+	// 範囲の継承の組。辺は親から行を切り出した子へで、子の組が先に閉じる
+	sub, k := components(plans, func(id string) []string { return branches.any[id] })
+	l.sub = sub
+	members := make([][]string, k)
+	for id, s := range sub {
+		members[s] = append(members[s], id)
+	}
+	l.below = make([][]uint64, k)
+	for s := range k {
+		var parts [][]uint64
+		for _, id := range members[s] {
+			parts = append(parts, l.reach[comp[id]])
+			for _, ch := range branches.any[id] {
+				if t, ok := sub[ch]; ok && t != s {
+					parts = append(parts, l.below[t])
+				}
 			}
 		}
-		if !isCand[s] && len(from) <= 1 {
-			if len(from) == 1 {
-				l.reach[s] = from[0]
-			}
-			continue
-		}
-		r := make([]uint64, words)
-		bitsetWords.Add(int64(words * (1 + len(from))))
-		for _, x := range from {
-			for i, w := range x {
-				r[i] |= w
-			}
-		}
-		if b := l.bit[s]; b >= 0 {
-			r[b/64] |= 1 << (b % 64)
-		}
-		l.reach[s] = r
+		assignScans.Add(int64(len(parts)))
+		l.below[s] = orOf(parts, -1, l.words)
 	}
 	return l
 }
 
+// implOR は実装の行 (Plan と行。rows が nil なら全行) の範囲 (addImpl が足す Plan の集まり) の reach の OR。Plan の reach と、
+// 範囲に入る行を切り出した子の below の OR で、同じ実装の行の答えは使い回す。
+func (l *liftIndex) implOR(planID string, rows []string) []uint64 {
+	if l.words == 0 {
+		return nil
+	}
+	if rows == nil {
+		return l.below[l.sub[planID]]
+	}
+	assignScans.Add(int64(1 + len(rows)))
+	key := planID + "\x00" + strings.Join(rows, "\x00")
+	if r, ok := l.rowOR[key]; ok {
+		return r
+	}
+	parts := [][]uint64{l.reach[l.comp[planID]]}
+	for _, x := range rows {
+		for _, ch := range l.branches.byRow[planID][x] {
+			assignScans.Add(1)
+			parts = append(parts, l.below[l.sub[ch]])
+		}
+	}
+	r := orOf(parts, -1, l.words)
+	l.rowOR[key] = r
+	return r
+}
+
 // mark は Plan pid を実装として持つフロー f を、pid と祖先の cand へ持ち上げる。
 func (l *liftIndex) mark(pid, f string) {
-	s, ok := l.comp[pid]
-	if !ok || l.reach[s] == nil {
+	if s, ok := l.comp[pid]; ok {
+		l.or(f, l.reach[s])
+	}
+}
+
+// markImpl はフロー f を、実装の行 (Plan と行) の範囲の cand へ持ち上げる。
+func (l *liftIndex) markImpl(f, planID string, rows []string) {
+	if _, ok := l.comp[planID]; ok {
+		l.or(f, l.implOR(planID, rows))
+	}
+}
+
+// or は f の持ち上げに r のビットを足し、新しく立ったビットの cand に f を足す。
+func (l *liftIndex) or(f string, r []uint64) {
+	if r == nil {
 		return
 	}
-	r := l.reach[s]
 	b := l.lifted[f]
 	if b == nil {
 		b = make([]uint64, len(r))
@@ -1019,44 +1115,39 @@ func assignFlows(records []Record, fresh map[string]bool, newFlowID func(issueSl
 		for i, id := range currentIDs {
 			pos[id] = i
 		}
+		// sequential は範囲を展開して、Plan の ID → 実装として持つフローの索引で子孫を引く。batch は「Plan とその分岐元の子孫の
+		// どれかを実装として持つフロー」を、回収を確かめる Plan についてだけ覚える (liftIndex)。範囲は展開せず、フローの実装の行
+		// ごとに範囲の cand の集まりを足す (同じ実装の行はフローどうしで使い回す)。2 つは別の道で同じ答えを出し、試験が比べる
 		ranges := map[string]map[string]*rowRange{}
 		implBy := map[string][]string{}
-		// batch は「Plan とその分岐元の子孫のどれかを実装として持つフロー」を、回収を確かめる Plan についてだけ覚える (liftIndex)。
-		// sequential は子孫を辿って引く (batch の覚えと別の道で同じ答えを出し、試験が 2 つを比べる)
 		var lift *liftIndex
-		mark := func(pid, f string) {
+		index := func(id string) {
 			if !sequential {
 				if lift == nil {
-					lift = newLiftIndex(plans, children, recovering)
+					lift = newLiftIndex(plans, children, recovering, branches)
 				}
-				lift.mark(pid, f)
+				for _, e := range implEntries(model(id), plans, issues) {
+					lift.markImpl(id, e.Target, e.Rows)
+				}
+				return
 			}
-		}
-		index := func(id string) {
 			r := implRanges(model(id), plans, issues, branches)
 			ranges[id] = r
 			for pid := range r {
 				implBy[pid] = append(implBy[pid], id)
-				mark(pid, id)
 			}
 		}
 		reindex := func(id string) {
-			old := ranges[id]
-			for pid := range old {
+			if !sequential {
+				// 範囲が縮むことがあるので、このフローの持ち上げだけを今の実装の行から作り直す (ほかのフローの覚えは変わらない)
+				lift.drop(id)
+				index(id)
+				return
+			}
+			for pid := range ranges[id] {
 				implBy[pid] = slices.DeleteFunc(implBy[pid], func(f string) bool { return f == id })
 			}
 			index(id)
-			// 範囲から外れた Plan があれば、このフローを持ち上げた覚えだけを作り直す (外れた Plan だけを祖先から引くと、
-			// 同じフローのほかの子孫の分が分からない。ほかのフローの覚えは変わらない)
-			for pid := range old {
-				if ranges[id][pid] == nil && lift != nil {
-					lift.drop(id)
-					for p := range ranges[id] {
-						mark(p, id)
-					}
-					break
-				}
-			}
 		}
 		indexed := false
 		refusals := []string{}
@@ -1135,11 +1226,7 @@ func assignFlows(records []Record, fresh map[string]bool, newFlowID func(issueSl
 					if b.c1 != hadC1 {
 						reindex(flowID)
 					} else {
-						e := b.flow.PlanMap[b.implRow[planID]]
-						for _, pid := range addImpl(ranges[flowID], planID, e.Rows, branches) {
-							implBy[pid] = append(implBy[pid], flowID)
-							mark(pid, flowID)
-						}
+						lift.markImpl(flowID, planID, b.flow.PlanMap[b.implRow[planID]].Rows)
 					}
 				}
 			}
