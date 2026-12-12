@@ -179,6 +179,8 @@
 | レビュー | R-new79-extract-issueflow-code-review | 生成 |
 | レビュー | R-new8-extract-issueflow-code-review | 生成 |
 | レビュー | R-new8-extract-issueflow-review | 生成 |
+| レビュー | R-new80-extract-issueflow-code-review | 生成 |
+| レビュー | R-new81-extract-issueflow-code-review | 生成 |
 | レビュー | R-new9-extract-issueflow-code-review | 生成 |
 | レビュー | R-new9-extract-issueflow-review | 生成 |
 | 回収 | I-0001 | 生成 · F-0001 |
@@ -1227,6 +1229,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 2026-12-12 | PR 3 の Codex のコードレビュー v13（R-new77・NEEDS WORK）の B390〜B393 を直した。B390: 合流した後に分かれる分岐元で、同じ並びの cand を同じフローで 2 度積まない（範囲が縮んだら通った印もそのフローの分だけ消す）。B391: フェンスの印の覚えは鍵の行を自前の文字列に写し、その文字列を上限に数える。B392: 分岐元の親と行 ID から子を引き、範囲に新しく入った行から継承を進める。B393: 起票のフローの重複除けを map と初めて出た順の slice にする。NICE-TO-HAVE は無い。PR 3 は差し戻し | どれも拒否文や書き込みの量では説明できない走査と保持で、比例の処理の線にも Bchain の線にも当たらない。直した版で 3 形の `assignScans` は形の大きさに比例し（n=800 で 8,825・4,827・2,418。fcbbe0a は 646,422・643,223・321,216）、フェンスの覚えは上限の外に本文を持たない。対応は R-new77 の「対応」 |
 | 2026-12-13 | PR 3 の Claude Code のコードレビュー 65（R-new78・APPROVE）と 66（R-new79・NEEDS WORK）を取り込んだ。B400（親が 2 つ以上の組で、同じ和の cand の並びを子ごとに作り直して積む）と N370（B393 の直しを戻しても試験が落ちない）を直す。PR 3 は差し戻しのまま | N370 は直すので起票しない。直し方と数は R-new78・R-new79 の「対応」 |
 | 2026-12-13 | B400 と N370 を直した。一番近い cand の祖先を和を写した並びでなく節の組み立てで持ち（同じ子の集まりの和は 1 つの節。空でない親の節が 1 つならその節を使う）、フローごとに同じ節を 1 度だけ開く。contains が見た数を数え、重複除けを戻すと試験が落ちるようにした | レビュアーの 2 案（1 つの親の並びと同じなら継ぐ・親の集まりが同じなら共有）を、和を作らない形で合わせた。組ごとに親を 1 本ずつ辿る直しは D5b を二次にする。D1・D1b・D5b を含む形がどれも比例で、まとめる手順と 1 本ずつの手順の違いは 0。対応は R-new78・R-new79 の「対応」 |
+| 2026-12-13 | D14: PR 3 の Claude Code のコードレビュー 67（R-new80・NEEDS WORK・B410）と 68（R-new81・NEEDS WORK・B420）を取り込んだ。人が b に決めた: 形ごとに手当てする直し（節・和・開いた印）をやめ、組ごとに届く cand の集まりを bitset で 1 度だけ求め、フローの持ち上げは範囲の組の集まりの OR にする。手間の線は「組の数 × cand の数 ÷ 64 + 範囲の入口の数 × cand の数 ÷ 64 + 断る文と書き込みの量」とし、試験はこの上限の式で見る。PR 3 は差し戻しのまま | 節の作りは、入れ子だけが違う節（B410）と、子の多い和を多くのフローが開く形（B420）で二次が残り、和を平たくすると段ごとに cand が増える鎖（E3）が二次になる。形ごとの手当てでは閉じないので、手間が分岐元の形に依らない作りに替える。bitset の語の操作は bitsetWords で別に数える |
 
 ## 進捗
 
@@ -1238,7 +1241,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 計画 | 計画 v31 | 計画レビュー（検証 1a の URL の形と、書き出しとの比較で期待する結果を、PR 2 の実装に合わせた版） | 承認 | v48 APPROVE |
 | PR | PR 1 | 記録の中核（issueflow を仕様にして Go で書き直す）・照合のテスト・一致の検査（issuehub のリポジトリ） | マージ済み | v7 APPROVE · #2 · #3 |
 | PR | PR 2 | DB の migration・取り込み・書き出し・読む API・コマンドの読む口（issuehub のリポジトリ） | マージ済み | v11 APPROVE · #4 · 人の確認: DB の migration（issuehub 専用の DB） |
-| PR | PR 3 | 書き込み・番号・検査・人が書く状態・版・操作の口・token・メモ・Review の対象版・review-kit・backlog（issuehub のリポジトリ） | 差し戻し | Claude Code 39 APPROVE · v8 NEEDS WORK（R-new47） · 40 NEEDS WORK（R-new48） · 41 APPROVE（R-new49） · v9 NEEDS WORK（R-new50） · 42 NEEDS WORK（R-new51） · 43 NEEDS WORK（R-new52） · 44 NEEDS WORK（R-new53） · 45 NEEDS WORK（R-new54） · 46 NEEDS WORK（R-new55） · 47 NEEDS WORK（R-new56） · 48 APPROVE（R-new57） · 49 APPROVE（R-new58） · v10 NEEDS WORK（R-new59） · 50 NEEDS WORK（R-new60） · 51 NEEDS WORK（R-new61） · 52 APPROVE（R-new62） · 53 APPROVE（R-new63） · v11 NEEDS WORK（R-new64） · 54 APPROVE（R-new65） · 55 NEEDS WORK（R-new66） · 56 APPROVE（R-new67） · 57 APPROVE（R-new68） · 58 APPROVE（R-new69） · v12 NEEDS WORK（R-new70） · 59 NEEDS WORK（R-new71） · 60 NEEDS WORK（R-new72） · 61 NEEDS WORK（R-new73） · 62 NEEDS WORK（R-new74） · 63 APPROVE（R-new75） · 64 APPROVE（R-new76） · v13 NEEDS WORK（R-new77） · 65 APPROVE（R-new78） · 66 NEEDS WORK（R-new79） · #5 · 人の確認: 認証と書き込みの口 |
+| PR | PR 3 | 書き込み・番号・検査・人が書く状態・版・操作の口・token・メモ・Review の対象版・review-kit・backlog（issuehub のリポジトリ） | 差し戻し | Claude Code 39 APPROVE · v8 NEEDS WORK（R-new47） · 40 NEEDS WORK（R-new48） · 41 APPROVE（R-new49） · v9 NEEDS WORK（R-new50） · 42 NEEDS WORK（R-new51） · 43 NEEDS WORK（R-new52） · 44 NEEDS WORK（R-new53） · 45 NEEDS WORK（R-new54） · 46 NEEDS WORK（R-new55） · 47 NEEDS WORK（R-new56） · 48 APPROVE（R-new57） · 49 APPROVE（R-new58） · v10 NEEDS WORK（R-new59） · 50 NEEDS WORK（R-new60） · 51 NEEDS WORK（R-new61） · 52 APPROVE（R-new62） · 53 APPROVE（R-new63） · v11 NEEDS WORK（R-new64） · 54 APPROVE（R-new65） · 55 NEEDS WORK（R-new66） · 56 APPROVE（R-new67） · 57 APPROVE（R-new68） · 58 APPROVE（R-new69） · v12 NEEDS WORK（R-new70） · 59 NEEDS WORK（R-new71） · 60 NEEDS WORK（R-new72） · 61 NEEDS WORK（R-new73） · 62 NEEDS WORK（R-new74） · 63 APPROVE（R-new75） · 64 APPROVE（R-new76） · v13 NEEDS WORK（R-new77） · 65 APPROVE（R-new78） · 66 NEEDS WORK（R-new79） · 67 NEEDS WORK（R-new80） · 68 NEEDS WORK（R-new81） · #5 · 人の確認: 認証と書き込みの口 |
 | PR | PR 3b | MCP・Gitea の webhook・PR の状態の表・Gitea と GitHub の定期の照会（issuehub のリポジトリ） | 未着手 | — · 人の確認: Gitea に webhook を足す |
 | PR | PR 4 | storage と添付・全文検索・埋め込み・ベクトル検索（issuehub のリポジトリ） | 統合 | P-new-issuehub-storage-search |
 | PR | PR 5 | 棚の画面（SPA。今の棚の画面を移す）と API・保存・forge の OAuth のログイン・自動の更新（issuehub のリポジトリ） | 未着手 | — · 人の確認: Gitea に OAuth2 のアプリ、GitHub に OAuth App を登録する |
