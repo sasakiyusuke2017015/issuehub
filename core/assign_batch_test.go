@@ -410,6 +410,52 @@ func TestAssignFlowsRebuildsLiftedImplAfterRangeShrinks(t *testing.T) {
 	if len(batch.Refusals) != 0 || !strings.Contains(batch.Writes["F-0002"], "| P-0003 |") {
 		t.Fatalf("P-0003 を F-0002 へ写していない: %v\n%s", batch.Refusals, batch.Writes["F-0002"])
 	}
+	// 狭まった F-0001 が残りの範囲で実装として持つ P-0004 (P-0005 の切り出し) は、作り直した覚えにも残る (R-new73 の N350 の形)。
+	// P-0005 を F-0002 へ写すのは、F-0001 が実装として持つので断る
+	records[3].Text += "| c2 | P-0004 | — | 実装 · 検証 |\n"
+	records = append(records, plan("P-0004", "| 分岐元 | P-0005 / PR 1 | |\n"), plan("P-0005", "| 回収 | I-0003 | |\n"))
+	batch, err1 = assignFlows(records, nil, nil, "", false)
+	seq, err2 = assignFlows(records, nil, nil, "", true)
+	if err1 != nil || err2 != nil || !reflect.DeepEqual(batch, seq) {
+		t.Fatalf("残りの範囲: batch と sequential が違う\nbatch: %v %+v\nseq: %v %+v", err1, batch, err2, seq)
+	}
+	if len(batch.Refusals) != 1 || !strings.HasPrefix(batch.Refusals[0], "P-0005: 別のフロー F-0001 ") {
+		t.Fatalf("P-0005 を F-0001 を挙げて断っていない: %v", batch.Refusals)
+	}
+}
+
+// 単独の CR を含む行と、行の頭が全角の空白の行が両方ある表で、CR の行を書き直した後に足すと、断りは全角の空白の行のほう
+// (フェンスか HTML の中) になる。CR の行が残る間の答え (単独の CR) を使い回さない (R-new73 の N350 の形)。
+func TestAssignFlowsAppendAfterRewrittenCRRow(t *testing.T) {
+	flow := "# F-0001: x\n\n| 項目 | 値 |\n|---|---|\n| 優先度 | P2 |\n| 状態 |  |\n| 作成日時 | 2026-12-11 10:00 JST |\n\n" +
+		"## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n\n## 問題\n\nx\n\n" +
+		"## 完了条件\n\n| ID | 条件 | 備考 |\n|---|---|---|\n| c1 | a | |\n\n" +
+		"## 起票の対応\n\n| 起票 | 条件 | 理由 | 確認 |\n|---|---|---|---|\n| I-0001 | c1 | 起票 | 2026-12-11 a |\n\n" +
+		"## 実施の対応\n\n| 条件 | 対象 | 行 | 役割 |\n|---|---|---|---|\n| c1 |\r P-0002 | — | 実装 · 検証 |\n" + ideoSpace + "| c1 | P-0004 | — | 実装 · 検証 |\n"
+	records := []Record{
+		{ID: "I-0001", Name: "I-0001-x", Kind: KindIssue, Text: NewIssueText("I-0001", "x", "P2", "2026-12-11 10:00 JST", "")},
+		{ID: "F-0001", Name: "F-0001-x", Kind: KindFlow, Text: flow},
+	}
+	for _, id := range []string{"P-0001", "P-0002", "P-0003", "P-0004"} {
+		lineage := "| 回収 | I-0001 | |\n"
+		if id == "P-0004" {
+			lineage = ""
+		}
+		records = append(records, Record{ID: id, Name: id + "-x", Kind: KindPlan,
+			Text: "# Plan: x\n\n| 項目 | 値 |\n|---|---|\n| ステータス |  |\n| 作成日時 | 2026-12-11 10:00 JST |\n\n" +
+				"## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n" + lineage + "\n" +
+				"## 進捗\n\n| 種類 | ID | 内容 | 状態 | 参照 |\n|---|---|---|---|---|\n| PR | PR 1 | a | 未着手 | — |\n| 検証 | 検証 1 | b | 未 | a・2099-12-31 |\n"})
+	}
+	batch, err1 := assignFlows(records, nil, nil, "", false)
+	seq, err2 := assignFlows(records, nil, nil, "", true)
+	if err1 != nil || err2 != nil || !reflect.DeepEqual(batch, seq) {
+		t.Fatalf("batch と sequential が違う\nbatch: %v %v\nseq: %v %v", err1, batch.Refusals, err2, seq.Refusals)
+	}
+	// 前提: P-0001 は CR で、P-0003 は全角の空白の行で断り、P-0002 は書き直した
+	if len(batch.Refusals) != 2 || !strings.Contains(batch.Refusals[0], loneCRMessage) || strings.Contains(batch.Refusals[1], loneCRMessage) ||
+		!strings.HasPrefix(batch.Refusals[1], "P-0003: ") || !strings.Contains(batch.Writes["P-0002"], "# Plan") {
+		t.Fatalf("断りの形が前提と違う: %v", batch.Refusals)
+	}
 }
 
 // withAssign は records に assignFlows の結果 (書き換えと作ったフロー) を当てた集まり。
@@ -554,6 +600,21 @@ func splitOwnerChainRecords(n int) []Record {
 	return records
 }
 
+// migratedChainRecords は chainManyFlowsRecords の鎖の Plan がどれも、移行で閉じたフロー F-9001 の起票 I-9001 を回収する集まり
+// (どれも確かめる前に断る。R-new74 の B360 の形 AM)。
+func migratedChainRecords(n int) []Record {
+	records := chainManyFlowsRecords(n)
+	for i, r := range records {
+		if r.Kind == KindPlan && r.ID != "P-9999" {
+			records[i].Text = strings.Replace(r.Text, "|---|---|---|\n", "|---|---|---|\n| 回収 | I-9001 | |\n", 1)
+		}
+	}
+	return append(records, Record{ID: "I-9001", Name: "I-9001-x", Kind: KindIssue, Text: NewIssueText("I-9001", "x", "", "", "")},
+		Record{ID: "F-9001", Name: "F-9001-x", Kind: KindFlow, Text: "# F-9001: x\n\n| 項目 | 値 |\n|---|---|\n\n" +
+			"## 起票の対応\n\n| 起票 | 条件 | 理由 | 確認 |\n|---|---|---|---|\n| I-9001 |  | 起票 | |\n\n" +
+			"## 移行\n\n2026-01-01 移行: 基準 0123456789abcdef0123456789abcdef01234567\n\n| 起票の状態 | Plan | 記録 |\n|---|---|---|\n| 解決済み | — | — |\n"})
+}
+
 // shrinkRecords は N300 の形 (完了条件の無いフローに c1 を足すと、c1 を名指しした実装の行の Plan が範囲から外れる) を n 組並べた
 // 集まり (R-new72 の B341 の形)。chain なら、外れる Plan を分岐元の鎖にする。組 k は、F-2k が P-a を c1 で実装し、起票 I-a (c2)
 // と やらない の起票を持つ。P-b が I-a を回収して F-2k に c1 を足し、P-a が範囲から外れる。P-a は別のフロー F-2k+1 の起票を回収する
@@ -592,7 +653,7 @@ func shrinkRecords(n int, chain bool) []Record {
 }
 
 // 実装の範囲から Plan が外れても、持ち上げた覚えはそのフローの分だけを作り直す (R-new72 の B341)。回収の起票が 2 本のフローに
-// 分かれる Plan は確かめる前に断るので、その祖先に覚えを置かない (B342)。どちらの形も、組の数を倍にすると手間は比例し、
+// 分かれる Plan と、起票のフローが移行で閉じた Plan は確かめる前に断るので、その祖先に覚えを置かない (B342・R-new74 の B360)。どちらの形も、組の数を倍にすると手間は比例し、
 // 結果は 1 本ずつの手順と同じ。
 func TestAssignFlowsShrinkAndSplitOwnersScansProportional(t *testing.T) {
 	forms := []struct {
@@ -601,6 +662,7 @@ func TestAssignFlowsShrinkAndSplitOwnersScansProportional(t *testing.T) {
 	}{
 		{"範囲から外れる組", func(n int) []Record { return shrinkRecords(n, false) }},
 		{"回収の起票が 2 本のフローの鎖", splitOwnerChainRecords},
+		{"回収の起票のフローが移行で閉じた鎖", migratedChainRecords},
 		{"両方", func(n int) []Record { return append(splitOwnerChainRecords(n), shrinkRecords(n, false)...) }},
 	}
 	for _, f := range forms {

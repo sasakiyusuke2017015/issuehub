@@ -34,11 +34,15 @@ func memoWrite(t *testing.T, rendered []Record, ids []string, salt *int) []Recor
 		at = append(at, i)
 	}
 	// store の書き込みと同じく、取り除きと Render を 1 つの導出で囲む
-	defer Derivation()()
-	for k, c := range StripSome(changed, next) {
-		next[at[k]] = c
-	}
-	out, _, err := Render(Input{Records: next})
+	var out []Record
+	err := InDerivation(func() error {
+		for k, c := range StripSome(changed, next) {
+			next[at[k]] = c
+		}
+		var err error
+		out, _, err = Render(Input{Records: next})
+		return err
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,6 +227,56 @@ func TestMemoOutsideDerivationStaysUnderLimit(t *testing.T) {
 	endMemoEpoch(e)
 	if n := planMemo.computes.Load() - before; n != 0 {
 		t.Fatalf("導出の中で読んだ Plan を %d 回読み直した", n)
+	}
+}
+
+// InDerivation の中で panic しても (net/http は handler の panic を拾ってプロセスを続ける)、導出の登録は残らず、その後の読みは
+// 上限の中に収まる (R-new73 の B350 の形)。
+func TestInDerivationEndsOnPanic(t *testing.T) {
+	defer func(n int) { memoMaxBytes = n }(memoMaxBytes)
+	memoMaxBytes = 1 << 16
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("panic が届いていない")
+			}
+		}()
+		_ = InDerivation(func() error {
+			ParsePlan(memoPlan("P-0001", "## 背景\n\n導出の中\n").Text, "P-0001-x")
+			panic("書き込みの途中で落ちる")
+		})
+	}()
+	memo.Lock()
+	active := len(memo.active)
+	memo.Unlock()
+	if active != 0 {
+		t.Fatalf("panic の後に導出の登録が %d 件残る", active)
+	}
+	// 導出を 1 つ進め、前の試験の導出が読んだ分を守る世代の外に出す
+	if _, _, err := Render(Input{Records: []Record{memoPlan("P-0001", "")}}); err != nil {
+		t.Fatal(err)
+	}
+	// 導出の外の読みは上限の中に収まる
+	for k := range 64 {
+		r := memoPlan("P-0002", "## 背景\n\n"+strings.Repeat(fmt.Sprintf("panic の後の外の本文 %d\n\n", k), 1000)) // 約 25 KB
+		ParsePlan(r.Text, r.Name)
+	}
+	if _, bytes, _ := memoStats(); bytes > memoMaxBytes+64<<10 {
+		t.Fatalf("panic の後に導出の外で読み続けると %d バイト (上限 %d)", bytes, memoMaxBytes)
+	}
+	// Render を続けても、持つ量は今と 1 つ前の導出の分で止まり、増え続けない
+	render := func(from, n int) int {
+		for k := from; k < from+n; k++ {
+			r := memoPlan("P-0003", "## 背景\n\n"+strings.Repeat(fmt.Sprintf("panic の後の本文 %d\n\n", k), 1000))
+			if _, _, err := Render(Input{Records: []Record{r}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_, bytes, _ := memoStats()
+		return bytes
+	}
+	if first, later := render(0, 16), render(16, 48); later > first+64<<10 {
+		t.Fatalf("panic の後に Render を続けると %d → %d バイトに増える", first, later)
 	}
 }
 

@@ -908,7 +908,10 @@ func assignFlows(records []Record, fresh map[string]bool, newFlowID func(issueSl
 	planIDs := append([]string{}, plans.Order...)
 	sort.Slice(planIDs, func(i, j int) bool { return CompareIDs(planIDs[i], planIDs[j]) < 0 })
 	children := childIndex(plans)
-	// 回収を確かめる Plan (回収の起票のフローが 1 本に決まる Plan)。起票が別々のフローに分かれる Plan は確かめる前に断るので入れない
+	closedByMigration := func(id string) bool { return state[id] != nil && parsed(id).Migration != nil }
+	// 回収を確かめる Plan (ほかのフローが実装として持つかを見るところまで進む Plan)。1 本ずつの手順は、それより前に次の順で断る:
+	// 回収の起票が別々のフローに分かれる (owners) → 起票のフローが移行で閉じた (copyRecovery の Migration)。どちらかに当たる
+	// Plan は入れない (確かめない Plan の祖先に覚えを置かない)
 	recovering := map[string]bool{}
 	for _, id := range planIDs {
 		owner := ""
@@ -923,6 +926,9 @@ func assignFlows(records []Record, fresh map[string]bool, newFlowID func(issueSl
 				delete(recovering, id)
 				break
 			}
+		}
+		if recovering[id] && closedByMigration(owner) {
+			delete(recovering, id)
 		}
 	}
 	origPlanText := maps.Clone(planText)
@@ -1041,7 +1047,7 @@ func assignFlows(records []Record, fresh map[string]bool, newFlowID func(issueSl
 						}
 					}
 				}
-			} else if lift != nil {
+			} else if lift != nil && recovering[planID] {
 				for id := range lift.flows(planID) {
 					if id != flowID {
 						otherImpl = append(otherImpl, id)

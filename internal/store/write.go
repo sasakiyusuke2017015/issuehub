@@ -361,10 +361,7 @@ func (s *Store) writeTx(ctx context.Context, tx pgx.Tx, project string, op write
 	}
 	w := &writer{ctx: ctx, tx: tx, p: p, m: m, op: op, pend: map[string]*pending{}, created: map[string]string{}}
 	// 生成物の取り除き・回収の写し・Render を 1 つの導出にする (Render の前に読んだ本文を、上限を超えても Render まで守る)
-	end := core.Derivation()
-	err = w.apply(changes, images)
-	end()
-	if err != nil {
+	if err := core.InDerivation(func() error { return w.apply(changes, images) }); err != nil {
 		return WriteResult{}, nil, err
 	}
 	return w.commit()
