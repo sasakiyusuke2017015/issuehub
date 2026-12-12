@@ -129,4 +129,4 @@ verdict: APPROVE
 
 取り込んだ側（Claude Code）が書く。
 
-- N370: 見送らずに直す（起票しない）。重複除けの比べを `assignScans` に数え、直しを `contains` に戻すと試験が落ちる形にする
+- N370: 見送らずに直した（起票しない）。直した版は 2f897cce0fc9085a6e14a9995ebbc9b5a894dfb1。`contains` が見た要素の数を `containsScans` に数え、[core/assign_batch_test.go](../../core/assign_batch_test.go) の `TestAssignFlowsMergeRowsOwnersScansProportional` は `assignScans` と `containsScans` の和の伸びを見る。重複除けを `contains(owners, f)` に戻した写しでは「別々のフローの起票」の形が 20,524 → 81,024 で落ちる
