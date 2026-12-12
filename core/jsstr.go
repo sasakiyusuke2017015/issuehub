@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"unicode/utf16"
 	"unicode/utf8"
 )
@@ -206,7 +207,11 @@ func isHeadingLine(l string, min, max int) bool {
 	return n < len(l) && isJSSpace(r)
 }
 
+// containsScans は contains が見た要素の数 (試験が、並びを毎回見直す重複除けの二乗を数で見つける)。
+var containsScans atomic.Int64
+
 func contains(list []string, s string) bool {
+	containsScans.Add(int64(len(list)))
 	for _, x := range list {
 		if x == s {
 			return true

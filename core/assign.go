@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync/atomic"
 )
@@ -281,19 +282,25 @@ func addImpl(out map[string]*rowRange, planID string, rows []string, branches *b
 // 実装の範囲に入った Plan から、分岐元の祖先のうち一番近い cand へ跳んで持ち上げる。cand が既に持つフローはその先の cand も
 // 持つので、cand とフローの組ごとに 1 回で止まる。cand でない祖先には覚えを置かないので、確かめない鎖の祖先と全フローの組は作らない。
 // 分岐元の循環 (強連結成分) は 1 つの組にまとめる (組のどの Plan からも同じ子孫に届く)。
-// 一番近い cand の祖先の並び (candUp) は、親が 1 つで cand でない組では親の並びを共有する。同じフローで同じ並びを 2 度積まない
-// (合流した後に分かれる分岐元では、多くの子が同じ並びに届く。並びを積むたびに、並びの cand を全部見直すことになる)。
+//
+// 一番近い cand の祖先の集まりは、和を写して作らずに「節」の組み立てで持つ。節は cand の組 1 つ (葉) か、2 つ以上の節の和で、
+// 同じ子の集まりの和は 1 つの節にまとめる。組の節は親ごとの節 (cand の親は葉、cand でない親はその親の節) の和で、空の節を除いて
+// 1 つしか残らなければその節をそのまま使う。合流した後に分かれる分岐元でも、多くの子が同じ節を指す (親が 2 つ以上でも、
+// ほかの親が何も足さなければ同じ節)。持ち上げはフローごとに同じ節を 1 度だけ開くので、1 本のフローの手間は届く節と節の子の数で決まる。
 type liftIndex struct {
 	comp   map[string]int    // Plan → 組の番号
 	up     [][]int           // 組 → 分岐元の親の組
 	cand   []bool            // 組に cand の Plan がある
-	candUp [][]int           // 組 → 一番近い cand の祖先の組 (自分を含まない)
-	from   []int             // 組 → candUp の並びを作った組 (並びを共有する組は同じ値)
-	done   []bool            // candUp を導いた
+	node   []int             // 組 → 一番近い cand の祖先 (自分を含まない) の節。空なら -1
+	done   []bool            // node を導いた
+	leaf   []int             // 節 → 葉なら cand の組、和なら -1
+	kids   [][]int           // 節 → 和の子の節
+	leafOf map[int]int       // cand の組 → 葉の節
+	sumOf  map[string]int    // 和の子の集まり (並べた番号) → 節
 	under  []map[string]bool // cand の組 → 子孫のどれかを実装として持つフロー
 	held   map[string][]int  // フロー → under にそのフローを持つ cand の組 (drop がそのフローの分だけを消す)
-	pushed map[string][]int  // フロー → そのフローで candUp の並びを積んだ、並びを作った組 (drop が消す)
-	seen   map[[2]int]bool   // (並びを作った組, フローの番号) を積んだか
+	pushed map[string][]int  // フロー → そのフローで開いた節 (drop が消す)
+	seen   map[[2]int]bool   // (節, フローの番号) を開いたか
 	flowNo map[string]int    // フロー → 番号
 }
 
@@ -308,7 +315,8 @@ func newLiftIndex(plans *Plans, children map[string][]string, cand map[string]bo
 		}
 	}
 	// 強連結成分 (Tarjan を積みで書いたもの)。辺は子から分岐元の親へ
-	l := &liftIndex{comp: map[string]int{}, held: map[string][]int{}, pushed: map[string][]int{}, seen: map[[2]int]bool{}, flowNo: map[string]int{}}
+	l := &liftIndex{comp: map[string]int{}, leafOf: map[int]int{}, sumOf: map[string]int{},
+		held: map[string][]int{}, pushed: map[string][]int{}, seen: map[[2]int]bool{}, flowNo: map[string]int{}}
 	order, low := map[string]int{}, map[string]int{}
 	onStack := map[string]bool{}
 	stack := []string{}
@@ -364,8 +372,7 @@ func newLiftIndex(plans *Plans, children map[string][]string, cand map[string]bo
 	assignScans.Add(int64(len(l.comp)))
 	l.up = make([][]int, n)
 	l.cand = make([]bool, n)
-	l.candUp = make([][]int, n)
-	l.from = make([]int, n)
+	l.node = make([]int, n)
 	l.done = make([]bool, n)
 	l.under = make([]map[string]bool, n)
 	seen := map[[2]int]bool{}
@@ -383,38 +390,62 @@ func newLiftIndex(plans *Plans, children map[string][]string, cand map[string]bo
 	return l
 }
 
-// candUpOf は組 s の一番近い cand の祖先の組。親が 1 つで cand でなければ、親の答えをそのまま使う (写さない)。
-func (l *liftIndex) candUpOf(s int) []int {
+// leafNode は cand の組 c の葉の節。
+func (l *liftIndex) leafNode(c int) int {
+	if x, ok := l.leafOf[c]; ok {
+		return x
+	}
+	x := len(l.leaf)
+	l.leaf = append(l.leaf, c)
+	l.kids = append(l.kids, nil)
+	l.leafOf[c] = x
+	return x
+}
+
+// nodeOf は組 s の一番近い cand の祖先の節 (空なら -1)。親ごとの節のうち空でないものが 1 つなら、その節をそのまま使い、
+// 2 つ以上なら、同じ子の集まりの和の節を使い回す (子の集まりごとに 1 つだけ作る)。
+func (l *liftIndex) nodeOf(s int) int {
 	if l.done[s] {
-		return l.candUp[s]
+		return l.node[s]
 	}
 	l.done[s] = true
-	assignScans.Add(1)
-	var out []int
-	l.from[s] = s
-	if len(l.up[s]) == 1 && !l.cand[l.up[s][0]] {
-		out = l.candUpOf(l.up[s][0])
-		l.from[s] = l.from[l.up[s][0]]
-	} else {
-		seen := map[int]bool{}
-		add := func(c int) {
-			if !seen[c] {
-				seen[c] = true
-				out = append(out, c)
-			}
+	assignScans.Add(int64(1 + len(l.up[s])))
+	var parts []int
+	have := map[int]bool{}
+	for _, p := range l.up[s] {
+		x := -1
+		if l.cand[p] {
+			x = l.leafNode(p)
+		} else {
+			x = l.nodeOf(p)
 		}
-		for _, p := range l.up[s] {
-			if l.cand[p] {
-				add(p)
-				continue
-			}
-			for _, c := range l.candUpOf(p) {
-				add(c)
-			}
+		if x >= 0 && !have[x] {
+			have[x] = true
+			parts = append(parts, x)
 		}
 	}
-	l.candUp[s] = out
-	return out
+	x := -1
+	switch len(parts) {
+	case 0:
+	case 1:
+		x = parts[0]
+	default:
+		slices.Sort(parts)
+		var key strings.Builder
+		for _, p := range parts {
+			key.WriteString(strconv.Itoa(p))
+			key.WriteByte(',')
+		}
+		var ok bool
+		if x, ok = l.sumOf[key.String()]; !ok {
+			x = len(l.leaf)
+			l.leaf = append(l.leaf, -1)
+			l.kids = append(l.kids, parts)
+			l.sumOf[key.String()] = x
+		}
+	}
+	l.node[s] = x
+	return x
 }
 
 // mark は Plan pid を実装として持つフロー f を、pid と祖先の cand へ持ち上げる。
@@ -429,26 +460,31 @@ func (l *liftIndex) mark(pid, f string) {
 		l.flowNo[f] = no
 	}
 	stack := []int{}
-	// up は組 x の一番近い cand の祖先の並びを積む。同じ並びをこのフローで積んだことがあれば、並びの cand はもう持ち上げてある
-	up := func(x int) {
-		list := l.candUpOf(x)
-		key := [2]int{l.from[x], no}
+	// open は節 x を開く。このフローで開いたことがあれば、節の下の cand はもう持ち上げてある
+	open := func(x int) {
 		assignScans.Add(1)
-		if len(list) == 0 || l.seen[key] {
+		if x < 0 || l.seen[[2]int{x, no}] {
 			return
 		}
-		l.seen[key] = true
-		l.pushed[f] = append(l.pushed[f], l.from[x])
-		stack = append(stack, list...)
+		l.seen[[2]int{x, no}] = true
+		l.pushed[f] = append(l.pushed[f], x)
+		stack = append(stack, x)
 	}
 	if l.cand[s] {
-		stack = append(stack, s)
+		open(l.leafNode(s))
 	} else {
-		up(s)
+		open(l.nodeOf(s))
 	}
 	for len(stack) > 0 {
-		c := stack[len(stack)-1]
+		x := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
+		c := l.leaf[x]
+		if c < 0 {
+			for _, k := range l.kids[x] {
+				open(k)
+			}
+			continue
+		}
 		assignScans.Add(1)
 		if l.under[c][f] {
 			continue
@@ -458,7 +494,7 @@ func (l *liftIndex) mark(pid, f string) {
 		}
 		l.under[c][f] = true
 		l.held[f] = append(l.held[f], c)
-		up(c)
+		open(l.nodeOf(c))
 	}
 }
 

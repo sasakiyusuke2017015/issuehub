@@ -774,8 +774,45 @@ func manyOwnersRecords(n int) []Record {
 	return append(records, widePlan("P-4000", lineage, 2))
 }
 
-// 合流した後に分かれる分岐元 (B390)・親の行ごとの実装 (B392)・別々のフローの起票の回収 (B393) でも、形の大きさを倍にすると
-// 手間は比例し、結果は 1 本ずつの手順と同じ。
+// mergeSplitExtraParentRecords は mergeSplitRecords の子 (grand なら、子ごとに足した孫) が、cand の祖先を持たない P-3999 を
+// もう 1 つの分岐元の親に持つ形 (R-new79 の B400 の D1・D1b。親が 2 つでも、ほかの親は cand の祖先を足さない)。
+func mergeSplitExtraParentRecords(grand bool) func(n int) []Record {
+	return func(n int) []Record {
+		records := append(mergeSplitRecords(n), widePlan("P-3999", "", 2))
+		for i, r := range records {
+			if !grand && r.Kind == KindPlan && r.ID > "P-4000" && r.ID < "P-5000" {
+				records[i].Text = strings.Replace(r.Text, "|\n\n## 進捗", "|\n| 分岐元 | P-3999 / PR 1 | |\n\n## 進捗", 1)
+			}
+		}
+		for j := 1; grand && j <= n; j++ {
+			records = append(records, widePlan(fmt.Sprintf("P-%04d", 6000+j), fmt.Sprintf("| 分岐元 | P-%04d / PR 1 | |\n| 分岐元 | P-3999 / PR 1 | |\n", 4000+j), 2))
+		}
+		return records
+	}
+}
+
+// manyParentsManyFlowsRecords は R-new79 の D5b の形。cand の P-0001 の行 k を cand でない P-(2000+k) が切り出し、P-4000 が
+// その全部を分岐元の親に持つ。P-4000 の行 i を切り出した P-(4000+i) は P-3999 (cand の祖先を持たない) も親に持ち、
+// フロー F-(5000+i) が 1 本ずつ実装する。
+func manyParentsManyFlowsRecords(n int) []Record {
+	records := append(wideTail(), issueFlow(1)...)
+	records = append(records, widePlan("P-0001", "| 回収 | I-0001 | |\n", n), widePlan("P-3999", "", 1))
+	g := ""
+	for k := 1; k <= n; k++ {
+		records = append(records, widePlan(fmt.Sprintf("P-%04d", 2000+k), fmt.Sprintf("| 分岐元 | P-0001 / PR %d | |\n", k), 1))
+		g += fmt.Sprintf("| 分岐元 | P-%04d / PR 1 | |\n", 2000+k)
+	}
+	records = append(records, widePlan("P-4000", g, n))
+	for i := 1; i <= n; i++ {
+		records = append(records, widePlan(fmt.Sprintf("P-%04d", 4000+i), fmt.Sprintf("| 分岐元 | P-4000 / PR %d | |\n| 分岐元 | P-3999 / PR 1 | |\n", i), 1))
+		records = append(records, implFlow(5000+i, fmt.Sprintf("| c1 | P-%04d | — | 実装 · 検証 |\n", 4000+i))...)
+	}
+	return records
+}
+
+// 合流した後に分かれる分岐元 (B390。子か孫が親をもう 1 つ持つ形も: B400)・親の多い組を通るフローが多い形 (B400)・
+// 親の行ごとの実装 (B392)・別々のフローの起票の回収 (B393) でも、形の大きさを倍にすると手間は比例し、結果は 1 本ずつの手順と同じ。
+// 手間には contains が見た要素の数も入れる (重複除けを並びの見直しに戻すと二乗になって落ちる)。
 func TestAssignFlowsMergeRowsOwnersScansProportional(t *testing.T) {
 	forms := []struct {
 		name    string
@@ -784,6 +821,15 @@ func TestAssignFlowsMergeRowsOwnersScansProportional(t *testing.T) {
 	}{
 		{"合流した後に分かれる", mergeSplitRecords, func(n int, rs []string) bool {
 			return len(rs) == n && strings.Contains(rs[0], "F-9002") && strings.Contains(rs[n-1], "F-9002")
+		}},
+		{"合流した後に分かれる子がもう 1 つ親を持つ", mergeSplitExtraParentRecords(false), func(n int, rs []string) bool {
+			return len(rs) == n && strings.Contains(rs[0], "F-9002") && strings.Contains(rs[n-1], "F-9002")
+		}},
+		{"合流した後に分かれる孫がもう 1 つ親を持つ", mergeSplitExtraParentRecords(true), func(n int, rs []string) bool {
+			return len(rs) == n && strings.Contains(rs[0], "F-9002") && strings.Contains(rs[n-1], "F-9002")
+		}},
+		{"親の多い組を通るフローが多い", manyParentsManyFlowsRecords, func(n int, rs []string) bool {
+			return len(rs) == 1 && strings.Contains(rs[0], "F-5001 / F-5002") && strings.Contains(rs[0], fmt.Sprintf("F-%04d", 5000+n))
 		}},
 		{"親の行ごとの実装", rowSplitRecords, func(n int, rs []string) bool {
 			return len(rs) == 1 && strings.Contains(rs[0], "F-9002")
@@ -797,12 +843,12 @@ func TestAssignFlowsMergeRowsOwnersScansProportional(t *testing.T) {
 	for _, f := range forms {
 		scans := func(n int) int64 {
 			records := f.records(n)
-			before := assignScans.Load()
+			before := assignScans.Load() + containsScans.Load()
 			res, err := assignFlows(records, nil, nil, "", false)
 			if err != nil || !f.refuse(n, res.Refusals) || len(res.Writes) != 2 || !strings.Contains(res.Writes["F-9999"], "| P-9999 |") {
-				t.Fatalf("%s %d: %v %v %d", f.name, n, err, res.Refusals, len(res.Writes))
+				t.Fatalf("%s %d: %v %.300v %d", f.name, n, err, res.Refusals, len(res.Writes))
 			}
-			return assignScans.Load() - before
+			return assignScans.Load() + containsScans.Load() - before
 		}
 		base := scans(200)
 		if double := scans(400); double > base*22/10 {
