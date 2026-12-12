@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math/rand"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -810,9 +811,162 @@ func manyParentsManyFlowsRecords(n int) []Record {
 	return records
 }
 
-// 合流した後に分かれる分岐元 (B390。子か孫が親をもう 1 つ持つ形も: B400)・親の多い組を通るフローが多い形 (B400)・
-// 親の行ごとの実装 (B392)・別々のフローの起票の回収 (B393) でも、形の大きさを倍にすると手間は比例し、結果は 1 本ずつの手順と同じ。
-// 手間には contains が見た要素の数も入れる (重複除けを並びの見直しに戻すと二乗になって落ちる)。
+// nestedSameCandsRecords は R-new80 の D6 の形。cand は P-0001 と P-0002 の 2 つだけ。P-1001 は両方を、P-(1000+k) は
+// P-(1000+k-1) と P-0002 を分岐元の親に持つ (どれも届く cand は同じ 2 つ)。P-4000 が P-1001〜P-(1000+n) を親に持ち、
+// P-4000 の行 i を切り出した P-(4000+i) をフロー F-(5000+i) が 1 本ずつ実装する。
+func nestedSameCandsRecords(n int) []Record {
+	records := append(wideTail(), issueFlow(1)...)
+	records = append(records, issueFlow(2)...)
+	records = append(records, widePlan("P-0001", "| 回収 | I-0001 | |\n", 1), widePlan("P-0002", "| 回収 | I-0002 | |\n", n+1))
+	y := ""
+	for k := 1; k <= n; k++ {
+		lineage := fmt.Sprintf("| 分岐元 | P-0002 / PR %d | |\n", k)
+		if k == 1 {
+			lineage += "| 分岐元 | P-0001 / PR 1 | |\n"
+		} else {
+			lineage += fmt.Sprintf("| 分岐元 | P-%04d / PR 1 | |\n", 1000+k-1)
+		}
+		records = append(records, widePlan(fmt.Sprintf("P-%04d", 1000+k), lineage, 2))
+		y += fmt.Sprintf("| 分岐元 | P-%04d / PR 2 | |\n", 1000+k)
+	}
+	records = append(records, widePlan("P-4000", y, n))
+	for i := 1; i <= n; i++ {
+		records = append(records, widePlan(fmt.Sprintf("P-%04d", 4000+i), fmt.Sprintf("| 分岐元 | P-4000 / PR %d | |\n", i), 1))
+		records = append(records, implFlow(5000+i, fmt.Sprintf("| c1 | P-%04d | — | 実装 · 検証 |\n", 4000+i))...)
+	}
+	return records
+}
+
+// candCombosRecords は R-new81 の E1 (k=2)・E1tri (k=3) の形。cand P-0001〜P-m の k 個の組み合わせごとに、その k 個の行を
+// 切り出す P-(1000+q) を置き (組み合わせが n 個以上になる最小の m)、P-0999 がその全部を分岐元の親に持つ。P-0999 の行 i を
+// 切り出した P-(5000+i) をフロー F-(7000+i) が 1 本ずつ実装する (n 本)。
+func candCombosRecords(k int) func(n int) []Record {
+	return func(n int) []Record {
+		m := k
+		for choose(m, k) < n {
+			m++
+		}
+		var combos [][]int
+		var pick func(start int, cur []int)
+		pick = func(start int, cur []int) {
+			if len(cur) == k {
+				combos = append(combos, slices.Clone(cur))
+				return
+			}
+			for i := start; i <= m; i++ {
+				pick(i+1, append(cur, i))
+			}
+		}
+		pick(1, nil)
+		rowsOf, used := make([]int, m+1), make([]int, m+1)
+		for _, c := range combos {
+			for _, a := range c {
+				rowsOf[a]++
+			}
+		}
+		records := wideTail()
+		for i := 1; i <= m; i++ {
+			records = append(records, issueFlow(i)...)
+			records = append(records, widePlan(fmt.Sprintf("P-%04d", i), fmt.Sprintf("| 回収 | I-%04d | |\n", i), rowsOf[i]))
+		}
+		g := ""
+		for q, c := range combos {
+			lineage := ""
+			for _, a := range c {
+				used[a]++
+				lineage += fmt.Sprintf("| 分岐元 | P-%04d / PR %d | |\n", a, used[a])
+			}
+			records = append(records, widePlan(fmt.Sprintf("P-%04d", 1000+q+1), lineage, 1))
+			g += fmt.Sprintf("| 分岐元 | P-%04d / PR 1 | |\n", 1000+q+1)
+		}
+		records = append(records, widePlan("P-0999", g, n))
+		for i := 1; i <= n; i++ {
+			records = append(records, widePlan(fmt.Sprintf("P-%04d", 5000+i), fmt.Sprintf("| 分岐元 | P-0999 / PR %d | |\n", i), 1))
+			records = append(records, implFlow(7000+i, fmt.Sprintf("| c1 | P-%04d | — | 実装 · 検証 |\n", 5000+i))...)
+		}
+		return records
+	}
+}
+
+// choose は m 個から k 個を選ぶ組み合わせの数。
+func choose(m, k int) int {
+	c := 1
+	for i := range k {
+		c = c * (m - i) / (i + 1)
+	}
+	return c
+}
+
+// growingChainRecords は R-new81 の E3 の形。P-(2000+k) は cand の P-k と P-(2000+k-1) を分岐元の親に持ち (段ごとに届く cand が
+// 1 つずつ増える)、F-9002 が一番下の P-(2000+n) を実装する。
+func growingChainRecords(n int) []Record {
+	records := wideTail()
+	for i := 1; i <= n; i++ {
+		records = append(records, issueFlow(i)...)
+		records = append(records, widePlan(fmt.Sprintf("P-%04d", i), fmt.Sprintf("| 回収 | I-%04d | |\n", i), 1))
+		lineage := fmt.Sprintf("| 分岐元 | P-%04d / PR 1 | |\n", i)
+		if i > 1 {
+			lineage += fmt.Sprintf("| 分岐元 | P-%04d / PR 1 | |\n", 2000+i-1)
+		}
+		records = append(records, widePlan(fmt.Sprintf("P-%04d", 2000+i), lineage, 1))
+	}
+	return append(records, implFlow(9002, fmt.Sprintf("| c1 | P-%04d | — | 実装 · 検証 |\n", 2000+n))...)
+}
+
+// chainsTimesCandsRecords は R-new81 の E5 の形。h 本の 3 段の鎖 (段ごとに cand を 1 つ足す) と cand m 本 (h = m = √n)。
+// P-(3000+q) は鎖 i の一番下と cand P-j を親に持ち、P-0999 がその全部を親に持つ。P-0999 の行を切り出した子をフロー n 本が 1 本ずつ実装する。
+func chainsTimesCandsRecords(n int) []Record {
+	h := 1
+	for h*h < n {
+		h++
+	}
+	m := h
+	records := wideTail()
+	cand := func(id, rows int) {
+		records = append(records, issueFlow(id)...)
+		records = append(records, widePlan(fmt.Sprintf("P-%04d", id), fmt.Sprintf("| 回収 | I-%04d | |\n", id), rows))
+	}
+	for j := 1; j <= m; j++ {
+		cand(j, h)
+	}
+	for i := 1; i <= h; i++ {
+		base := 100 + 3*i
+		for k := range 3 {
+			cand(base+k, 1)
+			lineage := fmt.Sprintf("| 分岐元 | P-%04d / PR 1 | |\n", base+k)
+			if k > 0 {
+				lineage += fmt.Sprintf("| 分岐元 | P-%04d / PR 1 | |\n", 2000+3*i+k-1)
+			}
+			rows := 1
+			if k == 2 {
+				rows = m
+			}
+			records = append(records, widePlan(fmt.Sprintf("P-%04d", 2000+3*i+k), lineage, rows))
+		}
+	}
+	g := ""
+	q := 0
+	for i := 1; i <= h; i++ {
+		for j := 1; j <= m; j++ {
+			q++
+			records = append(records, widePlan(fmt.Sprintf("P-%04d", 3000+q), fmt.Sprintf("| 分岐元 | P-%04d / PR %d | |\n| 分岐元 | P-%04d / PR %d | |\n", 2000+3*i+2, j, j, i), 1))
+			g += fmt.Sprintf("| 分岐元 | P-%04d / PR 1 | |\n", 3000+q)
+		}
+	}
+	records = append(records, widePlan("P-0999", g, n))
+	for i := 1; i <= n; i++ {
+		records = append(records, widePlan(fmt.Sprintf("P-%04d", 5000+i), fmt.Sprintf("| 分岐元 | P-0999 / PR %d | |\n", i), 1))
+		records = append(records, implFlow(7000+i, fmt.Sprintf("| c1 | P-%04d | — | 実装 · 検証 |\n", 5000+i))...)
+	}
+	return records
+}
+
+// 回収の写しの手間 (assignScans・contains が見た要素の数・bitset の語の数の和) は、分岐元の形によらず
+// 「(Plan の数 + フローの数) × cand の数 ÷ 64 (切り上げ) + 断りの数と断りが挙げたフローの数 + 書いた本文のバイト数」の定数倍に収まり、
+// 結果は 1 本ずつの手順と同じ。形は、合流した後に分かれる分岐元 (B390。子か孫が親をもう 1 つ持つ形も: B400)・親の多い組を通る
+// フローが多い形 (B400)・届く cand が同じで入れ子だけが違う祖先 (B410)・親ごとに違う cand の組み合わせを持つ組を多くのフローが通る形と、
+// 鎖を掛け合わせた形 (B420)・段ごとに cand が増える鎖・親の行ごとの実装 (B392)・別々のフローの起票の回収 (B393)。
+// contains を数えるので、重複除けを並びの見直しに戻すと二乗になって落ちる。
 func TestAssignFlowsMergeRowsOwnersScansProportional(t *testing.T) {
 	forms := []struct {
 		name    string
@@ -839,20 +993,50 @@ func TestAssignFlowsMergeRowsOwnersScansProportional(t *testing.T) {
 			return len(rs) == 1 && strings.Count(rs[0], "F-0001") == 1 &&
 				strings.Index(rs[0], "F-0001") < strings.Index(rs[0], "F-0002") && strings.Contains(rs[0], fmt.Sprintf("F-%04d", n))
 		}},
+		{"届く cand が同じで入れ子だけが違う祖先", nestedSameCandsRecords, func(n int, rs []string) bool {
+			return len(rs) == 2 && strings.Contains(rs[0], "F-5001 / F-5002") && strings.Contains(rs[1], fmt.Sprintf("F-%04d", 5000+n))
+		}},
+		{"2 つの cand の組み合わせの組を多くのフローが通る", candCombosRecords(2), func(n int, rs []string) bool {
+			return len(rs) > 0 && strings.Contains(rs[0], "F-7001 / F-7002")
+		}},
+		{"3 つの cand の組み合わせの組を多くのフローが通る", candCombosRecords(3), func(n int, rs []string) bool {
+			return len(rs) > 0 && strings.Contains(rs[0], "F-7001 / F-7002")
+		}},
+		{"鎖と cand を掛け合わせた組を多くのフローが通る", chainsTimesCandsRecords, func(n int, rs []string) bool {
+			return len(rs) > 0 && strings.Contains(rs[0], "F-7001 / F-7002")
+		}},
+		{"段ごとに cand が増える鎖", growingChainRecords, func(n int, rs []string) bool {
+			return len(rs) == n && strings.Contains(rs[0], "F-9002") && strings.Contains(rs[n-1], "F-9002")
+		}},
 	}
 	for _, f := range forms {
-		scans := func(n int) int64 {
+		for _, n := range []int{400, 800} {
 			records := f.records(n)
-			before := assignScans.Load() + containsScans.Load()
+			plansFlows, cands := 0, 0
+			for _, r := range records {
+				if r.Kind == KindPlan || r.Kind == KindFlow {
+					plansFlows++
+				}
+				if r.Kind == KindPlan && strings.Contains(r.Text, "| 回収 |") {
+					cands++
+				}
+			}
+			before := assignScans.Load() + containsScans.Load() + bitsetWords.Load()
 			res, err := assignFlows(records, nil, nil, "", false)
+			work := assignScans.Load() + containsScans.Load() + bitsetWords.Load() - before
 			if err != nil || !f.refuse(n, res.Refusals) || len(res.Writes) != 2 || !strings.Contains(res.Writes["F-9999"], "| P-9999 |") {
 				t.Fatalf("%s %d: %v %.300v %d", f.name, n, err, res.Refusals, len(res.Writes))
 			}
-			return assignScans.Load() + containsScans.Load() - before
-		}
-		base := scans(200)
-		if double := scans(400); double > base*22/10 {
-			t.Errorf("%s: 形を倍にすると %d → %d", f.name, base, double)
+			out := 0
+			for _, r := range res.Refusals {
+				out += 1 + strings.Count(r, "F-")
+			}
+			for _, w := range res.Writes {
+				out += len(w)
+			}
+			if bound := int64(plansFlows*((cands+63)/64) + out); work > 10*bound {
+				t.Errorf("%s %d: 手間 %d が上限の式 %d の 10 倍を超える", f.name, n, work, bound)
+			}
 		}
 		records := f.records(20)
 		batch, err1 := assignFlows(records, nil, nil, "", false)

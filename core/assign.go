@@ -3,10 +3,10 @@ package core
 import (
 	"fmt"
 	"maps"
+	"math/bits"
 	"reflect"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"sync/atomic"
 )
@@ -279,30 +279,23 @@ func addImpl(out map[string]*rowRange, planID string, rows []string, branches *b
 }
 
 // liftIndex は「Plan とその分岐元の子孫のどれかを実装として持つフロー」を、回収を確かめる Plan (cand) についてだけ覚える。
-// 実装の範囲に入った Plan から、分岐元の祖先のうち一番近い cand へ跳んで持ち上げる。cand が既に持つフローはその先の cand も
-// 持つので、cand とフローの組ごとに 1 回で止まる。cand でない祖先には覚えを置かないので、確かめない鎖の祖先と全フローの組は作らない。
+// cand でない祖先には覚えを置かないので、確かめない鎖の祖先と全フローの組は作らない。
 // 分岐元の循環 (強連結成分) は 1 つの組にまとめる (組のどの Plan からも同じ子孫に届く)。
 //
-// 一番近い cand の祖先の集まりは、和を写して作らずに「節」の組み立てで持つ。節は cand の組 1 つ (葉) か、2 つ以上の節の和で、
-// 同じ子の集まりの和は 1 つの節にまとめる。組の節は親ごとの節 (cand の親は葉、cand でない親はその親の節) の和で、空の節を除いて
-// 1 つしか残らなければその節をそのまま使う。合流した後に分かれる分岐元でも、多くの子が同じ節を指す (親が 2 つ以上でも、
-// ほかの親が何も足さなければ同じ節)。持ち上げはフローごとに同じ節を 1 度だけ開くので、1 本のフローの手間は届く節と節の子の数で決まる。
+// 組ごとに、自分と分岐元の祖先のうち cand の組の集まり (reach) を bitset で 1 度だけ求める (祖先の組から順に、親の集まりの OR に、
+// 自分が cand なら自分のビットを足す。フローには依らない)。フローの持ち上げは、実装の範囲の Plan の組の reach の OR (lifted) で、
+// 新しく立ったビットの cand にフローを足す。手間は、組の数 × cand の数 ÷ 64 と、範囲の Plan の数 × cand の数 ÷ 64 と、
+// 持ち上げた cand とフローの組の数で決まり、分岐元の形には依らない。
 type liftIndex struct {
-	comp   map[string]int    // Plan → 組の番号
-	up     [][]int           // 組 → 分岐元の親の組
-	cand   []bool            // 組に cand の Plan がある
-	node   []int             // 組 → 一番近い cand の祖先 (自分を含まない) の節。空なら -1
-	done   []bool            // node を導いた
-	leaf   []int             // 節 → 葉なら cand の組、和なら -1
-	kids   [][]int           // 節 → 和の子の節
-	leafOf map[int]int       // cand の組 → 葉の節
-	sumOf  map[string]int    // 和の子の集まり (並べた番号) → 節
-	under  []map[string]bool // cand の組 → 子孫のどれかを実装として持つフロー
-	held   map[string][]int  // フロー → under にそのフローを持つ cand の組 (drop がそのフローの分だけを消す)
-	pushed map[string][]int  // フロー → そのフローで開いた節 (drop が消す)
-	seen   map[[2]int]bool   // (節, フローの番号) を開いたか
-	flowNo map[string]int    // フロー → 番号
+	comp   map[string]int      // Plan → 組の番号 (祖先の組ほど小さい)
+	bit    []int               // 組 → cand のビットの番号 (cand でなければ -1)
+	reach  [][]uint64          // 組 → 自分と祖先の cand のビット (無ければ nil。同じ集まりは 1 つの slice を共有する。書き換えない)
+	under  []map[string]bool   // ビット → 持ち上げたフロー
+	lifted map[string][]uint64 // フロー → 持ち上げたビット
 }
+
+// bitsetWords は liftIndex が bitset の語を読み書きした数 (試験が、組と範囲の数 × cand の数 ÷ 64 に収まることを見る)。
+var bitsetWords atomic.Int64
 
 func newLiftIndex(plans *Plans, children map[string][]string, cand map[string]bool) *liftIndex {
 	parents := map[string][]string{}
@@ -315,8 +308,7 @@ func newLiftIndex(plans *Plans, children map[string][]string, cand map[string]bo
 		}
 	}
 	// 強連結成分 (Tarjan を積みで書いたもの)。辺は子から分岐元の親へ
-	l := &liftIndex{comp: map[string]int{}, leafOf: map[int]int{}, sumOf: map[string]int{},
-		held: map[string][]int{}, pushed: map[string][]int{}, seen: map[[2]int]bool{}, flowNo: map[string]int{}}
+	l := &liftIndex{comp: map[string]int{}, lifted: map[string][]uint64{}}
 	order, low := map[string]int{}, map[string]int{}
 	onStack := map[string]bool{}
 	stack := []string{}
@@ -370,156 +362,115 @@ func newLiftIndex(plans *Plans, children map[string][]string, cand map[string]bo
 		}
 	}
 	assignScans.Add(int64(len(l.comp)))
-	l.up = make([][]int, n)
-	l.cand = make([]bool, n)
-	l.node = make([]int, n)
-	l.done = make([]bool, n)
-	l.under = make([]map[string]bool, n)
+	up := make([][]int, n)
+	isCand := make([]bool, n)
 	seen := map[[2]int]bool{}
 	for id, s := range l.comp {
 		if cand[id] {
-			l.cand[s] = true
+			isCand[s] = true
 		}
 		for _, p := range parents[id] {
 			if t := l.comp[p]; t != s && !seen[[2]int{s, t}] {
 				seen[[2]int{s, t}] = true
-				l.up[s] = append(l.up[s], t)
+				up[s] = append(up[s], t)
 			}
 		}
 	}
+	l.bit = make([]int, n)
+	m := 0
+	for s := range n {
+		l.bit[s] = -1
+		if isCand[s] {
+			l.bit[s] = m
+			m++
+		}
+	}
+	l.under = make([]map[string]bool, m)
+	words := (m + 63) / 64
+	l.reach = make([][]uint64, n)
+	if m == 0 {
+		return l
+	}
+	// Tarjan は辺の先 (分岐元の親) の組を先に閉じるので、組の番号の順に回すと親の集まりは先にできている
+	for s := range n {
+		assignScans.Add(int64(1 + len(up[s])))
+		// 親の集まりは、共有している slice を 1 つに数える
+		var from [][]uint64
+		have := map[*uint64]bool{}
+		for _, p := range up[s] {
+			if r := l.reach[p]; r != nil && !have[&r[0]] {
+				have[&r[0]] = true
+				from = append(from, r)
+			}
+		}
+		if !isCand[s] && len(from) <= 1 {
+			if len(from) == 1 {
+				l.reach[s] = from[0]
+			}
+			continue
+		}
+		r := make([]uint64, words)
+		bitsetWords.Add(int64(words * (1 + len(from))))
+		for _, x := range from {
+			for i, w := range x {
+				r[i] |= w
+			}
+		}
+		if b := l.bit[s]; b >= 0 {
+			r[b/64] |= 1 << (b % 64)
+		}
+		l.reach[s] = r
+	}
 	return l
-}
-
-// leafNode は cand の組 c の葉の節。
-func (l *liftIndex) leafNode(c int) int {
-	if x, ok := l.leafOf[c]; ok {
-		return x
-	}
-	x := len(l.leaf)
-	l.leaf = append(l.leaf, c)
-	l.kids = append(l.kids, nil)
-	l.leafOf[c] = x
-	return x
-}
-
-// nodeOf は組 s の一番近い cand の祖先の節 (空なら -1)。親ごとの節のうち空でないものが 1 つなら、その節をそのまま使い、
-// 2 つ以上なら、同じ子の集まりの和の節を使い回す (子の集まりごとに 1 つだけ作る)。
-func (l *liftIndex) nodeOf(s int) int {
-	if l.done[s] {
-		return l.node[s]
-	}
-	l.done[s] = true
-	assignScans.Add(int64(1 + len(l.up[s])))
-	var parts []int
-	have := map[int]bool{}
-	for _, p := range l.up[s] {
-		x := -1
-		if l.cand[p] {
-			x = l.leafNode(p)
-		} else {
-			x = l.nodeOf(p)
-		}
-		if x >= 0 && !have[x] {
-			have[x] = true
-			parts = append(parts, x)
-		}
-	}
-	x := -1
-	switch len(parts) {
-	case 0:
-	case 1:
-		x = parts[0]
-	default:
-		slices.Sort(parts)
-		var key strings.Builder
-		for _, p := range parts {
-			key.WriteString(strconv.Itoa(p))
-			key.WriteByte(',')
-		}
-		var ok bool
-		if x, ok = l.sumOf[key.String()]; !ok {
-			x = len(l.leaf)
-			l.leaf = append(l.leaf, -1)
-			l.kids = append(l.kids, parts)
-			l.sumOf[key.String()] = x
-		}
-	}
-	l.node[s] = x
-	return x
 }
 
 // mark は Plan pid を実装として持つフロー f を、pid と祖先の cand へ持ち上げる。
 func (l *liftIndex) mark(pid, f string) {
 	s, ok := l.comp[pid]
-	if !ok {
+	if !ok || l.reach[s] == nil {
 		return
 	}
-	no, ok := l.flowNo[f]
-	if !ok {
-		no = len(l.flowNo)
-		l.flowNo[f] = no
+	r := l.reach[s]
+	b := l.lifted[f]
+	if b == nil {
+		b = make([]uint64, len(r))
+		l.lifted[f] = b
 	}
-	stack := []int{}
-	// open は節 x を開く。このフローで開いたことがあれば、節の下の cand はもう持ち上げてある
-	open := func(x int) {
-		assignScans.Add(1)
-		if x < 0 || l.seen[[2]int{x, no}] {
-			return
-		}
-		l.seen[[2]int{x, no}] = true
-		l.pushed[f] = append(l.pushed[f], x)
-		stack = append(stack, x)
-	}
-	if l.cand[s] {
-		open(l.leafNode(s))
-	} else {
-		open(l.nodeOf(s))
-	}
-	for len(stack) > 0 {
-		x := stack[len(stack)-1]
-		stack = stack[:len(stack)-1]
-		c := l.leaf[x]
-		if c < 0 {
-			for _, k := range l.kids[x] {
-				open(k)
+	bitsetWords.Add(int64(len(r)))
+	for i, w := range r {
+		fresh := w &^ b[i]
+		b[i] |= fresh
+		for ; fresh != 0; fresh &= fresh - 1 {
+			c := i*64 + bits.TrailingZeros64(fresh)
+			assignScans.Add(1)
+			if l.under[c] == nil {
+				l.under[c] = map[string]bool{}
 			}
-			continue
+			l.under[c][f] = true
 		}
-		assignScans.Add(1)
-		if l.under[c][f] {
-			continue
-		}
-		if l.under[c] == nil {
-			l.under[c] = map[string]bool{}
-		}
-		l.under[c][f] = true
-		l.held[f] = append(l.held[f], c)
-		open(l.nodeOf(c))
 	}
 }
 
 // flows は cand の Plan の子孫 (自分を含む) のどれかを実装として持つフロー。
 func (l *liftIndex) flows(planID string) map[string]bool {
-	if s, ok := l.comp[planID]; ok {
-		return l.under[s]
+	if s, ok := l.comp[planID]; ok && l.bit[s] >= 0 {
+		return l.under[l.bit[s]]
 	}
 	return nil
 }
 
-// drop はフロー f を持ち上げた覚えを消す (ほかのフローの覚えはそのまま)。f の持ち上げは f の今の範囲だけから決まるので、
-// 呼び手は消した後に f の今の範囲を mark し直す。
+// drop はフロー f を持ち上げた覚えを消す (ほかのフローの覚えと、組の reach はそのまま)。f の持ち上げは f の今の範囲だけから
+// 決まるので、呼び手は消した後に f の今の範囲を mark し直す (f の OR を作り直す)。
 func (l *liftIndex) drop(f string) {
-	assignScans.Add(int64(len(l.held[f]) + len(l.pushed[f])))
-	for _, c := range l.held[f] {
-		delete(l.under[c], f)
-	}
-	delete(l.held, f)
-	if no, ok := l.flowNo[f]; ok {
-		for _, o := range l.pushed[f] {
-			delete(l.seen, [2]int{o, no})
+	b := l.lifted[f]
+	bitsetWords.Add(int64(len(b)))
+	for i, w := range b {
+		for ; w != 0; w &= w - 1 {
+			assignScans.Add(1)
+			delete(l.under[i*64+bits.TrailingZeros64(w)], f)
 		}
 	}
-	delete(l.pushed, f)
+	delete(l.lifted, f)
 }
 
 // assignScans は、回収を写す判断で見た行と条件の数 (試験が、Plan と条件の数に比例して収まることを見る)。
