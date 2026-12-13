@@ -1,8 +1,10 @@
 package core
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
+	"math/bits"
 	"math/rand"
 	"reflect"
 	"slices"
@@ -1216,6 +1218,81 @@ func unionRecords(r, k, m int, subset bool) []Record {
 		records = append(records, widePlan(fmt.Sprintf("P-%04d", p), lineage, 1))
 	}
 	return records
+}
+
+// radixOrder の並びは slices.Sort と同じ。鍵の幅は 1〜64 ビットで、8 ビットの桁の境 (255 と 256・65,535 と 65,536) を挟む鍵も入れる。
+func TestRadixOrderSameAsSort(t *testing.T) {
+	rng := rand.New(rand.NewSource(92))
+	check := func(keys []uint64, width int) {
+		t.Helper()
+		got := []uint64{}
+		for _, i := range radixOrder(keys, width) {
+			got = append(got, keys[i])
+		}
+		if want := slices.Sorted(slices.Values(keys)); !slices.Equal(got, want) {
+			t.Fatalf("幅 %d: %v の並びが %v (slices.Sort は %v)", width, keys, got, want)
+		}
+	}
+	check([]uint64{256, 255, 0, 257, 1}, 9)
+	check([]uint64{1 << 16, 1<<16 - 1, 256, 255, 1<<16 + 1}, 17)
+	for width := 1; width <= 64; width++ {
+		for n := 0; n < 20; n++ {
+			seen := map[uint64]bool{}
+			for range rng.Intn(300) {
+				seen[rng.Uint64()>>(64-width)] = true
+			}
+			keys := slices.Sorted(maps.Keys(seen))
+			rng.Shuffle(len(keys), func(i, j int) { keys[i], keys[j] = keys[j], keys[i] })
+			check(keys, width)
+		}
+	}
+}
+
+// recoveredConditions の結果は、全部の並びを表の順 (行の番号・行の中の位置) に並べて初めて出た条件だけを残したものと同じ。
+// 行の番号と行の中の位置は 8 ビットの桁の境をまたぐ所から始め、2 つをつないだ鍵の幅も 8・16・24 ビットをまたぐ。
+func TestRecoveredConditionsSameAsSortedFirsts(t *testing.T) {
+	rng := rand.New(rand.NewSource(93))
+	wide := 0
+	for _, row0 := range []int{0, 1, 250, 65_530} {
+		for _, pos0 := range []int{0, 1, 250, 65_530} {
+			for n := 0; n < 100; n++ {
+				lists := make([][]liveCond, 2+rng.Intn(4))
+				all := []liveCond{}
+				maxRow, maxPos := 0, 0
+				row := row0
+				for range 2 + rng.Intn(10) {
+					// 行は 1 つの起票のもの。起票の中で 2 度目の条件は、issueConditions と同じに外す
+					l, pos := rng.Intn(len(lists)), pos0
+					for range 1 + rng.Intn(8) {
+						x := liveCond{row: row, pos: pos, cond: fmt.Sprintf("c%d", 1+rng.Intn(20))}
+						if !slices.ContainsFunc(lists[l], func(y liveCond) bool { return y.cond == x.cond }) {
+							lists[l] = append(lists[l], x)
+							all = append(all, x)
+							maxRow, maxPos = max(maxRow, row), max(maxPos, pos)
+						}
+						pos += 1 + rng.Intn(3)
+					}
+					row += 1 + rng.Intn(3)
+				}
+				if bits.Len(uint(maxRow))+bits.Len(uint(maxPos)) > 8 {
+					wide++
+				}
+				slices.SortFunc(all, func(a, b liveCond) int { return cmp.Or(cmp.Compare(a.row, b.row), cmp.Compare(a.pos, b.pos)) })
+				want := []string{}
+				for _, x := range all {
+					if !slices.Contains(want, x.cond) {
+						want = append(want, x.cond)
+					}
+				}
+				if got := recoveredConditions(lists); !slices.Equal(got, want) {
+					t.Fatalf("行 %d から・位置 %d から: %v (素朴な定義は %v)\n%v", row0, pos0, got, want, lists)
+				}
+			}
+		}
+	}
+	if wide < 1000 {
+		t.Fatalf("鍵が 8 ビットを超える形が %d しかない", wide)
+	}
 }
 
 // 1 本の Plan が多くの起票を回収し、同じ条件が多くの起票に出ても、写す条件を並べる手間は D15 の線 (Plan ごとに、回収した起票ごとの
