@@ -180,16 +180,30 @@ func TestConfirmableFor(t *testing.T) {
 func TestAuditDriftOnlyPolledRows(t *testing.T) {
 	plan, _ := prsFixture(t)
 	at := pr999At
-	v := &PRView{Forge: true, States: map[int]PRInfo{998: {State: PRMerged, MergedAt: &at}, 997: {State: PROpen}}}
+	v := &PRView{Forge: true, States: map[int]PRInfo{
+		998: {State: PRMerged, MergedAt: &at}, 997: {State: PROpen}, 996: {State: PRMerged, MergedAt: &at}, 995: {State: PRClosed}, 994: {State: PRMerged, MergedAt: &at},
+	}}
 	plan = strings.Replace(plan, "| PR | PR 1 | 管理者の下限 | 未着手 | — |", "| PR | PR 1 | 管理者の下限 | 実装中 | #998 |", 1)
-	plan = strings.Replace(plan, "| PR | PR 2 | admin.csv を users.csv に統合 | 未着手 | — |", "| PR | PR 2 | admin.csv を users.csv に統合 | マージ済み | #997 |", 1)
+	plan = strings.Replace(plan, "| PR | PR 2 | admin.csv を users.csv に統合 | 未着手 | — |",
+		"| PR | PR 2 | admin.csv を users.csv に統合 | マージ済み | #997 |\n| PR | PR 3 | 終端でマージ済み | マージ済み | #996 |\n| PR | PR 4 | 終端で閉じた | 廃止 | #995 で閉じた |", 1)
+	// 撤回した (閉じた) Plan の終端でない行は照会されないので、マージ済みの PR を指していても照らさない
+	withdrawn := "# Plan: 撤回した Plan\n\n| 項目 | 値 |\n|---|---|\n| ステータス | ❌ 撤回 |\n| 優先度 | P2 |\n| 作成日時 | 2026-10-29 04:15 JST |\n\n" +
+		"## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n\n## 進捗\n\n| 種類 | ID | 内容 | 状態 | 参照 |\n|---|---|---|---|---|\n| 計画 | 計画 | 計画レビュー | 承認 | v1 |\n| PR | PR 1 | x | 実装中 | #994 |\n| 検証 | 検証 1 | x | スキップ | 撤回 |\n"
+	lc, err := NewLineContext(Input{Records: []Record{
+		{ID: "P-0340", Name: "P-0340-admin-floor", Kind: KindPlan, Text: plan},
+		{ID: "P-0341", Name: "P-0341-withdrawn", Kind: KindPlan, Text: withdrawn},
+		{ID: "F-0001", Name: "F-0001-admin-floor", Kind: KindFlow, Text: prsFlow},
+	}, PRs: v})
+	if err != nil {
+		t.Fatal(err)
+	}
 	got := []string{}
-	for _, r := range prsContext(t, plan, v).Audit("2026-12-14") {
+	for _, r := range lc.Audit("2026-12-14") {
 		if r.Kind == "drift" {
-			got = append(got, r.ID+" "+r.Detail)
+			got = append(got, r.Plan+" "+r.ID+" "+r.Detail)
 		}
 	}
-	if len(got) != 1 || !strings.HasPrefix(got[0], "PR 1 #998 はマージ済みなのに 実装中") {
+	if len(got) != 1 || !strings.HasPrefix(got[0], "P-0340 PR 1 #998 はマージ済みなのに 実装中") {
 		t.Fatalf("drift = %v", got)
 	}
 }
@@ -197,11 +211,16 @@ func TestAuditDriftOnlyPolledRows(t *testing.T) {
 // 済んでいる疑いの手間は Plan の大きさにほぼ比例する: Plan の本文は 1 本につき 1 度だけ読み、ファイルを比べるのは名前が
 // 同じものだけ (行の数・マージ済みの PR の数を 2 倍にしても、比べる回数は 2 倍の内に収まる)。
 func TestSuspectsWorkIsLinear(t *testing.T) {
-	work := func(rows, prs int) (scans, compares int) {
+	// common: 行と PR がありふれた名前 (go.mod・main.go) を別々のパスで共有する。名前だけで引くと行 × PR になる。
+	work := func(rows, prs int, common bool) (scans, compares int) {
 		var b strings.Builder
 		b.WriteString("# Plan: 大きな Plan\n\n| 項目 | 値 |\n|---|---|\n| ステータス |  |\n| 優先度 |  |\n| 作成日時 | 2026-10-01 10:00 JST |\n\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n\n## 実装計画\n\n")
 		for i := 1; i <= rows; i++ {
-			fmt.Fprintf(&b, "### PR %d: 行 %d\n\n1. `dir%d/a%d.go` と `dir%d/b%d.go` と `dir%d/c%d.go` を直す\n\n", i, i, i, i, i, i, i, i)
+			if common {
+				fmt.Fprintf(&b, "### PR %d: 行 %d\n\n1. `dir%d/go.mod` と `dir%d/main.go` と `dir%d/c%d.go` を直す\n\n", i, i, i, i, i, i)
+			} else {
+				fmt.Fprintf(&b, "### PR %d: 行 %d\n\n1. `dir%d/a%d.go` と `dir%d/b%d.go` と `dir%d/c%d.go` を直す\n\n", i, i, i, i, i, i, i, i)
+			}
 		}
 		b.WriteString("## 進捗\n\n| 種類 | ID | 内容 | 状態 | 参照 |\n|---|---|---|---|---|\n| 計画 | 計画 | 計画レビュー | 承認 | v1 |\n")
 		for i := 1; i <= rows; i++ {
@@ -209,7 +228,11 @@ func TestSuspectsWorkIsLinear(t *testing.T) {
 		}
 		merged := []MergedPR{}
 		for i := 1; i <= prs; i++ {
-			merged = append(merged, MergedPR{Number: 1000 + i, MergedAt: pr999At, Files: []string{fmt.Sprintf("x/a%d.go", i), fmt.Sprintf("x/z%d.go", i)}})
+			files := []string{fmt.Sprintf("x/a%d.go", i), fmt.Sprintf("x/z%d.go", i)}
+			if common {
+				files = []string{fmt.Sprintf("x%d/go.mod", i), fmt.Sprintf("x%d/main.go", i)}
+			}
+			merged = append(merged, MergedPR{Number: 1000 + i, MergedAt: pr999At, Files: files})
 		}
 		countWork = func(kind string) {
 			if kind == "scan" {
@@ -225,12 +248,36 @@ func TestSuspectsWorkIsLinear(t *testing.T) {
 		}
 		return scans, compares
 	}
-	s1, c1 := work(200, 200)
-	s2, c2 := work(400, 400)
-	if s1 != 1 || s2 != 1 {
-		t.Errorf("本文を読んだ回数 %d・%d (1 本の Plan につき 1 回)", s1, s2)
+	for _, common := range []bool{false, true} {
+		s1, c1 := work(200, 200, common)
+		s2, c2 := work(400, 400, common)
+		if s1 != 1 || s2 != 1 {
+			t.Errorf("common=%v: 本文を読んだ回数 %d・%d (1 本の Plan につき 1 回)", common, s1, s2)
+		}
+		if (!common && c1 == 0) || c2 > 2*c1+10 {
+			t.Errorf("common=%v: 比べた回数 %d → %d (行と PR を 2 倍にして 2 倍を超えた)", common, c1, c2)
+		}
 	}
-	if c1 == 0 || c2 > 2*c1+10 {
-		t.Errorf("比べた回数 %d → %d (行と PR を 2 倍にして 2 倍を超えた)", c1, c2)
+}
+
+// 索引で引いた重なりは、すべての組を fileMatches で照らした結果と同じ。
+func TestMergedIndexMatchesFileMatches(t *testing.T) {
+	changed := []string{"go.mod", "a/go.mod", "x/a/go.mod", "/a/go.mod", "b/main.go", "a/util.go", "z/util.go", "README.md", "docs/README.md"}
+	listed := []string{"go.mod", "a/go.mod", "/a/go.mod", "x/a/go.mod", "main.go", "b/main.go", "util.go", "q/util.go", "README.md", "docs/README.md", "s/docs/README.md"}
+	merged := []MergedPR{}
+	for _, c := range changed {
+		merged = append(merged, MergedPR{Files: []string{c}})
+	}
+	got := newMergedIndex(merged).overlaps(listed)
+	for i, c := range changed {
+		var want []string
+		for _, l := range listed {
+			if fileMatches(l, c) {
+				want = append(want, l)
+			}
+		}
+		if strings.Join(got[i], ",") != strings.Join(want, ",") {
+			t.Errorf("%s: 索引 %v・総当たり %v", c, got[i], want)
+		}
 	}
 }

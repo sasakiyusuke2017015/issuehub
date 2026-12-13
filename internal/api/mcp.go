@@ -217,11 +217,7 @@ func writeRPC(w http.ResponseWriter, status int, id json.RawMessage, result any,
 	writeJSON(w, status, body)
 }
 
-// NewMCP は `/mcp` の口を返す。
-func NewMCP(st *store.Store, log *slog.Logger) http.Handler {
-	return newMCP(st, log, newLimiter())
-}
-
+// newMCP は `/mcp` の口を返す。limits は API の口と同じものを渡す (Routes)。
 func newMCP(st *store.Store, log *slog.Logger, limits *limiter) http.Handler {
 	s := &server{store: st, log: log, limits: limits}
 	return http.HandlerFunc(s.mcp)

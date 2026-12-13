@@ -342,9 +342,13 @@ func fileMatches(listed, changed string) bool {
 	return strings.Contains(listed, "/") && (changed == listed || strings.HasSuffix(changed, "/"+listed))
 }
 
-// mergedIndex はマージ済みの PR の変えたファイルを名前 (最後の要素) で引く索引。行の挙げたファイルと比べるのは、
-// 名前が同じものだけになる (行 × PR × ファイルの積にしない)。
-type mergedIndex map[string][]mergedFile
+// mergedIndex はマージ済みの PR の変えたファイルを引く索引。行の挙げたファイルと比べるのは、名前が同じもの
+// (行 × PR × ファイルの積にしない) だけ。ありふれた名前はパスが一致したときだけ数えるので、名前ではなくパスの
+// 後ろの部分 (`/` で区切った接尾辞) で引き、パスの合うものだけを候補にする。
+type mergedIndex struct {
+	byName   map[string][]mergedFile // ありふれていない名前 → ファイル
+	bySuffix map[string][]mergedFile // ありふれた名前のパスの接尾辞 (`/` を含むもの) → ファイル
+}
 
 type mergedFile struct {
 	pr   int // MergedPR の添字
@@ -352,11 +356,26 @@ type mergedFile struct {
 }
 
 func newMergedIndex(merged []MergedPR) mergedIndex {
-	idx := mergedIndex{}
+	idx := mergedIndex{byName: map[string][]mergedFile{}, bySuffix: map[string][]mergedFile{}}
 	for i, m := range merged {
 		for _, f := range m.Files {
 			name := path.Base(f)
-			idx[name] = append(idx[name], mergedFile{pr: i, path: f})
+			if !commonFileNames[name] {
+				idx.byName[name] = append(idx.byName[name], mergedFile{pr: i, path: f})
+				continue
+			}
+			// fileMatches と同じ条件: 挙げたパスが f そのものか、f の `/` の後ろの部分 (どちらも `/` を含む)。
+			add := func(key string) {
+				if strings.Contains(key, "/") {
+					idx.bySuffix[key] = append(idx.bySuffix[key], mergedFile{pr: i, path: f})
+				}
+			}
+			add(f)
+			for j := 0; j < len(f); j++ {
+				if f[j] == '/' {
+					add(f[j+1:])
+				}
+			}
 		}
 	}
 	return idx
@@ -366,8 +385,12 @@ func newMergedIndex(merged []MergedPR) mergedIndex {
 func (idx mergedIndex) overlaps(listed []string) map[int][]string {
 	out := map[int][]string{}
 	for _, l := range listed {
+		candidates := idx.byName[path.Base(l)]
+		if commonFileNames[path.Base(l)] {
+			candidates = idx.bySuffix[l]
+		}
 		hit := map[int]bool{}
-		for _, c := range idx[path.Base(l)] {
+		for _, c := range candidates {
 			if countWork != nil {
 				countWork("compare")
 			}
@@ -422,7 +445,7 @@ func (ctx *LineContext) Suspects() []Suspect {
 			sections = rowSectionFiles(ctx.planTexts[plan.ID], overlapRows)
 		}
 		for _, r := range plan.Progress {
-			if !isCodeKind(r.Kind) || !contains(BacklogRemaining, r.State) {
+			if !polledRow(plan, r) {
 				continue
 			}
 			prs := rowPRs(r.Ref)
