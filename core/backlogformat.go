@@ -15,11 +15,11 @@ func backlogErrorTail(n int) string {
 	return fmt.Sprintf("記録のエラーで読めなかった Plan %d 本（issueflow check --draft で確かめる）", n)
 }
 
-// shownBacklogGroups は内訳に出す区分 (照合とブランチの記録が無いので 0・0.5 を除く)。
-func shownBacklogGroups() []BacklogGroup {
+// shownBacklogGroups は内訳に出す区分 (ブランチの記録が無いので 0.5 を除き、0 は PR の状態の写しで照合したときだけ)。
+func shownBacklogGroups(api string) []BacklogGroup {
 	out := []BacklogGroup{}
 	for _, g := range BacklogGroups {
-		if g.Key != "stale" && g.Key != "in-flight" {
+		if (g.Key != "stale" || api == "ok") && g.Key != "in-flight" {
 			out = append(out, g)
 		}
 	}
@@ -51,6 +51,9 @@ func backlogRowText(r BacklogRow) string {
 	if r.Mark != nil && *r.Mark != "" {
 		mark = " [" + *r.Mark + "]"
 	}
+	if r.Suspect != nil {
+		mark += " [" + *r.Suspect + "]"
+	}
 	return label + " " + r.State + prs + mark
 }
 
@@ -73,7 +76,7 @@ func backlogRowsText(rows []BacklogRow) string {
 	}
 	shown, folded := []BacklogRow{}, []BacklogRow{}
 	for _, r := range rows {
-		if r.Kind == "残課題" && (r.Mark == nil || *r.Mark == "") {
+		if r.Kind == "残課題" && (r.Mark == nil || *r.Mark == "") && r.Suspect == nil {
 			folded = append(folded, r)
 		} else {
 			shown = append(shown, r)
@@ -102,7 +105,7 @@ func backlogHeadLine(b Backlog) string {
 		return "承認済みで残りのある Plan 0 本"
 	}
 	parts := []string{}
-	for _, g := range shownBacklogGroups() {
+	for _, g := range shownBacklogGroups(b.API) {
 		parts = append(parts, fmt.Sprintf("%s %d", g.Short, b.Counts[g.Key]))
 	}
 	return fmt.Sprintf("承認済みで残りのある Plan %d 本（%s）", b.Counts["total"], strings.Join(parts, "・"))
@@ -145,10 +148,36 @@ func FormatBacklog(b Backlog, summary bool) string {
 			}
 		}
 	}
+	out = append(out, suspectLines(b.Suspects)...)
 	if len(b.Errors) > 0 {
 		out = append(out, backlogErrorTail(len(b.Errors))+": "+backlogErrorPlans(b))
 	}
 	return strings.Join(out, "\n")
+}
+
+// suspectLines は「済んでいる疑い」の人が読む行 (無ければ何も出さない)。
+func suspectLines(list []Suspect) []string {
+	if len(list) == 0 {
+		return nil
+	}
+	out := []string{fmt.Sprintf("■ 済んでいる疑い %d", len(list))}
+	for _, s := range list {
+		out = append(out, "  "+FormatSuspect(s))
+	}
+	return out
+}
+
+// FormatSuspect は「済んでいる疑い」1 件の人が読む形。
+func FormatSuspect(s Suspect) string {
+	what := fmt.Sprintf("参照の #%d がマージ済み", s.PR)
+	if s.Kind == "overlap" {
+		what = fmt.Sprintf("#%d が挙げたファイルを変えた（%s）", s.PR, strings.Join(s.Files, "・"))
+	}
+	refs := ""
+	if len(s.Flows)+len(s.Issues) > 0 {
+		refs = "  #" + fmt.Sprint(s.PR) + " を参照: " + strings.Join(append(append([]string{}, s.Flows...), s.Issues...), "・")
+	}
+	return fmt.Sprintf("%s %s %s: %s%s", s.Plan, s.Row, s.State, what, refs)
 }
 
 // FormatByFlow はフローの単位の一覧の人が読む形。
@@ -158,7 +187,7 @@ func FormatByFlow(g BacklogByFlow, b Backlog, summary bool) string {
 		head = "承認済みで残りのある Plan を持つフロー 0 本"
 	} else {
 		parts := []string{}
-		for _, grp := range shownBacklogGroups() {
+		for _, grp := range shownBacklogGroups(b.API) {
 			n := 0
 			for _, f := range g.Flows {
 				if f.Group == grp.Key {
@@ -186,6 +215,7 @@ func FormatByFlow(g BacklogByFlow, b Backlog, summary bool) string {
 		}
 		out = append(out, fmt.Sprintf("  %s %s %s 起票 %d・Plan %d・残り %d（%s）  %s → %s", f.ID, backlogGroup(f.Group).Short, dash(f.Priority), f.Issues, len(f.Plans), f.Rows, strings.Join(parts, "・"), truncateTitle(f.Title), f.Next))
 	}
+	out = append(out, suspectLines(b.Suspects)...)
 	if len(b.Errors) > 0 {
 		out = append(out, backlogErrorTail(len(b.Errors))+": "+backlogErrorPlans(b))
 	}

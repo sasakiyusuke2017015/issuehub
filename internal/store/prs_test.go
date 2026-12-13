@@ -1,0 +1,225 @@
+package store
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"issuehub/core"
+)
+
+// pendingConfirm は F-0001 に確認待ちの `#7` を足す。
+func pendingConfirm(t *testing.T, s *Store, project string, who Principal) {
+	t.Helper()
+	flow := body(t, s, project, "F-0001")
+	flow = strings.Replace(flow, "| c1 | P-0001 | — | 実装 · 検証 |", "| c1 | P-0001 | — | 実装 · 検証 |\n| c1 | #7 |  | 検証 |", 1)
+	if _, err := s.Submit(ctx, project, meta(who), ChangesetInput{Changes: []Change{{Op: "update", ID: "F-0001", Body: &flow}}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func countRows(t *testing.T, s *Store, table, project string) int {
+	t.Helper()
+	var n int
+	if err := s.Pool.QueryRow(ctx, "SELECT count(*) FROM "+table+" WHERE project = $1", project).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// forge なしのプロジェクト: 確認待ちの `#7` は「未取得」・confirmable が真で、confirm で確認済みにでき、確認の後は確認待ちから
+// 消える。pr_states に行は増えない。確認の前と後のどちらでも、PR に基づく棚卸しの指摘と backlog の照合の印は出ず、
+// 期限を過ぎた検証と進捗表で残る Plan は出る。
+func TestConfirmWithoutForge(t *testing.T) {
+	s := newStore(t)
+	importSample(t, s)
+	who, _ := writerOf(t, s, "sample")
+	setNow(t, time.Date(2027, 1, 5, 12, 0, 0, 0, Tokyo))
+	pendingConfirm(t, s, "sample", who)
+
+	noPRReports := func(stage string) {
+		t.Helper()
+		audit, err := s.Audit(ctx, "sample")
+		if err != nil {
+			t.Fatal(err)
+		}
+		kinds := []string{}
+		overdue := false
+		for _, r := range audit.Reports {
+			kinds = append(kinds, r.Kind)
+			if r.Kind == "overdue" && r.Plan == "P-0001" {
+				overdue = true
+			} else if r.Kind != "overdue" {
+				overdue = false
+				break
+			}
+		}
+		if !overdue || len(audit.Suspects) != 0 {
+			t.Errorf("%s: 棚卸し %v・疑い %+v", stage, kinds, audit.Suspects)
+		}
+		b, err := s.Backlog(ctx, "sample", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if b.API != "" || len(b.Suspects) != 0 || len(b.Groups) == 0 {
+			t.Errorf("%s: backlog の api %q・疑い %+v・区分 %d", stage, b.API, b.Suspects, len(b.Groups))
+		}
+	}
+
+	turn, err := s.Turn(ctx, "sample")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(turn.Confirm) != 1 || turn.Confirm[0].PRState != core.PRUnfetched || turn.Confirm[0].Confirmable == nil || !*turn.Confirm[0].Confirmable {
+		t.Fatalf("確認待ち: %+v", turn.Confirm)
+	}
+	noPRReports("確認の前")
+	if _, err := s.Op(ctx, "sample", "F-0001", "confirm", meta(who), OpInput{PR: "#7"}); err != nil {
+		t.Fatal(err)
+	}
+	if turn, err = s.Turn(ctx, "sample"); err != nil || len(turn.Confirm) != 0 {
+		t.Fatalf("確認の後の確認待ち: %+v %v", turn.Confirm, err)
+	}
+	noPRReports("確認の後")
+	if n := countRows(t, s, "pr_states", "sample"); n != 0 {
+		t.Fatalf("pr_states に %d 行", n)
+	}
+	consistent(t, s, "sample")
+}
+
+// forge のあるプロジェクト: 未取得・開いている PR の行は confirmable が偽で、confirm が 422 で何も入らず、マージ済みの行だけが
+// 確認できる。マージ済みの行にはマージした時刻が出て、確認するまで棚卸しに issue-unconfirmed が出る。
+func TestConfirmWithForge(t *testing.T) {
+	s := newStore(t)
+	in, _, full := sample(t)
+	if _, err := s.Import(ctx, ProjectSpec{ID: "local", Forge: "gitea", Repo: "o/r"}, in, full); err != nil {
+		t.Fatal(err)
+	}
+	who, _ := writerOf(t, s, "local")
+	pendingConfirm(t, s, "local", who)
+	p, err := s.GetProject(ctx, "local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	save := func(state string, at time.Time) {
+		t.Helper()
+		r := PRResult{Number: 7, Repo: "o/r", State: state, HeadSHA: "h", FetchedAt: at}
+		if state == core.PRMerged {
+			r.MergedAt = &at
+		}
+		if err := s.SavePRs(ctx, "local", p.Generation, PRUpdate{States: []PRResult{r}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refuse := func(stage string) {
+		t.Helper()
+		before := version(t, s, "local")
+		_, err := s.Op(ctx, "local", "F-0001", "confirm", meta(who), OpInput{PR: "#7"})
+		if e := storeError(t, err); e.Status != 422 {
+			t.Fatalf("%s: confirm = %v", stage, err)
+		}
+		if v := version(t, s, "local"); v != before {
+			t.Fatalf("%s: 版 %d → %d", stage, before, v)
+		}
+		turn, _ := s.Turn(ctx, "local")
+		if len(turn.Confirm) != 1 || *turn.Confirm[0].Confirmable {
+			t.Fatalf("%s: 確認待ち %+v", stage, turn.Confirm)
+		}
+	}
+	refuse("未取得")
+	save(core.PROpen, time.Now())
+	refuse("開いている")
+
+	mergedAt := time.Date(2026, 12, 10, 1, 2, 3, 0, time.UTC)
+	save(core.PRMerged, mergedAt.Add(time.Hour*24*365))
+	turn, err := s.Turn(ctx, "local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := turn.Confirm[0]
+	if c.PRState != core.PRMerged || !*c.Confirmable || c.MergedAt == nil || !strings.HasPrefix(*c.MergedAt, "2027-12-10") {
+		t.Fatalf("マージ済みの確認待ち: %+v (mergedAt %v)", c, c.MergedAt)
+	}
+	audit, err := s.Audit(ctx, "local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, r := range audit.Reports {
+		found = found || r.Kind == "issue-unconfirmed"
+	}
+	if !found {
+		t.Fatalf("マージ済みの確認待ちが棚卸しに出ない: %+v", audit.Reports)
+	}
+	if _, err := s.Op(ctx, "local", "F-0001", "confirm", meta(who), OpInput{PR: "#7"}); err != nil {
+		t.Fatal(err)
+	}
+	if turn, _ := s.Turn(ctx, "local"); len(turn.Confirm) != 0 {
+		t.Fatalf("確認の後: %+v", turn.Confirm)
+	}
+	consistent(t, s, "local")
+}
+
+// pr_states の実質の変化で prVersion が進み、fetched_at だけの変化では進まない。後から取った値を、遅れて終わった古い値で戻さない。
+// 世代の違う保存は捨てる。
+func TestSavePRsVersionAndOrder(t *testing.T) {
+	s := newStore(t)
+	if err := s.CreateProject(ctx, ProjectSpec{ID: "g", Forge: "gitea", Repo: "o/r"}); err != nil {
+		t.Fatal(err)
+	}
+	p, _ := s.GetProject(ctx, "g")
+	t0 := time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
+	save := func(state string, at time.Time) error {
+		return s.SavePRs(ctx, "g", p.Generation, PRUpdate{States: []PRResult{{Number: 3, Repo: "o/r", State: state, HeadSHA: "h", FetchedAt: at}}})
+	}
+	prv := func() int64 {
+		q, _ := s.GetProject(ctx, "g")
+		return q.PRVersion
+	}
+	if err := save(core.PROpen, t0); err != nil {
+		t.Fatal(err)
+	}
+	if prv() != 1 {
+		t.Fatalf("新しい行で prVersion = %d", prv())
+	}
+	save(core.PROpen, t0.Add(time.Hour))
+	if prv() != 1 {
+		t.Fatalf("fetched_at だけの変化で prVersion = %d", prv())
+	}
+	save(core.PRClosed, t0.Add(30*time.Minute))
+	if pr, _ := s.GetPR(ctx, "g", 3); pr.State != core.PROpen || prv() != 1 {
+		t.Fatalf("古い値で戻した: %+v %d", pr, prv())
+	}
+	save(core.PRClosed, t0.Add(2*time.Hour))
+	if pr, _ := s.GetPR(ctx, "g", 3); pr.State != core.PRClosed || prv() != 2 {
+		t.Fatalf("閉じた: %+v %d", pr, prv())
+	}
+	err := s.SavePRs(ctx, "g", "00000000-0000-0000-0000-000000000000", PRUpdate{States: []PRResult{{Number: 4, Repo: "o/r", State: core.PROpen, FetchedAt: t0}}})
+	if !IsStaleGeneration(err) {
+		t.Fatalf("世代の違う保存 = %v", err)
+	}
+	if pr, _ := s.GetPR(ctx, "g", 4); pr.State != core.PRUnfetched {
+		t.Fatalf("世代の違う保存が入った: %+v", pr)
+	}
+}
+
+func TestRanges(t *testing.T) {
+	at := func(h int) time.Time { return time.Date(2026, 12, 1, h, 0, 0, 0, time.UTC) }
+	merged := MergeRanges([]TimeRange{{at(5), at(7)}, {at(1), at(3)}, {at(3), at(4)}, {at(6), at(8)}})
+	if len(merged) != 2 || !merged[0].Start.Equal(at(1)) || !merged[0].End.Equal(at(4)) || !merged[1].Start.Equal(at(5)) || !merged[1].End.Equal(at(8)) {
+		t.Fatalf("MergeRanges = %v", merged)
+	}
+	missing := MissingRanges(TimeRange{at(0), at(10)}, merged)
+	want := []TimeRange{{at(0), at(1)}, {at(4), at(5)}, {at(8), at(10)}}
+	if len(missing) != len(want) {
+		t.Fatalf("MissingRanges = %v", missing)
+	}
+	for i := range want {
+		if !missing[i].Start.Equal(want[i].Start) || !missing[i].End.Equal(want[i].End) {
+			t.Fatalf("MissingRanges = %v", missing)
+		}
+	}
+	if got := MissingRanges(TimeRange{at(2), at(3)}, merged); len(got) != 0 {
+		t.Fatalf("取り終えた期間の中 = %v", got)
+	}
+}

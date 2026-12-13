@@ -1,0 +1,141 @@
+package forge_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"issuehub/internal/forge"
+	"issuehub/internal/forgetest"
+)
+
+var ctx = context.Background()
+
+func clients(t *testing.T) map[string]struct {
+	srv    *forgetest.Server
+	client forge.Client
+} {
+	g := forgetest.New(t, "gitea")
+	h := forgetest.New(t, "github")
+	return map[string]struct {
+		srv    *forgetest.Server
+		client forge.Client
+	}{
+		"gitea":  {g, forge.NewGitea(g.URL, "tok-gitea-secret", nil)},
+		"github": {h, forge.NewGitHub(h.URL, "tok-github-secret", nil)},
+	}
+}
+
+func TestPullStates(t *testing.T) {
+	at := time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC)
+	for name, c := range clients(t) {
+		c.srv.Put("o/r", forgetest.PR{Number: 1, State: "open", Head: "aaa"})
+		c.srv.Put("o/r", forgetest.PR{Number: 2, State: "closed", MergedAt: &at, Head: "bbb"})
+		c.srv.Put("o/r", forgetest.PR{Number: 3, State: "closed"})
+		for n, want := range map[int]string{1: "open", 2: "merged", 3: "closed"} {
+			pr, err := c.client.Pull(ctx, "o/r", n)
+			if err != nil || pr.State != want {
+				t.Errorf("%s #%d = %+v %v", name, n, pr, err)
+			}
+		}
+		if pr, _ := c.client.Pull(ctx, "o/r", 2); pr.MergedAt == nil || !pr.MergedAt.Equal(at) || pr.HeadSHA != "bbb" {
+			t.Errorf("%s #2 = %+v", name, pr)
+		}
+		if _, err := c.client.Pull(ctx, "o/r", 9); !errors.Is(err, forge.ErrNotFound) {
+			t.Errorf("%s 無い PR = %v", name, err)
+		}
+		if _, err := c.client.Pull(ctx, "o/other", 1); !errors.Is(err, forge.ErrNotFound) {
+			t.Errorf("%s 別のリポジトリ = %v", name, err)
+		}
+	}
+}
+
+// マージ済みの一覧は基準ブランチと期間で絞り、ページをまたいで読み、期間より前に更新された PR が出たら先を読まない。
+func TestMergedPullsPagesAndFilters(t *testing.T) {
+	from := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	to := from.Add(48 * time.Hour)
+	for name, c := range clients(t) {
+		want := []int{}
+		for i := 1; i <= 120; i++ {
+			at := from.Add(time.Duration(i) * 20 * time.Minute)
+			c.srv.Put("o/r", forgetest.PR{Number: i, State: "closed", MergedAt: &at})
+			if at.Before(to) {
+				want = append(want, i)
+			}
+		}
+		old := from.Add(-24 * time.Hour)
+		c.srv.Put("o/r", forgetest.PR{Number: 500, State: "closed", MergedAt: &old})
+		inRange := from.Add(time.Hour)
+		c.srv.Put("o/r", forgetest.PR{Number: 501, State: "closed", MergedAt: &inRange, Base: "release/1"})
+		c.srv.Put("o/r", forgetest.PR{Number: 502, State: "closed", UpdatedAt: inRange})
+		got, err := c.client.MergedPulls(ctx, "o/r", "main", from, to)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		nums := map[int]bool{}
+		for _, m := range got {
+			nums[m.Number] = true
+			if m.Base != "main" {
+				t.Errorf("%s #%d の base = %s", name, m.Number, m.Base)
+			}
+		}
+		if len(nums) != len(want) || nums[500] || nums[501] || nums[502] {
+			t.Errorf("%s: %d 件 (want %d)、500/501/502 = %v %v %v", name, len(nums), len(want), nums[500], nums[501], nums[502])
+		}
+		for _, n := range want {
+			if !nums[n] {
+				t.Errorf("%s: #%d が無い", name, n)
+			}
+		}
+	}
+}
+
+func TestPullFilesPages(t *testing.T) {
+	for name, c := range clients(t) {
+		files := []string{}
+		for i := 0; i < 230; i++ {
+			files = append(files, fmt.Sprintf("dir/f%03d.go", i))
+		}
+		c.srv.Put("o/r", forgetest.PR{Number: 7, State: "open", Files: files})
+		got, err := c.client.PullFiles(ctx, "o/r", 7)
+		if err != nil || len(got) != 230 || got[229] != "dir/f229.go" {
+			t.Errorf("%s: %d 件 %v", name, len(got), err)
+		}
+		c.srv.FailNext("/files", 1)
+		if _, err := c.client.PullFiles(ctx, "o/r", 7); err == nil {
+			t.Errorf("%s: 失敗したページを誤りにしない", name)
+		}
+	}
+}
+
+// 誤りの文に token の値を出さない。
+func TestErrorsDoNotLeakToken(t *testing.T) {
+	for name, c := range clients(t) {
+		c.srv.Put("o/r", forgetest.PR{Number: 1, State: "open"})
+		c.srv.FailNext("/pulls/1", 1)
+		_, err := c.client.Pull(ctx, "o/r", 1)
+		if err == nil || strings.Contains(err.Error(), "secret") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestGiteaSignature(t *testing.T) {
+	body := []byte(`{"number":1}`)
+	sig := forge.SignGitea([]byte("s3"), body)
+	if !forge.VerifyGiteaSignature([]byte("s3"), body, sig) {
+		t.Error("正しい署名を通さない")
+	}
+	if forge.VerifyGiteaSignature([]byte("other"), body, sig) || forge.VerifyGiteaSignature([]byte("s3"), []byte(`{"number":2}`), sig) {
+		t.Error("違う署名を通した")
+	}
+	if forge.VerifyGiteaSignature(nil, body, forge.SignGitea(nil, body)) {
+		t.Error("空の秘密の署名を通した")
+	}
+	if forge.VerifyGiteaSignature([]byte("s3"), body, "zz") {
+		t.Error("16 進でない署名を通した")
+	}
+}

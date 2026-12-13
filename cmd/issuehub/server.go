@@ -12,12 +12,15 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
 	"issuehub/internal/api"
 	"issuehub/internal/db"
+	"issuehub/internal/forge"
+	"issuehub/internal/prsync"
 	"issuehub/internal/store"
 	"issuehub/internal/version"
 )
@@ -55,15 +58,12 @@ func cmdServe(e env, args []string) error {
 	if len(pending) > 0 {
 		return fmt.Errorf("未適用の migration があるので起動しない (issuehub migrate を先に流す): %s", strings.Join(pending, ", "))
 	}
-	apiHandler := api.New(st, log)
-	// 外側に ServeMux を置かない (置くとパスの正規化の 307 が API の誤りの形より先に返る)
-	handler := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		if strings.HasPrefix(req.URL.Path, "/api/") {
-			apiHandler.ServeHTTP(w, req)
-			return
-		}
-		http.NotFound(w, req)
-	})
+	pollMinutes, err := pollInterval(e)
+	if err != nil {
+		return err
+	}
+	syncer := &prsync.Syncer{Store: st, Forges: forgesFromEnv(e.getenv), Log: log}
+	handler := api.Routes(st, syncer, e.getenv, log)
 	// 書き込みは 1 つのトランザクションで、export は作り終えてから送る。遅いクライアントに接続を握らせ続けない上限
 	srv := &http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 60 * time.Second,
 		WriteTimeout: 120 * time.Second, IdleTimeout: 120 * time.Second}
@@ -87,7 +87,10 @@ func cmdServe(e env, args []string) error {
 	}
 	errs := make(chan error, 1)
 	go func() { errs <- srv.Serve(ln) }()
-	log.Info("issuehub を起動した", "addr", ln.Addr().String(), "version", version.Version)
+	log.Info("issuehub を起動した", "addr", ln.Addr().String(), "version", version.Version, "pr-poll-minutes", pollMinutes)
+	pollCtx, stopPoll := context.WithCancel(ctx)
+	defer stopPoll()
+	go syncer.Run(pollCtx, time.Duration(pollMinutes)*time.Minute)
 	select {
 	case err := <-errs:
 		return err
@@ -171,4 +174,28 @@ func getJSON(url string, v any) error {
 var httpClient = &http.Client{
 	Timeout:       60 * time.Second,
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
+// pollInterval は定期の照会の間隔 (分)。ISSUEHUB_PR_POLL_MINUTES (既定 10。0 で定期の照会を止める)。
+func pollInterval(e env) (int, error) {
+	v := strings.TrimSpace(e.getenv("ISSUEHUB_PR_POLL_MINUTES"))
+	if v == "" {
+		return 10, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 || n > 7*24*60 {
+		return 0, fmt.Errorf("ISSUEHUB_PR_POLL_MINUTES は 0〜10080 の整数: %q", v)
+	}
+	return n, nil
+}
+
+// forgesFromEnv は forge の読む口を環境変数から作る。Gitea は ISSUEHUB_GITEA_URL (Gitea の URL) と ISSUEHUB_GITEA_TOKEN、
+// GitHub は ISSUEHUB_GITHUB_TOKEN と ISSUEHUB_GITHUB_API_URL (省くと https://api.github.com)。Gitea の URL が無ければ
+// Gitea のプロジェクトの照会は誤りになる。
+func forgesFromEnv(getenv func(string) string) map[string]forge.Client {
+	out := map[string]forge.Client{"github": forge.NewGitHub(getenv("ISSUEHUB_GITHUB_API_URL"), getenv("ISSUEHUB_GITHUB_TOKEN"), nil)}
+	if base := strings.TrimSpace(getenv("ISSUEHUB_GITEA_URL")); base != "" {
+		out["gitea"] = forge.NewGitea(base, getenv("ISSUEHUB_GITEA_TOKEN"), nil)
+	}
+	return out
 }

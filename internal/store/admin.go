@@ -146,6 +146,14 @@ func (p Principal) recheck(ctx context.Context, q Querier, project string) error
 // Allows は token がプロジェクトに書けるか (ロックの前の 1 の確かめ)。
 func (p Principal) Allows(project string) error { return allowed(p.Project, p.Scope, project) }
 
+// AllowsRead は token がプロジェクトを読めるか (MCP の読む道具。read で足りる)。
+func (p Principal) AllowsRead(project string) error {
+	if p.Project != project {
+		return &Error{Status: 403, Code: "forbidden", Message: "この token はプロジェクト " + project + " を読めない"}
+	}
+	return nil
+}
+
 func allowed(owner, scope, project string) error {
 	if owner != project {
 		return &Error{Status: 403, Code: "forbidden", Message: "この token はプロジェクト " + project + " に書けない"}

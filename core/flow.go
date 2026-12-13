@@ -748,8 +748,8 @@ type flowCtx struct {
 	plans  *Plans
 	issues *Issues
 	ledger *Ledger
-	// confirmable は確認待ちの待ちに載せる値 (nil なら載せない)
-	confirmable *bool
+	// prs は確認待ちの待ちに載せる PR の状態の写し (nil なら載せない)
+	prs *PRView
 }
 
 func sameHeader(a, b []string) bool {

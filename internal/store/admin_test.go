@@ -220,6 +220,10 @@ func TestDropRemovesEverythingAndGivesNewGeneration(t *testing.T) {
 		"INSERT INTO op_results (project, op_id, fingerprint, result) VALUES ('sample', gen_random_uuid(), repeat('a', 64), '{}')",
 		"INSERT INTO users (forge, user_id, login) VALUES ('github', 3456789, 'someone')",
 		"INSERT INTO user_grants (project, forge, user_id, scope) VALUES ('sample', 'github', 3456789, 'write')",
+		"INSERT INTO pr_states (project, number, repo, state, merged_at, head_sha, fetched_at) VALUES ('sample', 12, 'o/r', 'merged', now(), 'a', now())",
+		"INSERT INTO pr_files (project, number, merged_at, base, path) VALUES ('sample', 12, now(), 'main', 'a.go')",
+		"INSERT INTO pr_file_ranges (project, range_start, range_end) VALUES ('sample', now() - interval '1 day', now())",
+		"INSERT INTO webhook_deliveries (project, delivery_id) VALUES ('sample', 'd-1')",
 	} {
 		if _, err := s.Pool.Exec(ctx, q); err != nil {
 			t.Fatal(err)
@@ -248,7 +252,7 @@ func TestDropRemovesEverythingAndGivesNewGeneration(t *testing.T) {
 	if _, err := s.GetProject(ctx, "sample"); !IsNotFound(err) {
 		t.Fatalf("drop の後に読めた: %v", err)
 	}
-	for _, table := range append([]string{"number_counters", "changesets", "records", "record_revisions", "api_tokens", "op_results", "user_grants"}, derivedTables...) {
+	for _, table := range append([]string{"number_counters", "changesets", "records", "record_revisions", "api_tokens", "op_results", "user_grants", "pr_states", "pr_files", "pr_file_ranges", "webhook_deliveries"}, derivedTables...) {
 		var n int
 		if err := s.Pool.QueryRow(ctx, "SELECT count(*) FROM "+table+" WHERE project = 'sample'").Scan(&n); err != nil {
 			t.Fatal(err)

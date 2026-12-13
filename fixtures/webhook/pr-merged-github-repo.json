@@ -1,0 +1,15 @@
+{
+  "action": "closed",
+  "number": 1,
+  "pull_request": {
+    "number": 1,
+    "state": "closed",
+    "merged": true,
+    "base": {
+      "ref": "main"
+    }
+  },
+  "repository": {
+    "full_name": "sasakiyusuke2017015/issuehub-trial"
+  }
+}

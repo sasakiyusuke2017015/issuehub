@@ -1,0 +1,15 @@
+{
+  "jsonrpc": "2.0",
+  "id": 3,
+  "method": "tools/call",
+  "params": {
+    "name": "create_record",
+    "arguments": {
+      "project": "trial",
+      "kind": "issue",
+      "id": "I-0099",
+      "slug": "mcp-with-id",
+      "title": "ID を書いた起票"
+    }
+  }
+}

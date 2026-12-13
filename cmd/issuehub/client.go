@@ -338,9 +338,11 @@ func cmdTurnList(e env, args []string) error {
 		Verify  []core.TurnVerify `json:"verify"`
 		Decide  []core.TurnDecide `json:"decide"`
 		Confirm []struct {
-			Flow        string `json:"flow"`
-			PR          int    `json:"pr"`
-			Confirmable bool   `json:"confirmable"`
+			Flow        string  `json:"flow"`
+			PR          int     `json:"pr"`
+			Confirmable bool    `json:"confirmable"`
+			PRState     string  `json:"prState"`
+			MergedAt    *string `json:"mergedAt"`
 		} `json:"confirm"`
 		Reviews []store.RecordMeta `json:"reviews"`
 	}
@@ -364,11 +366,18 @@ func cmdTurnList(e env, args []string) error {
 		fmt.Fprintf(e.stdout, "論点  %s %s  %s\n", d.Plan, d.ID, d.Question)
 	}
 	for _, c := range res.Confirm {
+		state := prStateText(c.PRState)
+		if c.MergedAt != nil {
+			state += " " + *c.MergedAt
+		}
+		if state != "" {
+			state = "  " + state
+		}
 		mark := ""
 		if !c.Confirmable {
-			mark = "  (PR の状態を確かめられるまで確認できない)"
+			mark = "  (PR がマージ済みになるまで確認できない)"
 		}
-		fmt.Fprintf(e.stdout, "確認  %s #%d%s\n", c.Flow, c.PR, mark)
+		fmt.Fprintf(e.stdout, "確認  %s #%d%s%s\n", c.Flow, c.PR, state, mark)
 	}
 	for _, r := range res.Reviews {
 		fmt.Fprintf(e.stdout, "レビュー  %s  %s\n", r.ID, r.Review.TargetVersion)
@@ -401,8 +410,26 @@ func cmdAuditList(e env, args []string) error {
 	for _, r := range res.Reports {
 		fmt.Fprintf(e.stdout, "[%s] %s / %s: %s\n", r.Kind, r.Plan, r.ID, r.Detail)
 	}
-	fmt.Fprintf(e.stdout, "報告 %d\n", len(res.Reports))
+	for _, sp := range res.Suspects {
+		fmt.Fprintf(e.stdout, "[済んでいる疑い] %s\n", core.FormatSuspect(sp))
+	}
+	fmt.Fprintf(e.stdout, "報告 %d・済んでいる疑い %d\n", len(res.Reports), len(res.Suspects))
 	return nil
+}
+
+// prStateText は PR の状態の人が読む語 (unfetched は「未取得」)。
+func prStateText(state string) string {
+	switch state {
+	case "unfetched":
+		return "未取得"
+	case "open":
+		return "開いている"
+	case "closed":
+		return "閉じた (マージなし)"
+	case "merged":
+		return "マージ済み"
+	}
+	return state
 }
 
 // printRaw はサーバの JSON を字下げして出す。

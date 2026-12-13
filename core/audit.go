@@ -8,14 +8,15 @@ import (
 )
 
 // 棚卸しの報告 (進捗表と台帳の期限超過・保留のトリガーの到達と到達先の消失・長期保留・統合の付け替え候補・台帳化の候補)。
-// 何も書かない。仕様: issueflow の audit.mjs の inspect。PR の状態を見る指摘 (drift・pr-missing・PR の保留の到達・確認待ちのマージ) は
-// PR の状態の写しが無いので出さない。
+// 何も書かない。仕様: issueflow の audit.mjs の inspect。PR の状態を見る指摘 (drift・PR の保留の到達・確認待ちのマージ) は
+// PR の状態の写し (Input.PRs) があるときだけ出す。404 の PR は写しに入らないので pr-missing は出さない。
 
 const longHoldDays = 90
 
 var auditDateRe = regexp.MustCompile(`(\d{4}-\d{2}-\d{2})`)
 
-// AuditReport は報告 1 件。Kind は overdue・long-hold・trigger-reached・trigger-gone・merge-rechain・ledger-candidate。
+// AuditReport は報告 1 件。Kind は overdue・long-hold・trigger-reached・trigger-gone・merge-rechain・ledger-candidate と、
+// PR の状態の写しがあるときの drift・issue-unconfirmed。
 type AuditReport struct {
 	Kind   string `json:"kind"`
 	Plan   string `json:"plan"`
@@ -93,6 +94,15 @@ func (ctx *LineContext) Audit(today string) []AuditReport {
 			out = append(out, [2]string{"long-hold", fmt.Sprintf("保留が %d 日", days)})
 		}
 		switch {
+		case t.Kind == "pr":
+			for _, n := range t.Numbers {
+				switch ctx.forgePRs().info(n).state() {
+				case PRMerged:
+					out = append(out, [2]string{"trigger-reached", fmt.Sprintf("#%d がマージ済み", n)})
+				case PRClosed:
+					out = append(out, [2]string{"trigger-gone", fmt.Sprintf("#%d が close / 存在しない", n)})
+				}
+			}
 		case t.Kind == "plan":
 			if closedOrGone(t.Plan) {
 				out = append(out, [2]string{"trigger-gone", t.Plan + " が撤回 / 統合 / 存在しない"})
@@ -134,6 +144,21 @@ func (ctx *LineContext) Audit(today string) []AuditReport {
 		for _, row := range plan.Progress {
 			switch {
 			case isCodeKind(row.Kind):
+				for _, n := range rowPRs(row.Ref) {
+					if ctx.forgePRs() == nil {
+						break
+					}
+					st := ctx.forgePRs().info(n).state()
+					switch {
+					case st == PRUnfetched:
+					case row.State == "マージ済み" && st != PRMerged:
+						push("drift", plan.ID, row.ID, fmt.Sprintf("#%d は未マージ (state=%s) なのに マージ済み", n, st))
+					case row.State != "マージ済み" && !codeTerminal[row.State] && st == PRMerged:
+						push("drift", plan.ID, row.ID, fmt.Sprintf("#%d はマージ済みなのに %s", n, row.State))
+					case st == PRClosed && !codeTerminal[row.State]:
+						push("drift", plan.ID, row.ID, fmt.Sprintf("#%d は close (未マージ)。廃止 か 統合 の記入漏れ", n))
+					}
+				}
 				if row.State == "統合" {
 					for _, to := range mergeChildren(plan, row, plans) {
 						if fwd := forwardOf(to, plans); fwd != "" {
@@ -195,6 +220,15 @@ func (ctx *LineContext) Audit(today string) []AuditReport {
 			for _, f := range holdFindings(row.Due, nil) {
 				push(f[0], "verification-ledger", id, f[1])
 			}
+		}
+	}
+	// フローの #<PR> の行: PR がマージされたのに、条件を確かめた記録 (行) が無いもの (確認待ち)
+	if ctx.forgePRs() != nil {
+		for _, p := range ctx.PendingConfirms() {
+			if ctx.forgePRs().info(p.PR).state() != PRMerged {
+				continue
+			}
+			push("issue-unconfirmed", p.Flow, fmt.Sprintf("#%d", p.PR), fmt.Sprintf("#%d はマージ済みだが条件 %s の確認が無い (確かめて 行 に確認の記録を書く / 起票を やらない にする)", p.PR, strings.Join(p.Conditions, "・")))
 		}
 	}
 	return reports

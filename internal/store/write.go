@@ -199,6 +199,8 @@ type writeOp struct {
 	message        string
 	// targets は要求の時点で決まっている、変える記録 (操作の口の対象)。build が今の値を読む前に base の競合を見る
 	targets []string
+	// prepare は build の前に、書き込みのトランザクションの中で読むもの (操作の口の confirm が PR の状態の写しを読む)
+	prepare func(ctx context.Context, q Querier) error
 	build   func(m *model) ([]Change, map[string]string, error)
 }
 
@@ -344,6 +346,11 @@ func (s *Store) writeTx(ctx context.Context, tx pgx.Tx, project string, op write
 	stale := op.base != nil && *op.base < p.Version
 	if stale && len(op.targets) > 0 {
 		if err := baseConflict(ctx, tx, project, *op.base, op.targets, m); err != nil {
+			return WriteResult{}, nil, err
+		}
+	}
+	if op.prepare != nil {
+		if err := op.prepare(ctx, tx); err != nil {
 			return WriteResult{}, nil, err
 		}
 	}

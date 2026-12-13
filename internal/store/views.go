@@ -133,8 +133,11 @@ func parseReviews(rows []reviewRow) []reviewMeta {
 
 // renderInput は今の版の記録の集まりを、線と棚を引く入力にする。
 func renderInput(cur current) core.Input {
-	confirmable := cur.Project.Forge == ""
-	return core.Input{Records: cur.Rendered, OutputsName: cur.Project.OutputsName, ReviewTargetSince: cur.Project.ReviewTargetSince, Files: allFiles{}, Confirmable: &confirmable}
+	prs := cur.PRs
+	if prs == nil {
+		prs = &core.PRView{Forge: cur.Project.Forge != ""}
+	}
+	return core.Input{Records: cur.Rendered, OutputsName: cur.Project.OutputsName, ReviewTargetSince: cur.Project.ReviewTargetSince, Files: allFiles{}, PRs: prs}
 }
 
 // heavyComputeHook は試験の継ぎ目: 重い読む口が記録を読み終えて接続を返し、計算を始める前に呼ぶ。
@@ -301,9 +304,11 @@ func (s *Store) Turn(ctx context.Context, project string) (TurnResult, error) {
 
 // AuditResult は audit list の結果。
 type AuditResult struct {
-	Reports    []core.AuditReport `json:"reports"`
-	Generation string             `json:"generation"`
-	Version    int64              `json:"version"`
+	Reports []core.AuditReport `json:"reports"`
+	// Suspects は「済んでいる疑い」(終端でない行の参照の PR がマージ済み・行の節が挙げるファイルとマージ済みの PR の重なり)
+	Suspects   []core.Suspect `json:"suspects"`
+	Generation string         `json:"generation"`
+	Version    int64          `json:"version"`
 }
 
 // Audit は棚卸しの報告を返す (何も書かない)。
@@ -314,6 +319,6 @@ func (s *Store) Audit(ctx context.Context, project string) (AuditResult, error) 
 		if err != nil {
 			return AuditResult{}, err
 		}
-		return AuditResult{Reports: lc.Audit(today()), Generation: cur.Project.Generation, Version: cur.Project.Version}, nil
+		return AuditResult{Reports: lc.Audit(today()), Suspects: lc.Suspects(), Generation: cur.Project.Generation, Version: cur.Project.Version}, nil
 	})
 }

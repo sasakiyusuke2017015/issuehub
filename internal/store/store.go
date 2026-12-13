@@ -190,10 +190,11 @@ type projectRow struct {
 	Version    int64
 	Frozen     bool
 	Generation string
+	PRVersion  int64
 }
 
 func loadProject(ctx context.Context, q Querier, id string, lock bool) (projectRow, error) {
-	sql := `SELECT id, name, coalesce(forge, ''), coalesce(repo, ''), base_branch, outputs_name, review_target_since, version, frozen, generation::text
+	sql := `SELECT id, name, coalesce(forge, ''), coalesce(repo, ''), base_branch, outputs_name, review_target_since, version, frozen, generation::text, pr_version
 		FROM projects WHERE id = $1`
 	if lock {
 		sql += " FOR UPDATE"
@@ -203,7 +204,7 @@ func loadProject(ctx context.Context, q Querier, id string, lock bool) (projectR
 		// 形の違う ID (UTF-8 でないバイト・NUL を含む) を DB に渡すと 500 になるので、ここで無いことにする
 		return p, notFound("プロジェクトが無い: %q", id)
 	}
-	err := q.QueryRow(ctx, sql, id).Scan(&p.ID, &p.Name, &p.Forge, &p.Repo, &p.BaseBranch, &p.OutputsName, &p.ReviewTargetSince, &p.Version, &p.Frozen, &p.Generation)
+	err := q.QueryRow(ctx, sql, id).Scan(&p.ID, &p.Name, &p.Forge, &p.Repo, &p.BaseBranch, &p.OutputsName, &p.ReviewTargetSince, &p.Version, &p.Frozen, &p.Generation, &p.PRVersion)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return p, notFound("プロジェクトが無い: %s", id)
 	}

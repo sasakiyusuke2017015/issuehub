@@ -1,0 +1,320 @@
+// Package forge は forge (Gitea・GitHub) の API から PR を読む。書かない。forge の違いは PR を読む・webhook を確かめる・
+// ログインの 3 つの差し替えに閉じ、ここは PR を読む口 (状態 1 本・基準ブランチにマージされた PR の一覧・PR の変更ファイル) を持つ。
+package forge
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// PR は forge から読んだ PR 1 本。State は open・closed・merged (マージせずに閉じたものが closed)。
+type PR struct {
+	Number   int
+	State    string
+	MergedAt *time.Time
+	HeadSHA  string
+	Base     string
+}
+
+// Merged は基準ブランチにマージされた PR 1 本。
+type Merged struct {
+	Number   int
+	MergedAt time.Time
+	Base     string
+}
+
+// Client は 1 つの forge の PR を読む口。repo は `<owner>/<name>`。
+type Client interface {
+	// Pull は PR 1 本を読む。無ければ ErrNotFound
+	Pull(ctx context.Context, repo string, number int) (PR, error)
+	// MergedPulls は base にマージされた PR のうち、マージの時刻が [from, to) のものを返す。ページの 1 つでも読めなければ誤り
+	MergedPulls(ctx context.Context, repo, base string, from, to time.Time) ([]Merged, error)
+	// PullFiles は PR が変えたファイルのパスを返す。ページの 1 つでも読めなければ誤り
+	PullFiles(ctx context.Context, repo string, number int) ([]string, error)
+}
+
+// ErrNotFound は PR が forge に無い。
+var ErrNotFound = errors.New("PR が無い")
+
+// Gitea・GitHub の 1 ページの件数。
+const (
+	giteaPage  = 50
+	githubPage = 100
+	maxPages   = 1000
+)
+
+// httpDo は forge の API を GET で読む共通の部分。token は値をログにも誤りの文にも出さない。
+type httpDo struct {
+	base   string
+	auth   string // Authorization の値 (空なら付けない)
+	client *http.Client
+}
+
+func (h httpDo) get(ctx context.Context, path string, q url.Values, v any) (http.Header, error) {
+	u := strings.TrimRight(h.base, "/") + path
+	if len(q) > 0 {
+		u += "?" + q.Encode()
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+	if h.auth != "" {
+		req.Header.Set("Authorization", h.auth)
+	}
+	client := h.client
+	if client == nil {
+		client = &http.Client{Timeout: 30 * time.Second}
+	}
+	res, err := client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("forge の API に繋がらない (%s): %w", path, err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode == http.StatusNotFound {
+		io.Copy(io.Discard, io.LimitReader(res.Body, 1<<20))
+		return nil, ErrNotFound
+	}
+	if res.StatusCode != http.StatusOK {
+		io.Copy(io.Discard, io.LimitReader(res.Body, 1<<20))
+		return nil, fmt.Errorf("forge の API が %d を返した (%s)", res.StatusCode, path)
+	}
+	if err := json.NewDecoder(io.LimitReader(res.Body, 64<<20)).Decode(v); err != nil {
+		return nil, fmt.Errorf("forge の API の応答が読めない (%s): %w", path, err)
+	}
+	return res.Header, nil
+}
+
+func splitRepo(repo string) (string, string, error) {
+	owner, name, ok := strings.Cut(repo, "/")
+	if !ok || owner == "" || name == "" || strings.Contains(name, "/") {
+		return "", "", fmt.Errorf("リポジトリは <owner>/<name>: %q", repo)
+	}
+	return url.PathEscape(owner), url.PathEscape(name), nil
+}
+
+// pullJSON は Gitea と GitHub の PR の共通の欄。
+type pullJSON struct {
+	Number    int        `json:"number"`
+	State     string     `json:"state"`
+	Merged    bool       `json:"merged"`
+	MergedAt  *time.Time `json:"merged_at"`
+	UpdatedAt *time.Time `json:"updated_at"`
+	Head      struct {
+		SHA string `json:"sha"`
+	} `json:"head"`
+	Base struct {
+		Ref string `json:"ref"`
+	} `json:"base"`
+}
+
+func (p pullJSON) pr() PR {
+	out := PR{Number: p.Number, State: p.State, HeadSHA: p.Head.SHA, Base: p.Base.Ref}
+	// GitHub の一覧は merged を返さないので、マージの時刻があればマージ済みと読む
+	if p.Merged || p.MergedAt != nil {
+		out.State, out.MergedAt = "merged", p.MergedAt
+	} else if out.State != "open" {
+		out.State = "closed"
+	}
+	return out
+}
+
+// mergedPulls は、閉じた PR の一覧を更新の新しい順に読み、base にマージされた PR のうちマージの時刻が [from, to) のものを
+// 集める。マージの時刻は更新の時刻より後にならないので、更新の時刻が from より前の PR が出たら、その先は読まない。
+func mergedPulls(ctx context.Context, page func(ctx context.Context, n int) ([]pullJSON, error), base string, from, to time.Time) ([]Merged, error) {
+	out := []Merged{}
+	for n := 1; n <= maxPages; n++ {
+		list, err := page(ctx, n)
+		if err != nil {
+			return nil, err
+		}
+		if len(list) == 0 {
+			return out, nil
+		}
+		older := false
+		for _, p := range list {
+			if p.UpdatedAt != nil && p.UpdatedAt.Before(from) {
+				older = true
+			}
+			pr := p.pr()
+			if pr.State != "merged" || pr.MergedAt == nil || pr.Base != base || pr.MergedAt.Before(from) || !pr.MergedAt.Before(to) {
+				continue
+			}
+			out = append(out, Merged{Number: pr.Number, MergedAt: *pr.MergedAt, Base: pr.Base})
+		}
+		if older {
+			return out, nil
+		}
+	}
+	return nil, fmt.Errorf("PR の一覧が %d ページを超えた", maxPages)
+}
+
+// ── Gitea ──
+
+// Gitea は Gitea の API (`<base>/api/v1`) を読む。
+type Gitea struct {
+	h httpDo
+}
+
+// NewGitea は Gitea の口を作る。base は Gitea の URL (例 https://gitea.example)。token は空でもよい (公開のリポジトリ)。
+func NewGitea(base, token string, client *http.Client) *Gitea {
+	auth := ""
+	if token != "" {
+		auth = "token " + token
+	}
+	return &Gitea{h: httpDo{base: strings.TrimRight(base, "/") + "/api/v1", auth: auth, client: client}}
+}
+
+func (g *Gitea) Pull(ctx context.Context, repo string, number int) (PR, error) {
+	owner, name, err := splitRepo(repo)
+	if err != nil {
+		return PR{}, err
+	}
+	var p pullJSON
+	if _, err := g.h.get(ctx, fmt.Sprintf("/repos/%s/%s/pulls/%d", owner, name, number), nil, &p); err != nil {
+		return PR{}, err
+	}
+	return p.pr(), nil
+}
+
+func (g *Gitea) MergedPulls(ctx context.Context, repo, base string, from, to time.Time) ([]Merged, error) {
+	owner, name, err := splitRepo(repo)
+	if err != nil {
+		return nil, err
+	}
+	return mergedPulls(ctx, func(ctx context.Context, n int) ([]pullJSON, error) {
+		var list []pullJSON
+		q := url.Values{"state": {"closed"}, "sort": {"recentupdate"}, "page": {strconv.Itoa(n)}, "limit": {strconv.Itoa(giteaPage)}}
+		_, err := g.h.get(ctx, fmt.Sprintf("/repos/%s/%s/pulls", owner, name), q, &list)
+		return list, err
+	}, base, from, to)
+}
+
+func (g *Gitea) PullFiles(ctx context.Context, repo string, number int) ([]string, error) {
+	owner, name, err := splitRepo(repo)
+	if err != nil {
+		return nil, err
+	}
+	out := []string{}
+	for n := 1; n <= maxPages; n++ {
+		var list []struct {
+			Filename string `json:"filename"`
+		}
+		q := url.Values{"page": {strconv.Itoa(n)}, "limit": {strconv.Itoa(giteaPage)}}
+		if _, err := g.h.get(ctx, fmt.Sprintf("/repos/%s/%s/pulls/%d/files", owner, name, number), q, &list); err != nil {
+			return nil, err
+		}
+		for _, f := range list {
+			out = append(out, f.Filename)
+		}
+		if len(list) < giteaPage {
+			return out, nil
+		}
+	}
+	return nil, fmt.Errorf("PR #%d のファイルが %d ページを超えた", number, maxPages)
+}
+
+// ── GitHub ──
+
+// GitHubAPI は GitHub の API の既定の URL。
+const GitHubAPI = "https://api.github.com"
+
+// GitHub は GitHub の REST API を読む。
+type GitHub struct {
+	h httpDo
+}
+
+// NewGitHub は GitHub の口を作る。base は API の URL (空なら GitHubAPI)。token は pull request を読むだけの fine-grained token (空でもよい)。
+func NewGitHub(base, token string, client *http.Client) *GitHub {
+	if base == "" {
+		base = GitHubAPI
+	}
+	auth := ""
+	if token != "" {
+		auth = "Bearer " + token
+	}
+	return &GitHub{h: httpDo{base: base, auth: auth, client: client}}
+}
+
+func (g *GitHub) Pull(ctx context.Context, repo string, number int) (PR, error) {
+	owner, name, err := splitRepo(repo)
+	if err != nil {
+		return PR{}, err
+	}
+	var p pullJSON
+	if _, err := g.h.get(ctx, fmt.Sprintf("/repos/%s/%s/pulls/%d", owner, name, number), nil, &p); err != nil {
+		return PR{}, err
+	}
+	return p.pr(), nil
+}
+
+func (g *GitHub) MergedPulls(ctx context.Context, repo, base string, from, to time.Time) ([]Merged, error) {
+	owner, name, err := splitRepo(repo)
+	if err != nil {
+		return nil, err
+	}
+	return mergedPulls(ctx, func(ctx context.Context, n int) ([]pullJSON, error) {
+		var list []pullJSON
+		q := url.Values{"state": {"closed"}, "base": {base}, "sort": {"updated"}, "direction": {"desc"}, "page": {strconv.Itoa(n)}, "per_page": {strconv.Itoa(githubPage)}}
+		_, err := g.h.get(ctx, fmt.Sprintf("/repos/%s/%s/pulls", owner, name), q, &list)
+		return list, err
+	}, base, from, to)
+}
+
+func (g *GitHub) PullFiles(ctx context.Context, repo string, number int) ([]string, error) {
+	owner, name, err := splitRepo(repo)
+	if err != nil {
+		return nil, err
+	}
+	out := []string{}
+	for n := 1; n <= maxPages; n++ {
+		var list []struct {
+			Filename string `json:"filename"`
+		}
+		q := url.Values{"page": {strconv.Itoa(n)}, "per_page": {strconv.Itoa(githubPage)}}
+		if _, err := g.h.get(ctx, fmt.Sprintf("/repos/%s/%s/pulls/%d/files", owner, name, number), q, &list); err != nil {
+			return nil, err
+		}
+		for _, f := range list {
+			out = append(out, f.Filename)
+		}
+		if len(list) < githubPage {
+			return out, nil
+		}
+	}
+	return nil, fmt.Errorf("PR #%d のファイルが %d ページを超えた", number, maxPages)
+}
+
+// VerifyGiteaSignature は Gitea の webhook の署名 (X-Gitea-Signature。本文の HMAC-SHA256 の 16 進) を確かめる。
+// 秘密が空なら照らさずに偽 (空の鍵で照らした署名を通さない)。
+func VerifyGiteaSignature(secret, body []byte, signature string) bool {
+	if len(secret) == 0 {
+		return false
+	}
+	got, err := hex.DecodeString(strings.TrimSpace(signature))
+	if err != nil {
+		return false
+	}
+	mac := hmac.New(sha256.New, secret)
+	mac.Write(body)
+	return hmac.Equal(got, mac.Sum(nil))
+}
+
+// SignGitea は Gitea の webhook の署名を作る (試しの配信と `issuehub dev sign-webhook` が使う)。
+func SignGitea(secret, body []byte) string {
+	mac := hmac.New(sha256.New, secret)
+	mac.Write(body)
+	return hex.EncodeToString(mac.Sum(nil))
+}

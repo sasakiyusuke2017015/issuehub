@@ -1,0 +1,466 @@
+package prsync
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"issuehub/core"
+	"issuehub/internal/db"
+	"issuehub/internal/dbtest"
+	"issuehub/internal/forge"
+	"issuehub/internal/forgetest"
+	"issuehub/internal/store"
+)
+
+var ctx = context.Background()
+
+func newStore(t *testing.T) *store.Store {
+	t.Helper()
+	url := dbtest.URL(t)
+	if _, err := db.Migrate(ctx, db.MigrateOptions{DatabaseURL: url, BackupDir: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := store.Open(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	return s
+}
+
+// clock は照会の時刻 (照会ごとに進める)。
+type clock struct {
+	mu sync.Mutex
+	at time.Time
+}
+
+func (c *clock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.at
+}
+
+func (c *clock) Add(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.at = c.at.Add(d)
+}
+
+var start = time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
+
+type env struct {
+	s      *store.Store
+	gitea  *forgetest.Server
+	github *forgetest.Server
+	clock  *clock
+	sy     *Syncer
+}
+
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	e := &env{s: newStore(t), gitea: forgetest.New(t, "gitea"), github: forgetest.New(t, "github"), clock: &clock{at: start}}
+	e.sy = &Syncer{Store: e.s, Now: e.clock.Now, Forges: map[string]forge.Client{
+		"gitea":  forge.NewGitea(e.gitea.URL, "", nil),
+		"github": forge.NewGitHub(e.github.URL, "", nil),
+	}}
+	return e
+}
+
+func (e *env) project(t *testing.T, id, forgeName, repo string) {
+	t.Helper()
+	if err := e.s.CreateProject(ctx, store.ProjectSpec{ID: id, Forge: forgeName, Repo: repo}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+const newIssue = "# {{id}}: 試しの起票\n\n| 項目 | 値 |\n|---|---|\n| 優先度 | P2 |\n| 作成日時 | 2026-10-01 10:00 JST |\n\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n"
+
+// planBody は回収の起票を持つ Plan。section は `## 実装計画` の中身、rows は進捗表の計画の行の後の行。
+func planBody(created, section, rows string) string {
+	return "# Plan: 試し\n\n| 項目 | 値 |\n|---|---|\n| ステータス |  |\n| 優先度 |  |\n| 作成日時 | " + created + " |\n\n" +
+		"## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n| 回収 | {{new:i}} | |\n\n" +
+		"## 実装計画\n\n" + section + "\n" +
+		"## 進捗\n\n| 種類 | ID | 内容 | 状態 | 参照 |\n|---|---|---|---|---|\n| 計画 | 計画 | 計画レビュー | 承認 | — |\n" + rows + "| 検証 | 対象なし | — | スキップ | 試し |\n"
+}
+
+const filesSection = "### PR 1: 試しの実装\n\n1. `web/a.go` と `web/b.go` と `web/c.go` を直す\n"
+
+func (e *env) addPlan(t *testing.T, project, body string) string {
+	t.Helper()
+	value, err := e.s.CreateToken(ctx, project, fmt.Sprintf("test/w%d", time.Now().UnixNano()), "write", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	who, err := e.s.Authenticate(ctx, value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issue, b := newIssue, body
+	res, err := e.s.Submit(ctx, project, store.WriteMeta{Who: who, Channel: "api", Fingerprint: strings.Repeat("0", 64)}, store.ChangesetInput{Changes: []store.Change{
+		{Op: "create", Kind: "issue", Key: "i", Slug: "i", Body: &issue},
+		{Op: "create", Kind: "plan", Key: "p", Slug: "p", Body: &b},
+	}})
+	if err != nil {
+		var se *store.Error
+		errors.As(err, &se)
+		t.Fatalf("%v %v", err, se.Details)
+	}
+	return res.Created["p"]
+}
+
+func (e *env) sync(t *testing.T, project string, full bool) Report {
+	t.Helper()
+	e.clock.Add(time.Hour)
+	rep, err := e.sy.SyncProject(ctx, project, full)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rep
+}
+
+func (e *env) suspects(t *testing.T, project string) (audit, backlog []core.Suspect) {
+	t.Helper()
+	a, err := e.s.Audit(ctx, project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := e.s.Backlog(ctx, project, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a.Suspects, b.Suspects
+}
+
+func hasSuspect(list []core.Suspect, kind, plan string, pr int) bool {
+	for _, s := range list {
+		if s.Kind == kind && s.Plan == plan && s.PR == pr {
+			return true
+		}
+	}
+	return false
+}
+
+func (e *env) versions(t *testing.T, project string) (int64, int64) {
+	t.Helper()
+	p, err := e.s.GetProject(ctx, project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p.Version, p.PRVersion
+}
+
+// `実装中` の行だけが参照する PR がマージされると、webhook なしで定期の照会が取り、両方の一覧の「済んでいる疑い」に出る。
+// pr_states が変わると prVersion が進み、記録の版は進まない。定期の照会はマージ済みの PR を読み直さず、prs sync は読み直す。
+func TestPollTakesMergeWithoutWebhook(t *testing.T) {
+	for _, kind := range []string{"gitea", "github"} {
+		t.Run(kind, func(t *testing.T) {
+			e := newEnv(t)
+			srv := map[string]*forgetest.Server{"gitea": e.gitea, "github": e.github}[kind]
+			e.project(t, "p", kind, "o/r")
+			plan := e.addPlan(t, "p", planBody("2026-12-01 10:00 JST", "", "| PR | PR 1 | 試しの実装 | 実装中 | #12 |\n"))
+			srv.Put("o/r", forgetest.PR{Number: 12, State: "open", Head: "h1"})
+			version, prVersion := e.versions(t, "p")
+
+			if rep := e.sync(t, "p", false); fmt.Sprint(rep.Read) != "[12]" {
+				t.Fatalf("照会 = %+v", rep)
+			}
+			if pr, _ := e.s.GetPR(ctx, "p", 12); pr.State != core.PROpen {
+				t.Fatalf("#12 = %+v", pr)
+			}
+			v1, pv1 := e.versions(t, "p")
+			if v1 != version || pv1 != prVersion+1 {
+				t.Fatalf("版 %d → %d・prVersion %d → %d", version, v1, prVersion, pv1)
+			}
+			if a, b := e.suspects(t, "p"); len(a) != 0 || len(b) != 0 {
+				t.Fatalf("開いている間に候補: %+v %+v", a, b)
+			}
+			// 変わらない照会は prVersion を進めない
+			e.sync(t, "p", false)
+			if _, pv := e.versions(t, "p"); pv != pv1 {
+				t.Fatalf("変わらない照会で prVersion %d → %d", pv1, pv)
+			}
+
+			merged := start.Add(30 * time.Minute)
+			srv.Merge("o/r", 12, merged)
+			e.sync(t, "p", false)
+			pr, _ := e.s.GetPR(ctx, "p", 12)
+			if pr.State != core.PRMerged || pr.MergedAt == nil || !pr.MergedAt.Equal(merged) {
+				t.Fatalf("#12 = %+v", pr)
+			}
+			v2, pv2 := e.versions(t, "p")
+			if v2 != version || pv2 != pv1+1 {
+				t.Fatalf("版 %d・prVersion %d → %d", v2, pv1, pv2)
+			}
+			a, b := e.suspects(t, "p")
+			if !hasSuspect(a, "merged", plan, 12) || !hasSuspect(b, "merged", plan, 12) {
+				t.Fatalf("済んでいる疑い: audit %+v backlog %+v", a, b)
+			}
+
+			srv.Reset()
+			e.sync(t, "p", false)
+			if n := srv.CallsTo("/pulls/12"); n != 0 {
+				t.Errorf("定期の照会がマージ済みの PR を %d 回読んだ", n)
+			}
+			e.sync(t, "p", true)
+			if n := srv.CallsTo("/pulls/12"); n != 1 {
+				t.Errorf("prs sync がマージ済みの PR を %d 回読んだ", n)
+			}
+		})
+	}
+}
+
+// 2 本の Plan が同じ PR を指しても照会は 1 回。同じ番号の PR を指す Gitea と GitHub のプロジェクトは、それぞれの forge と
+// リポジトリだけに飛ぶ。forge なしのプロジェクトは外への呼び出しが 0 件。
+func TestPollTargetsOnlyItsForge(t *testing.T) {
+	e := newEnv(t)
+	e.project(t, "g", "gitea", "team/a")
+	e.project(t, "h", "github", "team/b")
+	e.project(t, "n", "", "")
+	for _, p := range []string{"g", "h", "n"} {
+		e.addPlan(t, p, planBody("2026-12-01 10:00 JST", "", "| PR | PR 1 | 試しの実装 | 実装中 | #12 |\n"))
+	}
+	e.addPlan(t, "g", planBody("2026-12-02 10:00 JST", "", "| PR | PR 1 | 別の実装 | 実装中 | #12 |\n"))
+	at := start.Add(-time.Hour)
+	e.gitea.Put("team/a", forgetest.PR{Number: 12, State: "open"})
+	e.github.Put("team/b", forgetest.PR{Number: 12, State: "closed", MergedAt: &at})
+
+	e.sync(t, "g", false)
+	e.sync(t, "h", false)
+	for _, full := range []bool{false, true} {
+		if rep := e.sync(t, "n", full); len(rep.Read) != 0 {
+			t.Errorf("forge なしの照会 = %+v", rep)
+		}
+	}
+	if n := e.gitea.CallsTo("/pulls/12"); n != 1 {
+		t.Errorf("Gitea の #12 を %d 回読んだ", n)
+	}
+	for _, c := range e.gitea.Calls() {
+		if !strings.Contains(c, "/repos/team/a/") {
+			t.Errorf("Gitea への別のリポジトリの呼び出し: %s", c)
+		}
+	}
+	for _, c := range e.github.Calls() {
+		if !strings.Contains(c, "/repos/team/b/") {
+			t.Errorf("GitHub への別のリポジトリの呼び出し: %s", c)
+		}
+	}
+	if g, _ := e.s.GetPR(ctx, "g", 12); g.State != core.PROpen {
+		t.Errorf("g の #12 = %+v", g)
+	}
+	if h, _ := e.s.GetPR(ctx, "h", 12); h.State != core.PRMerged {
+		t.Errorf("h の #12 = %+v", h)
+	}
+	if n, _ := e.s.GetPR(ctx, "n", 12); n.State != core.PRUnfetched || n.FetchedAt != nil {
+		t.Errorf("n の #12 = %+v", n)
+	}
+}
+
+// 新しい作成日時の Plan だけで照会して取り終えた期間を作った後に、それより前に作った Plan を足すと、次の照会が広がった
+// 期間を取り、その期間にマージされてどの行も参照していない PR が候補に出る。後の Plan の作成日時より前のマージは、
+// 後の Plan の候補にならない。保守のブランチ向けの PR は取らない。
+func TestRangeWidensForOlderPlan(t *testing.T) {
+	for _, full := range []bool{false, true} {
+		t.Run(fmt.Sprintf("full=%v", full), func(t *testing.T) {
+			e := newEnv(t)
+			e.project(t, "p", "gitea", "o/r")
+			newer := e.addPlan(t, "p", planBody("2026-12-01 10:00 JST", filesSection, "| PR | PR 1 | 試しの実装 | 未着手 | — |\n"))
+			at := time.Date(2026, 11, 10, 3, 0, 0, 0, time.UTC)
+			files := []string{"web/a.go", "web/b.go", "web/c.go", "web/d.go"}
+			e.gitea.Put("o/r", forgetest.PR{Number: 50, State: "closed", MergedAt: &at, Files: files})
+			e.gitea.Put("o/r", forgetest.PR{Number: 51, State: "closed", MergedAt: &at, Files: files, Base: "release/1"})
+
+			e.sync(t, "p", full)
+			if n := e.gitea.CallsTo("/files"); n != 0 {
+				t.Fatalf("作成日時より前の PR のファイルを %d 回読んだ", n)
+			}
+			if a, b := e.suspects(t, "p"); len(a)+len(b) != 0 {
+				t.Fatalf("候補 %+v %+v", a, b)
+			}
+
+			older := e.addPlan(t, "p", planBody("2026-11-01 10:00 JST", filesSection, "| PR | PR 1 | 試しの実装 | 未着手 | — |\n"))
+			rep := e.sync(t, "p", full)
+			if rep.FailedRanges != 0 || rep.Merged != 1 { // 前に取った期間の前と、前の照会の後の 2 つ
+				t.Fatalf("照会 = %+v", rep)
+			}
+			if n := e.gitea.CallsTo("/pulls/51/files"); n != 0 {
+				t.Errorf("保守のブランチ向けの PR のファイルを読んだ")
+			}
+			a, b := e.suspects(t, "p")
+			if !hasSuspect(a, "overlap", older, 50) || !hasSuspect(b, "overlap", older, 50) {
+				t.Fatalf("前に作った Plan の候補が無い: %+v %+v", a, b)
+			}
+			if hasSuspect(a, "overlap", newer, 50) || hasSuspect(a, "overlap", older, 51) || len(a) != 1 {
+				t.Errorf("余分な候補: %+v", a)
+			}
+			// 取り終えた期間は読み直さない
+			e.gitea.Reset()
+			e.sync(t, "p", full)
+			if n := e.gitea.CallsTo("/files"); n != 0 {
+				t.Errorf("取り終えた期間のファイルを %d 回読み直した", n)
+			}
+		})
+	}
+}
+
+// 一覧のページか PR のファイルの取得を 1 回失敗させた照会の後は、その期間が取り終えた扱いにならず、次の照会で取り直す。
+func TestFailedRangeIsRetried(t *testing.T) {
+	for _, part := range []string{"state=closed", "/pulls/50/files"} {
+		t.Run(part, func(t *testing.T) {
+			e := newEnv(t)
+			e.project(t, "p", "gitea", "o/r")
+			plan := e.addPlan(t, "p", planBody("2026-11-01 10:00 JST", filesSection, "| PR | PR 1 | 試しの実装 | 未着手 | — |\n"))
+			at := time.Date(2026, 11, 10, 3, 0, 0, 0, time.UTC)
+			e.gitea.Put("o/r", forgetest.PR{Number: 50, State: "closed", MergedAt: &at, Files: []string{"web/a.go", "web/b.go", "web/c.go"}})
+			e.gitea.FailNext(part, 1)
+			if rep := e.sync(t, "p", false); rep.FailedRanges != 1 || rep.Ranges != 0 {
+				t.Fatalf("照会 = %+v", rep)
+			}
+			if a, _ := e.suspects(t, "p"); len(a) != 0 {
+				t.Fatalf("失敗した照会で候補: %+v", a)
+			}
+			if rep := e.sync(t, "p", false); rep.FailedRanges != 0 || rep.Ranges != 1 {
+				t.Fatalf("取り直し = %+v", rep)
+			}
+			if a, b := e.suspects(t, "p"); !hasSuspect(a, "overlap", plan, 50) || !hasSuspect(b, "overlap", plan, 50) {
+				t.Fatalf("取り直した後の候補: %+v %+v", a, b)
+			}
+		})
+	}
+}
+
+// 照会の一覧を読んだ後にマージされた PR (照会の時刻から FileLag の内) は、次の照会で取られる。
+func TestMergedAfterListIsTakenNext(t *testing.T) {
+	e := newEnv(t)
+	e.project(t, "p", "gitea", "o/r")
+	plan := e.addPlan(t, "p", planBody("2026-11-01 10:00 JST", filesSection, "| PR | PR 1 | 試しの実装 | 未着手 | — |\n"))
+	e.sync(t, "p", false)
+	at := e.clock.Now().Add(-FileLag / 2)
+	e.gitea.Put("o/r", forgetest.PR{Number: 60, State: "closed", MergedAt: &at, Files: []string{"web/a.go", "web/b.go", "web/c.go"}})
+	if a, _ := e.suspects(t, "p"); len(a) != 0 {
+		t.Fatalf("候補 %+v", a)
+	}
+	e.sync(t, "p", false)
+	if a, _ := e.suspects(t, "p"); !hasSuspect(a, "overlap", plan, 60) {
+		t.Fatalf("一覧の後のマージを取らない: %+v", a)
+	}
+}
+
+// drop の後に同じ ID で作ったプロジェクトは PR の写しを引き継がず、最初の照会で必要な期間の全部を取る。
+func TestDropDoesNotInherit(t *testing.T) {
+	e := newEnv(t)
+	e.project(t, "p", "gitea", "o/r")
+	body := planBody("2026-11-01 10:00 JST", filesSection, "| PR | PR 1 | 試しの実装 | 実装中 | #12 |\n")
+	e.addPlan(t, "p", body)
+	at := time.Date(2026, 11, 10, 3, 0, 0, 0, time.UTC)
+	e.gitea.Put("o/r", forgetest.PR{Number: 12, State: "open"})
+	e.gitea.Put("o/r", forgetest.PR{Number: 50, State: "closed", MergedAt: &at, Files: []string{"web/a.go", "web/b.go", "web/c.go"}})
+	e.sync(t, "p", false)
+	if err := e.s.DropProject(ctx, "p", "p"); err != nil {
+		t.Fatal(err)
+	}
+	e.project(t, "p", "gitea", "o/r")
+	plan := e.addPlan(t, "p", body)
+	if pr, _ := e.s.GetPR(ctx, "p", 12); pr.State != core.PRUnfetched {
+		t.Fatalf("drop の後に #12 = %+v", pr)
+	}
+	if a, _ := e.suspects(t, "p"); len(a) != 0 {
+		t.Fatalf("drop の後に候補を引き継いだ: %+v", a)
+	}
+	sp, err := e.s.PRSyncPlan(ctx, "p")
+	if err != nil || len(sp.Ranges) != 0 || len(sp.Known) != 0 {
+		t.Fatalf("drop の後の照会の計画 = %+v %v", sp, err)
+	}
+	e.gitea.Reset()
+	e.sync(t, "p", false)
+	if e.gitea.CallsTo("/pulls/50/files") != 1 {
+		t.Errorf("最初の照会が期間の全部を取らない: %v", e.gitea.Calls())
+	}
+	if a, _ := e.suspects(t, "p"); !hasSuspect(a, "overlap", plan, 50) {
+		t.Errorf("作り直した後の候補: %+v", a)
+	}
+}
+
+// 偽の forge の応答を止めている間に drop して同じ ID を別のリポジトリで作り直し、応答を返すと、前の結果は入らず、
+// 次の照会が新しいリポジトリの候補を出す。
+func TestStaleSyncIsDiscarded(t *testing.T) {
+	e := newEnv(t)
+	e.project(t, "p", "gitea", "o/old")
+	body := planBody("2026-11-01 10:00 JST", filesSection, "| PR | PR 1 | 試しの実装 | 実装中 | #12 |\n")
+	e.addPlan(t, "p", body)
+	at := time.Date(2026, 11, 10, 3, 0, 0, 0, time.UTC)
+	e.gitea.Put("o/old", forgetest.PR{Number: 12, State: "closed", MergedAt: &at, Head: "old"})
+	e.gitea.Put("o/old", forgetest.PR{Number: 50, State: "closed", MergedAt: &at, Files: []string{"web/a.go", "web/b.go", "web/c.go"}})
+	e.gitea.Put("o/new", forgetest.PR{Number: 12, State: "open", Head: "new"})
+	e.gitea.Put("o/new", forgetest.PR{Number: 70, State: "closed", MergedAt: &at, Files: []string{"web/a.go", "web/b.go", "web/c.go"}})
+
+	release := e.gitea.Hold("/repos/o/old/pulls/50/files")
+	done := make(chan Report, 1)
+	go func() {
+		rep, err := e.sy.SyncProject(ctx, "p", false)
+		if err != nil {
+			t.Error(err)
+		}
+		done <- rep
+	}()
+	e.gitea.Held(t)
+	if err := e.s.DropProject(ctx, "p", "p"); err != nil {
+		t.Fatal(err)
+	}
+	e.project(t, "p", "gitea", "o/new")
+	plan := e.addPlan(t, "p", body)
+	release()
+	if rep := <-done; !rep.Discarded {
+		t.Fatalf("前の世代の結果を捨てない: %+v", rep)
+	}
+	if pr, _ := e.s.GetPR(ctx, "p", 12); pr.State != core.PRUnfetched {
+		t.Fatalf("前の結果が入った: %+v", pr)
+	}
+	var files, ranges int
+	e.s.Pool.QueryRow(ctx, "SELECT count(*) FROM pr_files WHERE project = 'p'").Scan(&files)
+	e.s.Pool.QueryRow(ctx, "SELECT count(*) FROM pr_file_ranges WHERE project = 'p'").Scan(&ranges)
+	if files != 0 || ranges != 0 {
+		t.Fatalf("前の結果が入った: pr_files %d・pr_file_ranges %d", files, ranges)
+	}
+	e.sync(t, "p", false)
+	if pr, _ := e.s.GetPR(ctx, "p", 12); pr.State != core.PROpen || pr.HeadSHA == nil || *pr.HeadSHA != "new" {
+		t.Errorf("新しいリポジトリの #12 = %+v", pr)
+	}
+	if a, _ := e.suspects(t, "p"); !hasSuspect(a, "overlap", plan, 70) || hasSuspect(a, "overlap", plan, 50) {
+		t.Errorf("新しいリポジトリの候補: %+v", a)
+	}
+}
+
+// 間隔が 0 なら起動の直後の 1 回も流れない。0 でなければ起動の直後に 1 回流れる。
+func TestRunInterval(t *testing.T) {
+	e := newEnv(t)
+	e.project(t, "p", "gitea", "o/r")
+	e.addPlan(t, "p", planBody("2026-12-01 10:00 JST", "", "| PR | PR 1 | 試しの実装 | 実装中 | #12 |\n"))
+	e.gitea.Put("o/r", forgetest.PR{Number: 12, State: "open"})
+	runCtx, cancel := context.WithCancel(ctx)
+	e.sy.Run(runCtx, 0)
+	if n := len(e.gitea.Calls()); n != 0 {
+		t.Fatalf("間隔 0 で %d 回呼んだ", n)
+	}
+	finished := make(chan struct{})
+	go func() {
+		e.sy.Run(runCtx, time.Hour)
+		close(finished)
+	}()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		if pr, _ := e.s.GetPR(ctx, "p", 12); pr.State == core.PROpen {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("起動の直後の照会が流れない")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	cancel()
+	<-finished
+}
