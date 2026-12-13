@@ -160,4 +160,16 @@
 - [ ] 見送る NICE-TO-HAVE は取り込む側が起票する（N12 は起票が要る）
 - [ ] 次は Codex の最後のコードレビュー
 
+## 対応
+
+取り込んだ側（実装担当の Claude Code）が書く。判定と指摘は書き換えていない。
+
+| 指摘 | 対応 |
+|---|---|
+| N10 | 直した（e2a913fe）。ありふれた名前（`commonFileNames`）の変えたファイルは、パスそのものと `/` の後ろの各部分（`/` を含むもの）で索引を作り、挙げたパスで引く。`fileMatches` の条件と同じ集合なので出力は変わらない（索引で引いた重なりと総当たりの `fileMatches` が同じことを `TestMergedIndexMatchesFileMatches` で見る）。`TestSuspectsWorkIsLinear` に、行と PR が `go.mod`・`main.go` を別々のパスで共有する形を足した（名前で引く形に戻すと比べる回数 80000 → 320000 で落ちることを確かめた）。ありふれた名前でない同じ名前（指摘の計測の `util.go`・`x.ts`）は、名前の一致が重なりの条件なので比べる回数は行 × PR のまま（指摘のとおり BLOCKER ではない） |
+| N11 | 直した（e2a913fe）。`TestAuditDriftOnlyPolledRows` に、`マージ済み · #N`（#N はマージ済み）・`マージ済み`（#N は open）・`廃止`（#M は閉じた）の終端の行と、撤回した Plan の実装中の行（PR はマージ済み）を置き、drift が照会の対象の行の 1 件だけになることを見る。drift の門を `if ctx.forgePRs() == nil {` に変えると落ちる（drift が 4 件）ことを確かめてから戻した |
+| N12 | 見送り（I-new-pr-drift-stale-states） |
+| N13 | 見送り（I-new-pr-drift-stale-states。N12 と同じく照会の対象の定義に関わるので 1 本にまとめた） |
+| N14 | 直した（e2a913fe）。`NewMCP` を消した。`Suspects` の merged の判定の行の条件を `polledRow` にした |
+
 APPROVE

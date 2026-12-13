@@ -19,6 +19,7 @@
 | 派生先 | I-0057 | 生成 |
 | 派生先 | I-0061 | 生成 |
 | 派生先 | I-0062 | 生成 |
+| 派生先 | I-new-pr-drift-stale-states | 生成 |
 | 派生先 | I-new-pr-hold-trigger-poll | 生成 |
 | 派生先 | I-new-pr-sync-limits | 生成 |
 | 派生先 | I-new-rest-record-id-422 | 生成 |
@@ -204,6 +205,7 @@
 | レビュー | R-0176 | 生成 |
 | レビュー | R-0177 | 生成 |
 | レビュー | R-new-extract-issueflow-code-review | 生成 |
+| レビュー | R-new2-extract-issueflow-code-review | 生成 |
 | 回収 | I-0001 | 生成 · F-0001 |
 
 ## 目的
@@ -1282,6 +1284,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 2026-12-14 | webhook で PR を forge から読み直せなかったときは 502（`forge_unavailable`）を返し、配信の ID を入れない。署名が合うプロジェクトが複数あれば、それぞれで処理する。MCP の道具はどれも引数に `project` を要る | 配信の ID を入れると Gitea の再送を捨ててしまう。webhook の本文のリポジトリに結んだプロジェクトは 1 つとは限らない。MCP は 1 つのサーバで複数のプロジェクトを持つ |
 | 2026-12-14 | MCP の `create_record` は、引数に `id` があれば 422（`id_assigned_by_server`）を返す。REST の `POST .../records` は知らない欄の 400 のままで、I-new-rest-record-id-422 に起票した | 検証 1e の 3 行目と API の決まり（作成の要求に ID を書いたら 422）に合わせる。REST の口は PR 3 の範囲 |
 | 2026-12-14 | PR 3b の Claude Code のコードレビュー 79（R-new-extract-issueflow-code-review・NEEDS WORK）を取り込んで直した。B1: 棚卸しの drift を、照会の対象と同じ行（開いた Plan の終端でないコード行）の PR だけで出す（レビュアーの案 (b)）。B2: 済んでいる疑いは Plan の本文を 1 度だけ読み、マージ済みの PR のファイルを名前の索引で引く（手間を数える試験を足した）。N2・N3・N4・N7・N8・N9・N10 を直した。N1 は I-new-pr-hold-trigger-poll、N5・N6 は I-new-pr-sync-limits に起票した | B1 で案 (a)（終端の行の open の PR も照会する）を採ると、この Plan の「定期の照会」の対象の定義が変わる。drift はこの Plan の `audit list` の報告に挙げていない（issueflow に合わせて足した）指摘で、issueflow の drift は forge の今の状態と表を比べる意味なので、読み直されない古い `pr_states` では比べない。失うのは、開いている PR の行を誤って `マージ済み` にした記入の検出だけ。N1 は照会の対象を足すと設計の本文が変わる。N5・N6 は設計が期間の区切り方と古い行の消し方を決めていない |
+| 2026-12-14 | PR 3b の Claude Code のコードレビュー 80（R-new2-extract-issueflow-code-review・APPROVE）の NICE-TO-HAVE を取り込んだ。N10（ありふれた名前はパスの接尾辞の索引で引く）・N11（drift の門の試験）・N14（`NewMCP` を消し、`Suspects` の行の条件を `polledRow` にした）を直した。N12・N13 は I-new-pr-drift-stale-states に起票した | N12・N13 はどちらも P-0001 の「定期の照会」の対象の定義を変えないと直らない。開き直した PR は `prs sync` で直せる。N10 の直しは出力を変えない（索引で引いた重なりと総当たりの `fileMatches` が同じことを試験で見る） |
 
 ## 進捗
 
@@ -1294,7 +1297,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | PR | PR 1 | 記録の中核（issueflow を仕様にして Go で書き直す）・照合のテスト・一致の検査（issuehub のリポジトリ） | マージ済み | v7 APPROVE · #2 · #3 |
 | PR | PR 2 | DB の migration・取り込み・書き出し・読む API・コマンドの読む口（issuehub のリポジトリ） | マージ済み | v11 APPROVE · #4 · 人の確認: DB の migration（issuehub 専用の DB） |
 | PR | PR 3 | 書き込み・番号・検査・人が書く状態・版・操作の口・token・メモ・Review の対象版・review-kit・backlog（issuehub のリポジトリ） | マージ済み | Claude Code 39 APPROVE · v8 NEEDS WORK（R-new47） · 40 NEEDS WORK（R-new48） · 41 APPROVE（R-new49） · v9 NEEDS WORK（R-new50） · 42 NEEDS WORK（R-new51） · 43 NEEDS WORK（R-new52） · 44 NEEDS WORK（R-new53） · 45 NEEDS WORK（R-new54） · 46 NEEDS WORK（R-new55） · 47 NEEDS WORK（R-new56） · 48 APPROVE（R-new57） · 49 APPROVE（R-new58） · v10 NEEDS WORK（R-new59） · 50 NEEDS WORK（R-new60） · 51 NEEDS WORK（R-new61） · 52 APPROVE（R-new62） · 53 APPROVE（R-new63） · v11 NEEDS WORK（R-new64） · 54 APPROVE（R-new65） · 55 NEEDS WORK（R-new66） · 56 APPROVE（R-new67） · 57 APPROVE（R-new68） · 58 APPROVE（R-new69） · v12 NEEDS WORK（R-new70） · 59 NEEDS WORK（R-new71） · 60 NEEDS WORK（R-new72） · 61 NEEDS WORK（R-new73） · 62 NEEDS WORK（R-new74） · 63 APPROVE（R-new75） · 64 APPROVE（R-new76） · v13 NEEDS WORK（R-new77） · 65 APPROVE（R-new78） · 66 NEEDS WORK（R-new79） · 67 NEEDS WORK（R-new80） · 68 NEEDS WORK（R-new81） · 69 APPROVE（R-new82） · 70 NEEDS WORK（R-new83） · 71 APPROVE（R-new84） · 72 APPROVE（R-new85） · v14 NEEDS WORK（R-new86） · 73 NEEDS WORK（R-new87） · 74 NEEDS WORK（R-new88） · 75 APPROVE（R-new89） · 76 APPROVE（R-new90） · v15 NEEDS WORK（R-new91） · 77・78 APPROVE（R-new92・R-new93） · v16 APPROVE（R-new94） · v17 APPROVE（R-0177） · #6 · 人の確認: 認証と書き込みの口 |
-| PR | PR 3b | MCP・Gitea の webhook・PR の状態の表・Gitea と GitHub の定期の照会（issuehub のリポジトリ） | レビュー待ち | Claude Code 79 NEEDS WORK（R-new-extract-issueflow-code-review） · 人の確認: Gitea に webhook を足す |
+| PR | PR 3b | MCP・Gitea の webhook・PR の状態の表・Gitea と GitHub の定期の照会（issuehub のリポジトリ） | レビュー待ち | Claude Code 79 NEEDS WORK（R-new-extract-issueflow-code-review） · 80 APPROVE（R-new2-extract-issueflow-code-review） · 人の確認: Gitea に webhook を足す |
 | PR | PR 4 | storage と添付・全文検索・埋め込み・ベクトル検索（issuehub のリポジトリ） | 統合 | P-0003 |
 | PR | PR 5 | 棚の画面（SPA。今の棚の画面を移す）と API・保存・forge の OAuth のログイン・自動の更新（issuehub のリポジトリ） | 未着手 | — · 人の確認: Gitea に OAuth2 のアプリ、GitHub に OAuth App を登録する |
 | PR | PR 6 | Dockerfile・compose・migrate・README・コマンドのバイナリを配る口・バックアップと復元・書き出しの写し・image の push・stg に立てる（issuehub のリポジトリ） | 統合 | P-0004 |
