@@ -2,6 +2,7 @@ package core
 
 import (
 	"fmt"
+	"maps"
 	"math/rand"
 	"reflect"
 	"slices"
@@ -1022,17 +1023,36 @@ func closedSharedRangeRecords(n int) []Record {
 	return records
 }
 
+// listedRowsRecords は R-new85 の H5all の形。P-(2000+j) が P-0500 / PR j と cand の P-(1000+j) / PR 1 を切り出し (子ごとに
+// 届く cand が違う)、フロー F-(3000+i) は P-0500 の行 i から n-1 本を 1 つの実装の行に並べる (実装の行はフローごとに違う)。
+func listedRowsRecords(n int) []Record {
+	records := append(wideTail(), widePlan("P-0500", "", n))
+	for j := 1; j <= n; j++ {
+		records = append(records, issueFlow(1000+j)...)
+		records = append(records, widePlan(fmt.Sprintf("P-%04d", 1000+j), fmt.Sprintf("| 回収 | I-%04d | |\n", 1000+j), 1),
+			widePlan(fmt.Sprintf("P-%04d", 2000+j), fmt.Sprintf("| 分岐元 | P-0500 / PR %d | |\n| 分岐元 | P-%04d / PR 1 | |\n", j, 1000+j), 1))
+	}
+	for i := 1; i <= n; i++ {
+		rows := []string{}
+		for x := 0; x < n-1; x++ {
+			rows = append(rows, fmt.Sprintf("PR %d", (i-1+x)%n+1))
+		}
+		records = append(records, implFlow(3000+i, "| c1 | P-0500 | "+strings.Join(rows, "、")+" | 実装 · 検証 |\n")...)
+	}
+	return records
+}
+
 // sharedRangeRefused は sharedRangeRecords と closedSharedRangeRecords の断り: I-0001 を F-7001 から F-(7000+n) のどれへ写すかを決めない 1 行。
 func sharedRangeRefused(n int, rs []string) bool {
 	return len(rs) == 1 && strings.Contains(rs[0], "F-7001 / F-7002") && strings.Contains(rs[0], fmt.Sprintf("F-%04d", 7000+n))
 }
 
 // 回収の写しの手間 (assignScans・contains が見た要素の数・bitset の語の数の和) は、分岐元の形によらず
-// 「(Plan の数 + フローの数 + 分岐元の辺の数) × cand の数 ÷ 64 (切り上げ) + 断りの数と断りが挙げたフローの数 + 書いた本文のバイト数」の
-// 定数倍に収まり、結果は 1 本ずつの手順と同じ。形は、合流した後に分かれる分岐元 (B390。子か孫が親をもう 1 つ持つ形も: B400)・親の多い組を通る
+// 「(Plan の数 + フローの数 + 分岐元の辺の数 + 実装の行が挙げた行の数) × cand の数 ÷ 64 (切り上げ) + 断りの数と断りが挙げたフローの数 +
+// 書いた本文のバイト数」の定数倍に収まり、結果は 1 本ずつの手順と同じ。形は、合流した後に分かれる分岐元 (B390。子か孫が親をもう 1 つ持つ形も: B400)・親の多い組を通る
 // フローが多い形 (B400)・届く cand が同じで入れ子だけが違う祖先 (B410)・親ごとに違う cand の組み合わせを持つ組を多くのフローが通る形と、
 // 鎖を掛け合わせた形 (B420)・段ごとに cand が増える鎖・親の行ごとの実装 (B392)・別々のフローの起票の回収 (B393)・多くのフローが
-// 同じ大きな範囲を実装する形 (切り出しの扇・鎖・閉じた Plan: B440)。
+// 同じ大きな範囲を実装する形 (切り出しの扇・鎖・閉じた Plan: B440)・実装の行に親の行をほとんど全部並べる形 (N460)。
 // contains を数えるので、重複除けを並びの見直しに戻すと二乗になって落ちる。
 func TestAssignFlowsMergeRowsOwnersScansProportional(t *testing.T) {
 	forms := []struct {
@@ -1078,6 +1098,9 @@ func TestAssignFlowsMergeRowsOwnersScansProportional(t *testing.T) {
 		{"同じ大きな範囲を多くのフローが実装する", sharedRangeRecords(false), sharedRangeRefused},
 		{"切り出しの鎖の頭を多くのフローが実装する", sharedRangeRecords(true), sharedRangeRefused},
 		{"閉じた Plan の大きな範囲を多くのフローが実装する", closedSharedRangeRecords, sharedRangeRefused},
+		{"実装の行に親の行をほとんど全部並べる", listedRowsRecords, func(n int, rs []string) bool {
+			return len(rs) == n && strings.Contains(rs[0], "F-3001") && strings.Contains(rs[n-1], fmt.Sprintf("F-%04d", 3000+n))
+		}},
 	}
 	for _, f := range forms {
 		for _, n := range []int{400, 800} {
@@ -1089,6 +1112,11 @@ func TestAssignFlowsMergeRowsOwnersScansProportional(t *testing.T) {
 				}
 				if r.Kind == KindPlan {
 					plansFlows += strings.Count(r.Text, "| 分岐元 |")
+				}
+				if r.Kind == KindFlow {
+					for _, e := range ParseFlow(r.Text, r.Name).PlanMap {
+						plansFlows += len(e.Rows)
+					}
 				}
 				if r.Kind == KindPlan && strings.Contains(r.Text, "| 回収 |") {
 					cands++
@@ -1259,6 +1287,85 @@ func TestAssignFlowsChainScansProportional(t *testing.T) {
 	// 1 本ずつの手順は Plan ごとに子孫を辿り直すので、鎖の長さの二乗になる (この試験が伸びを見分けられること)
 	if s1, s2 := scans(100, true), scans(200, true); s2 < s1*3 {
 		t.Fatalf("1 本ずつの手順: %d → %d", s1, s2)
+	}
+}
+
+// markImpl (実装の行ごとの範囲の OR を使い回す) で持ち上げた cand とフローの組は、implRanges で展開した範囲の Plan を 1 本ずつ
+// mark したものと同じ (R-new84 の N450)。1 つの liftIndex に 4 本のフローを通して同じ Plan の別々の行の答えを使い回させ、
+// 4 本目は半分の形で drop して別の本文で印し直す。分岐元の循環・全行の切り出し・並べた行・重なる行・無い行・取り下げた条件を混ぜる。
+func TestLiftIndexImplORSameAsImplRanges(t *testing.T) {
+	rng := rand.New(rand.NewSource(7171))
+	pick := func(xs ...string) string { return xs[rng.Intn(len(xs))] }
+	lifted := 0
+	for n := 0; n < 2000; n++ {
+		nPlans := 2 + rng.Intn(10)
+		plans := NewPlans()
+		for p := 1; p <= nPlans; p++ {
+			lineage := ""
+			for k := rng.Intn(5); k > 0; k-- {
+				parent := 1 + rng.Intn(nPlans+1)
+				if rng.Intn(3) != 0 && p > 1 {
+					parent = 1 + rng.Intn(p-1)
+				}
+				if rng.Intn(8) == 0 {
+					lineage += fmt.Sprintf("| 分岐元 | P-%04d | |\n", parent)
+				} else {
+					lineage += fmt.Sprintf("| 分岐元 | P-%04d / PR %d | |\n", parent, 1+rng.Intn(3))
+				}
+			}
+			r := widePlan(fmt.Sprintf("P-%04d", p), lineage, 3)
+			plans.Add(planOf(r, r.Text))
+		}
+		cand := map[string]bool{}
+		for p := 1; p <= nPlans; p++ {
+			if rng.Intn(3) == 0 {
+				cand[fmt.Sprintf("P-%04d", p)] = true
+			}
+		}
+		branches := newBranchIndex(plans)
+		got := newLiftIndex(plans, childIndex(plans), cand, branches)
+		want := newLiftIndex(plans, childIndex(plans), cand, branches)
+		issues := NewIssues()
+		flow := func() *Flow {
+			var f strings.Builder
+			f.WriteString("# F-0001: x\n\n| 項目 | 値 |\n|---|---|\n\n## 完了条件\n\n| ID | 条件 | 備考 |\n|---|---|---|\n| c1 | a | |\n| c2 | b | |\n\n" +
+				"## 起票の対応\n\n| 起票 | 条件 | 理由 | 確認 |\n|---|---|---|---|\n| I-0001 | c1、c2 | 起票 | |\n\n")
+			if rng.Intn(3) == 0 {
+				f.WriteString("## 置換\n\n| 元の条件 | 先のフロー | 先の条件 | 取り下げ理由 |\n|---|---|---|---|\n| c2 | | | 要らない |\n\n")
+			}
+			f.WriteString("## 実施の対応\n\n| 条件 | 対象 | 行 | 役割 |\n|---|---|---|---|\n")
+			for k := 1 + rng.Intn(6); k > 0; k-- {
+				fmt.Fprintf(&f, "| %s | P-%04d | %s | %s |\n", pick("c1", "c2", "c1、c2", ""), 1+rng.Intn(nPlans+1),
+					pick("—", "PR 1", "PR 2", "PR 3", "PR 1、PR 2", "PR 1、PR 1", "PR 3、PR 2、PR 1", "PR 9"), pick(implVerify, "実装", "検証"))
+			}
+			return ParseFlow(f.String(), "F-0001-x")
+		}
+		for i := range 4 {
+			id := fmt.Sprintf("F-%04d", i)
+			c := flow()
+			for _, e := range implEntries(c, plans, issues) {
+				got.markImpl(id, e.Target, e.Rows)
+			}
+			if i == 3 && rng.Intn(2) == 0 {
+				got.drop(id)
+				c = flow()
+				for _, e := range implEntries(c, plans, issues) {
+					got.markImpl(id, e.Target, e.Rows)
+				}
+			}
+			for pid := range implRanges(c, plans, issues, branches) {
+				want.mark(pid, id)
+			}
+		}
+		for id := range cand {
+			lifted += len(want.flows(id))
+			if g, w := slices.Sorted(maps.Keys(got.flows(id))), slices.Sorted(maps.Keys(want.flows(id))); !slices.Equal(g, w) {
+				t.Fatalf("形 %d の %s: markImpl %v / implRanges %v", n, id, g, w)
+			}
+		}
+	}
+	if lifted == 0 {
+		t.Fatal("どの cand にもフローが持ち上がらない")
 	}
 }
 

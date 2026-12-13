@@ -296,8 +296,8 @@ func addImpl(out map[string]*rowRange, planID string, rows []string, branches *b
 // 継承で届く子孫の reach の OR (below) を 1 度だけ求める。実装の行 (Plan と行) の範囲の reach の OR は、Plan の reach と、
 // 行を切り出した子の below の OR で、同じ実装の行はフローどうしで使い回す (範囲の Plan を 1 本ずつ見ない)。
 // フローの持ち上げは、実装の行の OR の OR (lifted) で、新しく立ったビットの cand にフローを足す。
-// 手間は、(組の数 + 分岐元の辺の数) × cand の数 ÷ 64 と、実装の行の数 × cand の数 ÷ 64 と、持ち上げた cand とフローの組の数で
-// 決まり、分岐元の形と範囲の大きさには依らない。
+// 手間は、(組の数 + 分岐元の辺の数) × cand の数 ÷ 64 と、(実装の行の数 + 実装の行が挙げた行の数) × cand の数 ÷ 64 と、
+// 持ち上げた cand とフローの組の数で決まり、分岐元の形と範囲の大きさには依らない (辺と挙げた行は、人が書いた入力の量)。
 type liftIndex struct {
 	comp     map[string]int      // Plan → 組の番号 (祖先の組ほど小さい)
 	bit      []int               // 組 → cand のビットの番号 (cand でなければ -1)
