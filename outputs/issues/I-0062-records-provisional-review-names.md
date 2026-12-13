@@ -1,4 +1,4 @@
-# I-new-records-provisional-review-names: 記録の本文に、番号を振る前の Review の短い名前が残っている
+# I-0062: 記録の本文に、番号を振る前の Review の短い名前が残っている
 
 | 項目 | 値 |
 |---|---|
