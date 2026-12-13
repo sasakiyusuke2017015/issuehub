@@ -712,11 +712,11 @@ type recoveryFlow struct {
 	unsure   bool // 表の行と読んだ形の行が 1 対 1 でない (写すと読んだ形を進められない)
 
 	// 写す Plan ごとに表を探し直さない索引。起票の対応の行の起票は写しても変わらない (c1 は条件だけを書く)
-	issueRows  map[string][]int // 起票の ID → 起票の対応の行の番号 (昇順)
-	implRow    map[string]int   // Plan の ID → 実施の対応の、実装の役割の最初の行の番号
-	allRefused *bool            // 起票の対応のすべての起票が やらない
-	withdrawn  map[string]bool  // 取り下げた条件 (nil は未計算。c1 を足したら計算し直す)
-	live       map[int][]string // 起票の対応の行の番号 → 取り下げていない条件 (行の中の初出順・重複なし。c1 を足したら作り直す)
+	issueRows  map[string][]int      // 起票の ID → 起票の対応の行の番号 (昇順)
+	implRow    map[string]int        // Plan の ID → 実施の対応の、実装の役割の最初の行の番号
+	allRefused *bool                 // 起票の対応のすべての起票が やらない
+	withdrawn  map[string]bool       // 取り下げた条件 (nil は未計算。c1 を足したら計算し直す)
+	live       map[string][]liveCond // 起票の ID → その起票の行の取り下げていない条件 (liveCond の説明。c1 を足したら作り直す)
 }
 
 // indexImplRow は実施の対応の i 行目を索引に入れる (同じ Plan の行が先にあればそちらを残す)。
@@ -815,15 +815,18 @@ func (r *recoveryFlow) withC1() (string, error) {
 	return r.c1Text, r.c1Err
 }
 
+// appendKey は canAppend の答えを覚える鍵 (c1 を足したか・書き換えていない dirty の行が残るか・そのうち CR を含む行が残るか)。
+func (r *recoveryFlow) appendKey(withC1 bool) [3]bool {
+	return [3]bool{withC1, r.left > 0, r.leftCR > 0}
+}
+
 // canAppend は実施の対応に row を足せるか。今までに書き換えた行を映した表で決める (recoveryFlow の説明)。
 func (r *recoveryFlow) canAppend(withC1 bool, row []string) error {
-	at := 0
 	text := r.base
 	if withC1 {
-		at = 1
 		text, _ = r.withC1()
 	}
-	key := [3]bool{at == 1, r.left > 0, r.leftCR > 0}
+	key := r.appendKey(withC1)
 	if err, ok := r.canAdd[key]; ok {
 		return err
 	}
@@ -844,24 +847,64 @@ func (r *recoveryFlow) editRow(cells []string, i int) []string {
 	return append([]string{cond}, cells[1:]...)
 }
 
-// liveConditions は起票の対応の i 行目の条件のうち、取り下げていないもの (行の中の初出順・重複なし)。行ごとに 1 度だけ求め、
-// 回収を申し込む Plan ごとに見直さない。r.withdrawn を求めた後に呼ぶ。
-func (r *recoveryFlow) liveConditions(i int) []string {
-	if live, ok := r.live[i]; ok {
+// liveCond は起票の対応の row 行目の pos 番目の条件 cond。
+type liveCond struct {
+	row, pos int
+	cond     string
+}
+
+// issueConditions は起票 id の行の条件のうち、取り下げていないもの。表の行順・行の中の順に並べ、起票の中で初めて出たものだけを
+// 残す (重ねた行の数に依らず、長さは条件の種類の数)。起票ごとに 1 度だけ求め、回収を申し込む Plan ごとに行を見直さない。
+// r.withdrawn を求めた後に呼ぶ。
+func (r *recoveryFlow) issueConditions(id string) []liveCond {
+	if live, ok := r.live[id]; ok {
 		return live
 	}
-	e := r.flow.IssueMap[i]
-	assignScans.Add(int64(1 + len(e.Conditions)))
-	live := []string{}
+	live := []liveCond{}
 	seen := map[string]bool{}
-	for _, cid := range e.Conditions {
-		if !r.withdrawn[cid] && !seen[cid] {
-			seen[cid] = true
-			live = append(live, cid)
+	for _, i := range r.issueRows[id] {
+		e := r.flow.IssueMap[i]
+		assignScans.Add(int64(1 + len(e.Conditions)))
+		for pos, cid := range e.Conditions {
+			if !r.withdrawn[cid] && !seen[cid] {
+				seen[cid] = true
+				live = append(live, liveCond{row: i, pos: pos, cond: cid})
+			}
 		}
 	}
-	r.live[i] = live
+	r.live[id] = live
 	return live
+}
+
+// recoveredConditions は回収した起票の行の取り下げていない条件を、起票の対応の表の行順・行の中の順に、初めて出たものだけ並べる
+// (copyRecovery と同じ順)。lists は起票ごとの issueConditions。起票の中で初めて出た位置のどれかが表全体で初めて出た位置なので、
+// 併せて並べ直して重複を除けば足りる。
+func recoveredConditions(lists [][]liveCond) []string {
+	out := []string{}
+	if len(lists) == 1 {
+		for _, x := range lists[0] {
+			out = append(out, x.cond)
+		}
+		return out
+	}
+	all := []liveCond{}
+	for _, l := range lists {
+		all = append(all, l...)
+	}
+	slices.SortFunc(all, func(a, b liveCond) int {
+		if a.row != b.row {
+			return a.row - b.row
+		}
+		return a.pos - b.pos
+	})
+	seen := map[string]bool{}
+	for _, x := range all {
+		if !seen[x.cond] {
+			seen[x.cond] = true
+			out = append(out, x.cond)
+		}
+	}
+	return out
 }
 
 // copy は copyRecovery と同じ判断をし、写せれば flow に当てる。写せなければ refusal を返す。
@@ -892,7 +935,7 @@ func (r *recoveryFlow) copy(planID string, recovered, otherImpl []string, issues
 		}
 		return fmt.Sprintf("回収した起票 %s は やらない (フロー %s)。起票の やらない を外すか、別の起票を回収する", strings.Join(list, ", "), c.ID)
 	}
-	conds := []string{"c1"}
+	collect := func() []string { return []string{"c1"} }
 	addC1 := len(c.Conditions) == 0
 	if addC1 {
 		if _, err := r.withC1(); err != nil {
@@ -901,28 +944,24 @@ func (r *recoveryFlow) copy(planID string, recovered, otherImpl []string, issues
 	} else {
 		if r.withdrawn == nil {
 			r.withdrawn = withdrawnConditions(c, issues)
-			r.live = map[int][]string{}
+			r.live = map[string][]liveCond{}
 		}
-		// 起票の対応の表の順に、回収した起票の行の条件を集める (copyRecovery と同じ順)
-		rows := []int{}
-		for _, id := range unionList(recovered, nil) {
-			rows = append(rows, r.issueRows[id]...)
-		}
-		slices.Sort(rows)
-		conds = []string{}
-		seen := map[string]bool{}
-		for _, i := range rows {
-			live := r.liveConditions(i)
-			assignScans.Add(int64(1 + len(live)))
-			for _, cid := range live {
-				if !seen[cid] {
-					seen[cid] = true
-					conds = append(conds, cid)
-				}
+		// 条件が 0 かは起票ごとの答えで決め、条件そのものは写すと決まってから集める (足せないと分かっているフローでは集めない)
+		ids := unionList(recovered, nil)
+		assignScans.Add(int64(len(ids)))
+		lists, total := [][]liveCond{}, 0
+		for _, id := range ids {
+			if l := r.issueConditions(id); len(l) > 0 {
+				lists = append(lists, l)
+				total += len(l)
 			}
 		}
-		if len(conds) == 0 {
+		if total == 0 {
 			return fmt.Sprintf("回収した起票 %s のフロー %s の行の条件は、どれも取り下げた条件か やらない の起票だけが扱う条件。取り下げていない条件の起票を回収する", strings.Join(recovered, ", "), c.ID)
+		}
+		collect = func() []string {
+			assignScans.Add(int64(total))
+			return recoveredConditions(lists)
 		}
 	}
 	implAt := -1
@@ -930,6 +969,13 @@ func (r *recoveryFlow) copy(planID string, recovered, otherImpl []string, issues
 		implAt = i
 	}
 	assignScans.Add(1)
+	if implAt < 0 {
+		// 足せるかは足す行の中身に依らない (canAppend)。答えが分かっていて足せないなら、条件を集めずに断る
+		if err, ok := r.canAdd[r.appendKey(addC1 || r.c1)]; ok && err != nil {
+			return fmt.Sprintf("フロー %s に写せない: %v", c.ID, err)
+		}
+	}
+	conds := collect()
 	row := []string{strings.Join(conds, "、"), planID, "—", implVerify}
 	if implAt < 0 {
 		if err := r.canAppend(addC1 || r.c1, row); err != nil {

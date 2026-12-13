@@ -1064,34 +1064,106 @@ func sharedRowCombosRecords(dup bool) func(n int) []Record {
 	}
 }
 
-// withdrawnRowRecords は R-new86 の B472 の形。F-0001 の起票 I-0001 の行は条件 c1〜cn を挙げ、置換表でどれも取り下げる。
-// I-0002 の行は取り下げていない条件 c(n+1) を扱う。P-k (1〜n) がどれも I-0001 を回収する (どれも、条件が取り下げ済みで断る)。
-func withdrawnRowRecords(n int) []Record {
-	var conds, ids, rep strings.Builder
-	for k := 1; k <= n+1; k++ {
-		fmt.Fprintf(&conds, "| c%d | a | |\n", k)
-		if k <= n {
-			if k > 1 {
-				ids.WriteString("、")
-			}
-			fmt.Fprintf(&ids, "c%d", k)
-			fmt.Fprintf(&rep, "| c%d | | | 要らない |\n", k)
-		}
+// recoveryRowsRecords は回収の条件を集める形の部品。F-0001 は完了条件 conds・起票の対応 rows・置換 rep (空なら節を置かない)・
+// 実施の対応 impl を持ち、P-k (1〜n) がどれも I-0001 を回収する (I-0002 は起票だけ)。
+func recoveryRowsRecords(n int, conds, rows, rep, impl string) []Record {
+	text := "# F-0001: x\n\n| 項目 | 値 |\n|---|---|\n\n" +
+		"## 完了条件\n\n| ID | 条件 | 備考 |\n|---|---|---|\n" + conds + "\n" +
+		"## 起票の対応\n\n| 起票 | 条件 | 理由 | 確認 |\n|---|---|---|---|\n" + rows + "\n"
+	if rep != "" {
+		text += "## 置換\n\n2026-12-13 担当: 要らない\n\n| 元の条件 | 先のフロー | 先の条件 | 取り下げ理由 |\n|---|---|---|---|\n" + rep + "\n"
 	}
-	records := wideTail()
-	records = append(records,
+	text += "## 実施の対応\n\n| 条件 | 対象 | 行 | 役割 |\n|---|---|---|---|\n" + impl
+	records := append(wideTail(),
 		Record{ID: "I-0001", Name: "I-0001-x", Kind: KindIssue, Text: NewIssueText("I-0001", "x", "", "", "")},
 		Record{ID: "I-0002", Name: "I-0002-x", Kind: KindIssue, Text: NewIssueText("I-0002", "x", "", "", "")},
-		Record{ID: "F-0001", Name: "F-0001-x", Kind: KindFlow, Text: "# F-0001: x\n\n| 項目 | 値 |\n|---|---|\n\n" +
-			"## 完了条件\n\n| ID | 条件 | 備考 |\n|---|---|---|\n" + conds.String() + "\n" +
-			"## 起票の対応\n\n| 起票 | 条件 | 理由 | 確認 |\n|---|---|---|---|\n| I-0001 | " + ids.String() + " | 起票 | |\n" +
-			fmt.Sprintf("| I-0002 | c%d | 起票 | |\n\n", n+1) +
-			"## 置換\n\n2026-12-13 担当: 要らない\n\n| 元の条件 | 先のフロー | 先の条件 | 取り下げ理由 |\n|---|---|---|---|\n" + rep.String() + "\n" +
-			"## 実施の対応\n\n| 条件 | 対象 | 行 | 役割 |\n|---|---|---|---|\n"})
+		Record{ID: "F-0001", Name: "F-0001-x", Kind: KindFlow, Text: text})
 	for k := 1; k <= n; k++ {
 		records = append(records, widePlan(fmt.Sprintf("P-%04d", k), "| 回収 | I-0001 | |\n", 1))
 	}
 	return records
+}
+
+// condRows は完了条件 c1〜cm の行と、c1〜ck を「、」で並べたセル。
+func condRows(m, k int) (string, string) {
+	var conds, ids strings.Builder
+	for i := 1; i <= m; i++ {
+		fmt.Fprintf(&conds, "| c%d | a | |\n", i)
+		if i <= k {
+			if i > 1 {
+				ids.WriteString("、")
+			}
+			fmt.Fprintf(&ids, "c%d", i)
+		}
+	}
+	return conds.String(), ids.String()
+}
+
+// withdrawnRowRecords は R-new86 の B472 の形。I-0001 の行は条件 c1〜cn を挙げ、置換表でどれも取り下げる。I-0002 の行は
+// 取り下げていない条件 c(n+1) を扱う (どの Plan も、条件が取り下げ済みで断る)。
+func withdrawnRowRecords(n int) []Record {
+	conds, ids := condRows(n+1, n)
+	var rep strings.Builder
+	for k := 1; k <= n; k++ {
+		fmt.Fprintf(&rep, "| c%d | | | 要らない |\n", k)
+	}
+	return recoveryRowsRecords(n, conds, "| I-0001 | "+ids+" | 起票 | |\n"+fmt.Sprintf("| I-0002 | c%d | 起票 | |\n", n+1), rep.String(), "")
+}
+
+// dupRowsRecords は R-new87 の B480・R-new88 の B490 の形。I-0001 の行を n 行重ねる。withdrawn なら行 k は取り下げた条件 ck だけを
+// 扱い (どの Plan も断る)、そうでなければどの行も取り下げていない c1 を扱う (どの Plan も写す)。
+func dupRowsRecords(withdrawn bool) func(n int) []Record {
+	return func(n int) []Record {
+		conds, _ := condRows(n+1, 0)
+		var rows, rep strings.Builder
+		for k := 1; k <= n; k++ {
+			if withdrawn {
+				fmt.Fprintf(&rows, "| I-0001 | c%d | 起票 | |\n", k)
+				fmt.Fprintf(&rep, "| c%d | | | 要らない |\n", k)
+			} else {
+				rows.WriteString("| I-0001 | c1 | 起票 | |\n")
+			}
+		}
+		return recoveryRowsRecords(n, conds, rows.String()+fmt.Sprintf("| I-0002 | c%d | 起票 | |\n", n+1), rep.String(), "")
+	}
+}
+
+// cantAppendRecords は R-new87 の B481 の形。I-0001 の行は取り下げていない条件 c1〜cn を挙げ、実施の対応には行を足せない
+// (cr なら行の途中に CR がある行、そうでなければ表の直前に地の文の段落がある)。どの Plan も「写せない」で断る。
+func cantAppendRecords(cr bool) func(n int) []Record {
+	return func(n int) []Record {
+		conds, ids := condRows(n, n)
+		records := recoveryRowsRecords(n, conds, "| I-0001 | "+ids+" | 起票 | |\n| I-0002 | c1 | 起票 | |\n", "", "| c1 | P-8888\rx | — | 実装 · 検証 |\n")
+		if !cr {
+			for i, r := range records {
+				if r.ID == "F-0001" {
+					t := strings.Replace(r.Text, "| c1 | P-8888\rx | — | 実装 · 検証 |\n", "", 1)
+					records[i].Text = strings.Replace(t, "## 実施の対応\n\n|", "## 実施の対応\n\n段落\n|", 1)
+				}
+			}
+		}
+		return records
+	}
+}
+
+// newBranchIndex は、同じ子が同じ親の行を重ねて書いた分岐元の行を索引に 1 度だけ入れ、1 本ずつの手順の addImpl はその子を
+// 1 度だけ見る (R-new87 の N482・R-new88 の N491)。
+func TestBranchIndexDedupesRepeatedBranchRows(t *testing.T) {
+	plans := NewPlans()
+	for _, r := range []Record{widePlan("P-0500", "", 2), widePlan("P-1001", strings.Repeat("| 分岐元 | P-0500 / PR 1 | |\n", 50)+"| 分岐元 | P-0500 / PR 2 | |\n"+strings.Repeat("| 分岐元 | P-0500 / PR 1 | |\n", 50), 1),
+		widePlan("P-1002", "| 分岐元 | P-0500 / PR 1 | |\n", 1)} {
+		plans.Add(planOf(r, r.Text))
+	}
+	b := newBranchIndex(plans)
+	if got := b.byRow["P-0500"]["PR 1"]; !slices.Equal(got, []string{"P-1001", "P-1002"}) && !slices.Equal(got, []string{"P-1002", "P-1001"}) {
+		t.Fatalf("P-0500 / PR 1 の子: %v", got)
+	}
+	before := assignScans.Load()
+	out := map[string]*rowRange{}
+	addImpl(out, "P-0500", []string{"PR 1"}, b)
+	if got := assignScans.Load() - before; got != 2 || len(out) != 3 {
+		t.Fatalf("addImpl が見た子 %d・範囲 %d", got, len(out))
+	}
 }
 
 // 実装の行が挙げた行に区切りの文字 (NUL) が入っても、別の実装の行と取り違えない (R-new86 の B470)。P-0001 が I-0001 を回収し、
@@ -1129,7 +1201,7 @@ func TestAssignFlowsMergeRowsOwnersScansProportional(t *testing.T) {
 	forms := []struct {
 		name    string
 		records func(n int) []Record
-		refuse  func(n int, refusals []string) bool
+		refuse  func(n int, refusals []string) bool // nil なら断らず、F-0001 にどの Plan も写す
 	}{
 		{"合流した後に分かれる", mergeSplitRecords, func(n int, rs []string) bool {
 			return len(rs) == n && strings.Contains(rs[0], "F-9002") && strings.Contains(rs[n-1], "F-9002")
@@ -1181,6 +1253,16 @@ func TestAssignFlowsMergeRowsOwnersScansProportional(t *testing.T) {
 		{"取り下げた条件を挙げる起票を多くの Plan が回収する", withdrawnRowRecords, func(n int, rs []string) bool {
 			return len(rs) == n && strings.Contains(rs[0], "取り下げた条件") && strings.Contains(rs[n-1], "F-0001")
 		}},
+		{"同じ起票の行を重ね、取り下げた条件を多くの Plan が回収する", dupRowsRecords(true), func(n int, rs []string) bool {
+			return len(rs) == n && strings.Contains(rs[0], "取り下げた条件") && strings.Contains(rs[n-1], "F-0001")
+		}},
+		{"同じ起票の行を重ね、取り下げていない条件を多くの Plan が回収する", dupRowsRecords(false), nil},
+		{"行の途中に CR がある実施の対応へ、取り下げていない条件の多い起票を多くの Plan が回収する", cantAppendRecords(true), func(n int, rs []string) bool {
+			return len(rs) == n && strings.Contains(rs[0], "写せない") && strings.Contains(rs[n-1], "F-0001")
+		}},
+		{"表の直前に段落がある実施の対応へ、取り下げていない条件の多い起票を多くの Plan が回収する", cantAppendRecords(false), func(n int, rs []string) bool {
+			return len(rs) == n && strings.Contains(rs[0], "写せない") && strings.Contains(rs[n-1], "F-0001")
+		}},
 	}
 	for _, f := range forms {
 		for _, n := range []int{400, 800} {
@@ -1205,7 +1287,9 @@ func TestAssignFlowsMergeRowsOwnersScansProportional(t *testing.T) {
 			before := assignScans.Load() + containsScans.Load() + bitsetWords.Load()
 			res, err := assignFlows(records, nil, nil, "", false)
 			work := assignScans.Load() + containsScans.Load() + bitsetWords.Load() - before
-			if err != nil || !f.refuse(n, res.Refusals) || len(res.Writes) != 2 || !strings.Contains(res.Writes["F-9999"], "| P-9999 |") {
+			ok := f.refuse == nil && len(res.Refusals) == 0 && len(res.Writes) == n+3 && strings.Count(res.Writes["F-0001"], "| 実装 · 検証 |") == n ||
+				f.refuse != nil && f.refuse(n, res.Refusals) && len(res.Writes) == 2
+			if err != nil || !ok || !strings.Contains(res.Writes["F-9999"], "| P-9999 |") {
 				t.Fatalf("%s %d: %v %.300v %d", f.name, n, err, res.Refusals, len(res.Writes))
 			}
 			out := 0
