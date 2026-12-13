@@ -29,9 +29,9 @@
 - 作業ディレクトリは issuehub のリポジトリで、レビュー対象のブランチ feature/extract-issueflow-pr3 をチェックアウトした worktree です
 - 手順と観点は .claude/commands/issue-code-review.md に従ってください（ai_edu から写したルールです。ai_edu の構成（pnpm verify・apps/web・Gitea・develop など）を指す箇所は、このリポジトリ（GitHub・基準のブランチ main）に読み替えてください）
 - 対象: outputs/plans/P-0001-extract-issueflow.md の PR 3。PR 3 の全体の差分は git diff origin/main...39b962af9027853e5306cb93a8ea0183823ebd6d -- . :!outputs です（95 ファイル。比較元は origin/main）
-- 前回のレビューは outputs/reviews/R-0176-extract-issueflow-code-review.md（Codex の v16・APPROVE・対象版 c95c7854376295ab8ab35b3d1985a97cc82d2657・BLOCKER なし）です。そのときの名前は R-new94-extract-issueflow-code-review でした。末尾の「対応」の節も読んでください
+- 前回のレビューは outputs/reviews/R-0176-extract-issueflow-code-review.md（Codex の v16・APPROVE・対象版 c95c7854376295ab8ab35b3d1985a97cc82d2657・BLOCKER なし）です。そのときの名前は `R-new94-extract-issueflow-code-review` でした。末尾の「対応」の節も読んでください
 - 今回見てほしいのは、git diff c95c7854376295ab8ab35b3d1985a97cc82d2657 39b962af9027853e5306cb93a8ea0183823ebd6d -- . :!outputs に出る差分だけです。HANDOVER.md の 1 ファイルで、子 Plan 3 本へのリンク（8・9・36 行）が、番号を振った後の ID とファイル名に変わりました。コード・migration・CI・README.md は前回の対象版と同じです
-  - 対応: P-new-issuehub-cutover は P-0002、P-new-issuehub-storage-search は P-0003、P-new-issuehub-deploy-backup は P-0004
+  - 対応: `P-new-issuehub-cutover` は P-0002、`P-new-issuehub-storage-search` は P-0003、`P-new-issuehub-deploy-backup` は P-0004
   - 確かめること: リンク先のファイルが実在するか。リンクの指す Plan が前と同じもので、文の意味が変わっていないか
 - 再承認を頼む理由: 番号を振る道具（issueflow assign）が outputs の外の HANDOVER.md も直すので、前回の APPROVE の対象版との差が outputs だけにならないためです（P-0001 の判断ログの D17）
 - 前回の判定を覆す新しい問題に気づいたら、今回の差分の外でも書いてかまいません
@@ -92,6 +92,7 @@
 
 - 指摘なし（`[BLOCKER]` 0・`[NICE-TO-HAVE]` 0）。直したものは無い
 - 記録整理の FOLLOW-UP: フローの `## 実施の対応` に残る #5 は、新しい PR の番号が決まってから更新する（R-0176 の対応と同じ）。Go の試験のコメントの仮の名前は I-0061 が追う
+- `## 依頼` の、番号を振る前の名前 4 つ（前回の Review の名前と子 Plan 3 本）をコードの囲みにした。`issueflow assign` が解決できない仮の ID として止まるため。Codex に渡した依頼文には囲みが無い。ほかの文は渡したまま
 - 取り込みで起票したもの: 記録の本文に残る Review の短い仮の名前（I-new-records-provisional-review-names）
 
 verdict: APPROVE
