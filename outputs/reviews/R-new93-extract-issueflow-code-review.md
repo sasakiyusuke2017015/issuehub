@@ -14,6 +14,8 @@
 | 関係 | 相手 | 備考 |
 |---|---|---|
 | 対象 | P-0001 | R-new91（Codex v15・対象版 414a363f・NEEDS WORK）の B520 の直しを攻める。直しの差分は `git diff 414a363f c1fb02bb -- core`。記録の HEAD f692cfb と対象版の差は outputs/ だけ |
+| 派生先 | I-new-memo-size-estimate-below-heap | 生成 |
+| 派生先 | I-new-union-work-test-misses-comparison-sort | 生成 |
 
 ## 依頼
 
@@ -141,3 +143,6 @@ verdict: APPROVE
 - N540: 見送らずに試験だけで直す（assign.go は変えない）。R-new92 の N530 と一緒に、R-new92 の「対応」に書いた試験で直す
 - N541: 見送って起票する。結果は変わらず、害は手間だけ
 - N542: 見送って起票する。今回の差分の外で、414a363f にもある
+- 直した版は 04eab75cbdfcd5b7057eff3553690f4a1f80a5fb（試験だけ。assign.go は c1fb02bb と同じ）。足した 2 つの試験と変異の結果、検査の結果（1 回の ./... で全 package が緑）は R-new92 の「対応」
+- N541 の起票: I-new-union-work-test-misses-comparison-sort
+- N542 の起票: I-new-memo-size-estimate-below-heap。近い I-new-memo-limit-per-memo・I-new-memo-eviction-all-at-once は PR 3 で直してマージの後に閉じるもの、I-new-write-request-memory は要求 1 件のメモリなので、どれにも足さずに新しく起票した

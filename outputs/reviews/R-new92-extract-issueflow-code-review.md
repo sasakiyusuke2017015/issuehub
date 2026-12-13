@@ -14,6 +14,7 @@
 | 関係 | 相手 | 備考 |
 |---|---|---|
 | 対象 | P-0001 | R-new91（Codex v15・NEEDS WORK）の B520 の直しの再レビュー。直前の差分は `git diff 414a363f c1fb02bb -- core`。記録の HEAD 3484690 と対象版の差は outputs/ だけ |
+| 派生先 | I-new-radix-order-small-union-constant | 生成 |
 
 ## 依頼
 
@@ -130,3 +131,10 @@ verdict: APPROVE
 
 - N530: 見送らずに試験だけで直す（assign.go は変えない）。R-new93 の N540 と同じ穴なので一緒に直す。`radixOrder` を `slices.Sort` と、`recoveredConditions` を素朴な定義（全部を表の順に並べて初出だけ残す）と直接比べる試験を足し、鍵が 8 ビットの桁の境をまたぐ形を入れる。幅から位置のビットを落とす変異と、1 桁で止める変異の両方で落ちることを確かめる
 - N531: 見送って起票する。Plan の数に比例する定数で線の中にあり、直すには assign.go の本体を変える
+- 直した版は 04eab75cbdfcd5b7057eff3553690f4a1f80a5fb（試験だけ。assign.go は c1fb02bb と同じ。間に origin/main の取り込みがあり、README.md が入った）
+  - 試験 `TestRadixOrderSameAsSort`: 幅 1〜64 ビットの乱数の鍵と、255・256・65,535・65,536 を挟む鍵で、`radixOrder` の並びが `slices.Sort` と同じ
+  - 試験 `TestRecoveredConditionsSameAsSortedFirsts`: 行の番号と行の中の位置を 0・1・250・65,530 から始める 1,600 形で、`recoveredConditions` の結果が素朴な定義と同じ。鍵が 8 ビットを超える形が 1,000 以上あることも見る
+  - 変異（`-overlay` で当てた）: 幅から位置のビットを落とす（mC）と後の試験が、1 桁で止めると両方の試験が落ちる。mA・mB でも後の試験が落ちる
+- N531 の起票: I-new-radix-order-small-union-constant
+- 上の表の 1・2 回目のように ./... が 1 回で揃わない件は、次の検査の実行で 1 回で揃った
+- 検査（04eab75c・2026-12-13 23:02〜23:30 JST・始める前にほかの重い実行が無いことを確かめた）: gofmt は空、`go build ./...`・`go vet ./...`（GOOS=windows・darwin も）は成功。`go test -count=1 -race` は api 176 秒・core 602 秒・cmd 185 秒・store 400 秒で緑。`go test -count=1 ./...`（DB と ai_edu の環境変数あり）は 1 回の実行で全 package が緑: `cmd/issuehub` 298 秒・`core` 63 秒・`internal/api` 94 秒・`internal/db` 93 秒・`internal/parity` 8 秒・`internal/store` 572 秒（飛んだのは `TestServeSigtermChild` だけ。`TestMemoWritesSameAsRereading` 179 秒・ai_edu の記録での起票は温め後 0.93・0.70・0.71 秒）。ai_edu の記録（243759e4）を読む確かめで、書かずに断った Plan・起票・フローは 0/435・0/732・0/702
