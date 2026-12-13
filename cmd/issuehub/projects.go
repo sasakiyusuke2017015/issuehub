@@ -116,7 +116,7 @@ func cmdProjectsImport(e env, args []string) error {
 	}
 	images, others := notImported(in)
 	if len(images) > 0 {
-		return fmt.Errorf("画像の置き場にファイルがある (%d 本)。画像は storage を足す版 (P-0001 の PR 4) から取り込む: %s", len(images), strings.Join(images, ", "))
+		return fmt.Errorf("画像の置き場にファイルがある (%d 本)。画像の置き場 (storage) ができるまで、画像のある記録は取り込まない: %s", len(images), strings.Join(images, ", "))
 	}
 	baseBranch, err := parity.BaseBranch(clone, sha)
 	if err != nil {

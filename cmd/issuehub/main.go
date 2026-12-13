@@ -18,15 +18,66 @@ const usage = `使い方:
 
   API を引く (ISSUEHUB_URL):
     issuehub records list <project> [--kind <種類>] [--json]
-    issuehub <plans|reviews|issues|audits|flows> list <project> [--json]
+    issuehub <plans|issues|audits|flows> list <project> [--json]
+    issuehub reviews list <project> [--target <ID>] [--target-sha <40 桁>] [--no-verdict] [--json]
+    issuehub records line <project> <ID> [--json]   記録の ID からフローを引く
+    issuehub backlog list <project> [--by flow] [--summary] [--json]
+                                       承認済みで残りのある Plan (--by flow は実装の持ち主のフローごと)
+    issuehub turn list <project> [--json]   人の番 (残っている検証・未決の論点・確認待ち・レビュー待ち)
+    issuehub audit list <project> [--json]  棚卸しの報告 (期限超過・保留のトリガー。何も書かない)
     issuehub records get <project> <ID> [--at <改訂>] [--json]
     issuehub changesets list <project> [--json]
+    issuehub records checkout <project> <ID>... [--dir <dir>]
+                                       記録を <dir>/<置き場>/<ID>-<slug>.md に取り出す (控えは <dir>/.issuehub/state.json。一式の置き場には書かない。
+                                       別のプロジェクトか別の世代 (作り直した後) の控えがある置き場には書かないので、別の <dir> に取り出す。
+                                       控えと違うファイルがあれば何も書かずに止まる。slug が変わった記録の前のファイルは消さずに残す)
+    issuehub records status [<dir>]    取り出した本文の SHA-256 と比べて変わったファイルを出す
+    issuehub reviews kit <project> <Review の ID> --dir <dir>
+                                       ネットワークの無いレビュアーに渡す一式を、空か無い <dir> に取り出す (控えは <dir>/kit.json)
+
+  API に書く (ISSUEHUB_URL・ISSUEHUB_TOKEN。--json で結果を JSON で出す。操作は --base <版> --base-generation <世代> か --base-generation <世代> だけを付けられる):
+    issuehub issues new <project> <slug> [--title <題名>] [--from <ファイル>]
+    issuehub <plans|audits|flows> new <project> <slug> [--title <題名>] [--from <ファイル>]
+                                       本文を省くと題名だけの形、題名を省くと slug を題名にする (本文の ID は {{id}})。
+                                       Plan は ## 系譜 に「回収 | <起票の ID>」を書いた本文を --from で渡す (題名だけの Plan は
+                                       どのフローにも入らないので 422)
+    issuehub reviews new <project> (--target <ID>@<改訂> | --target-sha <40 桁> --base-sha <40 桁> [--pr <番号>] [--plan <Plan の ID>])
+                         [--kind review|code-review] [--slug <slug>] [--from <ファイル>]   依頼中の下書きを作る
+    issuehub records push [<dir>] -m <メッセージ> [--draft <Review の ID>] [--dry-run]
+                                       取り出したファイルの変更を 1 つの変更のまとまりで送る (一式からは下書きの Review だけで、
+                                       その ID を --draft で渡す (kit.json の下書きと違えば送らない)。
+                                       計画レビューの判定は、対象版が Plan の今の改訂のときだけ計画行に写す)。
+                                       --dry-run は検査まで行って入れない (予行も write の token が要る。read の token は 403)
+    issuehub notes add <project> (<本文> | --from <ファイル>)
+    issuehub notes promote <project> <N-ID>   メモの題名で起票を作る (メモは残す)
+    issuehub notes rm <project> <N-ID>
+    issuehub records row <project> <Plan の ID か V> <行 ID> --state <状態> [--ref <参照>]
+    issuehub records step <project> <Plan の ID か V> <検証の ID> <番号> --ok [<備考>] | --ng <備考> | --clear
+    issuehub records step <project> <Plan の ID か V> <検証の ID> --all-ok
+    issuehub records confirm <project> <フローの ID> <#PR> [<備考>]
+    issuehub records decide <project> <Plan の ID> <論点の ID> <選択肢> --reason <理由>
+    issuehub records log-decision <project> <Plan の ID> <判断> <理由>
+    issuehub records withdraw <project> <Plan の ID> [--undo]
+    issuehub records wontdo <project> <起票の ID> (<理由> | --undo)
+    issuehub records priority <project> <Plan か起票の ID> <優先度>
+    issuehub records issue-update <project> <起票の ID> [--title <題名>] [--body-file <ファイル>]
+    issuehub records ng-issue <project> <Plan の ID か V> <検証の ID> <番号> --title <題名>
+    issuehub records skip <project> <Plan の ID か V> <検証の ID> <理由>
+    issuehub records due <project> <Plan の ID か V> <検証の ID> <YYYY-MM-DD>
 
   コンテナの中でだけ (ISSUEHUB_DATABASE_URL):
     issuehub projects create <id> [--name <名前>] [--forge gitea|github --repo <owner>/<name>] [--base-branch <名前>]
     issuehub projects import <project> <git のディレクトリ> <sha> [--forge gitea|github --repo <owner>/<name>]
     issuehub projects export <project> <ディレクトリ> [--legacy]
     issuehub projects parity <project> <clone> <sha>
+    issuehub projects freeze <id>      書き込みを止める (コミットした時点の版を出す)
+    issuehub projects unfreeze <id>
+    issuehub projects drop <id> --confirm <id>
+                                       プロジェクトの全部を消す (凍結中は消さない)
+    issuehub tokens create --project <id> --scope read|write --name <人>/<エージェント> [--expires <日数>]
+                                       値を標準出力に 1 回だけ出す (--expires は 1〜36500。省くか 0 なら期限なし)
+    issuehub tokens revoke --project <id> <名前>
+    issuehub tokens list --project <id> [--json]
 
   開発用 (DB を使わない):
     issuehub dev parity <clone> <sha>  リポジトリの clone の 1 つの commit の記録を中核で導き、commit 済みの生成物との違いを出す
@@ -51,23 +102,37 @@ type env struct {
 type command func(e env, args []string) error
 
 var commands = map[string]command{
-	"serve":           cmdServe,
-	"migrate":         cmdMigrate,
-	"version":         cmdVersion,
-	"records list":    cmdRecordsList(""),
-	"plans list":      cmdRecordsList("plan"),
-	"reviews list":    cmdRecordsList("review"),
-	"issues list":     cmdRecordsList("issue"),
-	"audits list":     cmdRecordsList("audit"),
-	"flows list":      cmdRecordsList("flow"),
-	"records get":     cmdRecordsGet,
-	"changesets list": cmdChangesetsList,
-	"projects create": cmdProjectsCreate,
-	"projects import": cmdProjectsImport,
-	"projects export": cmdProjectsExport,
-	"projects parity": cmdProjectsParity,
-	"dev parity":      cmdDevParity,
-	"dev readmodel":   cmdDevReadmodel,
+	"serve":             cmdServe,
+	"migrate":           cmdMigrate,
+	"version":           cmdVersion,
+	"records list":      cmdRecordsList(""),
+	"plans list":        cmdRecordsList("plan"),
+	"reviews list":      cmdReviewsList,
+	"records line":      cmdRecordsLine,
+	"backlog list":      cmdBacklogList,
+	"records checkout":  cmdRecordsCheckout,
+	"records status":    cmdRecordsStatus,
+	"records push":      cmdRecordsPush,
+	"reviews kit":       cmdReviewsKit,
+	"turn list":         cmdTurnList,
+	"audit list":        cmdAuditList,
+	"issues list":       cmdRecordsList("issue"),
+	"audits list":       cmdRecordsList("audit"),
+	"flows list":        cmdRecordsList("flow"),
+	"records get":       cmdRecordsGet,
+	"changesets list":   cmdChangesetsList,
+	"projects create":   cmdProjectsCreate,
+	"projects import":   cmdProjectsImport,
+	"projects export":   cmdProjectsExport,
+	"projects parity":   cmdProjectsParity,
+	"projects freeze":   cmdProjectsFreeze,
+	"projects unfreeze": cmdProjectsUnfreeze,
+	"projects drop":     cmdProjectsDrop,
+	"tokens create":     cmdTokensCreate,
+	"tokens revoke":     cmdTokensRevoke,
+	"tokens list":       cmdTokensList,
+	"dev parity":        cmdDevParity,
+	"dev readmodel":     cmdDevReadmodel,
 }
 
 func main() {
@@ -96,6 +161,10 @@ func run(args []string, e env) int {
 		return int(code)
 	case errors.Is(err, errUsage), errors.Is(err, flag.ErrHelp):
 		fmt.Fprint(e.stderr, usage)
+		// errUsage を包んだ誤りは何が違うかを持つので、使い方の後ろ (端末で最後に見える行) に出す
+		if err != errUsage && !errors.Is(err, flag.ErrHelp) {
+			fmt.Fprintf(e.stderr, "issuehub %s: %v\n", commandName(args), err)
+		}
 		return 2
 	}
 	fmt.Fprintf(e.stderr, "issuehub %s: %v\n", commandName(args), err)
@@ -115,6 +184,9 @@ func parseArgs(fs *flag.FlagSet, args []string, positional int) ([]string, error
 	pos := []string{}
 	for {
 		if err := fs.Parse(args); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return nil, err
+			}
 			return nil, fmt.Errorf("%w: %v", errUsage, err)
 		}
 		args = fs.Args()

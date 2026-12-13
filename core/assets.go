@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -207,8 +208,9 @@ type assetLine struct {
 	sub  *string
 }
 
+// assetSectionLines は節の行 (scanAssetSection が読み、その結果を本文ごとに覚える)。
 func assetSectionLines(text, heading string) []assetLine {
-	_, lines := splitLines(text)
+	lines := splitLineBreaks(text)
 	marks := fenceMarks(lines)
 	at := -1
 	for i, l := range lines {
@@ -312,11 +314,30 @@ func imageProblem(src, recordDir, outputsName, id string, files Files) string {
 
 type assetSection struct {
 	text, recordDir, outputsName, heading, missingID string
-	idOf                                             func(sub *string) string
-	whereOf                                          func(sub *string) string
+	// memoKey は idOf と whereOf を決めるもの (Plan の ID か台帳)。本文と一緒に、本文から読んだ所を覚える鍵にする
+	memoKey string
+	idOf    func(sub *string) string
+	whereOf func(sub *string) string
 }
 
+// assetItem は節を本文だけで読んだ結果の 1 つ。err は本文だけで決まる誤り、そうでなければ置き場を確かめる画像。
+type assetItem struct {
+	err                  string
+	where, src, id, file string
+}
+
+func assetItemsSize(items []assetItem) int {
+	n := 0
+	for _, it := range items {
+		n += len(it.err) + len(it.where) + len(it.src) + len(it.id) + len(it.file) + 80
+	}
+	return n
+}
+
+// validateAssetSection は節の画像と裸の URL を検査する。本文だけで決まる所 (行の読み・URL・画像の参照) は本文ごとに覚え、
+// 書き込みのたびに変えていない記録の節を読み直さない。置き場のファイルは毎回確かめる。
 func validateAssetSection(s assetSection, files Files) []string {
+	items := assetScanMemo.shared(memoKeyOf(s.memoKey, s.heading, s.recordDir, s.missingID), s.text, func() []assetItem { return scanAssetSection(s) })
 	errs := []string{}
 	type count struct {
 		where string
@@ -324,6 +345,33 @@ func validateAssetSection(s assetSection, files Files) []string {
 	}
 	counts := map[string]*count{}
 	order := []string{}
+	for _, it := range items {
+		if it.err != "" {
+			errs = append(errs, it.err)
+			continue
+		}
+		if p := imageProblem(it.src, s.recordDir, s.outputsName, it.id, files); p != "" {
+			errs = append(errs, fmt.Sprintf("%s の画像 %s: %s", it.where, it.src, p))
+		}
+		c, ok := counts[it.id]
+		if !ok {
+			c = &count{it.where, map[string]bool{}}
+			counts[it.id] = c
+			order = append(order, it.id)
+		}
+		c.files[it.file] = true
+	}
+	for _, id := range order {
+		if c := counts[id]; len(c.files) > imagesPerEntry {
+			errs = append(errs, fmt.Sprintf("%s: 画像が %d 枚 (%d 枚まで。範囲を絞る)", c.where, len(c.files), imagesPerEntry))
+		}
+	}
+	return errs
+}
+
+// scanAssetSection は節を本文だけで読む (行の順・行の中の順に、誤りと画像を並べる)。
+func scanAssetSection(s assetSection) []assetItem {
+	items := []assetItem{}
 	lines := assetSectionLines(s.text, s.heading)
 	prepped := make([]string, len(lines))
 	nums := make([]int, len(lines))
@@ -334,7 +382,7 @@ func validateAssetSection(s assetSection, files Files) []string {
 	for k, l := range lines {
 		where := s.whereOf(l.sub)
 		for _, u := range brokenBareURLsOf(masked[k]) {
-			errs = append(errs, fmt.Sprintf("%s の %d 行目: 裸の URL の後ろに文字が続いている (URL の終わりまでを <…> で囲む。例: <%s>): %s", where, l.n, urlASCIIRe.FindString(u), u))
+			items = append(items, assetItem{err: fmt.Sprintf("%s の %d 行目: 裸の URL の後ろに文字が続いている (URL の終わりまでを <…> で囲む。例: <%s>): %s", where, l.n, urlASCIIRe.FindString(u), u)})
 		}
 		for _, m := range imageRe.FindAllStringSubmatchIndex(withoutCode(l.text), -1) {
 			masked := withoutCode(l.text)
@@ -347,17 +395,8 @@ func validateAssetSection(s assetSection, files Files) []string {
 			src = jsTrim(src)
 			id := s.idOf(l.sub)
 			if id == "" {
-				errs = append(errs, fmt.Sprintf("%s の画像 %s: %s", where, src, s.missingID))
+				items = append(items, assetItem{err: fmt.Sprintf("%s の画像 %s: %s", where, src, s.missingID)})
 				continue
-			}
-			if p := imageProblem(src, s.recordDir, s.outputsName, id, files); p != "" {
-				errs = append(errs, fmt.Sprintf("%s の画像 %s: %s", where, src, p))
-			}
-			c, ok := counts[id]
-			if !ok {
-				c = &count{where, map[string]bool{}}
-				counts[id] = c
-				order = append(order, id)
 			}
 			// 数えるのはデコードしたパスを記録のディレクトリから解決したもの (同じ画像の 2 回の参照・a%20b.png と a b.png は 1 枚)
 			p := src
@@ -368,21 +407,16 @@ func validateAssetSection(s assetSection, files Files) []string {
 			if strings.HasPrefix(p, "/") {
 				key = "abs:" + path.Clean(p)
 			}
-			c.files[key] = true
+			items = append(items, assetItem{where: where, src: src, id: id, file: key})
 		}
 	}
-	for _, id := range order {
-		if c := counts[id]; len(c.files) > imagesPerEntry {
-			errs = append(errs, fmt.Sprintf("%s: 画像が %d 枚 (%d 枚まで。範囲を絞る)", c.where, len(c.files), imagesPerEntry))
-		}
-	}
-	return errs
+	return slices.Clip(items)
 }
 
 // validatePlanAssets は Plan の `## 検証` の画像と裸の URL の検査。閉じた Plan は呼ばない。
 func validatePlanAssets(id, text, outputsName string, files Files) []string {
 	return validateAssetSection(assetSection{
-		text: text, recordDir: PrefixDirs["P"], outputsName: outputsName, heading: "## 検証",
+		text: text, recordDir: PrefixDirs["P"], outputsName: outputsName, heading: "## 検証", memoKey: memoKeyOf("P", id),
 		idOf: func(*string) string { return id }, whereOf: func(*string) string { return "## 検証" },
 	}, files)
 }
@@ -390,7 +424,7 @@ func validatePlanAssets(id, text, outputsName string, files Files) []string {
 // validateLedgerAssets は検証台帳の `## 手順` の画像と裸の URL の検査。
 func validateLedgerAssets(text, outputsName string, files Files) []string {
 	return validateAssetSection(assetSection{
-		text: text, recordDir: "", outputsName: outputsName, heading: "## 手順", missingID: "### V-NNN の節の中に置く",
+		text: text, recordDir: "", outputsName: outputsName, heading: "## 手順", missingID: "### V-NNN の節の中に置く", memoKey: "ledger",
 		idOf: func(sub *string) string {
 			if sub != nil && ledgerSectionRe.MatchString(*sub) {
 				return *sub

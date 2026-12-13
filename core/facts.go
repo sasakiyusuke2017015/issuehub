@@ -2,6 +2,7 @@ package core
 
 import (
 	"sort"
+	"strings"
 )
 
 // Facts は記録 1 本の文書から導く表の行 (DB の導出した表に入れる)。
@@ -66,9 +67,18 @@ func stepFacts(text, heading string) []StepFact {
 	return out
 }
 
-// FactsOf は記録 1 本の文書から表の行を導く。
+// FactsOf は記録 1 本の文書から表の行を導く。取り込んだ記録は本文が BOM で始まりうるので、先頭の BOM を 1 つ外して読む
+// (BOM は 1 行目の見出しにだけ掛かり、外さないと題名が読めない。保存する本文と、issueflow と読みを揃える検査の関数は変えない)。
 func FactsOf(r Record) Facts {
+	r.Text = strings.TrimPrefix(r.Text, "\xef\xbb\xbf")
 	switch r.Kind {
+	case KindNote:
+		links := []LineageRow{}
+		for _, id := range NoteMentions(r.Text) {
+			target := id
+			links = append(links, LineageRow{Rel: "言及", Target: id, ID: &target})
+		}
+		return Facts{Title: NoteTitle(r.Text), Fields: []Field{}, Links: links, Steps: []StepFact{}, FlowRows: []FlowRowFact{}, LedgerRows: []*LedgerRow{}}
 	case KindLedger:
 		l := ParseLedger(r.Text)
 		rows := make([]*LedgerRow, 0, len(l.Order))

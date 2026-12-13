@@ -19,18 +19,42 @@ const (
 	FenceInside
 )
 
-var fenceLineRe = regexp.MustCompile(`^(` + reS + `*)(` + "`{3,}|~{3,}" + `)(` + reDot + `*)$`)
+// fenceLine は行を /^(\s*)(`{3,}|~{3,})(.*)$/ (JavaScript の \s と .) で読む: 記号の連なりと、その後ろ。
+// 当たらなければ ok が偽。
+func fenceLine(line string) (run, rest string, ok bool) {
+	s := jsTrimStart(line)
+	if len(s) < 3 || (s[0] != '`' && s[0] != '~') {
+		return "", "", false
+	}
+	n := 1
+	for n < len(s) && s[n] == s[0] {
+		n++
+	}
+	if n < 3 {
+		return "", "", false
+	}
+	rest = s[n:]
+	// JavaScript の . は行の終わりの文字 (\n・\r・U+2028・U+2029) に当たらない
+	if strings.ContainsAny(rest, "\n\r") || strings.Contains(rest, " ") || strings.Contains(rest, " ") {
+		return "", "", false
+	}
+	return s[:n], rest, true
+}
 
 // fenceMarks は CommonMark のとおり記号と長さで開閉を見る。閉じずに終わったフェンスは最後まで中とする。
+// 結果は行の並びごとに覚えて使い回す (cachedFence)。返す印は読むだけにする。
 func fenceMarks(lines []string) []FenceMark {
+	return cachedFence(lines).marks
+}
+
+func computeFenceMarks(lines []string) []FenceMark {
 	marks := make([]FenceMark, len(lines))
 	var openChar byte
 	openLen := 0
 	for i, line := range lines {
-		m := fenceLineRe.FindStringSubmatch(line)
+		run, rest, ok := fenceLine(line)
 		if openLen > 0 {
-			closes := m != nil && m[2][0] == openChar && len(m[2]) >= openLen && jsTrim(m[3]) == ""
-			if closes {
+			if ok && run[0] == openChar && len(run) >= openLen && jsTrim(rest) == "" {
 				marks[i] = FenceClose
 				openLen = 0
 			} else {
@@ -39,19 +63,23 @@ func fenceMarks(lines []string) []FenceMark {
 			continue
 		}
 		// バッククォートのフェンスの情報文字列にはバッククォートを書けない (インラインのコードと見分ける)
-		if m != nil && !(m[2][0] == '`' && strings.Contains(m[3], "`")) {
+		if ok && !(run[0] == '`' && strings.Contains(rest, "`")) {
 			marks[i] = FenceOpen
-			openChar = m[2][0]
-			openLen = len(m[2])
+			openChar = run[0]
+			openLen = len(run)
 		}
 	}
 	return marks
 }
 
-// fencedLineIndexes はコードフェンスの行 (開く・中・閉じる行) の添字。
+// fencedLineIndexes はコードフェンスの行 (開く・中・閉じる行) の添字。返す map は読むだけにする。
 func fencedLineIndexes(lines []string) map[int]bool {
+	return cachedFence(lines).fencedSet()
+}
+
+func fencedSetOf(marks []FenceMark) map[int]bool {
 	out := map[int]bool{}
-	for i, m := range fenceMarks(lines) {
+	for i, m := range marks {
 		if m != FenceNone {
 			out[i] = true
 		}
@@ -180,7 +208,8 @@ func escCell(s string) string {
 // setTableCell は表の 1 行の 1 セルだけを書き換える。行は idColumn の列の値で探す。
 // heading が空なら本文全体の表から探す。見つからない・列が足りないときはエラー。
 func setTableCell(text, heading string, idColumn int, id string, column int, value string) (string, error) {
-	eol, lines := splitLines(text)
+	d := newLineDoc(text)
+	lines := d.lines
 	fenced := fencedLineIndexes(lines)
 	start := -1
 	if heading != "" {
@@ -235,7 +264,7 @@ func setTableCell(text, heading string, idColumn int, id string, column int, val
 		esc[i] = escCell(c)
 	}
 	lines[found] = "| " + strings.Join(esc, " | ") + " |"
-	return strings.Join(lines, eol), nil
+	return d.String(), nil
 }
 
 func cellAt(cells []string, i int) string {
@@ -272,7 +301,8 @@ var errNoHeaderTable = errors.New("ヘッダ表が無い")
 
 // setHeaderField はヘッダ表の項目を書く (無ければ `ステータス` 行の直後に挿入)。値が空なら行ごと消す。
 func setHeaderField(text, key, value string) (string, error) {
-	eol, lines := splitLines(text)
+	d := newLineDoc(text)
+	lines := d.lines
 	first, last, _ := headerBounds(lines)
 	if first < 0 {
 		return "", errNoHeaderTable
@@ -288,8 +318,8 @@ func setHeaderField(text, key, value string) (string, error) {
 		if idx < 0 {
 			return text, nil
 		}
-		lines = append(lines[:idx], lines[idx+1:]...)
-		return strings.Join(lines, eol), nil
+		d.remove(idx, idx+1)
+		return d.String(), nil
 	}
 	line := "| " + key + " | " + escCell(value) + " |"
 	if idx >= 0 {
@@ -297,7 +327,7 @@ func setHeaderField(text, key, value string) (string, error) {
 			return text, nil
 		}
 		lines[idx] = line
-		return strings.Join(lines, eol), nil
+		return d.String(), nil
 	}
 	at := -1
 	for i := first; i <= last; i++ {
@@ -310,12 +340,18 @@ func setHeaderField(text, key, value string) (string, error) {
 	if at >= 0 {
 		pos = at + 1
 	}
-	return strings.Join(insertLines(lines, pos, line), eol), nil
+	d.insert(pos, line)
+	return d.String(), nil
 }
 
 // writeHeaderStatus は Plan ヘッダの `ステータス` 行を書く (無ければ `作成日時` の直前に挿入)。
 func writeHeaderStatus(text, status string) string {
-	eol, lines := splitLines(text)
+	return headerStatusMemo.get(status, text, func() string { return computeHeaderStatus(text, status) })
+}
+
+func computeHeaderStatus(text, status string) string {
+	d := newLineDoc(text)
+	lines := d.lines
 	line := "| ステータス | " + status + " |"
 	first, last, _ := headerBounds(lines)
 	idx := -1
@@ -332,7 +368,7 @@ func writeHeaderStatus(text, status string) string {
 			return text
 		}
 		lines[idx] = line
-		return strings.Join(lines, eol)
+		return d.String()
 	}
 	at := -1
 	if first >= 0 {
@@ -344,11 +380,13 @@ func writeHeaderStatus(text, status string) string {
 		}
 	}
 	if at >= 0 {
-		return strings.Join(insertLines(lines, at, line), eol)
+		d.insert(at, line)
+		return d.String()
 	}
 	// 古い Plan: ヘッダ表に 作成日時 が無い → 表の区切り行の直後。ヘッダ表が無い → H1 の直後に表を新設
 	if first >= 0 && first+1 <= last && isSeparatorRow(lines[first+1]) {
-		return strings.Join(insertLines(lines, first+2, line), eol)
+		d.insert(first+2, line)
+		return d.String()
 	}
 	h1 := -1
 	for i, l := range lines {
@@ -360,12 +398,6 @@ func writeHeaderStatus(text, status string) string {
 	if h1 < 0 {
 		return text
 	}
-	return strings.Join(insertLines(lines, h1+1, "", "| 項目 | 値 |", "|---|---|", line), eol)
-}
-
-func insertLines(lines []string, at int, add ...string) []string {
-	out := make([]string, 0, len(lines)+len(add))
-	out = append(out, lines[:at]...)
-	out = append(out, add...)
-	return append(out, lines[at:]...)
+	d.insert(h1+1, "", "| 項目 | 値 |", "|---|---|", line)
+	return d.String()
 }

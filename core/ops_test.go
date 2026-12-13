@@ -1,0 +1,437 @@
+package core
+
+import (
+	"errors"
+	"strings"
+	"testing"
+)
+
+const opsPlan = "# Plan: x\n\n| 項目 | 値 |\n|---|---|\n| ステータス | 🟡 実装中 |\n| 優先度 | P2 |\n\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n\n" +
+	"## 論点\n\n| ID | 問い | 選択肢 | 決定 | 理由 |\n|---|---|---|---|---|\n| 論点 1 | どうする | a. 右 b. 左 |  |  |\n\n" +
+	"## 検証\n\n### 検証 1\n\n- [ ] 開く → 出る\n-  [ ] 字下げの違う行\n- [ ] 押す → 変わる\n\n" +
+	"## 判断ログ\n\n| 日付 | 判断 | 理由 |\n|---|---|---|\n| 2026-12-01 | 作った | 試し |\n\n" +
+	"## 進捗\n\n| 種類 | ID | 内容 | 状態 | 参照 |\n|---|---|---|---|---|\n| PR | PR 1 | 実装 | 実装中 | — |\n|  検証 | 検証 1 | 確かめる | 未 | sasaki・2026-12-31 |\n"
+
+// 判断ログの表が無い Plan では、論点の決定と判断ログの操作が表を足してから 1 行入れる (P-0001 の決まり)。
+// 節が無ければ ## 進捗 の前 (無ければ末尾) に節ごと、節だけなら見出しの直後に表を足す。
+func TestDecisionLogAddedWhenMissing(t *testing.T) {
+	logSection := "## 判断ログ\n\n| 日付 | 判断 | 理由 |\n|---|---|---|\n| 2026-12-01 | 作った | 試し |\n\n"
+	if !strings.Contains(opsPlan, logSection) {
+		t.Fatal("opsPlan の判断ログが変わった")
+	}
+	noSection := strings.Replace(opsPlan, logSection, "", 1)
+	sectionOnly := strings.Replace(opsPlan, logSection, "## 判断ログ\n\nまだ無い\n\n", 1)
+	headingOnly := strings.Replace(opsPlan, logSection, "## 判断ログ\n", 1)
+	noProgress := noSection[:strings.Index(noSection, "## 進捗")]
+	bom := "\xef\xbb\xbf" + noSection
+	crlf := strings.ReplaceAll(noSection, "\n", "\r\n")
+	d := "2026-12-10"
+
+	// 節が無い Plan に足した形は、テンプレートと同じ ## 進捗 の前
+	got, err := Decide(noSection, "論点 1", "a", "右にする", d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := strings.Replace(noSection, "## 進捗", "## 判断ログ\n\n| 日付 | 判断 | 理由 |\n|---|---|---|\n| 2026-12-10 | 論点 1: a | 右にする |\n\n## 進捗", 1)
+	want = strings.Replace(want, "| 論点 1 | どうする | a. 右 b. 左 |  |  |", "| 論点 1 | どうする | a. 右 b. 左 | a | 右にする |", 1)
+	if got != want {
+		t.Fatalf("節なしの decide:\n%s", got)
+	}
+
+	for name, text := range map[string]string{"表あり": opsPlan, "節なし": noSection, "節だけ": sectionOnly, "見出しだけ": headingOnly,
+		"進捗なし": noProgress, "BOM": bom, "CRLF": crlf} {
+		for op, run := range map[string]func(string) (string, error){
+			"decide":       func(s string) (string, error) { return Decide(s, "論点 1", "a", "右にする", d) },
+			"log-decision": func(s string) (string, error) { return LogDecision(s, d, "決めた", "理由") },
+		} {
+			first, err := run(text)
+			if err != nil {
+				t.Errorf("%s の %s: %v", name, op, err)
+				continue
+			}
+			// 足した後のもう 1 回は同じ表に行を足す
+			second, err := LogDecision(first, d, "もう一度", "続ける")
+			if err != nil {
+				t.Errorf("%s の %s の後: %v", name, op, err)
+				continue
+			}
+			if name == "進捗なし" && !strings.HasSuffix(second, "- [ ] 押す → 変わる\n\n## 判断ログ\n\n| 日付 | 判断 | 理由 |\n|---|---|---|\n"+lastLine(first)+"\n| 2026-12-10 | もう一度 | 続ける |\n") {
+				t.Errorf("末尾に足した形が違う (%s):\n%q", op, second)
+			}
+			lines := newLineDoc(second).lines
+			tables, _ := sectionTables(lines, "## 判断ログ")
+			tbl := firstSectionTable(lines, "## 判断ログ")
+			if strings.Count(second, "## 判断ログ") != 1 || len(tables) != 1 || tbl == nil || !strings.HasSuffix(lines[tbl.end], "| もう一度 | 続ける |") {
+				t.Errorf("%s の %s: 判断ログの表が 1 つにならない:\n%s", name, op, second)
+				continue
+			}
+			if p := ParsePlan(second, "P-0001-x.md"); len(validateDecisionLog(p, second)) != 0 || p.Title != ParsePlan(text, "P-0001-x.md").Title {
+				t.Errorf("%s の %s: 読めない: %v", name, op, validateDecisionLog(p, second))
+			}
+			if op == "decide" {
+				if ds := ParsePlan(second, "P-0001-x.md").Decisions; len(ds) != 1 || ds[0].Decision != "a" {
+					t.Errorf("%s: 論点の決定が読めない: %+v", name, ds)
+				}
+			}
+			if name == "BOM" && !strings.HasPrefix(second, "\xef\xbb\xbf# Plan: x") {
+				t.Errorf("BOM の頭が変わった:\n%q", second[:20])
+			}
+			if name == "CRLF" && strings.Count(second, "\n") != strings.Count(second, "\r\n") {
+				t.Errorf("CRLF の Plan に LF だけの行ができた:\n%q", second)
+			}
+			if name == "節だけ" && !strings.Contains(second, "| 2026-12-10 | もう一度 | 続ける |\n\nまだ無い\n") {
+				t.Errorf("節の地の文と表が離れていない:\n%s", second)
+			}
+		}
+	}
+}
+
+// lastLine は末尾の改行を除いた最後の行。
+func lastLine(s string) string {
+	s = strings.TrimSuffix(s, "\n")
+	return s[strings.LastIndex(s, "\n")+1:]
+}
+
+// 判断ログの表が 3 列でなければ、行を足さずに断る (issueflow の棚の同じ操作と同じ。足すと描いたときにセルが落ちる)。
+func TestDecisionLogNotThreeColumns(t *testing.T) {
+	logTable := "| 日付 | 判断 | 理由 |\n|---|---|---|\n| 2026-12-01 | 作った | 試し |\n"
+	for name, table := range map[string]string{
+		"2 列":        "| a | b |\n|---|---|\n",
+		"4 列":        "| 日付 | 判断 | 理由 | 備考 |\n|---|---|---|---|\n",
+		"区切りの無い 2 列": "| a | b |\n| c | d |\n",
+		// 見出し行が 3 列でも、区切り行が同じ 3 列でなければ GFM の表にならない
+		"3 列の見出しと 2 列の区切り": "| 日付 | 判断 | 理由 |\n|---|---|\n",
+		"3 列の見出しと 4 列の区切り": "| 日付 | 判断 | 理由 |\n|---|---|---|---|\n",
+		"3 列の見出しと区切りなし":    "| 日付 | 判断 | 理由 |\n| 2026-12-01 | 作った | 試し |\n",
+		"字下げした 3 列の表":      "  | 日付 | 判断 | 理由 |\n  |---|---|---|\n",
+	} {
+		text := strings.Replace(opsPlan, logTable, table, 1)
+		for op, run := range map[string]func() (string, error){
+			"decide":       func() (string, error) { return Decide(text, "論点 1", "a", "右にする", "2026-12-10") },
+			"log-decision": func() (string, error) { return LogDecision(text, "2026-12-10", "決めた", "理由") },
+		} {
+			got, err := run()
+			var oe *OpError
+			if !errors.As(err, &oe) || got != "" || !strings.Contains(err.Error(), "## 判断ログ の表が 3 列の表になっていない") {
+				t.Errorf("%s の %s: %q %v", name, op, got, err)
+			}
+		}
+	}
+}
+
+// 判断ログの節や表を足す所・行を足す表が、コードフェンスや生の HTML の中 (描くと見えないが、読む側は判断ログとして読む) になるなら、
+// 書かずに断る。閉じていないフェンス・HTML のコメントの中の見出し・HTML のブロックの続き・
+// 読む側と CommonMark でフェンスの読みが違う形・字下げした見出し・箇条書きや引用の段落の続き (遅延の継続行) になる表。
+func TestDecisionLogRefusesHiddenPlace(t *testing.T) {
+	logSection := "## 判断ログ\n\n| 日付 | 判断 | 理由 |\n|---|---|---|\n| 2026-12-01 | 作った | 試し |\n\n"
+	noSection := strings.Replace(opsPlan, logSection, "", 1)
+	noProgress := noSection[:strings.Index(noSection, "## 進捗")]
+	for name, text := range map[string]string{
+		// 節も ## 進捗 も無く、末尾のフェンスが閉じていない (末尾に足すとフェンスの中)
+		"末尾の閉じていないフェンス":     noProgress + "## 使い方\n\n```text\n例\n",
+		"末尾の閉じていないチルダのフェンス": noProgress + "## 使い方\n\n~~~\n例\n",
+		// HTML のコメントの中の見出しに表を足す
+		"コメントの中の見出し":   strings.Replace(opsPlan, logSection, "<!--\n## 判断ログ\n-->\n\n", 1),
+		"コメントの中の見出しと表": strings.Replace(opsPlan, logSection, "<!--\n"+logSection+"-->\n\n", 1),
+		// ## 進捗 の前に足すと、コメントの中
+		"コメントの中の進捗": strings.Replace(noSection, "## 進捗", "<!--\n## 進捗", 1) + "-->\n",
+		// 表が HTML のブロック (空行で終わる) の続き
+		"HTML のブロックの中の表": strings.Replace(opsPlan, logSection, "## 判断ログ\n\n<div>\n| 日付 | 判断 | 理由 |\n|---|---|---|\n| 2026-12-01 | 作った | 試し |\n\n", 1),
+		"pre の中の見出し":     strings.Replace(opsPlan, logSection, "<pre>\n## 判断ログ\n</pre>\n\n", 1),
+		// 読む側は全角の空白の後ろの ``` をフェンスと読むが、CommonMark では地の文。後ろの ``` は CommonMark では閉じないフェンスの始まり
+		"読みの違うフェンス": noProgress + "## 使い方\n\n　```\n例\n```\n",
+		// 字下げ 4 文字の見出しはインデントのコード
+		"字下げした見出し": strings.Replace(opsPlan, logSection, "    ## 判断ログ\n\n| 日付 | 判断 | 理由 |\n|---|---|---|\n| 2026-12-01 | 作った | 試し |\n\n", 1),
+		// 空行を挟まずに箇条書き・引用の段落の後ろに続く表は、その段落の続き (表として描かれない)
+		"箇条書きの続きの表": strings.Replace(opsPlan, logSection, "## 判断ログ\n\n- メモ\n| 日付 | 判断 | 理由 |\n|---|---|---|\n| 2026-12-01 | 作った | 試し |\n\n", 1),
+		"引用の続きの表":   strings.Replace(opsPlan, logSection, "## 判断ログ\n\n> メモ\n| 日付 | 判断 | 理由 |\n|---|---|---|\n| 2026-12-01 | 作った | 試し |\n\n", 1),
+		// 読む側は字下げ 4 文字の ``` をフェンスと読みその中の <!-- を飛ばすが、CommonMark では字下げのコードの後ろの HTML のコメントで、閉じないまま末尾まで続く
+		"読む側だけがフェンスと読む所のコメント": strings.Replace(opsPlan, logSection, "## 使い方\n\n    ```\n<!--\n    ```\n\n"+logSection, 1),
+		// 表の前で始まるコメントや pre が表の行で閉じると、そこまでの表は隠れ、足した行は表の外の段落になる (空行はコメントを閉じない)
+		"表の最後の行で閉じるコメント": strings.Replace(opsPlan, logSection, "## 判断ログ\n\n<!--\n\n| 日付 | 判断 | 理由 |\n|---|---|---|\n| 2026-12-01 | 作った | 試し | -->\n\n", 1),
+		"表の途中で閉じるコメント":   strings.Replace(opsPlan, logSection, "## 判断ログ\n\n<!--\n\n| 日付 | 判断 | 理由 |\n|---|---|---|\n| 2026-12-01 | 作った | 試し | -->\n| 2026-12-02 | 次 | 試し |\n\n", 1),
+		"表の最後の行で閉じる pre": strings.Replace(opsPlan, logSection, "## 判断ログ\n\n<pre>\n\n| 日付 | 判断 | 理由 |\n|---|---|---|\n| 2026-12-01 | 作った | 試し | </pre>\n\n", 1),
+		// 読む側は字下げした | の行も表の行と読む。描き方が描き手で揺れうるので断る側に倒す
+		"字下げした表の行": strings.Replace(opsPlan, logSection, "## 判断ログ\n\n| 日付 | 判断 | 理由 |\n|---|---|---|\n  | 2026-12-01 | 作った | 試し |\n\n", 1),
+	} {
+		for op, run := range map[string]func() (string, error){
+			"decide":       func() (string, error) { return Decide(text, "論点 1", "a", "右にする", "2026-12-10") },
+			"log-decision": func() (string, error) { return LogDecision(text, "2026-12-10", "決めた", "理由") },
+		} {
+			got, err := run()
+			var oe *OpError
+			if !errors.As(err, &oe) || got != "" {
+				t.Errorf("%s の %s: %v\n%s", name, op, err, got)
+			}
+		}
+	}
+	// 閉じたフェンス・閉じた HTML の後ろ・行の中のコメントは足せる
+	for name, text := range map[string]string{
+		"閉じたフェンスの後ろ":   noProgress + "## 使い方\n\n```text\n例\n```\n",
+		"閉じたコメントの後ろ":   strings.Replace(noSection, "## 進捗", "<!--\nメモ\n-->\n\n## 進捗", 1),
+		"空行で終わった HTML": strings.Replace(noSection, "## 進捗", "<div>\nx\n</div>\n\n## 進捗", 1),
+		"行の中のコメント":     strings.Replace(opsPlan, logSection, "## 判断ログ\n\n前の版 <!-- 消す\n\n| 日付 | 判断 | 理由 |\n|---|---|---|\n| 2026-12-01 | 作った | 試し |\n\n", 1),
+		"箇条書きの中のフェンス":  noProgress + "## 使い方\n\n1. 開く\n\n     ```text\n     例\n     ```\n",
+		"見出しの直後の表":     strings.Replace(opsPlan, logSection, "## 判断ログ\n| 日付 | 判断 | 理由 |\n|---|---|---|\n| 2026-12-01 | 作った | 試し |\n\n", 1),
+		// 見出しと表の間で閉じたコメント・表の途中の空行 (前の塊に足す)・表の後ろで始まるコメント (その前に足す) は、足した行が見える表の中
+		"見出しと表の間の閉じたコメント": strings.Replace(opsPlan, logSection, "## 判断ログ\n\n<!-- メモ -->\n\n| 日付 | 判断 | 理由 |\n|---|---|---|\n| 2026-12-01 | 作った | 試し |\n\n", 1),
+		"表の途中の空行":         strings.Replace(opsPlan, logSection, "## 判断ログ\n\n| 日付 | 判断 | 理由 |\n|---|---|---|\n| 2026-12-01 | 作った | 試し |\n\n| 2026-12-02 | 次 | 試し |\n\n", 1),
+		"表の途中で始まるコメント":    strings.Replace(opsPlan, logSection, "## 判断ログ\n\n| 日付 | 判断 | 理由 |\n|---|---|---|\n| 2026-12-01 | 作った | 試し |\n<!--\n| 2026-12-02 | 次 | 試し |\n-->\n\n", 1),
+	} {
+		got, err := LogDecision(text, "2026-12-10", "決めた", "理由")
+		if err != nil || !strings.Contains(got, "| 2026-12-10 | 決めた | 理由 |") ||
+			strings.Contains(text, "| 2026-12-01 | 作った | 試し |\n") && !strings.Contains(got, "| 2026-12-01 | 作った | 試し |\n| 2026-12-10 | 決めた | 理由 |\n") {
+			t.Errorf("%s: %v\n%s", name, err, got)
+		}
+	}
+}
+
+func TestOpsChangeOnlyTheirLine(t *testing.T) {
+	changed := func(a, b string) []string {
+		al, bl := strings.Split(a, "\n"), strings.Split(b, "\n")
+		out := []string{}
+		for i := range max(len(al), len(bl)) {
+			if i >= len(al) || i >= len(bl) || al[i] != bl[i] {
+				if i < len(bl) {
+					out = append(out, bl[i])
+				}
+			}
+		}
+		return out
+	}
+	ref := "#12"
+	next, err := SetRow(KindPlan, opsPlan, "PR 1", "マージ待ち", &ref)
+	if err != nil || strings.Join(changed(opsPlan, next), "\n") != "| PR | PR 1 | 実装 | マージ待ち | #12 |" {
+		t.Fatalf("row: %v %q", err, changed(opsPlan, next))
+	}
+	if _, err := SetRow(KindPlan, opsPlan, "PR 1", "完了", nil); !errors.As(err, new(*OpError)) {
+		t.Fatalf("語彙の外: %v", err)
+	}
+	if _, err := SetRow(KindPlan, opsPlan, "PR 9", "マージ待ち", nil); !errors.As(err, new(*NotFoundError)) {
+		t.Fatalf("無い行: %v", err)
+	}
+	next, err = SetStep(KindPlan, opsPlan, "検証 1", 2, "ng", "2026-12-08", "sasaki/cli", "409 が出る")
+	if err != nil || strings.Join(changed(opsPlan, next), "\n") != "- [!] 押す → 変わる — 2026-12-08 sasaki/cli · 409 が出る" {
+		t.Fatalf("step: %v %q", err, changed(opsPlan, next))
+	}
+	if _, err := SetStep(KindPlan, opsPlan, "検証 1", 1, "ng", "2026-12-08", "a", ""); !errors.As(err, new(*OpError)) {
+		t.Fatalf("備考の無い不具合: %v", err)
+	}
+	if _, err := SetStep(KindPlan, opsPlan, "検証 1", 9, "ok", "2026-12-08", "a", ""); !errors.As(err, new(*NotFoundError)) {
+		t.Fatalf("無い手順: %v", err)
+	}
+	all, err := SetAllStepsOK(KindPlan, opsPlan, "検証 1", "2026-12-08", "a")
+	if err != nil || strings.Count(all, "- [x]") != 2 {
+		t.Fatalf("steps: %v\n%s", err, all)
+	}
+	next, err = Decide(opsPlan, "論点 1", "a", "右がよい", "2026-12-08")
+	if err != nil || !strings.Contains(next, "| 論点 1 | どうする | a. 右 b. 左 | a | 右がよい |") || !strings.Contains(next, "| 2026-12-08 | 論点 1: a | 右がよい |") {
+		t.Fatalf("decide: %v\n%s", err, next)
+	}
+	if _, err := Decide(opsPlan, "論点 1", "a", " ", "2026-12-08"); !errors.As(err, new(*OpError)) {
+		t.Fatalf("理由の無い決定: %v", err)
+	}
+	if _, err := Decide(opsPlan, "論点 1", "z", "右", "2026-12-08"); !errors.As(err, new(*OpError)) {
+		t.Fatalf("選択肢の外: %v", err)
+	}
+	next, err = SetDue(KindPlan, opsPlan, "検証 1", "2027-01-31")
+	if err != nil || strings.Join(changed(opsPlan, next), "\n") != "| 検証 | 検証 1 | 確かめる | 未 | sasaki・2027-01-31 |" {
+		t.Fatalf("due: %v %q", err, changed(opsPlan, next))
+	}
+	if _, err := SkipRow(KindPlan, opsPlan, "検証 1", " "); !errors.As(err, new(*OpError)) {
+		t.Fatalf("理由の無い skip: %v", err)
+	}
+	next, err = SetPriority(opsPlan, "P1")
+	if err != nil || strings.Join(changed(opsPlan, next), "\n") != "| 優先度 | P1 |" {
+		t.Fatalf("priority: %v %q", err, changed(opsPlan, next))
+	}
+	flow := NewFlowText("F-0001", "x", "", "", "I-0001") + "\n## 実施の対応\n\n| 条件 | 対象 | 行 | 役割 |\n|---|---|---|---|\n| c1 | #12 |  | 検証 |\n"
+	next, err = ConfirmPR(flow, "#12", "2026-12-08", "sasaki", "")
+	if err != nil || !strings.Contains(next, "| c1 | #12 | 2026-12-08 sasaki確認 | 検証 |") {
+		t.Fatalf("confirm: %v\n%s", err, next)
+	}
+	if _, err := ConfirmPR(next, "#12", "2026-12-08", "sasaki", ""); !errors.As(err, new(*NotFoundError)) {
+		t.Fatalf("確認済みの行: %v", err)
+	}
+}
+
+// 本文を書き換える操作は、コードフェンスの中の同じ形の見出し・行・表・手順を対象にせず、指定の行の外を変えない。
+func TestOpsSkipFencedLookalikes(t *testing.T) {
+	decoy := "```\n## 進捗\n\n| 種類 | ID | 内容 | 状態 | 参照 |\n|---|---|---|---|---|\n| PR | PR 1 | 例 | 未着手 | — |\n| 検証 | 検証 1 | 例 | 未 | 例・2026-01-01 |\n" +
+		"## 判断ログ\n\n| 日付 | 判断 | 理由 |\n|---|---|---|\n| 2026-01-01 | 例 | 例 |\n\n### 検証 1\n\n- [ ] 例 → 例\n## 論点\n\n| ID | 問い | 選択肢 | 決定 | 理由 |\n|---|---|---|---|---|\n| 論点 1 | 例 | a. 例 |  |  |\n```\n"
+	plan := strings.Replace(opsPlan, "## 系譜\n", decoy+"\n## 系譜\n", 1)
+	plan = strings.Replace(plan, "## 検証\n\n### 検証 1\n\n", "## 検証\n\n### 検証 1\n\n"+decoy+"\n", 1)
+	ref, d := "#12", "2026-12-08"
+	for name, run := range map[string]func(string) (string, error){
+		"row":          func(s string) (string, error) { return SetRow(KindPlan, s, "PR 1", "マージ待ち", &ref) },
+		"skip":         func(s string) (string, error) { return SkipRow(KindPlan, s, "検証 1", "要らない") },
+		"due":          func(s string) (string, error) { return SetDue(KindPlan, s, "検証 1", "2027-01-31") },
+		"step":         func(s string) (string, error) { return SetStep(KindPlan, s, "検証 1", 1, "ok", d, "a", "") },
+		"steps":        func(s string) (string, error) { return SetAllStepsOK(KindPlan, s, "検証 1", d, "a") },
+		"log-decision": func(s string) (string, error) { return LogDecision(s, d, "決めた", "理由") },
+		"decide":       func(s string) (string, error) { return Decide(s, "論点 1", "a", "右", d) },
+		"priority":     func(s string) (string, error) { return SetPriority(s, "P1") },
+		"withdraw":     func(s string) (string, error) { return SetHumanValue(KindPlan, s, StatusWithdrawn), nil },
+	} {
+		next, err := run(plan)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if strings.Count(next, decoy) != 2 {
+			t.Errorf("%s: フェンスの中を変えた:\n%s", name, next)
+		}
+		// フェンスを外した本文で同じ操作をしたときと、変わる所が同じ
+		bare, err := run(strings.ReplaceAll(plan, decoy+"\n", ""))
+		if err != nil || strings.ReplaceAll(next, decoy+"\n", "") != bare {
+			t.Errorf("%s: フェンスのある本文で変わる所が違う: %v\n%s\n--- want\n%s", name, err, strings.ReplaceAll(next, decoy+"\n", ""), bare)
+		}
+	}
+}
+
+// RemoveLastIssueNote は起票の本文 (系譜の表より後ろ) のコードフェンスの外の、AppendNote が足した形の最後の行と
+// その前の空行だけを外し、ほかは 1 バイトも変えない。
+func TestRemoveLastIssueNoteKeepsSurroundings(t *testing.T) {
+	head := "# I-0001: x\n\n| 項目 | 値 |\n|---|---|\n| 状態 | やらない |\n\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n"
+	crlf := strings.ReplaceAll(head, "\n", "\r\n")
+	fence := "\n```\n理由: 記入例\n```\n"
+	appended := func(text string) string {
+		next, err := AppendIssueNote(text, "理由: a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return next
+	}
+	for _, c := range []struct{ name, text, want string }{
+		{"末尾", appended(head + "\n本文\n"), head + "\n本文\n"},
+		{"CRLF", appended(crlf + "\r\n本文\r\n"), crlf + "\r\n本文\r\n"},
+		{"末尾の空行も戻る", appended(head + "\n本文\n\n\n"), head + "\n本文\n\n\n"},
+		{"コード例の後ろに足して戻す", appended(head + fence), head + fence},
+		{"後ろに本文", head + "\n理由: a\n\n後ろ\n", head + "\n後ろ\n"},
+		{"最後の行だけ", head + "\n理由: a\n\n理由: b\n", head + "\n理由: a\n"},
+		{"無い", head + "\n本文\n", head + "\n本文\n"},
+		{"理由の後ろにコード例", head + "\n理由: 本当\n" + fence, head + fence},
+		{"コード例だけ", head + fence, head + fence},
+		{"途中の理由と末尾の空行", head + "\n理由: a\n\n後ろ\n\n\n", head + "\n後ろ\n\n\n"},
+		{"系譜より前の同じ形の行", "# I-0001: x\n\n理由: 見出しの下\n\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n", "# I-0001: x\n\n理由: 見出しの下\n\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n"},
+	} {
+		if got := RemoveLastIssueNote(c.text, "理由: "); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// AppendIssueNote は今の本文を変えずに末尾へ足し、外せない所 (系譜の無い文書・閉じていないフェンスの中) には足さない。
+func TestAppendIssueNoteKeepsTextAndRefusesFence(t *testing.T) {
+	head := "# I-0001: x\n\n| 項目 | 値 |\n|---|---|\n\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n"
+	if got, err := AppendIssueNote(head+"\n本文\n\n", "理由: a"); err != nil || got != head+"\n本文\n\n\n理由: a\n" {
+		t.Fatalf("足す: %q %v", got, err)
+	}
+	for name, text := range map[string]string{
+		"閉じていないフェンス": head + "\n```\n例\n",
+		"系譜が無い":      "# I-0001: x\n\n本文\n",
+		// 足した行が HTML のコメントやブロックの中になると描かれない
+		"閉じていないコメント": head + "\n<!--\n例\n",
+		"閉じていない pre": head + "\n<pre>\n例\n",
+	} {
+		if _, err := AppendIssueNote(text, "理由: a"); !errors.As(err, new(*OpError)) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// 取り込んだ記録は本文が BOM で始まりうる。表の行 (一覧の題名・ヘッダの項目) は BOM の無い本文と同じに読む。
+func TestFactsOfReadsBOMStartedRecords(t *testing.T) {
+	review, err := ReviewDraft("", ReviewDraftFields{Title: "P-0001 の計画レビュー", Created: "2026-12-08 10:00 JST", Target: "P-0001", TargetVersion: "P-0001@3"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []Record{
+		{ID: "P-0001", Name: "P-0001-x", Kind: KindPlan, Text: opsPlan},
+		{ID: "R-0001", Name: "R-0001-x-review", Kind: KindReview, Text: review},
+		{ID: "I-0001", Name: "I-0001-x", Kind: KindIssue, Text: NewIssueText("I-0001", "課題の題名", "P2", "2026-12-08 10:00 JST", "")},
+		{ID: "F-0001", Name: "F-0001-x", Kind: KindFlow, Text: NewFlowText("F-0001", "フローの題名", "", "2026-12-08 10:00 JST", "I-0001")},
+		{ID: "N-0001", Name: "N-0001-x", Kind: KindNote, Text: "# メモの題名\n\n本文\n"},
+	} {
+		want := FactsOf(r)
+		if want.Title == "" {
+			t.Fatalf("%s: BOM の無い本文の題名が空 (試験の前提)", r.ID)
+		}
+		bom := r
+		bom.Text = "\xef\xbb\xbf" + r.Text
+		got := FactsOf(bom)
+		if got.Title != want.Title || len(got.Fields) != len(want.Fields) || len(got.Links) != len(want.Links) {
+			t.Errorf("%s: BOM で始まる本文の題名 %q・項目 %d・系譜 %d (BOM なしは %q・%d・%d)", r.ID, got.Title, len(got.Fields), len(got.Links), want.Title, len(want.Fields), len(want.Links))
+		}
+	}
+}
+
+// 操作が書く 1 行の値に行の終わりの文字 (単独の \r・U+0085・U+2028・U+2029) があると、書いた行を読む側が別の行に
+// 切る。どの操作も、断る (OpError) か、空白に潰して読める 1 行を書く。手順の備考は断る。
+func TestOpsKeepOneLineValues(t *testing.T) {
+	flow := NewFlowText("F-0001", "x", "", "", "I-0001") + "\n## 実施の対応\n\n| 条件 | 対象 | 行 | 役割 |\n|---|---|---|---|\n| c1 | #12 |  | 検証 |\n"
+	issue := NewIssueText("I-0001", "x", "", "2026-12-08 10:00 JST", "")
+	ops := []struct {
+		name   string
+		refuse bool // 断るか (偽なら、断るか空白に潰す)
+		run    func(v string) (string, error)
+	}{
+		{"row の状態", false, func(v string) (string, error) { return SetRow(KindPlan, opsPlan, "PR 1", "実装"+v+"中", nil) }},
+		{"row の参照", false, func(v string) (string, error) {
+			r := "#1" + v + "2"
+			return SetRow(KindPlan, opsPlan, "PR 1", "実装中", &r)
+		}},
+		{"台帳の実施記録", false, func(v string) (string, error) {
+			r := "a" + v + "b"
+			return SetRow(KindLedger, "| ID | 内容 | 担当 | 期限 / トリガー | 状態 | 実施記録 |\n|---|---|---|---|---|---|\n| V-001 | x | a | 2026-12-31 | 未 | |\n", "V-001", "済み", &r)
+		}},
+		{"skip の理由", false, func(v string) (string, error) { return SkipRow(KindPlan, opsPlan, "検証 1", "理"+v+"由") }},
+		{"step の備考 (ok)", true, func(v string) (string, error) {
+			return SetStep(KindPlan, opsPlan, "検証 1", 1, "ok", "2026-12-08", "a", "見た"+v+"OK")
+		}},
+		{"step の備考 (ng)", true, func(v string) (string, error) {
+			return SetStep(KindPlan, opsPlan, "検証 1", 1, "ng", "2026-12-08", "a", "出"+v+"ない")
+		}},
+		{"step の担当", true, func(v string) (string, error) {
+			return SetStep(KindPlan, opsPlan, "検証 1", 1, "ok", "2026-12-08", "a"+v+"b", "")
+		}},
+		{"confirm の備考", false, func(v string) (string, error) { return ConfirmPR(flow, "#12", "2026-12-08", "a", "見"+v+"た") }},
+		{"decide の決定", false, func(v string) (string, error) {
+			return Decide(opsPlan, "論点 1", "その他: 上"+v+"下", "r", "2026-12-08")
+		}},
+		{"decide の理由", false, func(v string) (string, error) { return Decide(opsPlan, "論点 1", "a", "右"+v+"左", "2026-12-08") }},
+		{"log-decision の判断", false, func(v string) (string, error) { return LogDecision(opsPlan, "2026-12-08", "決"+v+"め", "r") }},
+		{"log-decision の理由", false, func(v string) (string, error) { return LogDecision(opsPlan, "2026-12-08", "d", "理"+v+"由") }},
+		{"issue-update の題名", false, func(v string) (string, error) { return SetIssueTitle(issue, "I-0001", "題"+v+"名") }},
+	}
+	for _, op := range ops {
+		for _, v := range []string{"\r", "\u0085", " ", " ", "\r\n", "\n"} {
+			got, err := op.run(v)
+			if err != nil {
+				if !errors.As(err, new(*OpError)) {
+					t.Errorf("%s %q: OpError でない: %v", op.name, v, err)
+				}
+				continue
+			}
+			if op.refuse && v != "\r\n" && v != "\n" {
+				t.Errorf("%s %q: 断らない", op.name, v)
+			}
+			for i, l := range strings.Split(got, "\n") {
+				if strings.ContainsAny(l, "\r\u0085  ") {
+					t.Errorf("%s %q: %d 行目に行の終わりの文字が残る: %q", op.name, v, i+1, l)
+				}
+			}
+		}
+	}
+	if got, err := SetIssueTitle(issue, "I-0001", "題 名"); err != nil || !strings.HasPrefix(got, "# I-0001: 題 名\n") {
+		t.Fatalf("題名は起票を作る口と同じに潰す: %q %v", got, err)
+	}
+	// 改行 (\r\n・\n) は空白にして書き、書いた手順は読み直せる
+	got, err := SetStep(KindPlan, opsPlan, "検証 1", 1, "ok", "2026-12-08", "a", "見た\r\nOK")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, note, err := StepNote(KindPlan, got, "検証 1", 1); err != nil || note != "見た OK" {
+		t.Fatalf("改行を空白にした備考: %q %v", note, err)
+	}
+}

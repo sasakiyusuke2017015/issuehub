@@ -3,6 +3,7 @@ package core
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -173,7 +174,7 @@ func (r LineageRow) hasRow() bool { return r.Row != nil && *r.Row != "" }
 
 // ParseLineage は `## 系譜` の表を読む。見出しが無ければ Found = false (コードフェンス内の例は拾わない)。
 func ParseLineage(text string) Lineage {
-	_, lines := splitLines(text)
+	lines := splitLineBreaks(text)
 	sec := lineageSectionOf(lines)
 	if sec == nil {
 		return Lineage{HeadOK: true, Rows: []LineageRow{}}
@@ -427,7 +428,8 @@ type currentLineageRow struct {
 }
 
 func replaceLineageRows(text string, build func([]currentLineageRow) []currentLineageRow) string {
-	eol, lines := splitLines(text)
+	d := newLineDoc(text)
+	lines := d.lines
 	sec := lineageSectionOf(lines)
 	render := func(rows []currentLineageRow) []string {
 		out := []string{}
@@ -447,7 +449,8 @@ func replaceLineageRows(text string, build func([]currentLineageRow) []currentLi
 		if at < len(lines) && jsTrim(lines[at]) != "" {
 			block = append(block, "")
 		}
-		return strings.Join(insertLines(lines, at, block...), eol)
+		d.insert(at, block...)
+		return d.String()
 	}
 	if sec.tableStart < 0 {
 		block := append([]string{""}, lineageTableHead[0], lineageTableHead[1])
@@ -455,13 +458,15 @@ func replaceLineageRows(text string, build func([]currentLineageRow) []currentLi
 		if sec.start+1 < len(lines) && jsTrim(lines[sec.start+1]) != "" {
 			block = append(block, "")
 		}
-		return strings.Join(insertLines(lines, sec.start+1, block...), eol)
+		d.insert(sec.start+1, block...)
+		return d.String()
 	}
 	current := []currentLineageRow{}
 	for i := sec.tableStart + 2; i < sec.tableEnd; i++ {
 		current = append(current, currentLineageRow{lineageRowOf(splitTableRow(lines[i]), i), lines[i]})
 	}
-	replaced := render(build(current))
+	rows := build(current)
+	replaced := render(rows)
 	before := lines[sec.tableStart+2 : sec.tableEnd]
 	if len(before) == len(replaced) {
 		same := true
@@ -475,15 +480,44 @@ func replaceLineageRows(text string, build func([]currentLineageRow) []currentLi
 			return text
 		}
 	}
-	out := make([]string, 0, len(lines)-len(before)+len(replaced))
-	out = append(out, lines[:sec.tableStart+2]...)
-	out = append(out, replaced...)
-	out = append(out, lines[sec.tableEnd:]...)
-	return strings.Join(out, eol)
+	// 残す行 (人の行と、変わらない生成行) は元の行の改行を持ち、作り直した生成行と足した行 (Line が -1) は直前の行 (表の区切りか前の行) の改行に
+	// そろえる (insert と同じ決まり)。表が本文の最後にあるときは、最後の行を改行なしにする
+	ends := make([]string, len(rows))
+	prev := d.ends[sec.tableStart+1]
+	if prev == "" {
+		prev = d.firstEnd()
+	}
+	for i, r := range rows {
+		if r.raw != "" && r.Line >= 0 && d.ends[r.Line] != "" {
+			prev = d.ends[r.Line]
+		}
+		ends[i] = prev
+	}
+	if len(rows) > 0 && d.ends[sec.tableStart+1] == "" {
+		d.ends[sec.tableStart+1] = prev
+	}
+	if sec.tableEnd == len(lines) {
+		if len(rows) > 0 {
+			ends[len(rows)-1] = ""
+		} else {
+			d.ends[sec.tableStart+1] = ""
+		}
+	}
+	d.lines = slices.Concat(lines[:sec.tableStart+2], replaced, lines[sec.tableEnd:])
+	d.ends = slices.Concat(d.ends[:sec.tableStart+2], ends, d.ends[sec.tableEnd:])
+	return d.String()
 }
 
 // writeLineage は生成行だけを差し替える。人の行は書いたまま残す。
 func writeLineage(text string, generated []GeneratedRow) string {
+	parts := make([]string, 0, 3*len(generated))
+	for _, g := range generated {
+		parts = append(parts, g.Rel, g.Target, g.Note)
+	}
+	return lineageWriteMemo.get(memoKeyOf(parts...), text, func() string { return computeLineage(text, generated) })
+}
+
+func computeLineage(text string, generated []GeneratedRow) string {
 	return replaceLineageRows(text, func(current []currentLineageRow) []currentLineageRow {
 		out := []currentLineageRow{}
 		for _, r := range current {

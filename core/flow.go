@@ -249,9 +249,46 @@ func parseFlowTarget(cell string) (string, string) {
 	return t, ""
 }
 
+// conditionOf は `## 完了条件` の表の 1 行 (セル) を読む。
+func conditionOf(r []string) Condition {
+	note := cellAt(r, 2)
+	cond := Condition{ID: cellAt(r, 0), Body: cellAt(r, 1), Note: note, Provisional: provisionalNoteRe.MatchString(note)}
+	if m := noImplNoteRe.FindStringSubmatch(note); m != nil {
+		v := m[1]
+		cond.NoImpl = &v
+	}
+	return cond
+}
+
+// issueMapEntryOf は `## 起票の対応` の表の 1 行を読む。
+func issueMapEntryOf(r []string) IssueMapEntry {
+	confirmed := cellAt(r, 3)
+	e := IssueMapEntry{Issue: cellAt(r, 0), Conditions: splitList(cellAt(r, 1)), Reason: cellAt(r, 2), ConfirmedRaw: confirmed}
+	if confirmedRe.MatchString(confirmed) {
+		e.Confirmed = confirmed
+	}
+	return e
+}
+
+// planMapEntryOf は `## 実施の対応` の表の 1 行を読む。
+func planMapEntryOf(r []string) PlanMapEntry {
+	rows := cellAt(r, 2)
+	target, kind := parseFlowTarget(cellAt(r, 1))
+	e := PlanMapEntry{Conditions: splitList(cellAt(r, 0)), Target: target, Kind: kind, RowsRaw: rows, Roles: parseRoles(cellAt(r, 3))}
+	if !isAllRows(jsTrim(rows)) {
+		e.Rows = splitList(rows)
+	}
+	return e
+}
+
 // ParseFlow はフロー 1 本を読む。name は `<ID>-<slug>` か仮の ID。
+// 読んだ結果は本文ごとに覚え、呼ぶたびに全部を写した値を返す (呼び出し側は書き換えてよい)。
 func ParseFlow(text, name string) *Flow {
-	_, lines := splitLines(text)
+	return flowMemo.get(name, text, func() *Flow { return parseFlow(text, name) })
+}
+
+func parseFlow(text, name string) *Flow {
+	lines := splitLineBreaks(text)
 	base := ParsePlan(text, name)
 	h1 := ""
 	for _, l := range lines {
@@ -273,34 +310,17 @@ func ParseFlow(text, name string) *Flow {
 	}
 	if t := c.tables[conditionsHeading]; t != nil {
 		for _, r := range t.body {
-			note := cellAt(r, 2)
-			cond := Condition{ID: cellAt(r, 0), Body: cellAt(r, 1), Note: note, Provisional: provisionalNoteRe.MatchString(note)}
-			if m := noImplNoteRe.FindStringSubmatch(note); m != nil {
-				v := m[1]
-				cond.NoImpl = &v
-			}
-			c.Conditions = append(c.Conditions, cond)
+			c.Conditions = append(c.Conditions, conditionOf(r))
 		}
 	}
 	if t := c.tables[issueMapHeading]; t != nil {
 		for _, r := range t.body {
-			confirmed := cellAt(r, 3)
-			e := IssueMapEntry{Issue: cellAt(r, 0), Conditions: splitList(cellAt(r, 1)), Reason: cellAt(r, 2), ConfirmedRaw: confirmed}
-			if confirmedRe.MatchString(confirmed) {
-				e.Confirmed = confirmed
-			}
-			c.IssueMap = append(c.IssueMap, e)
+			c.IssueMap = append(c.IssueMap, issueMapEntryOf(r))
 		}
 	}
 	if t := c.tables[planMapHeading]; t != nil {
 		for _, r := range t.body {
-			rows := cellAt(r, 2)
-			target, kind := parseFlowTarget(cellAt(r, 1))
-			e := PlanMapEntry{Conditions: splitList(cellAt(r, 0)), Target: target, Kind: kind, RowsRaw: rows, Roles: parseRoles(cellAt(r, 3))}
-			if !isAllRows(jsTrim(rows)) {
-				e.Rows = splitList(rows)
-			}
-			c.PlanMap = append(c.PlanMap, e)
+			c.PlanMap = append(c.PlanMap, planMapEntryOf(r))
 		}
 	}
 	if t := c.tables[replacementHeading]; t != nil {
@@ -397,20 +417,21 @@ func isRefusedIssue(issues *Issues, id string) bool {
 	return ok && i.State == issueRefused
 }
 
+// refusedConditions は、扱う起票 (起票の対応の行) がすべて やらない の条件。起票の対応を 1 回だけ見て、条件ごとに数える。
 func refusedConditions(c *Flow, issues *Issues) map[string]bool {
+	open := map[string]bool{} // 条件 → やらない でない起票が扱う (鍵が無ければ扱う起票が無い)
+	seen := len(c.Conditions)
+	for _, e := range c.IssueMap {
+		refused := isRefusedIssue(issues, e.Issue)
+		seen += 1 + len(e.Conditions)
+		for _, cid := range e.Conditions {
+			open[cid] = open[cid] || !refused
+		}
+	}
+	assignScans.Add(int64(seen))
 	out := map[string]bool{}
 	for _, x := range c.Conditions {
-		handlers := 0
-		all := true
-		for _, e := range c.IssueMap {
-			if contains(e.Conditions, x.ID) {
-				handlers++
-				if !isRefusedIssue(issues, e.Issue) {
-					all = false
-				}
-			}
-		}
-		if handlers > 0 && all {
+		if o, ok := open[x.ID]; ok && !o {
 			out[x.ID] = true
 		}
 	}
@@ -727,6 +748,8 @@ type flowCtx struct {
 	plans  *Plans
 	issues *Issues
 	ledger *Ledger
+	// confirmable は確認待ちの待ちに載せる値 (nil なら載せない)
+	confirmable *bool
 }
 
 func sameHeader(a, b []string) bool {

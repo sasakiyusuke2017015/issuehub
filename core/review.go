@@ -111,7 +111,11 @@ func scanMarkdown(text string) []scannedLine {
 	fence := ""
 	inComment := false
 	for _, line := range splitLineBreaks(text) {
-		m := mdFenceRe.FindStringSubmatch(line)
+		var m []string
+		// 正規表現は遅いので、フェンスの記号で始まりうる行にだけ当てる (結果は全行に当てたときと同じ)
+		if rest := strings.TrimLeft(line, " "); strings.HasPrefix(rest, "```") || strings.HasPrefix(rest, "~~~") {
+			m = mdFenceRe.FindStringSubmatch(line)
+		}
 		switch {
 		case fence != "":
 			lines = append(lines, scannedLine{line, line, true})
@@ -265,7 +269,8 @@ func validateTargetVersions(reviews []*Review, since string) []string {
 		}
 		if r.TargetVersion == nil {
 			errs = append(errs, fmt.Sprintf("%s: 対象版 が無い (%s 以降の Review はヘッダに | 対象版 | <40 桁の sha> | を書く)", r.ID, since))
-		} else if !targetVersionRe.MatchString(*r.TargetVersion) {
+		} else if !targetVersionRe.MatchString(*r.TargetVersion) && !revisionTargetRe.MatchString(*r.TargetVersion) {
+			// issuehub の計画レビューの対象版は記録の改訂 `<ID>@<改訂>` (改訂があるかは書き込みの口が見る)
 			v := *r.TargetVersion
 			if v == "" {
 				v = "空"
@@ -274,4 +279,10 @@ func validateTargetVersions(reviews []*Review, since string) []string {
 		}
 	}
 	return errs
+}
+
+// sharedReview は読んだ Review を ID・名前・本文ごとに覚えた値そのもの (書き込みのたびに全記録を検査し直すので、
+// 変わらない Review を読み直さない)。導出の中で読むだけの所が使い、書き換えない。外へ出す所 (NewLineContext) は写す。
+func sharedReview(id, name, text string) *Review {
+	return reviewMemo.shared(memoKeyOf(id, name), text, func() *Review { return ParseReview(id, name, text) })
 }

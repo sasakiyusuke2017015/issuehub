@@ -367,6 +367,31 @@ func TestInvalidRecordsNumberRange(t *testing.T) {
 	}
 }
 
+func TestInvalidRecordsBOM(t *testing.T) {
+	rec := func(text string) core.Record {
+		return core.Record{ID: "I-0001", Name: "I-0001-x", Kind: core.KindIssue, Text: text}
+	}
+	// 取り込みは git の記録をバイト列のまま入れる (書き出しと往復させる)。BOM で始まる記録も断らない。置き場はサーバの
+	// 本文の中身 (BOM を除いたもの) で書き・比べ、書く口は BOM で始まる本文を 422 で断る
+	for _, text := range []string{"\xef\xbb\xbf# I-0001: x\n", "# I-0001: x\n\xef\xbb\xbf\n"} {
+		if got := invalidRecords([]core.Record{rec(text)}); len(got) != 0 {
+			t.Fatalf("%q: %v", text, got)
+		}
+	}
+}
+
+// changes[].key は {{new:<key>}} に書ける文字だけ (core の置き換えの式が空白と {・} を key に含めない)。
+func TestValidKey(t *testing.T) {
+	for k, want := range map[string]bool{
+		"a": true, "plan-1": true, "論点": true, "a.b_c": true,
+		"a b": false, "a\tb": false, "a\nb": false, "a　b": false, "a{b": false, "a}b": false, "a\x00b": false, "a\xffb": false,
+	} {
+		if got := validKey(k); got != want {
+			t.Errorf("validKey(%q) = %v, want %v", k, got, want)
+		}
+	}
+}
+
 // DB の制約で入らない記録は、DB の誤りでなく 422 invalid で記録の名前を並べて止める。
 func TestImportRefusesRecordsTheDBCannotHold(t *testing.T) {
 	s := newStore(t)

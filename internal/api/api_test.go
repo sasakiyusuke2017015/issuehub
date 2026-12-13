@@ -13,10 +13,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"issuehub/internal/db"
 	"issuehub/internal/dbtest"
@@ -65,6 +67,46 @@ type schema struct {
 	AdditionalProperties *schema            `json:"additionalProperties"`
 	Minimum              *float64           `json:"minimum"`
 	Maximum              *float64           `json:"maximum"`
+}
+
+// エラーの code の一覧 (OpenAPI の Error.code の説明) は、API が返しうる code をすべて挙げる。
+// コンテナの中のコマンドだけが返す code (取り込み・プロジェクトと token の作成・drop) は API に出ないので数えない。
+func TestErrorCodesAreListed(t *testing.T) {
+	var raw struct {
+		Components struct {
+			Schemas map[string]struct {
+				Properties map[string]struct {
+					Description string `json:"description"`
+				} `json:"properties"`
+			} `json:"schemas"`
+		} `json:"components"`
+	}
+	if err := json.Unmarshal(OpenAPI(), &raw); err != nil {
+		t.Fatal(err)
+	}
+	listed := map[string]bool{}
+	for _, w := range regexp.MustCompile(`[a-z_]+`).FindAllString(raw.Components.Schemas["Error"].Properties["code"].Description, -1) {
+		listed[w] = true
+	}
+	adminOnly := map[string]bool{"exists": true, "parity": true, "not_empty": true, "settings_mismatch": true, "confirm_mismatch": true}
+	codeRe := regexp.MustCompile(`Code: +"([a-z_]+)"|invalid\("([a-z_]+)"`)
+	files, _ := filepath.Glob(filepath.Join("..", "store", "*.go"))
+	here, _ := filepath.Glob("*.go")
+	for _, f := range append(files, here...) {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		src, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range codeRe.FindAllStringSubmatch(string(src), -1) {
+			code := m[1] + m[2]
+			if !adminOnly[code] && !listed[code] {
+				t.Errorf("%s の code %s が OpenAPI の一覧に無い", f, code)
+			}
+		}
+	}
 }
 
 func loadSpec(t *testing.T) spec {
@@ -215,6 +257,97 @@ func TestRoutesMatchOpenAPI(t *testing.T) {
 	if !slices.Equal(enum, store.Kinds) {
 		t.Fatalf("kind の列挙が定義と違う: %v / %v", enum, store.Kinds)
 	}
+	// 口ごとに受ける query の欄は、定義の query の parameters と同じ
+	for _, r := range routes {
+		op := s.Paths[r.Pattern][strings.ToLower(r.Method)]
+		inSpec := []string{}
+		for _, p := range op.Parameters {
+			p = s.param(p)
+			if p.In == "query" {
+				inSpec = append(inSpec, p.Name)
+			}
+		}
+		keys := slices.Clone(r.Query)
+		sort.Strings(inSpec)
+		sort.Strings(keys)
+		if !slices.Equal(inSpec, keys) {
+			t.Errorf("%s %s の query の欄が定義と違う: 定義 %v / 口 %v", r.Method, r.Pattern, inSpec, keys)
+		}
+	}
+}
+
+// 口の受ける欄の外の query のキー (打ち間違い・大文字小文字の違い) と、値の空の欄は 400 (何も保存しない)。読む口は認証なしで
+// 400、書く口は認証 → 権限の後に見るので token が無ければ 401 (書ける token の 400 は TestReadTokenGets403BeforeInputChecks と
+// TestWritesMatchOpenAPI)。
+func TestQueryKeysOutsideRouteAreRejected(t *testing.T) {
+	srv := httptest.NewServer(New(nil, slog.New(slog.NewTextHandler(io.Discard, nil))))
+	defer srv.Close()
+	for _, c := range []struct {
+		method, path string
+		want         int
+	}{
+		{"GET", "/api/v1/version?x=1", 400},
+		{"GET", "/api/v1/projects?limit=", 400},
+		{"GET", "/api/v1/projects/sample/records?Kind=plan", 400},
+		{"GET", "/api/v1/projects/sample/records?targetsha=abc", 400},
+		{"GET", "/api/v1/projects/sample/records?noVerdict=", 400},
+		{"GET", "/api/v1/projects/sample/records?noVerdict", 400},
+		{"GET", "/api/v1/projects/sample/turn?by=flow", 400},
+		{"POST", "/api/v1/projects/sample/notes?dryrun=1", 401},
+		{"POST", "/api/v1/projects/sample/notes?dry-run=true", 401},
+		{"POST", "/api/v1/projects/sample/notes?dryRun", 401},
+		{"POST", "/api/v1/projects/sample/notes?dryRun=", 401},
+		{"POST", "/api/v1/projects/sample/changesets?dryRun=1&x=1", 401},
+	} {
+		req, _ := http.NewRequest(c.method, srv.URL+c.path, strings.NewReader(`{"body":"note"}`))
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if res.StatusCode != c.want {
+			t.Errorf("%s %s = %d %s", c.method, c.path, res.StatusCode, raw)
+		}
+	}
+	// どの口も、受けない欄を付けた要求の 400 が定義にあり、token の無い要求の応答 (読む口は 400・書く口は 401) の本文が
+	// 定義のスキーマに合う (口を足したときの漏れも拾う)
+	s := loadSpec(t)
+	fill := strings.NewReplacer("{project}", "sample", "{id}", "P-0001", "{op}", "priority")
+	for _, r := range routes {
+		req, _ := http.NewRequest(r.Method, srv.URL+fill.Replace(r.Pattern)+"?zzz=1", strings.NewReader(`{}`))
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var v any
+		json.NewDecoder(res.Body).Decode(&v)
+		res.Body.Close()
+		want := 400
+		if r.Method == "POST" {
+			want = 401
+		}
+		sc, _ := s.responseSchema(r.Pattern, r.Method, want)
+		bad, _ := s.responseSchema(r.Pattern, r.Method, 400)
+		switch {
+		case res.StatusCode != want:
+			t.Errorf("%s %s?zzz=1 = %d, want %d", r.Method, r.Pattern, res.StatusCode, want)
+		case sc == nil || bad == nil:
+			t.Errorf("定義に %s %s の %d か 400 が無い", r.Method, r.Pattern, want)
+		default:
+			if errs := s.validate(sc, v, "応答"); len(errs) > 0 {
+				t.Errorf("%s %s の 400 が定義に合わない:\n%s", r.Method, r.Pattern, strings.Join(errs, "\n"))
+			}
+		}
+	}
+	res, err := http.Get(srv.URL + "/api/v1/version")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != 200 {
+		t.Fatalf("query の無い version = %d", res.StatusCode)
+	}
 }
 
 // ── 動かして、応答が定義に合う ──
@@ -240,6 +373,62 @@ func gitRepo(t *testing.T, src string) (string, string) {
 
 func newServer(t *testing.T) *httptest.Server {
 	t.Helper()
+	srv, _, _ := newServerFull(t)
+	return srv
+}
+
+// サーバが止まり始めた後 (Drain) の、全部の記録から導く読む口と書く口の 503 は定義にあり、本文が定義のスキーマに合う。
+func TestShuttingDownMatchesOpenAPI(t *testing.T) {
+	srv, st, _ := newServerFull(t)
+	ctx := context.Background()
+	value, err := st.CreateToken(ctx, "sample", "test/w", "write", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	who, err := st.Authenticate(ctx, value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	made, err := st.CreateReview(ctx, "sample", store.WriteMeta{Who: who, Channel: "api", Fingerprint: strings.Repeat("0", 64)}, store.ReviewInput{Target: "P-0001@1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	draft := made.Created["review"]
+	st.Drain(time.Second)
+	s := loadSpec(t)
+	for _, c := range []struct{ method, path, pattern string }{
+		{"GET", "/api/v1/projects/sample/records?kind=review", "/api/v1/projects/{project}/records"},
+		{"GET", "/api/v1/projects/sample/records/P-0001/line", "/api/v1/projects/{project}/records/{id}/line"},
+		{"GET", "/api/v1/projects/sample/records/" + draft + "/kit", "/api/v1/projects/{project}/records/{id}/kit"},
+		{"GET", "/api/v1/projects/sample/backlog", "/api/v1/projects/{project}/backlog"},
+		{"GET", "/api/v1/projects/sample/turn", "/api/v1/projects/{project}/turn"},
+		{"GET", "/api/v1/projects/sample/audit", "/api/v1/projects/{project}/audit"},
+		{"GET", "/api/v1/projects/sample/export", "/api/v1/projects/{project}/export"},
+	} {
+		res, err := http.Get(srv.URL + c.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var v any
+		json.NewDecoder(res.Body).Decode(&v)
+		res.Body.Close()
+		sc, _ := s.responseSchema(c.pattern, c.method, 503)
+		switch {
+		case res.StatusCode != 503:
+			t.Errorf("%s %s = %d %v", c.method, c.path, res.StatusCode, v)
+		case sc == nil:
+			t.Errorf("定義に %s %s の 503 が無い", c.method, c.pattern)
+		default:
+			if errs := s.validate(sc, v, "応答"); len(errs) > 0 {
+				t.Errorf("%s %s の 503 が定義に合わない:\n%s", c.method, c.pattern, strings.Join(errs, "\n"))
+			}
+		}
+	}
+}
+
+// newServerFull は sample を取り込んだサーバと、その置き場と、サーバのログ。
+func newServerFull(t *testing.T) (*httptest.Server, *store.Store, *syncBuffer) {
+	t.Helper()
 	url := dbtest.URL(t)
 	ctx := context.Background()
 	if _, err := db.Migrate(ctx, db.MigrateOptions{DatabaseURL: url, BackupDir: t.TempDir()}); err != nil {
@@ -258,9 +447,10 @@ func newServer(t *testing.T) *httptest.Server {
 	if _, err := st.Import(ctx, store.ProjectSpec{ID: "sample", Forge: "github", Repo: "owner/sample"}, in, full); err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(New(st, slog.New(slog.NewTextHandler(io.Discard, nil))))
+	logs := &syncBuffer{}
+	srv := httptest.NewServer(New(st, slog.New(slog.NewTextHandler(logs, nil))))
 	t.Cleanup(srv.Close)
-	return srv
+	return srv, st, logs
 }
 
 type call struct {
@@ -282,7 +472,8 @@ func TestResponsesMatchOpenAPI(t *testing.T) {
 		{"GET", "/api/v1/projects/sample/records", "/api/v1/projects/{project}/records", 200},
 		{"GET", "/api/v1/projects/sample/records?kind=plan&limit=1", "/api/v1/projects/{project}/records", 200},
 		{"GET", "/api/v1/projects/sample/records?limit=101", "/api/v1/projects/{project}/records", 400},
-		{"GET", "/api/v1/projects/sample/records?kind=note", "/api/v1/projects/{project}/records", 400},
+		{"GET", "/api/v1/projects/sample/records?kind=note", "/api/v1/projects/{project}/records", 200},
+		{"GET", "/api/v1/projects/sample/records?kind=memo", "/api/v1/projects/{project}/records", 400},
 		{"GET", "/api/v1/projects/sample/records/P-0001", "/api/v1/projects/{project}/records/{id}", 200},
 		{"GET", "/api/v1/projects/sample/records/V", "/api/v1/projects/{project}/records/{id}", 200},
 		{"GET", "/api/v1/projects/sample/records/P-0001?at=0", "/api/v1/projects/{project}/records/{id}", 400},
@@ -295,6 +486,22 @@ func TestResponsesMatchOpenAPI(t *testing.T) {
 		{"GET", "/api/v1/projects/sample/changesets", "/api/v1/projects/{project}/changesets", 200},
 		{"GET", "/api/v1/projects/sample/changesets?cursor=%21", "/api/v1/projects/{project}/changesets", 400},
 		{"GET", "/api/v1/projects/nothing/export", "/api/v1/projects/{project}/export", 404},
+		{"GET", "/api/v1/projects/sample/records?kind=review", "/api/v1/projects/{project}/records", 200},
+		{"GET", "/api/v1/projects/sample/records?kind=review&target=P-0001&noVerdict=1&limit=1", "/api/v1/projects/{project}/records", 200},
+		{"GET", "/api/v1/projects/sample/records?kind=review&noVerdict=x", "/api/v1/projects/{project}/records", 400},
+		{"GET", "/api/v1/projects/sample/records?kind=plan&target=P-0001", "/api/v1/projects/{project}/records", 400},
+		{"GET", "/api/v1/projects/sample/records/I-0001/line", "/api/v1/projects/{project}/records/{id}/line", 200},
+		{"GET", "/api/v1/projects/sample/records/V/line", "/api/v1/projects/{project}/records/{id}/line", 404},
+		{"GET", "/api/v1/projects/sample/records/R-0001/kit", "/api/v1/projects/{project}/records/{id}/kit", 422},
+		{"GET", "/api/v1/projects/sample/records/R-0009/kit", "/api/v1/projects/{project}/records/{id}/kit", 404},
+		{"GET", "/api/v1/projects/sample/backlog", "/api/v1/projects/{project}/backlog", 200},
+		{"GET", "/api/v1/projects/sample/backlog?by=flow", "/api/v1/projects/{project}/backlog", 200},
+		{"GET", "/api/v1/projects/sample/backlog?by=plan", "/api/v1/projects/{project}/backlog", 400},
+		{"GET", "/api/v1/projects/nothing/backlog", "/api/v1/projects/{project}/backlog", 404},
+		{"GET", "/api/v1/projects/sample/turn", "/api/v1/projects/{project}/turn", 200},
+		{"GET", "/api/v1/projects/nothing/turn", "/api/v1/projects/{project}/turn", 404},
+		{"GET", "/api/v1/projects/sample/audit", "/api/v1/projects/{project}/audit", 200},
+		{"GET", "/api/v1/projects/nothing/audit", "/api/v1/projects/{project}/audit", 404},
 		// クライアントが送った形の違う値は、DB に渡さずに 400 か 404 にする
 		{"GET", "/api/v1/projects/sample/records/P-0001?at=99999999999", "/api/v1/projects/{project}/records/{id}", 400},
 		{"GET", "/api/v1/projects/sample/records?cursor=UAA5OTk5OTk5OTk5OQ", "/api/v1/projects/{project}/records", 400},
@@ -349,9 +556,14 @@ func TestErrorsHaveOneShape(t *testing.T) {
 		{"GET", "/api/v1/nothing", 404, "not_found"},
 		{"POST", "/api/v1/projects", 405, "method_not_allowed"},
 		{"GET", "/api/v1/projects/nothing/records", 404, "not_found"},
+		// 空の区切り・`.`・`..` のあるパスは転送 (307 と HTML) にせず、誤りの形の 404
+		{"GET", "/api/v1/projects//records", 404, "not_found"},
+		{"GET", "/api/v1/projects/sample/records/./P-0001", 404, "not_found"},
+		{"POST", "/api/v1/projects/sample/../sample/records", 404, "not_found"},
 	} {
 		req, _ := http.NewRequest(c.method, srv.URL+c.path, nil)
-		res, err := http.DefaultClient.Do(req)
+		noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		res, err := noRedirect.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -447,7 +659,7 @@ func TestValidatorCatchesMismatches(t *testing.T) {
 	}
 	for name, mutate := range map[string]func(map[string]any){
 		"必須が無い":  func(m map[string]any) { delete(m, "slug") },
-		"列挙の外":   func(m map[string]any) { m["kind"] = "note" },
+		"列挙の外":   func(m map[string]any) { m["kind"] = "memo" },
 		"型が違う":   func(m map[string]any) { m["revision"] = "1" },
 		"整数でない数": func(m map[string]any) { m["revision"] = 1.5 },
 	} {

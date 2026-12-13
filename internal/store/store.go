@@ -10,6 +10,9 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -29,6 +32,15 @@ type Querier interface {
 // Store は DB の記録の置き場。
 type Store struct {
 	Pool *pgxpool.Pool
+
+	once   sync.Once
+	mu     sync.Mutex
+	writes *writeGate
+	// models はプロジェクトごとのメモリのモデル (世代と版で照らし、違えば読み直す)
+	models map[string]*model
+
+	heavyOnce sync.Once
+	heavy     chan struct{}
 }
 
 // Open は DB に繋ぐ。
@@ -81,7 +93,26 @@ type ProjectSpec struct {
 	ReviewTargetSince string
 }
 
+var (
+	uuidRe          = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	ledgerShotDirRe = regexp.MustCompile(`^V-\d{3,}$`)
+)
+
 var projectIDRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+
+// twoPart は `<前>/<後>` の形 (どちらも空でなく、/ と空白を含まない) を確かめる。DB の制約 `~ '^[^/\s]+/[^/\s]+$'`
+// と同じか狭くする: PostgreSQL の \s は \v・全角の空白・U+2028 なども含む (Go の regexp の \s は ASCII の 5 文字だけ) ので、
+// Unicode の空白をすべて弾く。DB に渡せない UTF-8 でない並びと NUL も弾く。
+func twoPart(s string) bool {
+	if !utf8.ValidString(s) || strings.ContainsRune(s, 0) {
+		return false
+	}
+	before, after, ok := strings.Cut(s, "/")
+	if !ok || before == "" || after == "" || strings.Contains(after, "/") {
+		return false
+	}
+	return !strings.ContainsFunc(s, unicode.IsSpace)
+}
 
 func (p ProjectSpec) validate() error {
 	if !projectIDRe.MatchString(p.ID) {
@@ -93,7 +124,7 @@ func (p ProjectSpec) validate() error {
 			return &Error{Status: 422, Code: "invalid", Message: "--repo は --forge と一緒にだけ使う"}
 		}
 	case "gitea", "github":
-		if !regexp.MustCompile(`^[^/\s]+/[^/\s]+$`).MatchString(p.Repo) {
+		if !twoPart(p.Repo) {
 			return &Error{Status: 422, Code: "invalid", Message: fmt.Sprintf("--repo は <owner>/<name>: %q", p.Repo)}
 		}
 	default:
@@ -156,12 +187,13 @@ func (s *Store) CreateProject(ctx context.Context, spec ProjectSpec) error {
 // projectRow はプロジェクトの行。
 type projectRow struct {
 	ProjectSpec
-	Version int64
-	Frozen  bool
+	Version    int64
+	Frozen     bool
+	Generation string
 }
 
 func loadProject(ctx context.Context, q Querier, id string, lock bool) (projectRow, error) {
-	sql := `SELECT id, name, coalesce(forge, ''), coalesce(repo, ''), base_branch, outputs_name, review_target_since, version, frozen
+	sql := `SELECT id, name, coalesce(forge, ''), coalesce(repo, ''), base_branch, outputs_name, review_target_since, version, frozen, generation::text
 		FROM projects WHERE id = $1`
 	if lock {
 		sql += " FOR UPDATE"
@@ -171,7 +203,7 @@ func loadProject(ctx context.Context, q Querier, id string, lock bool) (projectR
 		// 形の違う ID (UTF-8 でないバイト・NUL を含む) を DB に渡すと 500 になるので、ここで無いことにする
 		return p, notFound("プロジェクトが無い: %q", id)
 	}
-	err := q.QueryRow(ctx, sql, id).Scan(&p.ID, &p.Name, &p.Forge, &p.Repo, &p.BaseBranch, &p.OutputsName, &p.ReviewTargetSince, &p.Version, &p.Frozen)
+	err := q.QueryRow(ctx, sql, id).Scan(&p.ID, &p.Name, &p.Forge, &p.Repo, &p.BaseBranch, &p.OutputsName, &p.ReviewTargetSince, &p.Version, &p.Frozen, &p.Generation)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return p, notFound("プロジェクトが無い: %s", id)
 	}

@@ -10,9 +10,11 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"issuehub/internal/store"
 	"issuehub/internal/version"
@@ -29,33 +31,72 @@ const (
 	maxLimit     = 100
 )
 
-// route は口 1 つ。Pattern は net/http の ServeMux の形 (`{name}` で値を取る)。
+// route は口 1 つ。Pattern は net/http の ServeMux の形 (`{name}` で値を取る)。Query は口が受ける query の欄
+// (ほかの欄は 400。openapi.json の query の parameters と同じことを試験が見る)。
 type route struct {
 	Method  string
 	Pattern string
 	Handle  func(*server, http.ResponseWriter, *http.Request) error
+	Query   []string
 }
 
+var (
+	pageKeys  = []string{"limit", "cursor"}
+	writeKeys = []string{"dryRun"}
+)
+
 var routes = []route{
-	{"GET", "/api/v1/version", (*server).version},
-	{"GET", "/api/v1/openapi.json", (*server).openapi},
-	{"GET", "/api/v1/projects", (*server).projects},
-	{"GET", "/api/v1/projects/{project}", (*server).project},
-	{"GET", "/api/v1/projects/{project}/records", (*server).records},
-	{"GET", "/api/v1/projects/{project}/records/{id}", (*server).record},
-	{"GET", "/api/v1/projects/{project}/records/{id}/revisions", (*server).revisions},
-	{"GET", "/api/v1/projects/{project}/changesets", (*server).changesets},
-	{"GET", "/api/v1/projects/{project}/export", (*server).export},
+	{"GET", "/api/v1/version", (*server).version, nil},
+	{"GET", "/api/v1/openapi.json", (*server).openapi, nil},
+	{"GET", "/api/v1/projects", (*server).projects, pageKeys},
+	{"GET", "/api/v1/projects/{project}", (*server).project, nil},
+	{"GET", "/api/v1/projects/{project}/records", (*server).records, append([]string{"kind", "target", "targetSha", "noVerdict"}, pageKeys...)},
+	{"POST", "/api/v1/projects/{project}/records", (*server).createRecord, writeKeys},
+	{"GET", "/api/v1/projects/{project}/records/{id}", (*server).record, []string{"at"}},
+	{"GET", "/api/v1/projects/{project}/records/{id}/revisions", (*server).revisions, pageKeys},
+	{"GET", "/api/v1/projects/{project}/changesets", (*server).changesets, pageKeys},
+	{"POST", "/api/v1/projects/{project}/changesets", (*server).submitChangeset, writeKeys},
+	{"POST", "/api/v1/projects/{project}/issues", (*server).createIssue, writeKeys},
+	{"POST", "/api/v1/projects/{project}/notes", (*server).createNote, writeKeys},
+	{"GET", "/api/v1/projects/{project}/records/{id}/line", (*server).line, nil},
+	{"GET", "/api/v1/projects/{project}/records/{id}/kit", (*server).kit, nil},
+	{"POST", "/api/v1/projects/{project}/records/{id}/ops/{op}", (*server).recordOp, writeKeys},
+	{"GET", "/api/v1/projects/{project}/backlog", (*server).backlog, []string{"by"}},
+	{"GET", "/api/v1/projects/{project}/turn", (*server).turn, nil},
+	{"GET", "/api/v1/projects/{project}/audit", (*server).audit, nil},
+	{"GET", "/api/v1/projects/{project}/export", (*server).export, nil},
+}
+
+// checkQuery は要求の query を口の受ける欄に照らす: 形の崩れ・同じ欄の重複 (query)・受けない欄・値の空の欄 (`?dryRun`・
+// `?dryRun=`) は 400。打ち間違いの欄 (`?dryrun=1`) を黙って捨てて、予行のつもりの書き込みを保存しない。
+func checkQuery(req *http.Request, keys []string) error {
+	q, err := query(req)
+	if err != nil {
+		return err
+	}
+	for k, vs := range q {
+		if !slices.Contains(keys, k) {
+			if len(keys) == 0 {
+				return badRequest("この口は query を受けない: %q", k)
+			}
+			return badRequest("query の %q はこの口に無い (受けるのは %s)", k, strings.Join(keys, "・"))
+		}
+		if vs[0] == "" {
+			return badRequest("query の %s の値が空", k)
+		}
+	}
+	return nil
 }
 
 type server struct {
-	store *store.Store
-	log   *slog.Logger
+	store  *store.Store
+	log    *slog.Logger
+	limits *limiter
 }
 
-// New は API の口を返す。読む口 (GET) は認証なし。
+// New は API の口を返す。読む口 (GET) は認証なし、書く口 (POST) は token が要る。
 func New(st *store.Store, log *slog.Logger) http.Handler {
-	s := &server{store: st, log: log}
+	s := &server{store: st, log: log, limits: &limiter{windows: map[int64]*window{}, now: time.Now}}
 	mux := http.NewServeMux()
 	byPattern := map[string][]route{}
 	order := []string{}
@@ -78,6 +119,13 @@ func New(st *store.Store, log *slog.Logger) http.Handler {
 				s.fail(w, req, &store.Error{Status: 405, Code: "method_not_allowed", Message: req.Method + " はこの口に無い"})
 				return
 			}
+			// 書く口 (POST) の query は readWrite が認証と権限の後に照らす (書けない token には入力の当否を返さない)
+			if req.Method != "POST" {
+				if err := checkQuery(req, rs[i].Query); err != nil {
+					s.fail(w, req, err)
+					return
+				}
+			}
 			if err := rs[i].Handle(s, w, req); err != nil {
 				s.fail(w, req, err)
 			}
@@ -86,7 +134,26 @@ func New(st *store.Store, log *slog.Logger) http.Handler {
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, req *http.Request) {
 		s.fail(w, req, &store.Error{Status: 404, Code: "not_found", Message: "この口は無い: " + req.URL.Path})
 	})
-	return mux
+	// ServeMux は空の区切り・`.`・`..` のあるパスを 307 と HTML で正規化先へ転送する。API の口は転送せず、誤りの形の 404 にする
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if p := req.URL.Path; p != cleanPath(p) {
+			s.fail(w, req, &store.Error{Status: 404, Code: "not_found", Message: "この口は無い: " + p})
+			return
+		}
+		mux.ServeHTTP(w, req)
+	})
+}
+
+// cleanPath は ServeMux が転送先にする正規化したパス (末尾の / は残す)。
+func cleanPath(p string) string {
+	if p == "" {
+		return "/"
+	}
+	c := path.Clean(p)
+	if strings.HasSuffix(p, "/") && c != "/" {
+		c += "/"
+	}
+	return c
 }
 
 // errorBody は誤りの形 (どの状態の番号でも同じ)。
@@ -126,6 +193,12 @@ func query(req *http.Request) (url.Values, error) {
 	q, err := url.ParseQuery(req.URL.RawQuery)
 	if err != nil {
 		return nil, badRequest("query が読めない: %v", err)
+	}
+	// 口は欄を q.Get (先頭の値) で読むので、同じ名前の 2 つ目からの値を黙って捨てないよう 400 にする
+	for k, vs := range q {
+		if len(vs) > 1 {
+			return nil, badRequest("query の %s が %d 回ある (1 回だけ書く)", k, len(vs))
+		}
 	}
 	return q, nil
 }
@@ -192,6 +265,25 @@ func (s *server) records(w http.ResponseWriter, req *http.Request) error {
 	if kind != "" && !slices.Contains(store.Kinds, kind) {
 		return badRequest("kind は %v のどれか: %q", store.Kinds, kind)
 	}
+	f := store.ReviewFilter{Target: q.Get("target"), TargetSHA: q.Get("targetSha")}
+	switch v := q.Get("noVerdict"); v {
+	case "", "0", "false":
+	case "1", "true":
+		f.NoVerdict = true
+	default:
+		return badRequest("noVerdict は 1 か true: %q", v)
+	}
+	if kind == "review" {
+		list, err := s.store.ListReviews(req.Context(), req.PathValue("project"), f, pg)
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, list)
+		return nil
+	}
+	if f != (store.ReviewFilter{}) {
+		return badRequest("target・targetSha・noVerdict は kind=review と一緒にだけ使う")
+	}
 	list, err := s.store.ListRecords(req.Context(), req.PathValue("project"), kind, pg)
 	if err != nil {
 		return err
@@ -218,6 +310,59 @@ func (s *server) record(w http.ResponseWriter, req *http.Request) error {
 		return err
 	}
 	writeJSON(w, 200, doc)
+	return nil
+}
+
+func (s *server) line(w http.ResponseWriter, req *http.Request) error {
+	res, err := s.store.Line(req.Context(), req.PathValue("project"), req.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 200, res)
+	return nil
+}
+
+func (s *server) kit(w http.ResponseWriter, req *http.Request) error {
+	res, err := s.store.ReviewKit(req.Context(), req.PathValue("project"), req.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 200, res)
+	return nil
+}
+
+func (s *server) backlog(w http.ResponseWriter, req *http.Request) error {
+	q, err := query(req)
+	if err != nil {
+		return err
+	}
+	by := q.Get("by")
+	if by != "" && by != "flow" {
+		return badRequest("by は flow だけ: %q", by)
+	}
+	res, err := s.store.Backlog(req.Context(), req.PathValue("project"), by == "flow")
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 200, res)
+	return nil
+}
+
+func (s *server) turn(w http.ResponseWriter, req *http.Request) error {
+	res, err := s.store.Turn(req.Context(), req.PathValue("project"))
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 200, res)
+	return nil
+}
+
+func (s *server) audit(w http.ResponseWriter, req *http.Request) error {
+	res, err := s.store.Audit(req.Context(), req.PathValue("project"))
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 200, res)
 	return nil
 }
 

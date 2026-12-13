@@ -47,14 +47,15 @@ func (s *Store) snapshot(ctx context.Context, project string) ([]exportFile, Man
 		c current
 		p ProjectDetail
 	}
-	got, err := readTx(ctx, s, func(q Querier) (snap, error) {
+	// 全部の記録の本文を読むので、重い読む口と同じ順番を取る (同時に読む数を抑える)
+	got, err := heavyRead(ctx, s, func(q Querier) (snap, error) {
 		c, err := loadCurrent(ctx, q, project)
 		if err != nil {
 			return snap{}, err
 		}
 		p, err := getProject(ctx, q, project)
 		return snap{c, p}, err
-	})
+	}, func(s snap) (snap, error) { return s, nil })
 	if err != nil {
 		return nil, Manifest{}, err
 	}

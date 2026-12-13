@@ -2,7 +2,9 @@ package core
 
 import (
 	"regexp"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"unicode/utf16"
 	"unicode/utf8"
 )
@@ -49,13 +51,93 @@ func leadingSpace(s string) string { return s[:len(s)-len(jsTrimStart(s))] }
 
 var lineBreak = regexp.MustCompile(`\r?\n`)
 
-// splitLines は改行コードを保ったまま行に分ける (`text.split(/\r?\n/)` と、`\r\n` を含めば `\r\n`・それ以外は `\n`)。
-func splitLines(text string) (eol string, lines []string) {
-	eol = "\n"
-	if strings.Contains(text, "\r\n") {
-		eol = "\r\n"
+// splitLineEnds は行の中身と、行ごとの改行 (`\r\n`・`\n`、最後の行は空) に分ける。
+func splitLineEnds(text string) (lines, ends []string) {
+	// 行の数で先に取る (行の多い本文で、伸ばすたびの写しと GC の走査が重い)
+	n := strings.Count(text, "\n") + 1
+	lines, ends = make([]string, 0, n), make([]string, 0, n)
+	for {
+		at := strings.IndexByte(text, '\n')
+		if at < 0 {
+			return append(lines, text), append(ends, "")
+		}
+		line, end := text[:at], "\n"
+		if strings.HasSuffix(line, "\r") {
+			line, end = line[:len(line)-1], "\r\n"
+		}
+		lines, ends = append(lines, line), append(ends, end)
+		text = text[at+1:]
 	}
-	return eol, splitLineBreaks(text)
+}
+
+// lineDoc は本文を、行の中身 (lines。splitLineBreaks と同じ分け方) と行ごとの改行 (ends。最後の行は空) に分けて持つ。
+// 書き換える関数は lines を変え、行を足すのは insert、消すのは remove で行う。触らない行の中身と改行は、元のバイト列のまま継ぐ。
+type lineDoc struct {
+	lines, ends []string
+}
+
+func newLineDoc(text string) *lineDoc {
+	lines, ends := splitLineEnds(text)
+	return &lineDoc{lines, ends}
+}
+
+func (d *lineDoc) String() string {
+	var b strings.Builder
+	for i, l := range d.lines {
+		b.WriteString(l)
+		b.WriteString(d.ends[i])
+	}
+	return b.String()
+}
+
+// firstEnd は本文で最初に出てくる改行 (無ければ `\n`)。
+func (d *lineDoc) firstEnd() string {
+	for _, e := range d.ends {
+		if e != "" {
+			return e
+		}
+	}
+	return "\n"
+}
+
+// insert は at の前に行を足す。足す行の改行は直前の行の改行にそろえる。直前の行が改行の無い最後の行なら、その行に本文で
+// 最初に出てくる改行を付け、足した最後の行を改行なしにする (末尾に改行が無い本文は、足した後も末尾に改行が無い)。
+// 先頭に足すときは、次の行の改行にそろえる。
+func (d *lineDoc) insert(at int, add ...string) {
+	if len(add) == 0 {
+		return
+	}
+	end, tail := "", false
+	switch {
+	case at > 0 && d.ends[at-1] == "":
+		end, tail = d.firstEnd(), true
+		d.ends[at-1] = end
+	case at > 0:
+		end = d.ends[at-1]
+	case d.ends[0] != "":
+		end = d.ends[0]
+	default:
+		end = d.firstEnd()
+	}
+	ends := make([]string, len(add))
+	for i := range ends {
+		ends[i] = end
+	}
+	if tail {
+		ends[len(ends)-1] = ""
+	}
+	d.lines = slices.Concat(d.lines[:at], add, d.lines[at:])
+	d.ends = slices.Concat(d.ends[:at], ends, d.ends[at:])
+}
+
+// remove は from から to の前までの行を消す。最後の行まで消すときは、残った最後の行が消した最後の行の改行 (空) を継ぐ
+// (insert で末尾に足した行を消すと元のバイト列に戻る)。
+func (d *lineDoc) remove(from, to int) {
+	if to == len(d.lines) && from > 0 {
+		d.ends[from-1] = d.ends[to-1]
+	}
+	d.lines = slices.Concat(d.lines[:from], d.lines[to:])
+	d.ends = slices.Concat(d.ends[:from], d.ends[to:])
 }
 
 // splitLineBreaks は JavaScript の text.split(/\r?\n/)。
@@ -125,7 +207,11 @@ func isHeadingLine(l string, min, max int) bool {
 	return n < len(l) && isJSSpace(r)
 }
 
+// containsScans は contains が見た要素の数 (試験が、並びを毎回見直す重複除けの二乗を数で見つける)。
+var containsScans atomic.Int64
+
 func contains(list []string, s string) bool {
+	containsScans.Add(int64(len(list)))
 	for _, x := range list {
 		if x == s {
 			return true

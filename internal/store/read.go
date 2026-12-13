@@ -33,6 +33,8 @@ type RecordMeta struct {
 	Status     string `json:"status"`
 	State      string `json:"state"`
 	SHA256     string `json:"-"`
+	// Review は Review の一覧 (kind=review) で付く固定の項目・判定・依頼中の印
+	Review *ReviewInfo `json:"review,omitempty"`
 }
 
 const recordColumns = `r.id, r.kind, r.slug, d.title, r.current_revision, r.human_state, d.status, d.state`
@@ -89,6 +91,7 @@ type Project struct {
 	Repo       *string `json:"repo"`
 	BaseBranch string  `json:"baseBranch"`
 	Version    int64   `json:"version"`
+	Generation string  `json:"generation"`
 	Frozen     bool    `json:"frozen"`
 }
 
@@ -100,7 +103,7 @@ type ProjectDetail struct {
 }
 
 func projectOf(p projectRow) Project {
-	return Project{ID: p.ID, Name: p.Name, Forge: nullable(p.Forge), Repo: nullable(p.Repo), BaseBranch: p.BaseBranch, Version: p.Version, Frozen: p.Frozen}
+	return Project{ID: p.ID, Name: p.Name, Forge: nullable(p.Forge), Repo: nullable(p.Repo), BaseBranch: p.BaseBranch, Version: p.Version, Generation: p.Generation, Frozen: p.Frozen}
 }
 
 // listProjects はプロジェクトの一覧 (ID の順)。
@@ -117,7 +120,7 @@ func listProjects(ctx context.Context, q Querier, page Page) (Paged[Project], er
 		}
 		after = parts[0]
 	}
-	rows, err := q.Query(ctx, `SELECT id, name, coalesce(forge, ''), coalesce(repo, ''), base_branch, outputs_name, review_target_since, version, frozen
+	rows, err := q.Query(ctx, `SELECT id, name, coalesce(forge, ''), coalesce(repo, ''), base_branch, outputs_name, review_target_since, version, frozen, generation::text
 		FROM projects WHERE id > $1 ORDER BY id LIMIT $2`, after, page.Limit+1)
 	if err != nil {
 		return out, err
@@ -125,7 +128,7 @@ func listProjects(ctx context.Context, q Querier, page Page) (Paged[Project], er
 	defer rows.Close()
 	for rows.Next() {
 		var p projectRow
-		if err := rows.Scan(&p.ID, &p.Name, &p.Forge, &p.Repo, &p.BaseBranch, &p.OutputsName, &p.ReviewTargetSince, &p.Version, &p.Frozen); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Forge, &p.Repo, &p.BaseBranch, &p.OutputsName, &p.ReviewTargetSince, &p.Version, &p.Frozen, &p.Generation); err != nil {
 			return out, err
 		}
 		if len(out.Items) == page.Limit {
@@ -199,6 +202,8 @@ type Paged[T any] struct {
 	Items      []T     `json:"items"`
 	Total      int     `json:"total"`
 	NextCursor *string `json:"nextCursor"`
+	// Generation はプロジェクトの中の一覧 (記録・改訂・版) で、読んだときのプロジェクトの世代。cursor も世代を持つ
+	Generation string `json:"generation,omitempty"`
 }
 
 func encodeCursor(parts ...string) *string {
@@ -230,27 +235,40 @@ func atoi32(s string) (int, error) {
 // validRecordID は記録の ID として DB に渡せる文字列か (UTF-8 で NUL を含まない)。
 func validRecordID(id string) bool { return utf8.ValidString(id) && !strings.ContainsRune(id, 0) }
 
+// generationCursor は世代を先頭に持つ cursor を読み、残りの n 個を返す。世代が今と違えば 400。
+func generationCursor(c, generation string, n int) ([]string, error) {
+	parts, err := decodeCursor(c, n+1)
+	if err != nil {
+		return nil, err
+	}
+	if parts[0] != generation {
+		return nil, &Error{Status: 400, Code: "bad_request", Message: "cursor の世代が今のプロジェクトの世代と違う (プロジェクトが作り直された。一覧を初めから読み直す)"}
+	}
+	return parts[1:], nil
+}
+
 func badCursor() error {
 	return &Error{Status: 400, Code: "bad_request", Message: "cursor が読めない"}
 }
 
 // Kinds は記録の種類の語。
-var Kinds = []string{"plan", "review", "issue", "audit", "flow", "ledger"}
+var Kinds = []string{"plan", "review", "issue", "audit", "flow", "ledger", "note"}
 
 // listRecords は記録の一覧 (ID の順)。kind が空なら全種類。
 func listRecords(ctx context.Context, q Querier, project, kind string, page Page) (Paged[RecordMeta], error) {
-	if _, err := loadProject(ctx, q, project, false); err != nil {
+	p, err := loadProject(ctx, q, project, false)
+	if err != nil {
 		return Paged[RecordMeta]{}, err
 	}
 	where := "r.project = $1 AND NOT r.deleted AND ($2 = '' OR r.kind = $2)"
-	out := Paged[RecordMeta]{Items: []RecordMeta{}}
+	out := Paged[RecordMeta]{Items: []RecordMeta{}, Generation: p.Generation}
 	if err := q.QueryRow(ctx, "SELECT count(*) FROM records r WHERE "+where, project, kind).Scan(&out.Total); err != nil {
 		return out, err
 	}
 	args := []any{project, kind, page.Limit + 1}
 	after := ""
 	if page.Cursor != "" {
-		parts, err := decodeCursor(page.Cursor, 2)
+		parts, err := generationCursor(page.Cursor, p.Generation, 2)
 		if err != nil {
 			return out, err
 		}
@@ -278,7 +296,7 @@ func listRecords(ctx context.Context, q Querier, project, kind string, page Page
 			return out, err
 		}
 		if len(out.Items) == page.Limit {
-			out.NextCursor = encodeCursor(lastPrefix, strconv.Itoa(lastNumber))
+			out.NextCursor = encodeCursor(p.Generation, lastPrefix, strconv.Itoa(lastNumber))
 			break
 		}
 		out.Items = append(out.Items, m)
@@ -295,10 +313,11 @@ func (s *Store) ListRecords(ctx context.Context, project, kind string, page Page
 // RecordDoc は記録 1 件。Rendered は Body に生成物を差し込んであるか (今の改訂だけ差し込む)。
 type RecordDoc struct {
 	RecordMeta
-	Version  int64  `json:"version"`
-	At       int    `json:"at"`
-	Rendered bool   `json:"rendered"`
-	Body     string `json:"body"`
+	Version    int64  `json:"version"`
+	Generation string `json:"generation"`
+	At         int    `json:"at"`
+	Rendered   bool   `json:"rendered"`
+	Body       string `json:"body"`
 }
 
 // getRecord は記録 1 件の文書。at が 0 なら今の改訂 (生成物を差し込んだもの)、
@@ -322,13 +341,21 @@ func getRecord(ctx context.Context, q Querier, project, id string, at int) (Reco
 	if err != nil {
 		return doc, err
 	}
-	doc.RecordMeta, doc.Version = m, p.Version
+	doc.RecordMeta, doc.Version, doc.Generation = m, p.Version, p.Generation
 	if at == 0 || at == m.Revision {
 		doc.At, doc.Rendered, doc.Body = m.Revision, true, body
 		return doc, nil
 	}
 	err = q.QueryRow(ctx, "SELECT body FROM record_revisions WHERE project = $1 AND record_id = $2 AND revision = $3", project, id, at).Scan(&doc.Body)
 	if errors.Is(err, pgx.ErrNoRows) {
+		var floor int
+		if ferr := q.QueryRow(ctx, "SELECT history_floor FROM records WHERE project = $1 AND id = $2", project, id).Scan(&floor); ferr != nil {
+			return doc, ferr
+		}
+		if at >= 1 && at <= floor {
+			// 写しから戻した記録の、本文を持たない改訂 (今の本文を代わりに返さない)
+			return doc, &Error{Status: 410, Code: "revision_unavailable", Message: fmt.Sprintf("改訂は履歴なし: %s/%s@%d (写しから戻した記録は改訂 %d までの本文を持たない)", project, id, at, floor)}
+		}
 		return doc, notFound("改訂が無い: %s/%s@%d", project, id, at)
 	}
 	doc.At = at
@@ -357,12 +384,13 @@ func listRevisions(ctx context.Context, q Querier, project, id string, page Page
 	if err != nil {
 		return out, err
 	}
+	out.Generation = doc.Generation
 	if err := q.QueryRow(ctx, "SELECT count(*) FROM record_revisions WHERE project = $1 AND record_id = $2", project, id).Scan(&out.Total); err != nil {
 		return out, err
 	}
 	before := doc.Revision + 1
 	if page.Cursor != "" {
-		parts, err := decodeCursor(page.Cursor, 1)
+		parts, err := generationCursor(page.Cursor, doc.Generation, 1)
 		if err != nil {
 			return out, err
 		}
@@ -385,7 +413,7 @@ func listRevisions(ctx context.Context, q Querier, project, id string, page Page
 			return out, err
 		}
 		if len(out.Items) == page.Limit {
-			out.NextCursor = encodeCursor(strconv.Itoa(out.Items[len(out.Items)-1].Revision))
+			out.NextCursor = encodeCursor(doc.Generation, strconv.Itoa(out.Items[len(out.Items)-1].Revision))
 			break
 		}
 		out.Items = append(out.Items, r)
@@ -410,16 +438,17 @@ type Changeset struct {
 
 // listChangesets は版の一覧 (新しい順)。
 func listChangesets(ctx context.Context, q Querier, project string, page Page) (Paged[Changeset], error) {
-	if _, err := loadProject(ctx, q, project, false); err != nil {
+	p, err := loadProject(ctx, q, project, false)
+	if err != nil {
 		return Paged[Changeset]{}, err
 	}
-	out := Paged[Changeset]{Items: []Changeset{}}
+	out := Paged[Changeset]{Items: []Changeset{}, Generation: p.Generation}
 	if err := q.QueryRow(ctx, "SELECT count(*) FROM changesets WHERE project = $1", project).Scan(&out.Total); err != nil {
 		return out, err
 	}
 	before := int64(1) << 62
 	if page.Cursor != "" {
-		parts, err := decodeCursor(page.Cursor, 1)
+		parts, err := generationCursor(page.Cursor, p.Generation, 1)
 		if err != nil {
 			return out, err
 		}
@@ -441,7 +470,7 @@ func listChangesets(ctx context.Context, q Querier, project string, page Page) (
 			return out, err
 		}
 		if len(out.Items) == page.Limit {
-			out.NextCursor = encodeCursor(fmt.Sprint(out.Items[len(out.Items)-1].Version))
+			out.NextCursor = encodeCursor(p.Generation, fmt.Sprint(out.Items[len(out.Items)-1].Version))
 			break
 		}
 		out.Items = append(out.Items, c)

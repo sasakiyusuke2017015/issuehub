@@ -232,6 +232,8 @@ type Wait struct {
 	Ref      string
 	Due      *string
 	Reasons  []string
+	// Confirmable は confirm の待ちを人の確認だけで確認できるか (nil なら JSON に出さない)
+	Confirmable *bool
 }
 
 func (w Wait) MarshalJSON() ([]byte, error) {
@@ -255,6 +257,9 @@ func (w Wait) MarshalJSON() ([]byte, error) {
 		m["plan"], m["row"], m["state"], m["ref"], m["due"] = w.Plan, w.Row, w.State, w.Ref, w.Due
 	case "confirm":
 		m["target"], m["pr"], m["merged"] = w.Target, w.PR, nil
+		if w.Confirmable != nil {
+			m["confirmable"] = *w.Confirmable
+		}
 	case "organize":
 		m["reasons"] = w.Reasons
 	}
@@ -327,11 +332,9 @@ func flowWaits(c *Flow, ctx flowCtx, reviewWait reviewWaitFunc) []Wait {
 		if isClosedPlan(plan) {
 			continue
 		}
-		var planRows, codeRows []ProgressRow
+		planRows := OpenPlanRows(plan)
+		var codeRows []ProgressRow
 		for _, r := range plan.Progress {
-			if r.Kind == "計画" && r.State != "承認" {
-				planRows = append(planRows, r)
-			}
 			if isCodeKind(r.Kind) && rng.impl.has(r.ID) {
 				codeRows = append(codeRows, r)
 			}
@@ -400,7 +403,7 @@ func flowWaits(c *Flow, ctx flowCtx, reviewWait reviewWaitFunc) []Wait {
 		case "pr":
 			if !confirmedRe.MatchString(jsTrim(e.RowsRaw)) {
 				n, _ := strconv.Atoi(e.Target[1:])
-				waits = append(waits, Wait{Kind: "confirm", Flow: c.ID, Target: c.ID, PR: &n})
+				waits = append(waits, Wait{Kind: "confirm", Flow: c.ID, Target: c.ID, PR: &n, Confirmable: ctx.confirmable})
 			}
 		}
 	}

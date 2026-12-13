@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -50,6 +51,33 @@ func gitRepo(t *testing.T, src string) (string, string) {
 func TestUsage(t *testing.T) {
 	for _, args := range [][]string{{}, {"nothing"}, {"records", "get", "only-project"}, {"projects", "import", "p", "dir"}, {"records", "list", "p", "--nope"}} {
 		if r := runWith(nil, args...); r.code != 2 || !strings.Contains(r.stderr, "使い方:") {
+			t.Errorf("%v = %+v", args, r)
+		}
+	}
+}
+
+// 何が違うかを持つ使い方の誤りは、使い方の後ろにその 1 行を出す (使い方の本文だけで、何が違うかを捨てない)。
+func TestUsageErrorsSayWhatIsWrong(t *testing.T) {
+	vars := map[string]string{"ISSUEHUB_URL": "http://127.0.0.1:1", "ISSUEHUB_TOKEN": "t"}
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"records", "priority", "p", "P-0001", "P1", "--base", "0", "--base-generation", "g"}, "issuehub records priority: 使い方が違う: --base は 1 以上の版: 0\n"},
+		{[]string{"records", "priority", "p", "P-0001", "P1", "--base-generation", ""}, "issuehub records priority: 使い方が違う: --base-generation が空\n"},
+		{[]string{"records", "priority", "p", "P-0001", "P1", "--base", "3"}, "issuehub records priority: 使い方が違う: --base には --base-generation (読んだときの世代) も付ける\n"},
+		{[]string{"records", "step", "p", "P-0001", "検証 1", "0", "--ok"}, "issuehub records step: 使い方が違う: 手順の番号は 1 からの整数: \"0\"\n"},
+		{[]string{"records", "push", t.TempDir()}, "issuehub records push: 使い方が違う: -m <メッセージ> が要る\n"},
+		{[]string{"records", "list", "p", "--nope"}, "issuehub records list: 使い方が違う: flag provided but not defined: -nope\n"},
+	} {
+		r := runWith(vars, c.args...)
+		if r.code != 2 || !strings.HasPrefix(r.stderr, "使い方:") || !strings.HasSuffix(r.stderr, c.want) {
+			t.Errorf("%v = %+v", c.args, r)
+		}
+	}
+	// 何も持たない誤りと -h は使い方だけ
+	for _, args := range [][]string{{"records", "get", "only-project"}, {"records", "list", "p", "-h"}} {
+		if r := runWith(vars, args...); r.code != 2 || !strings.HasPrefix(r.stderr, "使い方:") || strings.Contains(r.stderr, "使い方が違う") || strings.Contains(r.stderr, "help requested") {
 			t.Errorf("%v = %+v", args, r)
 		}
 	}
@@ -180,7 +208,7 @@ func TestImportExportParityAndReadCommands(t *testing.T) {
 	if r := runWith(client, "records", "list", "sample", "--kind", "issue"); r.code != 0 || strings.Count(r.stdout, "\n") != 2 || !strings.Contains(r.stdout, "I-0002  やらない") {
 		t.Fatalf("records list --kind issue = %+v", r)
 	}
-	if r := runWith(client, "records", "list", "sample", "--kind", "note"); r.code != 2 || !strings.Contains(r.stderr, "--kind は") {
+	if r := runWith(client, "records", "list", "sample", "--kind", "memo"); r.code != 2 || !strings.Contains(r.stderr, "--kind は") {
 		t.Fatalf("知らない種類 = %+v", r)
 	}
 	if r := runWith(client, "records", "get", "sample", "I-0002"); r.code != 0 || r.stdout != string(want) {
@@ -198,5 +226,26 @@ func TestImportExportParityAndReadCommands(t *testing.T) {
 	}
 	if r := runWith(client, "version"); r.code != 0 || !strings.Contains(r.stdout, "サーバ dev") {
 		t.Fatalf("version = %+v", r)
+	}
+}
+
+// 読む口の応答は JSON の値 1 つと後ろの空白だけ。後ろに余りのある応答は読めない応答にする。
+func TestGetJSONRejectsTrailingData(t *testing.T) {
+	for body, ok := range map[string]bool{
+		`{"id":"I-0001"}`:          true,
+		"{\"id\":\"I-0001\"} \n":   true,
+		`{"id":"I-0001"}]`:         false,
+		`{"id":"I-0001"}}garbage`:  false,
+		`{"id":"I-0001"} {"id":2}`: false,
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			io.WriteString(w, body)
+		}))
+		var v struct{ ID string }
+		err := getJSON(srv.URL, &v)
+		srv.Close()
+		if (err == nil) != ok || ok && v.ID != "I-0001" {
+			t.Errorf("%q: %v %+v", body, err, v)
+		}
 	}
 }

@@ -61,7 +61,8 @@ func HumanStateOf(r Record) HumanState {
 
 // blankHeaderValue はヘッダ表の key の行の値を空にする (行は残す)。key の行が 1 行だけで、sync の書く形のときだけ空にする。
 func blankHeaderValue(text, key string) string {
-	eol, lines := splitLines(text)
+	d := newLineDoc(text)
+	lines := d.lines
 	first, last, _ := headerBounds(lines)
 	if first < 0 {
 		return text
@@ -84,7 +85,7 @@ func blankHeaderValue(text, key string) string {
 		return text
 	}
 	lines[at] = "| " + key + " |  |"
-	return strings.Join(lines, eol)
+	return d.String()
 }
 
 // blankMergedRef は進捗表の `統合` 行の参照を空にする。行が sync の書く形でなければ何もしない (空にして戻すと元に戻る行だけを空にする)。
@@ -99,8 +100,8 @@ func blankMergedRef(text string, row ProgressRow) string {
 	return next
 }
 
-// stripRecord は記録 1 本から生成物を取り除く。plans は集まりの全 Plan (`統合` 行の子を引く)。
-func stripRecord(r Record, plans *Plans) Record {
+// stripRecord は記録 1 本から生成物を取り除く。plans は集まりの全 Plan を返す (`統合` 行の子を引くときだけ呼ぶ)。
+func stripRecord(r Record, plans func() *Plans) Record {
 	out := r
 	text := r.Text
 	switch r.Kind {
@@ -116,7 +117,7 @@ func stripRecord(r Record, plans *Plans) Record {
 			if row.State != "統合" || row.Ref == "" {
 				continue
 			}
-			if children := mergeChildren(p, row, plans); len(children) == 1 && children[0] == row.Ref {
+			if children := mergeChildren(p, row, plans()); len(children) == 1 && children[0] == row.Ref {
 				text = blankMergedRef(text, row)
 			}
 		}
@@ -136,15 +137,27 @@ func stripRecord(r Record, plans *Plans) Record {
 
 // Strip は記録の集まりから生成物を取り除く。
 func Strip(records []Record) []Record {
-	plans := NewPlans()
-	for _, r := range records {
-		if r.Kind == KindPlan {
-			plans.Add(planOf(r, r.Text))
+	return StripSome(records, records)
+}
+
+// StripSome は targets から生成物を取り除く。`統合` 行の子は records の Plan から引く (targets を records に含めて渡す)。
+func StripSome(targets, records []Record) []Record {
+	// 全部の Plan を読むのは、`統合` 行の子を引くときだけ (変えた記録が `統合` 行を持たなければ、変えていない Plan を読まない)
+	var plans *Plans
+	allPlans := func() *Plans {
+		if plans == nil {
+			plans = NewPlans()
+			for _, r := range records {
+				if r.Kind == KindPlan {
+					plans.Add(planOf(r, r.Text))
+				}
+			}
 		}
+		return plans
 	}
-	out := make([]Record, len(records))
-	for i, r := range records {
-		out[i] = stripRecord(r, plans)
+	out := make([]Record, len(targets))
+	for i, r := range targets {
+		out[i] = stripRecord(r, allPlans)
 	}
 	return out
 }
@@ -170,7 +183,8 @@ func placeholder(r Record) Record {
 
 // fillHeaderValue は空の値の行にだけ値を入れる。
 func fillHeaderValue(text, key, value string) string {
-	eol, lines := splitLines(text)
+	d := newLineDoc(text)
+	lines := d.lines
 	first, last, _ := headerBounds(lines)
 	if first < 0 {
 		return text
@@ -179,7 +193,7 @@ func fillHeaderValue(text, key, value string) string {
 		cells := splitTableRow(lines[i])
 		if cellAt(cells, 0) == key && cellAt(cells, 1) == "" {
 			lines[i] = "| " + key + " | " + escCell(value) + " |"
-			return strings.Join(lines, eol)
+			return d.String()
 		}
 	}
 	return text
@@ -196,10 +210,11 @@ func Render(in Input) ([]Record, []string, error) {
 	for i, r := range cur {
 		index[string(r.Kind)+"\x00"+r.ID] = i
 	}
+	defer endMemoEpoch(beginMemoEpoch())
 	for pass := 0; pass < renderPasses; pass++ {
 		step := in
 		step.Records = cur
-		res, err := Build(step)
+		res, err := build(step)
 		if err != nil {
 			return nil, nil, err
 		}

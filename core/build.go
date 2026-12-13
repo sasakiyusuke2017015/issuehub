@@ -46,6 +46,9 @@ type Input struct {
 	// Strict なら、フローへ写す前の手書きの 回収 を許さない (issueflow の既定の check と同じ)。
 	// 偽なら作業中 (sync・check --draft) と同じく、手書きの 回収 を持つ Plan は所属を満たすとみなす
 	Strict bool
+	// Confirmable は確認待ちの行を人の確認だけで確認できるか (nil なら線と棚に載せない。issueflow の形と同じ)。
+	// forge の無いプロジェクトは真、forge のあるプロジェクトは PR の状態を確かめられるまで偽
+	Confirmable *bool
 }
 
 // Write は書き換わる記録 1 本。
@@ -132,14 +135,14 @@ func flowOf(r Record) *Flow {
 	return c
 }
 
-// parseDocs は Plan と台帳のほかの記録を読む。
+// parseDocs は Plan と台帳のほかの記録を読む。Review と Audit は覚えた値そのもの (読むだけ。外へ出すときは写す)。
 func parseDocs(byKind map[Kind][]Record) (reviews, audits []*Review, issues *Issues, flows *Flows) {
 	reviews, audits = []*Review{}, []*Review{}
 	for _, r := range byKind[KindReview] {
-		reviews = append(reviews, ParseReview(r.ID, r.Name, r.Text))
+		reviews = append(reviews, sharedReview(r.ID, r.Name, r.Text))
 	}
 	for _, r := range byKind[KindAudit] {
-		audits = append(audits, ParseReview(r.ID, r.Name, r.Text))
+		audits = append(audits, sharedReview(r.ID, r.Name, r.Text))
 	}
 	issues = NewIssues()
 	for _, r := range byKind[KindIssue] {
@@ -154,6 +157,12 @@ func parseDocs(byKind map[Kind][]Record) (reviews, audits []*Review, issues *Iss
 
 // Build は記録の集まりから生成物と入力エラーを導く。内部の不整合で書き出しを決められなければ err を返す。
 func Build(in Input) (res Result, err error) {
+	defer endMemoEpoch(beginMemoEpoch())
+	return build(in)
+}
+
+// build は Build の中身で、覚えの世代を進めない (Render が 1 回の書き込みで何回 Build しても 1 世代に数える)。
+func build(in Input) (res Result, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("生成物を書けない: %v", r)
@@ -172,8 +181,9 @@ func Build(in Input) (res Result, err error) {
 	// 検証の手順: 全手順 [x] の 未 を 済み に上げる。以降の導出は上げた後の行で行う
 	ledger := newLedger()
 	if ledgerRec != nil {
-		loaded := ParseLedger(ledgerRec.Text)
-		sections := parseStepSections(ledgerRec.Text, "## 手順")
+		// 台帳と節は覚えた値をそのまま読む (書き換えない。上の段の欄は写した構造体に書く)
+		loaded := sharedLedger(ledgerRec.Text)
+		sections := sharedStepSections(ledgerRec.Text, "## 手順")
 		errs = append(errs, validateLedgerSteps(loaded, sections)...)
 		errs = append(errs, validateStepFence(ledgerRec.Text, "## 手順", "検証台帳 ## 手順")...)
 		errs = append(errs, validateLedgerAssets(ledgerRec.Text, in.OutputsName, files)...)
@@ -184,7 +194,8 @@ func Build(in Input) (res Result, err error) {
 			}
 			return promoteLedgerSteps(t, loaded, sections)
 		})
-		ledger = loaded
+		cp := *loaded
+		ledger = &cp
 		if promoted != ledgerRec.Text {
 			ledger = ParseLedger(promoted)
 		}
@@ -208,7 +219,7 @@ func Build(in Input) (res Result, err error) {
 		closed := isClosedPlan(p)
 		sections := []*StepSection{}
 		if !closed {
-			sections = parseStepSections(r.Text, "## 検証")
+			sections = sharedStepSections(r.Text, "## 検証")
 		}
 		for _, e := range validatePlanSteps(p, sections) {
 			errs = append(errs, p.ID+": "+e)
@@ -221,7 +232,8 @@ func Build(in Input) (res Result, err error) {
 				errs = append(errs, p.ID+": "+e)
 			}
 		}
-		promoted := promotePlanSteps(r.Text, p, sections)
+		// p と sections は記録の ID・名前・本文だけで決まるので、昇格した本文もそれごとに覚える
+		promoted := promoteMemo.get(memoKeyOf(r.ID, r.Name), r.Text, func() string { return promotePlanSteps(r.Text, p, sections) })
 		orig := r.Text
 		pp := p
 		out.put(KindPlan, p.ID, orig, "手順のある検証行の昇格", func(t string) string {

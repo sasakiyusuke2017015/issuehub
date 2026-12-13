@@ -29,8 +29,13 @@ type Issue struct {
 }
 
 // ParseIssue は起票 1 本 (`# <ID>: <課題>` + ヘッダ表 + `## 系譜`) を読む。id は記録の ID。
+// 読んだ結果は本文ごとに覚え、呼ぶたびに全部を写した値を返す (呼び出し側は書き換えてよい)。
 func ParseIssue(id, text string) *Issue {
-	_, lines := splitLines(text)
+	return issueMemo.get(id, text, func() *Issue { return parseIssue(id, text) })
+}
+
+func parseIssue(id, text string) *Issue {
+	lines := splitLineBreaks(text)
 	h1 := ""
 	for _, l := range lines {
 		if strings.HasPrefix(l, "# ") {
@@ -119,6 +124,7 @@ func lineDescendants(roots []string, plans *Plans, children map[string][]string)
 		children = childIndex(plans)
 	}
 	seen := map[string]bool{}
+	ids := []string{}
 	stack := append([]string{}, roots...)
 	for len(stack) > 0 {
 		id := stack[len(stack)-1]
@@ -127,15 +133,10 @@ func lineDescendants(roots []string, plans *Plans, children map[string][]string)
 			continue
 		}
 		seen[id] = true
+		ids = append(ids, id)
 		stack = append(stack, children[id]...)
 	}
-	out := []*Plan{}
-	plans.each(func(p *Plan) {
-		if seen[p.ID] {
-			out = append(out, p)
-		}
-	})
-	return out
+	return plans.inOrder(ids)
 }
 
 // lineIndex は起票 ID → その起票の線に乗る Plan。

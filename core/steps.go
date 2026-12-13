@@ -3,6 +3,7 @@ package core
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -239,7 +240,7 @@ func partialDoneProblem(steps []*Step, ref string) string {
 // unclosedStepFence は heading の節の中で開いたまま閉じないフェンスの行番号 (1 から。無ければ 0)。
 // 閉じないフェンスは後ろの `### <ID>` の節と `##` の節まで、手順の続きの行として飲み込む。
 func unclosedStepFence(text, heading string) int {
-	_, lines := splitLines(text)
+	lines := splitLineBreaks(text)
 	marks := fenceMarks(lines)
 	if len(lines) == 0 {
 		return 0
@@ -273,6 +274,10 @@ func unclosedStepFence(text, heading string) int {
 
 // validateStepFence は節の中で閉じないフェンスの検査。where は `## 検証` / `検証台帳 ## 手順`。
 func validateStepFence(text, heading, where string) []string {
+	return stepFenceMemo.get(memoKeyOf(heading, where), text, func() []string { return slices.Clip(computeStepFence(text, heading, where)) })
+}
+
+func computeStepFence(text, heading, where string) []string {
 	n := unclosedStepFence(text, heading)
 	if n == 0 {
 		return []string{}
@@ -281,8 +286,19 @@ func validateStepFence(text, heading, where string) []string {
 }
 
 // parseStepSections は heading (`## 検証` / `## 手順`) の節にある `### <ID>` の見出しを、前提・手順・続きの行に分ける。
+// 読んだ節は本文ごとに覚え、写しを返す (手順を外へ出す FactsOf と、手順を書く操作が使う)。
 func parseStepSections(text, heading string) []*StepSection {
-	_, lines := splitLines(text)
+	return stepSectionsMemo.get(heading, text, func() []*StepSection { return slices.Clip(computeStepSections(text, heading)) })
+}
+
+// sharedStepSections は parseStepSections の覚えた値そのもの。導出 (build) の中で読むだけの所が使い、書き換えない。
+// 変えていない台帳や Plan の節を、書き込みのたびに写さないため。
+func sharedStepSections(text, heading string) []*StepSection {
+	return stepSectionsMemo.shared(heading, text, func() []*StepSection { return slices.Clip(computeStepSections(text, heading)) })
+}
+
+func computeStepSections(text, heading string) []*StepSection {
+	lines := splitLineBreaks(text)
 	marks := fenceMarks(lines)
 	at := -1
 	for i, l := range lines {
