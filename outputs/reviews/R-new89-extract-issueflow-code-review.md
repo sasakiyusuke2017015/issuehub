@@ -104,3 +104,7 @@ verdict: APPROVE
 取り込んだ側（Claude Code）が書く。
 
 - N500: 見送らずに試験だけで直す（write.go は変えない）。`TestCodeRangesFastOnBlockStarts` の固定の 5 秒の上限をやめ、同じ試験の中で小さい入力との比を見る形（または手間を数える形）にする。直した試験が 2 乗の実装に戻したときに落ちることを確かめる
+- 直した版は 414a363fa13d0cf5781415d27b6b307db5d3185f（試験だけ。assign.go と write.go は 60a01b02 と同じ）
+  - `TestCodeRangesFastOnBlockStarts` は、固定の 5 秒をやめ、同じ試験の中で 8 分の 1 の本文（3 回の最短）と全部の本文（2 回の最短）の時間を測り、全部の本文が 8 分の 1 の 20 倍 + 50 ミリ秒を超えたら落ちる形にした（比例なら 8 倍・2 乗なら 64 倍）。手元の比は 5 MiB で 5〜12 倍（例: 「a `b` {{id}}」の繰り返し 169 ミリ秒 → 1.96 秒）、-short で 8〜16 倍
+  - 2 乗の実装に戻したときに落ちること: `pairable` が行ごとに塊の始まりから閉じ直す変異（行の数の 2 乗）で、-short は 1.9 秒で落ち（26 ミリ秒 → 598 ミリ秒）、5 MiB は 369 秒で落ちる（3.4 秒 → 2 分 51 秒・比 50）。`flush` で連なりを捨てない変異は、5 MiB でも -short でも 10 分で終わらず落ちる（時間切れ）
+- 検査（414a363・ほかの重い実行と同時に流さない）: gofmt は空、`go build ./...`・`go vet ./...`（GOOS=windows・darwin も）は成功。`go test -count=1 -race` は api・core・cmd・store で緑。`go test -count=1 ./...`（DB と ai_edu の環境変数あり）は全 package が緑（飛んだのは `TestServeSigtermChild` だけ。`TestCodeRangesFastOnBlockStarts` は全体の実行の中で通った（14.66 秒）。`TestMemoWritesSameAsRereading` 164 秒・ai_edu の記録での起票は温め後 1.14・0.85・0.67 秒）。ai_edu の記録（243759e4）を読む確かめで、書かずに断った Plan・起票・フローは 0/435・0/732・0/702

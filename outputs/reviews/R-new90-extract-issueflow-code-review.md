@@ -135,3 +135,7 @@ verdict: APPROVE
 取り込んだ側（Claude Code）が書く。
 
 - N510: 見送らずに試験だけで直す（assign.go は変えない）。1 本の Plan が 2 件の起票を回収し、片方の行が 40 個の条件を逆順に挙げる形を、まとめる手順と 1 本ずつの手順の一致の試験に足す。並べ直しの鍵から行の中の位置を外す変異で落ちることを確かめる
+- 直した版は 414a363fa13d0cf5781415d27b6b307db5d3185f（試験だけ。assign.go は 60a01b02 と同じ）
+  - 試験 `TestAssignFlowsManyConditionsRowOrderSameAsSequential` を足した。F-0001 の起票の対応が I-0002 の行（c41）と I-0001 の行（c40〜c1 の逆順）を持ち、P-0001 が 2 件とも回収する形で、まとめる手順と 1 本ずつの手順の結果が同じで、写した行の条件が「c41、c40、…、c1」の順であることを見る
+  - `recoveredConditions` の並べ直しの鍵から行の中の位置を外す変異で落ちる（まとめる手順と 1 本ずつの手順の書く本文が違う）
+- 検査（414a363・ほかの重い実行と同時に流さない）: gofmt は空、`go build ./...`・`go vet ./...`（GOOS=windows・darwin も）は成功。`go test -count=1 -race` は api・core・cmd・store で緑。`go test -count=1 ./...`（DB と ai_edu の環境変数あり）は全 package が緑（飛んだのは `TestServeSigtermChild` だけ。`TestMemoWritesSameAsRereading` 164 秒・ai_edu の記録での起票は温め後 1.14・0.85・0.67 秒）。ai_edu の記録（243759e4）を読む確かめで、書かずに断った Plan・起票・フローは 0/435・0/732・0/702
