@@ -62,6 +62,8 @@ origin の `docs/extract-issueflow` は別の端末が push した v19 の下書
 ### 4. このリポジトリの整備（計画と並行してよい）
 
 - `.claude/rules/git-workflow.md`・`git-recovery.md`・`check-placement.md`・`agent-orchestration.md` の ai_edu 前提（develop・Gitea・`pnpm verify`・`/integration-verify`）を、このリポジトリに合わせて直す。直すまでは: 基準のブランチは `main`、PR は GitHub、検査は `pnpm issueflow check`
+- このリポジトリ（GitHub）では、PR は Draft で作る。git-workflow.md の「タイトルの先頭に `WIP:` を付ける」は「Draft で作る」に、「`WIP:` を外す」は「Ready for review にする」に読み替える。外す前の 3 つの確かめは同じ
+  - **Why:** GitHub はタイトルの `WIP:` でマージを止めず、止めるのは Draft だけ。main に branch protection は無い
 - [ask-codex.md](.claude/commands/ask-codex.md) の worktree のパスを、このリポジトリに合わせて読み替える（`codex exec -C "C:/Users/NT-210174/temp2/issuehub" ...`。safe.directory も同じパス）
 - `issueflow` は ai_edu の `packages/issueflow` を手元のパスから流している（[package.json](package.json)）。PR 1 で記録の中核をこのリポジトリに写すまでの仮
 - GitHub のリポジトリを作り、remote を足して push する（人に確かめてから）
