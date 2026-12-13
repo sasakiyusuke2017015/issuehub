@@ -28,11 +28,11 @@ ai_edu のセッションで進めていた issuehub の計画を、このリポ
 
 ### 1. PR 3（コードレビュー中）
 
-ブランチ `feature/extract-issueflow-pr3`（main の上・PR #5）。書き込み・番号・検査・人が書く状態・版・操作の口・token・メモ・Review の対象版・review-kit・backlog（P-0001 の実装計画の 3）。マージの前に人の確認（認証と書き込みの口）。
+ブランチ `feature/extract-issueflow-pr3`（main の上）。実装の PR はまだ無く、新しく作る（#5 はマージ済みで、入ったのは計画の改訂と計画レビューの記録だけ）。書き込み・番号・検査・人が書く状態・版・操作の口・token・メモ・Review の対象版・review-kit・backlog（P-0001 の実装計画の 3）。マージの前に人の確認（認証と書き込みの口）。
 
 - P-0001 の計画レビューは計画 v48 で承認済み。PR 3 の進み具合と指摘への対応は [P-0001](outputs/plans/P-0001-extract-issueflow.md) の進捗表（PR 3 の行）と判断ログが正
 - PR 3 はコードレビュー中。どのレビューの指摘を直しているか・次に誰のレビューを待つかは、P-0001 の進捗表（PR 3 の行）と判断ログを見る。別の製品（Codex）のコードレビューの起動は人の `/ask-codex`
-- 手元のブランチに未 push の commit がある（記録は仮の名前のまま）。push と PR の更新は人に確かめてから行い、push の直前に `pnpm issueflow assign` で番号を振る
+- 手元のブランチに未 push の commit がある（記録は仮の名前のまま）。push と PR の作成は人に確かめてから行い、push の直前に `pnpm issueflow assign` で番号を振る
 - 子 Plan の 3 本（[P-new-issuehub-storage-search](outputs/plans/P-new-issuehub-storage-search.md)・[P-new-issuehub-deploy-backup](outputs/plans/P-new-issuehub-deploy-backup.md)・[P-new-issuehub-cutover](outputs/plans/P-new-issuehub-cutover.md)）は計画レビューの前
 
 ### 2. PR 2（マージ済み）
