@@ -132,3 +132,6 @@ verdict: APPROVE
 取り込んだ側（Claude Code）が書く。
 
 - N450: 見送らずに、試験と説明だけで直す（動くコードは変えない）。実装の 1 の確かめ（`markImpl` の持ち上げと、`implRanges` で展開した範囲の reach の OR を比べる）を試験にし、鍵から行を外す変異で落ちることを確かめる
+- 直した版は 8b25437b176275dab094bbbd8e514e757bae4f90（assign.go は型の説明のコメントだけを変え、動くコードは 2800cc64 と同じ）
+  - 試験: [core/assign_batch_test.go](../../core/assign_batch_test.go) の `TestLiftIndexImplORSameAsImplRanges`。1 の確かめを 2,000 形にしたもの（1 つの liftIndex に 4 本のフローを `markImpl` で通し、4 本目は半分の形で drop して別の本文で印し直す。もう 1 つの liftIndex に `implRanges` で展開した範囲の Plan を 1 本ずつ `mark` し、cand ごとのフローの集まりを比べる）
+  - 変異: `rowOR` の鍵から行を外すと、この試験（形 21 で違う）と `TestAssignFlowsMergeRowsOwnersScansProportional`（R-new85 の H5all の形で断る文が変わる）が落ちる。使い回しをやめる変異では落ちない（結果は同じで、手間だけの違い）

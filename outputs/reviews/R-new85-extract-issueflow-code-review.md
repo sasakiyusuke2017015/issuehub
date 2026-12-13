@@ -141,3 +141,8 @@ verdict: APPROVE
 取り込んだ側（Claude Code）が書く。
 
 - N460: 見送らずに、推奨のとおり直す（動くコードは変えない）。`liftIndex` の型の説明と、上限の式の試験に「実装の行が挙げた行の数 × cand の数 ÷ 64」の項を足す（分岐元の辺の数と同じく、入力の量として数える）。H5all を上限の式の試験に足す
+- 直した版は 8b25437b176275dab094bbbd8e514e757bae4f90（assign.go は型の説明のコメントだけを変え、動くコードは 2800cc64 と同じ）
+  - 型の説明: 「(組の数 + 分岐元の辺の数) × cand の数 ÷ 64 と、(実装の行の数 + 実装の行が挙げた行の数) × cand の数 ÷ 64 と、持ち上げた cand とフローの組の数」
+  - 試験: `TestAssignFlowsMergeRowsOwnersScansProportional` の上限の式の `plansFlows` に、フローの実施の対応の行が挙げた行の数（`ParseFlow` の `Rows` の長さの和）を足した。H5all を `listedRowsRecords` として足した（P-(2000+j) が P-0500 / PR j と cand の P-(1000+j) / PR 1 を切り出し、フロー F-(3000+i) が P-0500 の行を n−1 本並べる）
+  - 変異: 挙げた行の数の項を上限の式から外すと、H5all の n=800 で落ちる（手間 10,289,664 > 上限の式 702,982 の 10 倍）。項を入れると 10 倍以内
+- 検査（8b25437b・ほかの重い実行と同時に流さない）: gofmt は空、`go build ./...`・`go vet ./...`（windows・darwin も）は成功。`go test -race` は api・core・cmd・store で緑。`go test ./...`（DB と ai_edu の環境変数あり）は全部緑（`TestMemoWritesSameAsRereading` 173 秒・ai_edu の記録での起票は 1.13・0.81・0.79 秒）。ai_edu の記録を読む確かめで、誤って断った Plan・起票・フローは 0/435・0/732・0/702
