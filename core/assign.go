@@ -878,7 +878,8 @@ func (r *recoveryFlow) issueConditions(id string) []liveCond {
 
 // recoveredConditions は回収した起票の行の取り下げていない条件を、起票の対応の表の行順・行の中の順に、初めて出たものだけ並べる
 // (copyRecovery と同じ順)。lists は起票ごとの issueConditions。起票の中で初めて出た位置のどれかが表全体で初めて出た位置なので、
-// 併せて並べ直して重複を除けば足りる。
+// 条件ごとに一番前の位置を 1 回の走査で選び、残した位置 (条件の種類の数だけ) を表の順に並べれば足りる。並べるのは位置を
+// 固定幅の整数にした基数ソートで、比較ソートを使わない (手間は、併せる並びの長さの和と、残した位置の数 × 桁の数)。
 func recoveredConditions(lists [][]liveCond) []string {
 	out := []string{}
 	if len(lists) == 1 {
@@ -887,24 +888,63 @@ func recoveredConditions(lists [][]liveCond) []string {
 		}
 		return out
 	}
-	all := []liveCond{}
+	first := map[string]int{} // 条件 → kept の添字
+	kept := []liveCond{}
+	maxRow, maxPos := 0, 0
 	for _, l := range lists {
-		all = append(all, l...)
+		for _, x := range l {
+			k, ok := first[x.cond]
+			if !ok {
+				first[x.cond] = len(kept)
+				kept = append(kept, x)
+			} else if y := kept[k]; x.row < y.row || x.row == y.row && x.pos < y.pos {
+				kept[k] = x
+			}
+		}
 	}
-	slices.SortFunc(all, func(a, b liveCond) int {
-		if a.row != b.row {
-			return a.row - b.row
-		}
-		return a.pos - b.pos
-	})
-	seen := map[string]bool{}
-	for _, x := range all {
-		if !seen[x.cond] {
-			seen[x.cond] = true
-			out = append(out, x.cond)
-		}
+	for _, x := range kept {
+		maxRow, maxPos = max(maxRow, x.row), max(maxPos, x.pos)
+	}
+	shift := bits.Len(uint(maxPos))
+	keys := make([]uint64, len(kept))
+	for i, x := range kept {
+		keys[i] = uint64(x.row)<<shift | uint64(x.pos)
+	}
+	order := radixOrder(keys, bits.Len64(uint64(maxRow)<<shift|uint64(maxPos)))
+	for _, i := range order {
+		out = append(out, kept[i].cond)
 	}
 	return out
+}
+
+// radixOrder は keys (どれも width ビットに収まり、互いに違う) を小さい順に並べた添字。8 ビットずつの LSD の基数ソートで、
+// 手間 (assignScans に数える) は (keys の数 + 256) × 桁の数。
+func radixOrder(keys []uint64, width int) []int {
+	order := make([]int, len(keys))
+	for i := range order {
+		order[i] = i
+	}
+	if len(keys) < 2 {
+		return order
+	}
+	next := make([]int, len(keys))
+	for shift := 0; shift < width; shift += 8 {
+		var count [257]int
+		for _, i := range order {
+			count[(keys[i]>>shift)&0xff+1]++
+		}
+		for b := 1; b < 257; b++ {
+			count[b] += count[b-1]
+		}
+		for _, i := range order {
+			d := (keys[i] >> shift) & 0xff
+			next[count[d]] = i
+			count[d]++
+		}
+		order, next = next, order
+		assignScans.Add(int64(2*len(keys) + 256))
+	}
+	return order
 }
 
 // copy は copyRecovery と同じ判断をし、写せれば flow に当てる。写せなければ refusal を返す。

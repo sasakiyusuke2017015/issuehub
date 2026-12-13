@@ -1186,6 +1186,71 @@ func TestAssignFlowsManyConditionsRowOrderSameAsSequential(t *testing.T) {
 	}
 }
 
+// unionRecords は R-new91 の B520 の形。F-0001 の起票 I-i (1〜r) の行は条件 c1〜cK のうち、subset なら (j+i) が 3 で割り切れない
+// ものを、i ずつ回した順に挙げる (subset でなければ全部を挙げる)。P-p (1〜m) は起票を表と逆の順に回収する (subset なら i+p が
+// 偶数の起票だけ)。
+func unionRecords(r, k, m int, subset bool) []Record {
+	conds, _ := condRows(k, 0)
+	var rows strings.Builder
+	var records []Record
+	for i := 1; i <= r; i++ {
+		id := fmt.Sprintf("I-%04d", i)
+		ids := []string{}
+		for t := range k {
+			j := (t+i)%k + 1
+			if !subset || (j+i)%3 != 0 {
+				ids = append(ids, fmt.Sprintf("c%d", j))
+			}
+		}
+		fmt.Fprintf(&rows, "| %s | %s | 起票 | |\n", id, strings.Join(ids, "、"))
+		records = append(records, Record{ID: id, Name: id + "-x", Kind: KindIssue, Text: NewIssueText(id, "x", "", "", "")})
+	}
+	records = append(records, recoveryRowsRecords(0, conds, rows.String(), "", "")...)
+	for p := 1; p <= m; p++ {
+		lineage := ""
+		for i := r; i >= 1; i-- {
+			if !subset || (i+p)%2 == 0 {
+				lineage += fmt.Sprintf("| 回収 | I-%04d | |\n", i)
+			}
+		}
+		records = append(records, widePlan(fmt.Sprintf("P-%04d", p), lineage, 1))
+	}
+	return records
+}
+
+// 1 本の Plan が多くの起票を回収し、同じ条件が多くの起票に出ても、写す条件を並べる手間は D15 の線 (Plan ごとに、回収した起票ごとの
+// 取り下げていない条件の種類の数の和) と書く量に収まり (比較ソートの対数の因子が無い)、結果は 1 本ずつの手順と同じ (R-new91 の B520)。
+// 起票の対応の表の順と回収の順は逆にする (書くのは F-0001・P-p と、記録の部品の F-9999・P-9999)。
+func TestAssignFlowsRecoveredUnionScansProportional(t *testing.T) {
+	for _, n := range []int{5, 12} {
+		records := unionRecords(n, 2*n+1, n, true)
+		batch, err1 := assignFlows(records, nil, nil, "", false)
+		seq, err2 := assignFlows(records, nil, nil, "", true)
+		if err1 != nil || err2 != nil || !reflect.DeepEqual(batch, seq) || len(batch.Writes) != n+3 {
+			t.Fatalf("%d: batch と sequential が違う\nbatch: %v %v %d\nseq: %v %v %d", n, err1, batch.Refusals, len(batch.Writes), err2, seq.Refusals, len(seq.Writes))
+		}
+	}
+	for _, rk := range []int{100, 200} {
+		const m = 4
+		records := unionRecords(rk, rk, m, false)
+		before := assignScans.Load() + containsScans.Load() + bitsetWords.Load()
+		res, err := assignFlows(records, nil, nil, "", false)
+		work := assignScans.Load() + containsScans.Load() + bitsetWords.Load() - before
+		if err != nil || len(res.Refusals) != 0 || len(res.Writes) != m+3 {
+			t.Fatalf("%d: %v %v %d", rk, err, res.Refusals, len(res.Writes))
+		}
+		out := 0
+		for _, w := range res.Writes {
+			out += len(w)
+		}
+		// D15 の項 (m 本の Plan がそれぞれ rk 件の起票を回収し、どの起票も rk 個の条件を挙げる) + 書いた本文 + Plan とフローの数 × cand の語の数
+		bound := int64(m*rk*rk + out + (m+2)*((m+63)/64))
+		if work > 3*bound {
+			t.Errorf("%d: 手間 %d が上限の式 %d の 3 倍を超える", rk, work, bound)
+		}
+	}
+}
+
 // 実装の行が挙げた行に区切りの文字 (NUL) が入っても、別の実装の行と取り違えない (R-new86 の B470)。P-0001 が I-0001 を回収し、
 // P-1001 は P-0001 / PR 1 と P-0500 / PR 1 を切り出す。F-0002 は P-0500 の 1 行「PR 1\x00PR 2」(どの子も切り出していない) を、
 // F-0003 は P-0500 の「PR 1、PR 2」を実装する。F-0003 の範囲が P-1001 に届くので、P-0001 の回収は F-0003 を挙げて断る。
