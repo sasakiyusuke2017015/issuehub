@@ -1166,6 +1166,26 @@ func TestBranchIndexDedupesRepeatedBranchRows(t *testing.T) {
 	}
 }
 
+// 1 本の Plan が 2 件の起票を回収し、片方の行が多くの条件を挙げても、写す条件は表の行順・行の中の順のまま (R-new90 の N510。
+// 起票の並びを併せるときは行の番号と行の中の位置で並べる。安定でない並べ替えは、同じ行の項目が多いと行の中の順を崩す)。
+func TestAssignFlowsManyConditionsRowOrderSameAsSequential(t *testing.T) {
+	conds, _ := condRows(41, 0)
+	want := []string{"c41"}
+	for k := 40; k >= 1; k-- {
+		want = append(want, fmt.Sprintf("c%d", k))
+	}
+	records := recoveryRowsRecords(0, conds, "| I-0002 | c41 | 起票 | |\n| I-0001 | "+strings.Join(want[1:], "、")+" | 起票 | |\n", "", "")
+	records = append(records, widePlan("P-0001", "| 回収 | I-0001 | |\n| 回収 | I-0002 | |\n", 1))
+	batch, err1 := assignFlows(records, nil, nil, "", false)
+	seq, err2 := assignFlows(records, nil, nil, "", true)
+	if err1 != nil || err2 != nil || !reflect.DeepEqual(batch, seq) {
+		t.Fatalf("batch と sequential が違う\nbatch: %v %v\nseq: %v %v", err1, batch.Refusals, err2, seq.Refusals)
+	}
+	if row := "| " + strings.Join(want, "、") + " | P-0001 | — | 実装 · 検証 |"; !strings.Contains(batch.Writes["F-0001"], row) {
+		t.Fatalf("写した行の条件の順が違う:\n%s", batch.Writes["F-0001"])
+	}
+}
+
 // 実装の行が挙げた行に区切りの文字 (NUL) が入っても、別の実装の行と取り違えない (R-new86 の B470)。P-0001 が I-0001 を回収し、
 // P-1001 は P-0001 / PR 1 と P-0500 / PR 1 を切り出す。F-0002 は P-0500 の 1 行「PR 1\x00PR 2」(どの子も切り出していない) を、
 // F-0003 は P-0500 の「PR 1、PR 2」を実装する。F-0003 の範囲が P-1001 に届くので、P-0001 の回収は F-0003 を挙げて断る。

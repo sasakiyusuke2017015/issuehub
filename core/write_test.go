@@ -450,9 +450,10 @@ func TestCodeRangesAreLinear(t *testing.T) {
 	}
 }
 
-// 空行で終わらないかたまりの始まりと終わりが交互に来る 5 MiB の本文も、置き換えは数秒で終わる (書き込みはプロジェクトの
-// 行ロックの中でこれを流す)。本文の最後に語の行を足して、コードの範囲を必ず求めさせる。上限は手元の 3 倍ほど。
-// -short は 256 KiB。-race では時間の上限を照らさない (たどり終えることだけを見る)。
+// 空行で終わらないかたまりの始まりと終わりが交互に来る 5 MiB の本文も、置き換えは本文の大きさに比例する時間で終わる (書き込みは
+// プロジェクトの行ロックの中でこれを流す)。本文の最後に語の行を足して、コードの範囲を必ず求めさせる。時間は同じ試験の中の
+// 8 分の 1 の本文との比で見る (比例なら 8 倍・2 乗なら 64 倍。固定の秒数は、ほかの package と並べて流す負荷で揺れる)。
+// -short は 256 KiB。-race では時間を照らさない (たどり終えることだけを見る)。
 func TestCodeRangesFastOnBlockStarts(t *testing.T) {
 	size := 5 << 20
 	if testing.Short() {
@@ -461,12 +462,22 @@ func TestCodeRangesFastOnBlockStarts(t *testing.T) {
 	resolve := func(string) (string, bool) { return "I-0005", true }
 	// 空行だけの本文は行の数が一番多い (5 MiB で 500 万行)
 	for _, unit := range []string{"- ```\n", "> ~~~\n", "<pre>\n</pre>\n", "a `b` {{id}}\n", "\n"} {
-		text := strings.Repeat(unit, size/len(unit)) + "{{id}} ../shots/P-0001/a.png\n"
-		start := time.Now()
-		ReplacePlaceholders(text, resolve)
-		ShotRefs(text)
-		if d := time.Since(start); !raceEnabled && d > 5*time.Second {
-			t.Errorf("%q の繰り返し: %v", unit, d)
+		measure := func(size, tries int) time.Duration {
+			text := strings.Repeat(unit, size/len(unit)) + "{{id}} ../shots/P-0001/a.png\n"
+			best := time.Duration(-1)
+			for range tries {
+				start := time.Now()
+				ReplacePlaceholders(text, resolve)
+				ShotRefs(text)
+				if d := time.Since(start); best < 0 || d < best {
+					best = d
+				}
+			}
+			return best
+		}
+		small, big := measure(size/8, 3), measure(size, 2)
+		if !raceEnabled && big > 20*small+50*time.Millisecond {
+			t.Errorf("%q の繰り返し: 8 倍の本文に %v (1 倍は %v)", unit, big, small)
 		}
 	}
 }
