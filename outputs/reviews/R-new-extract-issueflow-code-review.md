@@ -161,4 +161,23 @@
 - [ ] B1・B2 を直し、同じ製品の再レビューの後に Codex の最後のレビューへ
 - [ ] 見送る NICE-TO-HAVE は取り込む側が起票する
 
+## 対応
+
+取り込んだ側（実装担当の Claude Code）が書く。判定と指摘は書き換えていない。
+
+| 指摘 | 対応 |
+|---|---|
+| B1 | 直した（15ad3983）。案 (b) の「照会の対象の PR だけで出す」を採った。棚卸しの drift は、照会の対象と同じ行（開いた Plan の終端でないコード行。`core` の `polledRow`）の PR だけを照らす。終端の行と閉じた Plan の行の PR は照会されず `pr_states` が古くなりうるので照らさない。P-0001 の照会の対象の定義は変えていない。試験: 指摘の手順（open で取る → マージ → 行を `マージ済み` → 定期の照会と `prs sync`）で drift が出ない（`TestTerminalRowDoesNotDriftOnStaleState`。直す前は落ちた）。照会の対象の行のマージ済みの PR の drift は残る（`TestAuditDriftOnlyPolledRows`） |
+| B2 | 直した（15ad3983）。Plan の本文は 1 本につき 1 度だけ読み、行 ID ごとの挙げたファイルの表を作る。見出しの行 ID は題の先頭を長さごとに引く。マージ済みの PR のファイルは名前の索引で引き、名前が同じものだけを比べる。試験: 本文を読む回数と比べる回数を数え、行と PR を 2 倍にしても読むのは 1 回、比べる回数は 2 倍の内に収まる（`TestSuspectsWorkIsLinear`。行ごとに読み直す形に戻すと落ちることを確かめた） |
+| N1 | 見送り（I-new-pr-hold-trigger-poll）。照会の対象を足すと P-0001 の設計の本文が変わるので、人が決める |
+| N2 | 直した（15ad3983）。forge のあるプロジェクトの `confirm` は、`prepare` の有無によらず `ConfirmableFor` で止める（番号を数として読めない行は未取得と同じ）。試験 `TestConfirmWithForgeHugeNumber`（直す前は落ちた） |
+| N3 | 直した（15ad3983）。`Routes` が 1 つの回数の上限を作り、API と MCP に渡す。試験 `TestRateLimitSharedByAPIAndMCP`（上限を分けると落ちることを確かめた） |
+| N4 | 直した（15ad3983）。`strings.EqualFold` で照らす。試験 `TestMCPCreateRecordIDAnyCase`（直す前は落ちた） |
+| N5 | 見送り（I-new-pr-sync-limits） |
+| N6 | 見送り（I-new-pr-sync-limits） |
+| N7 | 直した（15ad3983）。`SetAfterFrozenCheckForTest`・`SetWebhookHookForTest` に改めた |
+| N8 | 直した（15ad3983）。`splitRepo` と `ProjectSpec` の検査で `.`・`..` の要素を断る。試験 `TestDotRepoRejected`・`TestProjectRepoRejectsDots`（直す前は落ちた） |
+| N9 | 直した（3fe93fdb）。README に `/mcp`・`/hooks/gitea`・`prs sync`・`dev sign-webhook`・forge の環境変数の名前・MCP の読む道具の認証・ディレクトリ（`internal/forge`・`internal/prsync`・`internal/forgetest`・`fixtures`）を書いた |
+| N10 | 直した（15ad3983）。`TestGiteaHookNoSecretAndTooLarge`（秘密の無いプロジェクトへの配信の 401・5MiB を超える本文の 413） |
+
 NEEDS WORK
