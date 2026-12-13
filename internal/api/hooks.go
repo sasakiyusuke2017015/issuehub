@@ -38,9 +38,14 @@ func NewHooks(st *store.Store, sy *prsync.Syncer, getenv func(string) string, lo
 
 // Routes はサーバの口をすべて束ねる: `/api/` は API、`/mcp` は MCP、`/hooks/gitea` は Gitea の webhook。ほかは 404
 // (GitHub の webhook の口は無い。GitHub のプロジェクトは定期の照会だけで PR を取る)。
+// API と MCP は token ごとの回数の上限を 1 つ持つ (同じ token が 2 つの口で別々に数えられない)。
 func Routes(st *store.Store, sy *prsync.Syncer, getenv func(string) string, log *slog.Logger) http.Handler {
-	apiHandler := New(st, log)
-	mcpHandler := NewMCP(st, log)
+	return routesWith(st, sy, getenv, log, newLimiter())
+}
+
+func routesWith(st *store.Store, sy *prsync.Syncer, getenv func(string) string, log *slog.Logger, limits *limiter) http.Handler {
+	apiHandler := newAPI(st, log, limits)
+	mcpHandler := newMCP(st, log, limits)
 	hooksHandler := NewHooks(st, sy, getenv, log)
 	// 外側に ServeMux を置かない (置くとパスの正規化の 307 が API の誤りの形より先に返る)
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {

@@ -138,8 +138,8 @@ func (s *Store) Op(ctx context.Context, project, id, op string, meta WriteMeta, 
 			}
 		case "confirm":
 			if err = wantKind(r, "flow"); err == nil {
-				if w.prepare != nil && !core.ConfirmableFor(m.forge != "", prState) {
-					// 照会の失敗で未取得のままの行・開いている PR・マージせずに閉じた PR の行を確認させない
+				if !core.ConfirmableFor(m.forge != "", prState) {
+					// 照会の失敗で未取得のままの行・開いている PR・マージせずに閉じた PR の行を確認させない (番号を数として読めない行は未取得と同じ)
 					return nil, nil, invalid("invalid", fmt.Sprintf("forge のあるプロジェクトの確認待ちの行は、PR がマージ済みのときだけ確認できる (%s は %s)", in.PR, prState), nil)
 				}
 				next, err = core.ConfirmPR(text, in.PR, today(), owner, in.Note)

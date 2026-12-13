@@ -139,3 +139,17 @@ func TestGiteaSignature(t *testing.T) {
 		t.Error("16 進でない署名を通した")
 	}
 }
+
+// リポジトリの要素の `.`・`..` は断り、forge へ要求を出さない。
+func TestDotRepoRejected(t *testing.T) {
+	for name, c := range clients(t) {
+		for _, repo := range []string{"owner/..", "../name", "./name", "owner/."} {
+			if _, err := c.client.Pull(ctx, repo, 1); err == nil || errors.Is(err, forge.ErrNotFound) {
+				t.Errorf("%s %s: %v", name, repo, err)
+			}
+		}
+		if n := len(c.srv.Calls()); n != 0 {
+			t.Errorf("%s: forge を %d 回呼んだ", name, n)
+		}
+	}
+}

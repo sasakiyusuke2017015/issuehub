@@ -124,7 +124,7 @@ func (p ProjectSpec) validate() error {
 			return &Error{Status: 422, Code: "invalid", Message: "--repo は --forge と一緒にだけ使う"}
 		}
 	case "gitea", "github":
-		if !twoPart(p.Repo) {
+		if owner, name, _ := strings.Cut(p.Repo, "/"); !twoPart(p.Repo) || owner == "." || owner == ".." || name == "." || name == ".." {
 			return &Error{Status: 422, Code: "invalid", Message: fmt.Sprintf("--repo は <owner>/<name>: %q", p.Repo)}
 		}
 	default:

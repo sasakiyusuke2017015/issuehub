@@ -223,3 +223,38 @@ func TestRanges(t *testing.T) {
 		t.Fatalf("取り終えた期間の中 = %v", got)
 	}
 }
+
+// forge のあるプロジェクトの confirm は、PR の番号を数として読めない行 (int に入らない番号) も、マージを確かめずには確認させない。
+func TestConfirmWithForgeHugeNumber(t *testing.T) {
+	s := newStore(t)
+	in, _, full := sample(t)
+	if _, err := s.Import(ctx, ProjectSpec{ID: "local", Forge: "gitea", Repo: "o/r"}, in, full); err != nil {
+		t.Fatal(err)
+	}
+	who, _ := writerOf(t, s, "local")
+	const huge = "#99999999999999999999"
+	flow := body(t, s, "local", "F-0001")
+	flow = strings.Replace(flow, "| c1 | P-0001 | — | 実装 · 検証 |", "| c1 | P-0001 | — | 実装 · 検証 |\n| c1 | "+huge+" |  | 検証 |", 1)
+	if _, err := s.Submit(ctx, "local", meta(who), ChangesetInput{Changes: []Change{{Op: "update", ID: "F-0001", Body: &flow}}}); err != nil {
+		t.Fatal(err)
+	}
+	before := version(t, s, "local")
+	_, err := s.Op(ctx, "local", "F-0001", "confirm", meta(who), OpInput{PR: huge})
+	if e := storeError(t, err); e.Status != 422 {
+		t.Fatalf("confirm = %v", err)
+	}
+	if v := version(t, s, "local"); v != before {
+		t.Fatalf("版 %d → %d", before, v)
+	}
+}
+
+// プロジェクトのリポジトリの要素の `.`・`..` は 422。
+func TestProjectRepoRejectsDots(t *testing.T) {
+	s := newStore(t)
+	for _, repo := range []string{"o/..", "../r", "./r", "o/."} {
+		err := s.CreateProject(ctx, ProjectSpec{ID: "p", Forge: "gitea", Repo: repo})
+		if e := storeError(t, err); e.Status != 422 {
+			t.Errorf("%s: %v", repo, err)
+		}
+	}
+}

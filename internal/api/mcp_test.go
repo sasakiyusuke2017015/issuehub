@@ -28,6 +28,7 @@ type routesEnv struct {
 	gitea  *forgetest.Server
 	logs   *syncBuffer
 	secret map[string]string
+	limits *limiter
 }
 
 // newRoutes は sample を spec のプロジェクトとして取り込み、すべての口 (Routes) を偽の Gitea に向けて立てる。
@@ -43,11 +44,11 @@ func newRoutes(t *testing.T, spec store.ProjectSpec) *routesEnv {
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
-	e := &routesEnv{st: st, gitea: forgetest.New(t, "gitea"), logs: &syncBuffer{}, secret: map[string]string{}}
+	e := &routesEnv{st: st, gitea: forgetest.New(t, "gitea"), logs: &syncBuffer{}, secret: map[string]string{}, limits: newLimiter()}
 	e.importSample(t, spec)
 	log := slog.New(slog.NewTextHandler(e.logs, nil))
 	sy := &prsync.Syncer{Store: st, Forges: map[string]forge.Client{"gitea": forge.NewGitea(e.gitea.URL, "", nil)}, Log: log}
-	e.srv = httptest.NewServer(Routes(st, sy, func(k string) string { return e.secret[k] }, log))
+	e.srv = httptest.NewServer(routesWith(st, sy, func(k string) string { return e.secret[k] }, log, e.limits))
 	t.Cleanup(e.srv.Close)
 	return e
 }
@@ -267,12 +268,12 @@ func TestMCPWriteRacingFreeze(t *testing.T) {
 	e := newRoutes(t, store.ProjectSpec{ID: "sample"})
 	w := e.token(t, "sample", "write")
 	reached, release := make(chan struct{}), make(chan struct{})
-	store.SetAfterFrozenCheck(func(string) { close(reached); <-release })
-	t.Cleanup(func() { store.SetAfterFrozenCheck(nil) })
+	store.SetAfterFrozenCheckForTest(func(string) { close(reached); <-release })
+	t.Cleanup(func() { store.SetAfterFrozenCheckForTest(nil) })
 	done := make(chan rpcReply)
 	go func() { done <- e.call(t, w, "add_note", map[string]any{"project": "sample", "body": "# メモ\n"}) }()
 	<-reached
-	store.SetAfterFrozenCheck(nil)
+	store.SetAfterFrozenCheckForTest(nil)
 	frozen := make(chan int64)
 	go func() {
 		v, _, err := e.st.FreezeProject(context.Background(), "sample")
@@ -291,5 +292,43 @@ func TestMCPWriteRacingFreeze(t *testing.T) {
 	}
 	if now := e.version(t, "sample"); now != v {
 		t.Fatalf("freeze の返した版 %d の後に版が増えた: %d", v, now)
+	}
+}
+
+// 同じ token の回数の上限は API と MCP で 1 つ: 上限まで使った token は、どちらの口でも 429。
+func TestRateLimitSharedByAPIAndMCP(t *testing.T) {
+	e := newRoutes(t, store.ProjectSpec{ID: "sample"})
+	w := e.token(t, "sample", "write")
+	who, err := e.st.Authenticate(context.Background(), w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < rateLimit; i++ {
+		e.limits.allow(who.TokenID)
+	}
+	if r := e.rpc(t, w, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`); r.status != 429 {
+		t.Errorf("MCP: %d %s", r.status, r.raw)
+	}
+	req, _ := http.NewRequest("POST", e.srv.URL+"/api/v1/projects/sample/notes", strings.NewReader(`{"body":"# メモ"}`))
+	req.Header.Set("Authorization", "Bearer "+w)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != 429 {
+		t.Errorf("API: %d", res.StatusCode)
+	}
+}
+
+// create_record の id の欄は大文字と小文字を区別せずに 422 (id_assigned_by_server)。
+func TestMCPCreateRecordIDAnyCase(t *testing.T) {
+	e := newRoutes(t, store.ProjectSpec{ID: "sample"})
+	w := e.token(t, "sample", "write")
+	for _, key := range []string{"id", "ID", "Id"} {
+		r := e.call(t, w, "create_record", map[string]any{"project": "sample", "kind": "issue", "slug": "x", key: "I-0099"})
+		if toolCode(r) != "id_assigned_by_server" {
+			t.Errorf("%s: %s", key, r.raw)
+		}
 	}
 }

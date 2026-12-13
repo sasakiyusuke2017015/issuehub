@@ -1,6 +1,7 @@
 package core
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -45,7 +46,7 @@ func prsContext(t *testing.T, plan string, v *PRView) *LineContext {
 
 func TestRowSectionFilesReadsOnlyTheRowSection(t *testing.T) {
 	plan, _ := prsFixture(t)
-	got := rowSectionFiles(plan, "PR 2")
+	got := rowSectionFiles(plan, []string{"PR 2"})["PR 2"]
 	for _, want := range []string{"seed-users-admin.test.mjs", "provision.mjs", "users/admin.csv", ".claude/settings.json", "packages/db/seeds/README.md", ".env.prod.example"} {
 		if !contains(got, want) {
 			t.Errorf("PR 2 の節から %s を拾わない: %v", want, got)
@@ -56,10 +57,10 @@ func TestRowSectionFilesReadsOnlyTheRowSection(t *testing.T) {
 			t.Errorf("ファイルでない %s を拾った", not)
 		}
 	}
-	if pr1 := rowSectionFiles(plan, "PR 1"); len(pr1) != 0 {
+	if pr1 := rowSectionFiles(plan, []string{"PR 1", "PR 2"})["PR 1"]; len(pr1) != 0 {
 		t.Errorf("PR 1 の節は何も挙げない: %v", pr1)
 	}
-	if pr10 := rowSectionFiles("### PR 10: x\n\n`a.go` `b.go`\n", "PR 1"); len(pr10) != 0 {
+	if pr10 := rowSectionFiles("### PR 10: x\n\n`a.go` `b.go`\n", []string{"PR 1"}); len(pr10) != 0 {
 		t.Errorf("PR 10 の節を PR 1 の節と読んだ: %v", pr10)
 	}
 }
@@ -80,7 +81,7 @@ func TestSuspectOverlapP0340AndPR999(t *testing.T) {
 	if !reflect.DeepEqual(s.Flows, []string{"F-0001"}) || !reflect.DeepEqual(s.Issues, []string{"I-0262"}) {
 		t.Errorf("起票とフロー = %v %v", s.Issues, s.Flows)
 	}
-	listed := rowSectionFiles(plan, "PR 2")
+	listed := rowSectionFiles(plan, []string{"PR 2"})["PR 2"]
 	if len(s.Files) < 3 || 2*len(s.Files) < len(listed) {
 		t.Errorf("重なり %d / %d: %v", len(s.Files), len(listed), s.Files)
 	}
@@ -172,5 +173,64 @@ func TestConfirmableFor(t *testing.T) {
 		if got := ConfirmableFor(c.forge, c.state); got != c.want {
 			t.Errorf("ConfirmableFor(%v, %s) = %v", c.forge, c.state, got)
 		}
+	}
+}
+
+// 棚卸しの drift は照会の対象の行 (開いた Plan の終端でないコード行) だけを照らす。終端の行の PR は照会されず古いので照らさない。
+func TestAuditDriftOnlyPolledRows(t *testing.T) {
+	plan, _ := prsFixture(t)
+	at := pr999At
+	v := &PRView{Forge: true, States: map[int]PRInfo{998: {State: PRMerged, MergedAt: &at}, 997: {State: PROpen}}}
+	plan = strings.Replace(plan, "| PR | PR 1 | 管理者の下限 | 未着手 | — |", "| PR | PR 1 | 管理者の下限 | 実装中 | #998 |", 1)
+	plan = strings.Replace(plan, "| PR | PR 2 | admin.csv を users.csv に統合 | 未着手 | — |", "| PR | PR 2 | admin.csv を users.csv に統合 | マージ済み | #997 |", 1)
+	got := []string{}
+	for _, r := range prsContext(t, plan, v).Audit("2026-12-14") {
+		if r.Kind == "drift" {
+			got = append(got, r.ID+" "+r.Detail)
+		}
+	}
+	if len(got) != 1 || !strings.HasPrefix(got[0], "PR 1 #998 はマージ済みなのに 実装中") {
+		t.Fatalf("drift = %v", got)
+	}
+}
+
+// 済んでいる疑いの手間は Plan の大きさにほぼ比例する: Plan の本文は 1 本につき 1 度だけ読み、ファイルを比べるのは名前が
+// 同じものだけ (行の数・マージ済みの PR の数を 2 倍にしても、比べる回数は 2 倍の内に収まる)。
+func TestSuspectsWorkIsLinear(t *testing.T) {
+	work := func(rows, prs int) (scans, compares int) {
+		var b strings.Builder
+		b.WriteString("# Plan: 大きな Plan\n\n| 項目 | 値 |\n|---|---|\n| ステータス |  |\n| 優先度 |  |\n| 作成日時 | 2026-10-01 10:00 JST |\n\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n\n## 実装計画\n\n")
+		for i := 1; i <= rows; i++ {
+			fmt.Fprintf(&b, "### PR %d: 行 %d\n\n1. `dir%d/a%d.go` と `dir%d/b%d.go` と `dir%d/c%d.go` を直す\n\n", i, i, i, i, i, i, i, i)
+		}
+		b.WriteString("## 進捗\n\n| 種類 | ID | 内容 | 状態 | 参照 |\n|---|---|---|---|---|\n| 計画 | 計画 | 計画レビュー | 承認 | v1 |\n")
+		for i := 1; i <= rows; i++ {
+			fmt.Fprintf(&b, "| PR | PR %d | 行 %d | 未着手 | — |\n", i, i)
+		}
+		merged := []MergedPR{}
+		for i := 1; i <= prs; i++ {
+			merged = append(merged, MergedPR{Number: 1000 + i, MergedAt: pr999At, Files: []string{fmt.Sprintf("x/a%d.go", i), fmt.Sprintf("x/z%d.go", i)}})
+		}
+		countWork = func(kind string) {
+			if kind == "scan" {
+				scans++
+			} else {
+				compares++
+			}
+		}
+		defer func() { countWork = nil }()
+		got := prsContext(t, b.String(), &PRView{Forge: true, Merged: merged}).Suspects()
+		if len(got) != 0 {
+			t.Fatalf("候補 %+v", got)
+		}
+		return scans, compares
+	}
+	s1, c1 := work(200, 200)
+	s2, c2 := work(400, 400)
+	if s1 != 1 || s2 != 1 {
+		t.Errorf("本文を読んだ回数 %d・%d (1 本の Plan につき 1 回)", s1, s2)
+	}
+	if c1 == 0 || c2 > 2*c1+10 {
+		t.Errorf("比べた回数 %d → %d (行と PR を 2 倍にして 2 倍を超えた)", c1, c2)
 	}
 }

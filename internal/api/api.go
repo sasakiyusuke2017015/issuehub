@@ -97,7 +97,14 @@ type server struct {
 
 // New は API の口を返す。読む口 (GET) は認証なし、書く口 (POST) は token が要る。
 func New(st *store.Store, log *slog.Logger) http.Handler {
-	s := &server{store: st, log: log, limits: &limiter{windows: map[int64]*window{}, now: time.Now}}
+	return newAPI(st, log, newLimiter())
+}
+
+func newLimiter() *limiter { return &limiter{windows: map[int64]*window{}, now: time.Now} }
+
+// newAPI は token ごとの回数の上限 limits を受ける (Routes が MCP の口と同じものを渡す)。
+func newAPI(st *store.Store, log *slog.Logger, limits *limiter) http.Handler {
+	s := &server{store: st, log: log, limits: limits}
 	mux := http.NewServeMux()
 	byPattern := map[string][]route{}
 	order := []string{}

@@ -145,17 +145,16 @@ func (ctx *LineContext) Audit(today string) []AuditReport {
 			switch {
 			case isCodeKind(row.Kind):
 				for _, n := range rowPRs(row.Ref) {
-					if ctx.forgePRs() == nil {
+					// 照会の対象でない行 (終端の行・閉じた Plan の行) の PR は pr_states が古いままになりうるので照らさない
+					if ctx.forgePRs() == nil || !polledRow(plan, row) {
 						break
 					}
 					st := ctx.forgePRs().info(n).state()
 					switch {
 					case st == PRUnfetched:
-					case row.State == "マージ済み" && st != PRMerged:
-						push("drift", plan.ID, row.ID, fmt.Sprintf("#%d は未マージ (state=%s) なのに マージ済み", n, st))
-					case row.State != "マージ済み" && !codeTerminal[row.State] && st == PRMerged:
+					case st == PRMerged:
 						push("drift", plan.ID, row.ID, fmt.Sprintf("#%d はマージ済みなのに %s", n, row.State))
-					case st == PRClosed && !codeTerminal[row.State]:
+					case st == PRClosed:
 						push("drift", plan.ID, row.ID, fmt.Sprintf("#%d は close (未マージ)。廃止 か 統合 の記入漏れ", n))
 					}
 				}

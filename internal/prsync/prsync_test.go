@@ -464,3 +464,38 @@ func TestRunInterval(t *testing.T) {
 	cancel()
 	<-finished
 }
+
+// 開いている間に照会した PR がマージされ、次の照会より前に行を `マージ済み` にすると、その PR は照会の対象から外れて
+// pr_states は open のまま残る。棚卸しはその古い値で「未マージなのにマージ済み」を出さない (GitHub は webhook が無い)。
+func TestTerminalRowDoesNotDriftOnStaleState(t *testing.T) {
+	e := newEnv(t)
+	e.project(t, "p", "github", "o/r")
+	plan := e.addPlan(t, "p", planBody("2026-12-01 10:00 JST", "", "| PR | PR 1 | 試しの実装 | 実装中 | #12 |\n"))
+	e.github.Put("o/r", forgetest.PR{Number: 12, State: "open"})
+	e.sync(t, "p", false)
+	e.github.Merge("o/r", 12, start)
+	value, err := e.s.CreateToken(ctx, "p", "test/row", "write", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	who, err := e.s.Authenticate(ctx, value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := "#12"
+	if _, err := e.s.Op(ctx, "p", plan, "row", store.WriteMeta{Who: who, Channel: "api", Fingerprint: strings.Repeat("0", 64)},
+		store.OpInput{Row: "PR 1", State: "マージ済み", Ref: &ref}); err != nil {
+		t.Fatal(err)
+	}
+	e.sync(t, "p", false)
+	e.sync(t, "p", true)
+	a, err := e.s.Audit(ctx, "p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range a.Reports {
+		if r.Kind == "drift" {
+			t.Errorf("古い pr_states で drift が出た: %+v", r)
+		}
+	}
+}

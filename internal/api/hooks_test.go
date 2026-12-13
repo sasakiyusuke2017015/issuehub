@@ -146,8 +146,8 @@ func TestGiteaHookAcrossRecreate(t *testing.T) {
 	body := hookBody("o/r", 5)
 	sig := forge.SignGitea([]byte(hookSecret), body)
 	reached, release := make(chan struct{}), make(chan struct{})
-	store.SetWebhookHook(func(string) { close(reached); <-release })
-	t.Cleanup(func() { store.SetWebhookHook(nil) })
+	store.SetWebhookHookForTest(func(string) { close(reached); <-release })
+	t.Cleanup(func() { store.SetWebhookHookForTest(nil) })
 	type reply struct {
 		code int
 		raw  string
@@ -158,7 +158,7 @@ func TestGiteaHookAcrossRecreate(t *testing.T) {
 		done <- reply{code, raw}
 	}()
 	<-reached
-	store.SetWebhookHook(nil)
+	store.SetWebhookHookForTest(nil)
 	if err := e.st.DropProject(context.Background(), "g", "g"); err != nil {
 		t.Fatal(err)
 	}
@@ -172,5 +172,22 @@ func TestGiteaHookAcrossRecreate(t *testing.T) {
 	}
 	if code, raw := e.hook(t, "/hooks/gitea", body, sig, "pull_request", "d-1"); code != 200 || e.prState(t, "g", 5) != "merged" {
 		t.Fatalf("新しい世代への配信: %d %s", code, raw)
+	}
+}
+
+// 秘密の環境変数の無い forge gitea のプロジェクトへの配信は、空の鍵で照らさずに 401。本文が 5MiB を超えると 413。
+func TestGiteaHookNoSecretAndTooLarge(t *testing.T) {
+	e := newHookEnv(t)
+	e.importSample(t, store.ProjectSpec{ID: "ns", Forge: "gitea", Repo: "o/ns"})
+	body := hookBody("o/ns", 5)
+	if code, raw := e.hook(t, "/hooks/gitea", body, forge.SignGitea(nil, body), "pull_request", "d-ns"); code != 401 {
+		t.Fatalf("秘密の無いプロジェクト: %d %s", code, raw)
+	}
+	big := []byte(`{"pad":"` + strings.Repeat("a", maxHookBytes) + `","number":5,"repository":{"full_name":"o/r"}}`)
+	if code, _ := e.hook(t, "/hooks/gitea", big, forge.SignGitea([]byte(hookSecret), big), "pull_request", "d-big"); code != 413 {
+		t.Fatalf("大きな本文: %d", code)
+	}
+	if n := len(e.gitea.Calls()); n != 0 {
+		t.Fatalf("forge を %d 回呼んだ", n)
 	}
 }

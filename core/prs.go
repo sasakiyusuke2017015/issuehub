@@ -161,7 +161,7 @@ func (ctx *LineContext) PRTargets() PRTargets {
 			oldest = &at
 		}
 		for _, r := range plan.Progress {
-			if isCodeKind(r.Kind) && contains(BacklogRemaining, r.State) {
+			if polledRow(plan, r) {
 				for _, n := range rowPRs(r.Ref) {
 					set[n] = true
 				}
@@ -174,6 +174,12 @@ func (ctx *LineContext) PRTargets() PRTargets {
 	}
 	sort.Ints(out.Numbers)
 	return out
+}
+
+// polledRow は照会の対象のコード行か (開いた Plan の終端でないコード行)。照会の対象でない行の PR の pr_states は
+// 読み直されず古くなりうるので、棚卸しの drift もこの行だけを照らす。
+func polledRow(plan *Plan, r ProgressRow) bool {
+	return !isClosedPlan(plan) && isCodeKind(r.Kind) && contains(BacklogRemaining, r.State)
 }
 
 var jst = time.FixedZone("JST", 9*60*60)
@@ -253,27 +259,34 @@ var (
 )
 
 // rowSectionFiles は Plan の本文の、見出しが行 ID で始まる `###` の節 (次の `###` 以上の見出しまで) が、コードの書式
-// (バッククォート) で挙げるファイル (拡張子のある、空白・括弧・`@` を含まない語)。フェンスの中は読まない。
-func rowSectionFiles(text, rowID string) []string {
+// (バッククォート) で挙げるファイル (拡張子のある、空白・括弧・`@` を含まない語) を、行 ID ごとに返す。本文は 1 度だけ
+// 読む (行ごとに読み直すと、行の数と本文の長さの積になる)。フェンスの中は読まない。
+func rowSectionFiles(text string, rowIDs []string) map[string][]string {
+	if countWork != nil {
+		countWork("scan")
+	}
+	ids, maxLen := map[string]bool{}, 0
+	for _, id := range rowIDs {
+		ids[id] = true
+		maxLen = max(maxLen, len(id))
+	}
+	out := map[string][]string{}
+	seen := map[string]map[string]bool{}
 	lines := splitLineBreaks(text)
 	fenced := fencedLineIndexes(lines)
-	out, seen := []string{}, map[string]bool{}
-	in := false
+	var in []string
 	for i, l := range lines {
 		if fenced[i] {
 			continue
 		}
 		if isHeadingLine(l, 1, 3) {
-			in = false
+			in = nil
 			if strings.HasPrefix(l, "### ") {
-				title := jsTrim(strings.TrimPrefix(l, "### "))
-				if rest, ok := strings.CutPrefix(title, rowID); ok && (rest == "" || !isRowIDChar(rest)) {
-					in = true
-				}
+				in = headingRowIDs(jsTrim(strings.TrimPrefix(l, "### ")), ids, maxLen)
 			}
 			continue
 		}
-		if !in {
+		if len(in) == 0 {
 			continue
 		}
 		for _, m := range codeSpanRe.FindAllStringSubmatch(l, -1) {
@@ -281,11 +294,30 @@ func rowSectionFiles(text, rowID string) []string {
 				continue
 			}
 			word := strings.TrimPrefix(jsTrim(m[2]), "./")
-			if !fileLikeRe.MatchString(word) || seen[word] {
+			if !fileLikeRe.MatchString(word) {
 				continue
 			}
-			seen[word] = true
-			out = append(out, word)
+			for _, id := range in {
+				if seen[id] == nil {
+					seen[id] = map[string]bool{}
+				}
+				if !seen[id][word] {
+					seen[id][word] = true
+					out[id] = append(out[id], word)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// headingRowIDs は見出しの題が始まる行 ID (後ろが行 ID の続きでないもの)。題の先頭の部分を長さごとに引くので、
+// 手間は題の長さ (行 ID の最長まで) に比例し、行の数によらない。
+func headingRowIDs(title string, ids map[string]bool, maxLen int) []string {
+	out := []string{}
+	for n := 1; n <= len(title) && n <= maxLen; n++ {
+		if ids[title[:n]] && (n == len(title) || !isRowIDChar(title[n:])) {
+			out = append(out, title[:n])
 		}
 	}
 	return out
@@ -310,19 +342,46 @@ func fileMatches(listed, changed string) bool {
 	return strings.Contains(listed, "/") && (changed == listed || strings.HasSuffix(changed, "/"+listed))
 }
 
-// overlapFiles は行の挙げたファイルのうち PR が変えたもの (挙げた順)。
-func overlapFiles(listed, changed []string) []string {
-	out := []string{}
+// mergedIndex はマージ済みの PR の変えたファイルを名前 (最後の要素) で引く索引。行の挙げたファイルと比べるのは、
+// 名前が同じものだけになる (行 × PR × ファイルの積にしない)。
+type mergedIndex map[string][]mergedFile
+
+type mergedFile struct {
+	pr   int // MergedPR の添字
+	path string
+}
+
+func newMergedIndex(merged []MergedPR) mergedIndex {
+	idx := mergedIndex{}
+	for i, m := range merged {
+		for _, f := range m.Files {
+			name := path.Base(f)
+			idx[name] = append(idx[name], mergedFile{pr: i, path: f})
+		}
+	}
+	return idx
+}
+
+// overlaps は行の挙げたファイル listed と重なるマージ済みの PR ごとに、重なったファイル (挙げた順) を返す。
+func (idx mergedIndex) overlaps(listed []string) map[int][]string {
+	out := map[int][]string{}
 	for _, l := range listed {
-		for _, c := range changed {
-			if fileMatches(l, c) {
-				out = append(out, l)
-				break
+		hit := map[int]bool{}
+		for _, c := range idx[path.Base(l)] {
+			if countWork != nil {
+				countWork("compare")
+			}
+			if !hit[c.pr] && fileMatches(l, c.path) {
+				hit[c.pr] = true
+				out[c.pr] = append(out[c.pr], l)
 			}
 		}
 	}
 	return out
 }
+
+// countWork は試験が手間 (本文を読む回数・ファイルを比べる回数) を数えるためのもの。本番では nil。
+var countWork func(kind string)
 
 // Suspects は「済んでいる疑い」を Plan の ID の順・行の順・PR 番号の順に返す (PR の状態の写しが無ければ空)。
 // merged: 開いた Plan の終端でないコード行の参照の PR が、すべてマージ済み。
@@ -345,14 +404,23 @@ func (ctx *LineContext) Suspects() []Suspect {
 	sort.SliceStable(plans, func(i, j int) bool { return CompareIDs(plans[i].ID, plans[j].ID) < 0 })
 	merged := append([]MergedPR{}, v.Merged...)
 	sort.SliceStable(merged, func(i, j int) bool { return merged[i].Number < merged[j].Number })
+	idx := newMergedIndex(merged)
 	for _, plan := range plans {
 		referenced := map[int]bool{}
+		overlapRows := []string{}
 		for _, r := range plan.Progress {
 			for _, n := range rowPRs(r.Ref) {
 				referenced[n] = true
 			}
+			if isCodeKind(r.Kind) && (r.State == "未着手" || r.State == "実装中") {
+				overlapRows = append(overlapRows, r.ID)
+			}
 		}
 		created, hasCreated := planCreatedAt(plan)
+		var sections map[string][]string
+		if hasCreated && len(overlapRows) > 0 && len(merged) > 0 {
+			sections = rowSectionFiles(ctx.planTexts[plan.ID], overlapRows)
+		}
 		for _, r := range plan.Progress {
 			if !isCodeKind(r.Kind) || !contains(BacklogRemaining, r.State) {
 				continue
@@ -368,16 +436,22 @@ func (ctx *LineContext) Suspects() []Suspect {
 			if !hasCreated || (r.State != "未着手" && r.State != "実装中") {
 				continue
 			}
-			listed := rowSectionFiles(ctx.planTexts[plan.ID], r.ID)
+			listed := sections[r.ID]
 			if len(listed) == 0 {
 				continue
 			}
 			excluded := overlapExcluded(r.Ref)
-			for _, m := range merged {
+			hits := idx.overlaps(listed)
+			order := make([]int, 0, len(hits))
+			for i := range hits {
+				order = append(order, i)
+			}
+			sort.Ints(order)
+			for _, i := range order {
+				m, hit := merged[i], hits[i]
 				if referenced[m.Number] || excluded[m.Number] || !m.MergedAt.After(created) {
 					continue
 				}
-				hit := overlapFiles(listed, m.Files)
 				if len(hit) < overlapMinNames || 2*len(hit) < len(listed) {
 					continue
 				}

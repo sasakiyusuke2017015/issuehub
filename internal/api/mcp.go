@@ -14,7 +14,6 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"issuehub/internal/store"
@@ -220,7 +219,11 @@ func writeRPC(w http.ResponseWriter, status int, id json.RawMessage, result any,
 
 // NewMCP は `/mcp` の口を返す。
 func NewMCP(st *store.Store, log *slog.Logger) http.Handler {
-	s := &server{store: st, log: log, limits: &limiter{windows: map[int64]*window{}, now: time.Now}}
+	return newMCP(st, log, newLimiter())
+}
+
+func newMCP(st *store.Store, log *slog.Logger, limits *limiter) http.Handler {
+	s := &server{store: st, log: log, limits: limits}
 	return http.HandlerFunc(s.mcp)
 }
 
@@ -497,8 +500,10 @@ func (s *server) toolCreateRecord(ctx context.Context, c toolCall) (any, error) 
 	// 作成の要求に ID を書いたら、知らない欄の 400 ではなく、番号はサーバが振ると分かる 422 にする
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(c.Payload, &fields) == nil {
-		if _, ok := fields["id"]; ok {
-			return nil, &store.Error{Status: 422, Code: "id_assigned_by_server", Message: "作る記録の ID はサーバが振る (id を書かない)"}
+		for k := range fields {
+			if strings.EqualFold(k, "id") {
+				return nil, &store.Error{Status: 422, Code: "id_assigned_by_server", Message: "作る記録の ID はサーバが振る (id を書かない)"}
+			}
 		}
 	}
 	var in store.RecordInput

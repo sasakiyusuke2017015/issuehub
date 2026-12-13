@@ -99,11 +99,14 @@ func (h httpDo) get(ctx context.Context, path string, q url.Values, v any) (http
 
 func splitRepo(repo string) (string, string, error) {
 	owner, name, ok := strings.Cut(repo, "/")
-	if !ok || owner == "" || name == "" || strings.Contains(name, "/") {
+	if !ok || owner == "" || name == "" || strings.Contains(name, "/") || dotSegment(owner) || dotSegment(name) {
 		return "", "", fmt.Errorf("リポジトリは <owner>/<name>: %q", repo)
 	}
 	return url.PathEscape(owner), url.PathEscape(name), nil
 }
+
+// dotSegment は URL のパスで上の階層を指す要素か (url.PathEscape は `.`・`..` をそのまま返す)。
+func dotSegment(s string) bool { return s == "." || s == ".." }
 
 // pullJSON は Gitea と GitHub の PR の共通の欄。
 type pullJSON struct {
