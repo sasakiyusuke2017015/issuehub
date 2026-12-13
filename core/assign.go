@@ -220,7 +220,10 @@ func newBranchIndex(plans *Plans) *branchIndex {
 			if b.byRow[*l.ID] == nil {
 				b.byRow[*l.ID] = map[string][]string{}
 			}
-			b.byRow[*l.ID][*l.Row] = append(b.byRow[*l.ID][*l.Row], p.ID)
+			// 同じ子が同じ親の行を重ねて書いても、索引には 1 度だけ入れる (同じ行の子は p の行を読む間にだけ足すので、末尾だけ見ればよい)
+			if kids := b.byRow[*l.ID][*l.Row]; len(kids) == 0 || kids[len(kids)-1] != p.ID {
+				b.byRow[*l.ID][*l.Row] = append(kids, p.ID)
+			}
 			if !seen[*l.ID] {
 				seen[*l.ID] = true
 				b.any[*l.ID] = append(b.any[*l.ID], p.ID)
@@ -293,22 +296,24 @@ func addImpl(out map[string]*rowRange, planID string, rows []string, branches *b
 // 組ごとに、自分と分岐元の祖先のうち cand の組の集まり (reach) を bitset で 1 度だけ求める (祖先の組から順に、親の集まりの OR に、
 // 自分が cand なら自分のビットを足す。フローには依らない)。
 // 実装の範囲の継承 (人が書いた `分岐元 | <親> / <行>` の行。子は全行を継ぐ) でも循環を 1 つの組にまとめ、組ごとに、自分と範囲の
-// 継承で届く子孫の reach の OR (below) を 1 度だけ求める。実装の行 (Plan と行) の範囲の reach の OR は、Plan の reach と、
-// 行を切り出した子の below の OR で、同じ実装の行はフローどうしで使い回す (範囲の Plan を 1 本ずつ見ない)。
+// 継承で届く子孫の reach の OR (below) を 1 度だけ求める。親と行 ID ごとに、その行を切り出した子の below の OR (rowBelow) も
+// 1 度だけ求める。実装の行 (Plan と行) の範囲の reach の OR は、Plan の reach と、挙げた行の rowBelow の OR で、同じ実装の行は
+// フローどうしで使い回す (範囲の Plan も、挙げた行の子も、実装の行ごとに見直さない)。
 // フローの持ち上げは、実装の行の OR の OR (lifted) で、新しく立ったビットの cand にフローを足す。
 // 手間は、(組の数 + 分岐元の辺の数) × cand の数 ÷ 64 と、(実装の行の数 + 実装の行が挙げた行の数) × cand の数 ÷ 64 と、
 // 持ち上げた cand とフローの組の数で決まり、分岐元の形と範囲の大きさには依らない (辺と挙げた行は、人が書いた入力の量)。
 type liftIndex struct {
-	comp     map[string]int      // Plan → 組の番号 (祖先の組ほど小さい)
-	bit      []int               // 組 → cand のビットの番号 (cand でなければ -1)
-	words    int                 // bitset の語の数
-	reach    [][]uint64          // 組 → 自分と祖先の cand のビット (無ければ nil。同じ集まりは 1 つの slice を共有する。書き換えない)
-	branches *branchIndex        // 範囲の継承の辺
-	sub      map[string]int      // Plan → 範囲の継承の組の番号 (子孫の組ほど小さい)
-	below    [][]uint64          // 範囲の継承の組 → 自分と子孫の reach の OR (書き換えない)
-	rowOR    map[string][]uint64 // 実装の行 (Plan と行) → 範囲の reach の OR (書き換えない)
-	under    []map[string]bool   // ビット → 持ち上げたフロー
-	lifted   map[string][]uint64 // フロー → 持ち上げたビット
+	comp     map[string]int         // Plan → 組の番号 (祖先の組ほど小さい)
+	bit      []int                  // 組 → cand のビットの番号 (cand でなければ -1)
+	words    int                    // bitset の語の数
+	reach    [][]uint64             // 組 → 自分と祖先の cand のビット (無ければ nil。同じ集まりは 1 つの slice を共有する。書き換えない)
+	branches *branchIndex           // 範囲の継承の辺
+	sub      map[string]int         // Plan → 範囲の継承の組の番号 (子孫の組ほど小さい)
+	below    [][]uint64             // 範囲の継承の組 → 自分と子孫の reach の OR (書き換えない)
+	rowBelow map[[2]string][]uint64 // 親と行 ID → その行を切り出した子の below の OR (書き換えない)
+	rowOR    map[string][]uint64    // 実装の行 (Plan と行。鍵は memoKeyOf) → 範囲の reach の OR (書き換えない)
+	under    []map[string]bool      // ビット → 持ち上げたフロー
+	lifted   map[string][]uint64    // フロー → 持ち上げたビット
 }
 
 // bitsetWords は liftIndex が bitset の語を読み書きした数 (試験が、組と範囲の数 × cand の数 ÷ 64 に収まることを見る)。
@@ -419,7 +424,7 @@ func newLiftIndex(plans *Plans, children map[string][]string, cand map[string]bo
 	}
 	// 辺は子から分岐元の親へ
 	comp, n := components(plans, func(id string) []string { return parents[id] })
-	l := &liftIndex{comp: comp, branches: branches, rowOR: map[string][]uint64{}, lifted: map[string][]uint64{}}
+	l := &liftIndex{comp: comp, branches: branches, rowBelow: map[[2]string][]uint64{}, rowOR: map[string][]uint64{}, lifted: map[string][]uint64{}}
 	up := make([][]int, n)
 	isCand := make([]bool, n)
 	seen := map[[2]int]bool{}
@@ -483,7 +488,8 @@ func newLiftIndex(plans *Plans, children map[string][]string, cand map[string]bo
 }
 
 // implOR は実装の行 (Plan と行。rows が nil なら全行) の範囲 (addImpl が足す Plan の集まり) の reach の OR。Plan の reach と、
-// 範囲に入る行を切り出した子の below の OR で、同じ実装の行の答えは使い回す。
+// 挙げた行の rowBelow の OR で、同じ実装の行の答えは使い回す。鍵は欄ごとに長さを前に置くので、行 ID がどんな文字を含んでも
+// 別の実装の行と重ならない。
 func (l *liftIndex) implOR(planID string, rows []string) []uint64 {
 	if l.words == 0 {
 		return nil
@@ -492,19 +498,33 @@ func (l *liftIndex) implOR(planID string, rows []string) []uint64 {
 		return l.below[l.sub[planID]]
 	}
 	assignScans.Add(int64(1 + len(rows)))
-	key := planID + "\x00" + strings.Join(rows, "\x00")
+	key := memoKeyOf(append([]string{planID}, rows...)...)
 	if r, ok := l.rowOR[key]; ok {
 		return r
 	}
 	parts := [][]uint64{l.reach[l.comp[planID]]}
 	for _, x := range rows {
-		for _, ch := range l.branches.byRow[planID][x] {
-			assignScans.Add(1)
-			parts = append(parts, l.below[l.sub[ch]])
-		}
+		parts = append(parts, l.rowBelowOf(planID, x))
 	}
 	r := orOf(parts, -1, l.words)
 	l.rowOR[key] = r
+	return r
+}
+
+// rowBelowOf は親 planID の行 x を切り出した子の below の OR (子が無ければ nil)。親と行ごとに 1 度だけ求める。
+func (l *liftIndex) rowBelowOf(planID, x string) []uint64 {
+	k := [2]string{planID, x}
+	if r, ok := l.rowBelow[k]; ok {
+		return r
+	}
+	kids := l.branches.byRow[planID][x]
+	parts := make([][]uint64, 0, len(kids))
+	for _, ch := range kids {
+		assignScans.Add(1)
+		parts = append(parts, l.below[l.sub[ch]])
+	}
+	r := orOf(parts, -1, l.words)
+	l.rowBelow[k] = r
 	return r
 }
 
@@ -696,6 +716,7 @@ type recoveryFlow struct {
 	implRow    map[string]int   // Plan の ID → 実施の対応の、実装の役割の最初の行の番号
 	allRefused *bool            // 起票の対応のすべての起票が やらない
 	withdrawn  map[string]bool  // 取り下げた条件 (nil は未計算。c1 を足したら計算し直す)
+	live       map[int][]string // 起票の対応の行の番号 → 取り下げていない条件 (行の中の初出順・重複なし。c1 を足したら作り直す)
 }
 
 // indexImplRow は実施の対応の i 行目を索引に入れる (同じ Plan の行が先にあればそちらを残す)。
@@ -823,6 +844,26 @@ func (r *recoveryFlow) editRow(cells []string, i int) []string {
 	return append([]string{cond}, cells[1:]...)
 }
 
+// liveConditions は起票の対応の i 行目の条件のうち、取り下げていないもの (行の中の初出順・重複なし)。行ごとに 1 度だけ求め、
+// 回収を申し込む Plan ごとに見直さない。r.withdrawn を求めた後に呼ぶ。
+func (r *recoveryFlow) liveConditions(i int) []string {
+	if live, ok := r.live[i]; ok {
+		return live
+	}
+	e := r.flow.IssueMap[i]
+	assignScans.Add(int64(1 + len(e.Conditions)))
+	live := []string{}
+	seen := map[string]bool{}
+	for _, cid := range e.Conditions {
+		if !r.withdrawn[cid] && !seen[cid] {
+			seen[cid] = true
+			live = append(live, cid)
+		}
+	}
+	r.live[i] = live
+	return live
+}
+
 // copy は copyRecovery と同じ判断をし、写せれば flow に当てる。写せなければ refusal を返す。
 func (r *recoveryFlow) copy(planID string, recovered, otherImpl []string, issues *Issues) string {
 	c := r.flow
@@ -860,6 +901,7 @@ func (r *recoveryFlow) copy(planID string, recovered, otherImpl []string, issues
 	} else {
 		if r.withdrawn == nil {
 			r.withdrawn = withdrawnConditions(c, issues)
+			r.live = map[int][]string{}
 		}
 		// 起票の対応の表の順に、回収した起票の行の条件を集める (copyRecovery と同じ順)
 		rows := []int{}
@@ -870,10 +912,10 @@ func (r *recoveryFlow) copy(planID string, recovered, otherImpl []string, issues
 		conds = []string{}
 		seen := map[string]bool{}
 		for _, i := range rows {
-			e := c.IssueMap[i]
-			assignScans.Add(int64(1 + len(e.Conditions)))
-			for _, cid := range e.Conditions {
-				if !r.withdrawn[cid] && !seen[cid] {
+			live := r.liveConditions(i)
+			assignScans.Add(int64(1 + len(live)))
+			for _, cid := range live {
+				if !seen[cid] {
 					seen[cid] = true
 					conds = append(conds, cid)
 				}
@@ -905,6 +947,7 @@ func (r *recoveryFlow) copy(planID string, recovered, otherImpl []string, issues
 		}
 		// 条件が変わったので取り下げた条件は計算し直す。起票の列は c1Mapped が写すだけだが、読み直した形で索引を作り直す
 		r.withdrawn = nil
+		r.live = nil
 		r.issueRows = map[string][]int{}
 		for i, e := range c.IssueMap {
 			r.issueRows[e.Issue] = append(r.issueRows[e.Issue], i)

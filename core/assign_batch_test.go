@@ -1042,6 +1042,76 @@ func listedRowsRecords(n int) []Record {
 	return records
 }
 
+// sharedRowCombosRecords は R-new86 の B471 の形。P-0500 が cand の P-0001 / PR 1 を切り出し、P-0500 / PR 1 を切り出す子を
+// n 本置く (dup なら P-1001 が同じ「分岐元 | P-0500 / PR 1」を n 行書き、そうでなければ P-(1000+k) が 1 行ずつ書く)。F-9002 は
+// P-0500 の「PR 1、PR j」(j=2〜n+1) を n 行の実施の対応に書く (共有の行 PR 1 が、別々の組み合わせに入る)。
+func sharedRowCombosRecords(dup bool) func(n int) []Record {
+	return func(n int) []Record {
+		records := append(wideTail(), issueFlow(1)...)
+		records = append(records, widePlan("P-0001", "| 回収 | I-0001 | |\n", 1), widePlan("P-0500", "| 分岐元 | P-0001 / PR 1 | |\n", n+1))
+		if dup {
+			records = append(records, widePlan("P-1001", strings.Repeat("| 分岐元 | P-0500 / PR 1 | |\n", n), 1))
+		} else {
+			for k := 1; k <= n; k++ {
+				records = append(records, widePlan(fmt.Sprintf("P-%04d", 1000+k), "| 分岐元 | P-0500 / PR 1 | |\n", 1))
+			}
+		}
+		impl := ""
+		for j := 2; j <= n+1; j++ {
+			impl += fmt.Sprintf("| c1 | P-0500 | PR 1、PR %d | 実装 · 検証 |\n", j)
+		}
+		return append(records, implFlow(9002, impl)...)
+	}
+}
+
+// withdrawnRowRecords は R-new86 の B472 の形。F-0001 の起票 I-0001 の行は条件 c1〜cn を挙げ、置換表でどれも取り下げる。
+// I-0002 の行は取り下げていない条件 c(n+1) を扱う。P-k (1〜n) がどれも I-0001 を回収する (どれも、条件が取り下げ済みで断る)。
+func withdrawnRowRecords(n int) []Record {
+	var conds, ids, rep strings.Builder
+	for k := 1; k <= n+1; k++ {
+		fmt.Fprintf(&conds, "| c%d | a | |\n", k)
+		if k <= n {
+			if k > 1 {
+				ids.WriteString("、")
+			}
+			fmt.Fprintf(&ids, "c%d", k)
+			fmt.Fprintf(&rep, "| c%d | | | 要らない |\n", k)
+		}
+	}
+	records := wideTail()
+	records = append(records,
+		Record{ID: "I-0001", Name: "I-0001-x", Kind: KindIssue, Text: NewIssueText("I-0001", "x", "", "", "")},
+		Record{ID: "I-0002", Name: "I-0002-x", Kind: KindIssue, Text: NewIssueText("I-0002", "x", "", "", "")},
+		Record{ID: "F-0001", Name: "F-0001-x", Kind: KindFlow, Text: "# F-0001: x\n\n| 項目 | 値 |\n|---|---|\n\n" +
+			"## 完了条件\n\n| ID | 条件 | 備考 |\n|---|---|---|\n" + conds.String() + "\n" +
+			"## 起票の対応\n\n| 起票 | 条件 | 理由 | 確認 |\n|---|---|---|---|\n| I-0001 | " + ids.String() + " | 起票 | |\n" +
+			fmt.Sprintf("| I-0002 | c%d | 起票 | |\n\n", n+1) +
+			"## 置換\n\n2026-12-13 担当: 要らない\n\n| 元の条件 | 先のフロー | 先の条件 | 取り下げ理由 |\n|---|---|---|---|\n" + rep.String() + "\n" +
+			"## 実施の対応\n\n| 条件 | 対象 | 行 | 役割 |\n|---|---|---|---|\n"})
+	for k := 1; k <= n; k++ {
+		records = append(records, widePlan(fmt.Sprintf("P-%04d", k), "| 回収 | I-0001 | |\n", 1))
+	}
+	return records
+}
+
+// 実装の行が挙げた行に区切りの文字 (NUL) が入っても、別の実装の行と取り違えない (R-new86 の B470)。P-0001 が I-0001 を回収し、
+// P-1001 は P-0001 / PR 1 と P-0500 / PR 1 を切り出す。F-0002 は P-0500 の 1 行「PR 1\x00PR 2」(どの子も切り出していない) を、
+// F-0003 は P-0500 の「PR 1、PR 2」を実装する。F-0003 の範囲が P-1001 に届くので、P-0001 の回収は F-0003 を挙げて断る。
+func TestAssignFlowsRowListWithSeparatorSameAsSequential(t *testing.T) {
+	records := append(issueFlow(1), widePlan("P-0001", "| 回収 | I-0001 | |\n", 1), widePlan("P-0500", "", 2),
+		widePlan("P-1001", "| 分岐元 | P-0001 / PR 1 | |\n| 分岐元 | P-0500 / PR 1 | |\n", 1))
+	records = append(records, implFlow(2, "| c1 | P-0500 | PR 1\x00PR 2 | 実装 · 検証 |\n")...)
+	records = append(records, implFlow(3, "| c1 | P-0500 | PR 1、PR 2 | 実装 · 検証 |\n")...)
+	batch, err1 := AssignFlows(records, nil, nil, "")
+	seq, err2 := assignFlows(records, nil, nil, "", true)
+	if err1 != nil || err2 != nil || !reflect.DeepEqual(batch, seq) {
+		t.Fatalf("batch と sequential が違う\nbatch: %v %v %d\nseq: %v %v %d", err1, batch.Refusals, len(batch.Writes), err2, seq.Refusals, len(seq.Writes))
+	}
+	if len(batch.Refusals) != 1 || !strings.Contains(batch.Refusals[0], "F-0003") || len(batch.Writes) != 0 {
+		t.Fatalf("F-0003 を挙げて断らない: %v %d", batch.Refusals, len(batch.Writes))
+	}
+}
+
 // sharedRangeRefused は sharedRangeRecords と closedSharedRangeRecords の断り: I-0001 を F-7001 から F-(7000+n) のどれへ写すかを決めない 1 行。
 func sharedRangeRefused(n int, rs []string) bool {
 	return len(rs) == 1 && strings.Contains(rs[0], "F-7001 / F-7002") && strings.Contains(rs[0], fmt.Sprintf("F-%04d", 7000+n))
@@ -1052,7 +1122,8 @@ func sharedRangeRefused(n int, rs []string) bool {
 // 書いた本文のバイト数」の定数倍に収まり、結果は 1 本ずつの手順と同じ。形は、合流した後に分かれる分岐元 (B390。子か孫が親をもう 1 つ持つ形も: B400)・親の多い組を通る
 // フローが多い形 (B400)・届く cand が同じで入れ子だけが違う祖先 (B410)・親ごとに違う cand の組み合わせを持つ組を多くのフローが通る形と、
 // 鎖を掛け合わせた形 (B420)・段ごとに cand が増える鎖・親の行ごとの実装 (B392)・別々のフローの起票の回収 (B393)・多くのフローが
-// 同じ大きな範囲を実装する形 (切り出しの扇・鎖・閉じた Plan: B440)・実装の行に親の行をほとんど全部並べる形 (N460)。
+// 同じ大きな範囲を実装する形 (切り出しの扇・鎖・閉じた Plan: B440)・実装の行に親の行をほとんど全部並べる形 (N460)・
+// 共有の行を別々の組み合わせに挙げる形 (子の重ねた分岐元の行・別々の子: B471)・取り下げた条件を挙げる起票を多くの Plan が回収する形 (B472)。
 // contains を数えるので、重複除けを並びの見直しに戻すと二乗になって落ちる。
 func TestAssignFlowsMergeRowsOwnersScansProportional(t *testing.T) {
 	forms := []struct {
@@ -1100,6 +1171,15 @@ func TestAssignFlowsMergeRowsOwnersScansProportional(t *testing.T) {
 		{"閉じた Plan の大きな範囲を多くのフローが実装する", closedSharedRangeRecords, sharedRangeRefused},
 		{"実装の行に親の行をほとんど全部並べる", listedRowsRecords, func(n int, rs []string) bool {
 			return len(rs) == n && strings.Contains(rs[0], "F-3001") && strings.Contains(rs[n-1], fmt.Sprintf("F-%04d", 3000+n))
+		}},
+		{"共有の行を別々の組み合わせに挙げ、子が分岐元の行を重ねて書く", sharedRowCombosRecords(true), func(n int, rs []string) bool {
+			return len(rs) == 1 && strings.Contains(rs[0], "F-9002")
+		}},
+		{"共有の行を別々の組み合わせに挙げ、別々の子が同じ行を切り出す", sharedRowCombosRecords(false), func(n int, rs []string) bool {
+			return len(rs) == 1 && strings.Contains(rs[0], "F-9002")
+		}},
+		{"取り下げた条件を挙げる起票を多くの Plan が回収する", withdrawnRowRecords, func(n int, rs []string) bool {
+			return len(rs) == n && strings.Contains(rs[0], "取り下げた条件") && strings.Contains(rs[n-1], "F-0001")
 		}},
 	}
 	for _, f := range forms {
@@ -1336,7 +1416,7 @@ func TestLiftIndexImplORSameAsImplRanges(t *testing.T) {
 			f.WriteString("## 実施の対応\n\n| 条件 | 対象 | 行 | 役割 |\n|---|---|---|---|\n")
 			for k := 1 + rng.Intn(6); k > 0; k-- {
 				fmt.Fprintf(&f, "| %s | P-%04d | %s | %s |\n", pick("c1", "c2", "c1、c2", ""), 1+rng.Intn(nPlans+1),
-					pick("—", "PR 1", "PR 2", "PR 3", "PR 1、PR 2", "PR 1、PR 1", "PR 3、PR 2、PR 1", "PR 9"), pick(implVerify, "実装", "検証"))
+					pick("—", "PR 1", "PR 2", "PR 3", "PR 1、PR 2", "PR 1、PR 1", "PR 3、PR 2、PR 1", "PR 9", "PR 1\x00PR 2"), pick(implVerify, "実装", "検証"))
 			}
 			return ParseFlow(f.String(), "F-0001-x")
 		}
