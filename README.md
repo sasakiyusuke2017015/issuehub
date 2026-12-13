@@ -72,7 +72,20 @@ DB に直接繋ぐ管理の操作（`ISSUEHUB_DATABASE_URL` が要る）:
 ./issuehub serve
 ```
 
-`ISSUEHUB_ADDR`（既定 `:6020`）で待ち受ける。
+`ISSUEHUB_ADDR`（既定 `:6020`）で待ち受ける。口は `/api/v1/`（API）・`/mcp`（MCP）・`/hooks/gitea`（Gitea の webhook）の 3 つで、ほかは 404。
+
+forge（Gitea・GitHub）の PR の状態を取るときの環境変数（値はリポジトリに書かない）:
+
+| 環境変数 | 中身 |
+|---|---|
+| `ISSUEHUB_GITEA_URL` | Gitea の URL。無ければ Gitea のプロジェクトの照会は誤りになる |
+| `ISSUEHUB_GITEA_TOKEN` | Gitea を読むだけの token（空でもよい） |
+| `ISSUEHUB_GITHUB_TOKEN` | GitHub の pull request を読むだけの fine-grained token（空でもよい） |
+| `ISSUEHUB_GITHUB_API_URL` | GitHub の API の URL（既定 `https://api.github.com`） |
+| `ISSUEHUB_PR_POLL_MINUTES` | 定期の照会の間隔（分。既定 10。`0` で止める。起動の直後に 1 回流す） |
+| `ISSUEHUB_WEBHOOK_SECRET_<ID>` | プロジェクトの Gitea の webhook の秘密（`<ID>` はプロジェクトの ID の英字を大文字に、`-` を `_` にしたもの）。無いプロジェクトへの配信は 401 |
+
+GitHub の webhook は受けない（GitHub のプロジェクトは定期の照会だけで PR を取る）。
 
 ### 5. コマンドで読み書きする
 
@@ -93,7 +106,7 @@ export ISSUEHUB_TOKEN=<tokens create が出した値>
 | バイナリ自身 | `ISSUEHUB_DATABASE_URL` | `serve`・`migrate`・`version` |
 | API を引く（読む） | `ISSUEHUB_URL` | `records list / get / line / checkout / status`・`plans / issues / audits / flows / reviews list`・`backlog list`・`turn list`・`audit list`・`changesets list`・`reviews kit` |
 | API に書く | `ISSUEHUB_URL`・`ISSUEHUB_TOKEN` | `issues / plans / audits / flows / reviews new`・`records push`・`records row / step / decide / …`（記録への操作）・`notes add / promote / rm` |
-| 管理（DB に直接） | `ISSUEHUB_DATABASE_URL` | `projects create / import / export / parity / freeze / unfreeze / drop`・`tokens create / revoke / list` |
+| 管理（DB に直接） | `ISSUEHUB_DATABASE_URL` | `projects create / import / export / parity / freeze / unfreeze / drop`・`tokens create / revoke / list`・`prs sync`（PR の状態とマージ済みの PR の変更ファイルを forge から読み直す。forge の環境変数は `serve` と同じ） |
 
 記録の本文を編集する流れは、取り出して直して送る:
 
@@ -103,16 +116,20 @@ export ISSUEHUB_TOKEN=<tokens create が出した値>
 ./issuehub records push work -m "完了条件を足す"
 ```
 
-`dev parity`・`dev readmodel` は DB を使わない開発用（clone の 1 つの commit の記録を中核で導く）。
+`dev parity`・`dev readmodel` は DB を使わない開発用（clone の 1 つの commit の記録を中核で導く）。`dev sign-webhook --project <id> <file>` は、今のディレクトリの `./.env` の `ISSUEHUB_WEBHOOK_SECRET_<ID>` で webhook の本文の署名（`X-Gitea-Signature` の値）だけを出す。
 
 ## API
 
 `/api/v1/` の下。定義は [internal/api/openapi.json](internal/api/openapi.json) で、動いているサーバの `/api/v1/openapi.json` からも引ける。
 
-- 読む口（GET）は認証なし
+- 読む口（GET）は認証なし（API だけ。MCP は読む道具も token が要る）
 - 書く口（POST）は `Authorization: Bearer <token>`。token はプロジェクトごとで、範囲は `read` か `write`。token ごとに 1 分 600 回まで
 - 一覧は `limit`（既定 50・上限 100）と `cursor` でページ分けする
 - 誤りはどの状態の番号でも同じ形（`Error`）で返す
+
+MCP（`/mcp`）は Streamable HTTP でセッションを持たない（POST だけ）。認証は API と同じ token で、読む道具は `read`、書く道具は `write` の範囲が要り、回数の上限は API と合わせて数える。道具の入力の形は openapi.json の定義から作り、検査と誤りの `code` は API と同じ。
+
+Gitea の webhook（`/hooks/gitea`）は署名（`X-Gitea-Signature`）を確かめ、pull request の出来事を受けたら PR を forge から読み直して表を直す。同じ配信の ID（`X-Gitea-Delivery`）は 2 回目に何もしない。
 
 ## ディレクトリ
 
@@ -121,10 +138,14 @@ export ISSUEHUB_TOKEN=<tokens create が出した値>
 | [cmd/issuehub/](cmd/issuehub/) | コマンドの入口（サブコマンドの解釈・API を引く側） |
 | [core/](core/) | 記録の中核。Markdown の文書を読み、検査し、表と生成物を導く（DB を使わない） |
 | [internal/api/](internal/api/) | HTTP の API と OpenAPI の定義 |
-| [internal/store/](internal/store/) | DB への読み書き・取り込みと書き出し・番号・token |
+| [internal/store/](internal/store/) | DB への読み書き・取り込みと書き出し・番号・token・PR の状態の写し |
+| [internal/forge/](internal/forge/) | Gitea と GitHub の PR を読む口と、webhook の署名 |
+| [internal/prsync/](internal/prsync/) | PR の照会（定期の照会・`prs sync`・webhook を受けた読み直し） |
+| [internal/forgetest/](internal/forgetest/) | 試験の偽の Gitea と偽の GitHub |
 | [internal/db/](internal/db/) | migration の適用と、適用の前の dump |
 | [internal/readmodel/](internal/readmodel/)・[internal/parity/](internal/parity/) | 読み取りモデルの導出と、commit 済みの生成物との照合 |
 | [migrations/](migrations/) | 連番の SQL（バイナリに埋め込む） |
+| [fixtures/](fixtures/) | Plan の検証の手順で送る本文（書き込み・MCP・webhook） |
 | [tools/](tools/) | 照合の fixture を作るスクリプト（Node） |
 | [outputs/](outputs/README.md) | このリポジトリ自身の課題の記録（Plan・Review・起票・フロー） |
 
