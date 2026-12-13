@@ -5,8 +5,8 @@ ai_edu のセッションで進めていた issuehub の計画を、このリポ
 ## 流れ
 
 1. このリポジトリで P-0001 の計画レビューを APPROVE まで進める（計画 v48 で承認済み）
-2. P-0001 の実装計画（PR 1〜PR 6。PR 4 は [P-new-issuehub-storage-search](outputs/plans/P-new-issuehub-storage-search.md)、PR 6 は [P-new-issuehub-deploy-backup](outputs/plans/P-new-issuehub-deploy-backup.md)）を、このリポジトリの PR として作る
-3. build した issuehub を立て、ai_edu の記録を取り込んで切り替える（[P-new-issuehub-cutover](outputs/plans/P-new-issuehub-cutover.md) の PR 7・PR 8。ai_edu 側の PR）
+2. P-0001 の実装計画（PR 1〜PR 6。PR 4 は [P-0003](outputs/plans/P-0003-issuehub-storage-search.md)、PR 6 は [P-0004](outputs/plans/P-0004-issuehub-deploy-backup.md)）を、このリポジトリの PR として作る
+3. build した issuehub を立て、ai_edu の記録を取り込んで切り替える（[P-0002](outputs/plans/P-0002-issuehub-cutover.md) の PR 7・PR 8。ai_edu 側の PR）
 4. 続けて wanonwan の記録も issuehub に持たせる（P-0001 の「この後の段」。別の Plan）
 
 ## 移したもの
@@ -33,7 +33,7 @@ ai_edu のセッションで進めていた issuehub の計画を、このリポ
 - P-0001 の計画レビューは計画 v48 で承認済み。PR 3 の進み具合と指摘への対応は [P-0001](outputs/plans/P-0001-extract-issueflow.md) の進捗表（PR 3 の行）と判断ログが正
 - PR 3 はコードレビュー中。どのレビューの指摘を直しているか・次に誰のレビューを待つかは、P-0001 の進捗表（PR 3 の行）と判断ログを見る。別の製品（Codex）のコードレビューの起動は人の `/ask-codex`
 - 手元のブランチに未 push の commit がある（記録は仮の名前のまま）。push と PR の作成は人に確かめてから行い、push の直前に `pnpm issueflow assign` で番号を振る
-- 子 Plan の 3 本（[P-new-issuehub-storage-search](outputs/plans/P-new-issuehub-storage-search.md)・[P-new-issuehub-deploy-backup](outputs/plans/P-new-issuehub-deploy-backup.md)・[P-new-issuehub-cutover](outputs/plans/P-new-issuehub-cutover.md)）は計画レビューの前
+- 子 Plan の 3 本（[P-0003](outputs/plans/P-0003-issuehub-storage-search.md)・[P-0004](outputs/plans/P-0004-issuehub-deploy-backup.md)・[P-0002](outputs/plans/P-0002-issuehub-cutover.md)）は計画レビューの前
 
 ### 2. PR 2（マージ済み）
 
