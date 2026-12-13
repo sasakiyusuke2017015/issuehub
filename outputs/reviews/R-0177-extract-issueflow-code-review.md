@@ -14,7 +14,7 @@
 | 対象head SHA | 39b962af9027853e5306cb93a8ea0183823ebd6d |
 | 対象Plan SHA256 | b5626a5d74b10586c2fb89b6f6377b3cfbcc79aedd9a612b573b65887c6b1724（HEAD 39b962a の P-0001） |
 | 取得元 | ローカル worktree /home/sdt_op/issuehub |
-| 関連 PR |  |
+| 関連 PR | #6 |
 
 ## 系譜
 
