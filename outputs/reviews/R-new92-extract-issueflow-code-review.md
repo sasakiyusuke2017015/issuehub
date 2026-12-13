@@ -3,7 +3,7 @@
 | 項目 | 値 |
 |---|---|
 | レビュー ID | extract-issueflow-claude-code-review-77-c1fb02bb |
-| 作成日時 | 2026-12-14 01:00 JST |
+| 作成日時 | 2026-12-13 22:43 JST |
 | レビュアー | Claude Code（code-reviewer・Opus 5.5。同じ製品の途中のレビューで、最後の APPROVE に数えない。実装には関わっていない。レビュー 73・75 と同じレビュアー） |
 | ブランチ | `feature/extract-issueflow-pr3` |
 | 対象版 | c1fb02bb44378bcfe927dba66e734220f4a2c5d0 |
@@ -138,3 +138,4 @@ verdict: APPROVE
 - N531 の起票: I-new-radix-order-small-union-constant
 - 上の表の 1・2 回目のように ./... が 1 回で揃わない件は、次の検査の実行で 1 回で揃った
 - 検査（04eab75c・2026-12-13 23:02〜23:30 JST・始める前にほかの重い実行が無いことを確かめた）: gofmt は空、`go build ./...`・`go vet ./...`（GOOS=windows・darwin も）は成功。`go test -count=1 -race` は api 176 秒・core 602 秒・cmd 185 秒・store 400 秒で緑。`go test -count=1 ./...`（DB と ai_edu の環境変数あり）は 1 回の実行で全 package が緑: `cmd/issuehub` 298 秒・`core` 63 秒・`internal/api` 94 秒・`internal/db` 93 秒・`internal/parity` 8 秒・`internal/store` 572 秒（飛んだのは `TestServeSigtermChild` だけ。`TestMemoWritesSameAsRereading` 179 秒・ai_edu の記録での起票は温め後 0.93・0.70・0.71 秒）。ai_edu の記録（243759e4）を読む確かめで、書かずに断った Plan・起票・フローは 0/435・0/732・0/702
+- 作成日時だけを、2026-12-14 01:00 JST から 2026-12-13 22:43 JST（取り込む前のファイルの最終更新）に直した。判定と指摘の本文は変えていない。元の値は取り込みの commit（2026-12-13 23:00 JST）より後で、番号は作成日時の順に振るので、そのままだと途中のレビューが Codex の v16 より後ろの番号になる
