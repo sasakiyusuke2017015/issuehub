@@ -24,7 +24,7 @@ func TestMergedPullsDuplicateInScanIsMoved(t *testing.T) {
 		1: {pr(3, same), pr(2, same)},
 		2: {pr(2, same), pr(9, older)},
 	}
-	page := func(_ context.Context, n int) (pullPage, error) { return pullPage{list: pages[n]}, nil }
+	page := func(_ context.Context, n int) (pullPage, error) { return pullPage{list: pages[n], total: -1}, nil }
 	if got, err := mergedPulls(context.Background(), page, "main", from, from.Add(48*time.Hour)); err == nil {
 		t.Fatalf("同じ番号が 2 度出た走査の結果を返した: %+v", got)
 	}
@@ -46,13 +46,13 @@ func TestMergedPullsPageShapes(t *testing.T) {
 		scan, reread map[int]pg // reread が nil なら読み直しも scan と同じ
 		want         int        // -1 は誤り
 	}{
-		"続きのある空のページ":          {scan: map[int]pg{1: {[]pullJSON{pr(1)}, true}, 2: {nil, true}}, want: -1},
-		"続きを示した次の空のページ":       {scan: map[int]pg{1: {[]pullJSON{pr(1)}, true}, 2: {nil, false}}, want: -1},
-		"続きを示さない次の空のページ":      {scan: map[int]pg{1: {[]pullJSON{pr(1)}, false}, 2: {nil, false}}, want: 1},
-		"縮んだページに続きがある":        {scan: map[int]pg{1: {[]pullJSON{pr(1)}, true}, 2: {[]pullJSON{pr(2)}, false}, 3: {nil, false}}, want: 2},
-		"Link の無いページの後も読む":    {scan: map[int]pg{1: {[]pullJSON{pr(1)}, false}, 2: {[]pullJSON{pr(2)}, false}, 3: {nil, false}}, want: 2},
-		"1 ページ目から続きのある空のページ":  {scan: map[int]pg{1: {nil, true}}, want: -1},
-		"読み直しで続きのある空のページになった": {scan: map[int]pg{1: {[]pullJSON{pr(1)}, false}, 2: {nil, false}}, reread: map[int]pg{1: {[]pullJSON{pr(1)}, true}, 2: {nil, false}}, want: -1},
+		"続きのある空のページ":          {scan: map[int]pg{1: {[]pullJSON{pr(1)}, true, -1}, 2: {nil, true, -1}}, want: -1},
+		"続きを示した次の空のページ":       {scan: map[int]pg{1: {[]pullJSON{pr(1)}, true, -1}, 2: {nil, false, -1}}, want: -1},
+		"続きを示さない次の空のページ":      {scan: map[int]pg{1: {[]pullJSON{pr(1)}, false, -1}, 2: {nil, false, -1}}, want: 1},
+		"縮んだページに続きがある":        {scan: map[int]pg{1: {[]pullJSON{pr(1)}, true, -1}, 2: {[]pullJSON{pr(2)}, false, -1}, 3: {nil, false, -1}}, want: 2},
+		"Link の無いページの後も読む":    {scan: map[int]pg{1: {[]pullJSON{pr(1)}, false, -1}, 2: {[]pullJSON{pr(2)}, false, -1}, 3: {nil, false, -1}}, want: 2},
+		"1 ページ目から続きのある空のページ":  {scan: map[int]pg{1: {nil, true, -1}}, want: -1},
+		"読み直しで続きのある空のページになった": {scan: map[int]pg{1: {[]pullJSON{pr(1)}, false, -1}, 2: {nil, false, -1}}, reread: map[int]pg{1: {[]pullJSON{pr(1)}, true, -1}, 2: {nil, false, -1}}, want: -1},
 	} {
 		calls := map[int]int{}
 		page := func(_ context.Context, n int) (pullPage, error) {
@@ -87,6 +87,27 @@ func TestHasNextPage(t *testing.T) {
 		}
 		if got := hasNextPage(h); got != want {
 			t.Errorf("%q = %v", link, got)
+		}
+	}
+}
+
+// 総件数 (X-Total-Count) は、無ければ手がかりなし (-1)。あるのに 0 以上の整数 1 つでなければ応答の形の誤り。
+func TestTotalCount(t *testing.T) {
+	for name, c := range map[string]struct {
+		values []string
+		want   int
+		bad    bool
+	}{
+		"無い": {nil, -1, false}, "0": {[]string{"0"}, 0, false}, "120": {[]string{" 120 "}, 120, false},
+		"数でない": {[]string{"abc"}, 0, true}, "負": {[]string{"-1"}, 0, true}, "空": {[]string{""}, 0, true}, "2 つ": {[]string{"1", "2"}, 0, true},
+	} {
+		h := http.Header{}
+		for _, v := range c.values {
+			h.Add("X-Total-Count", v)
+		}
+		got, err := totalCount(h)
+		if (err != nil) != c.bad || (!c.bad && got != c.want) {
+			t.Errorf("%s: %d %v", name, got, err)
 		}
 	}
 }

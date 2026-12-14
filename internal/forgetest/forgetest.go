@@ -36,6 +36,8 @@ type Server struct {
 	MaxPage int
 	// ExtraTotal は X-Total-Count に足す件数 (forge が数えた総件数より一覧が少ない応答を作る)
 	ExtraTotal int
+	// PageTotal は X-Total-Count をページごとに変える (nil なら全件の数 + ExtraTotal。ページの間で総件数が食い違う応答を作る)
+	PageTotal func(page, total int) int
 	// NoLink は Link ヘッダを付けない (前段のプロキシが落とした応答)
 	NoLink bool
 	// AlwaysNext は最後のページの後も Link の rel="next" を付け続ける (空のページにも続きがあると言う応答)
@@ -350,9 +352,13 @@ func (s *Server) writePage(w http.ResponseWriter, req *http.Request, total int, 
 	}
 	if s.Kind == "gitea" {
 		s.mu.Lock()
-		extra := s.ExtraTotal
+		extra, pageTotal := s.ExtraTotal, s.PageTotal
 		s.mu.Unlock()
-		w.Header().Set("X-Total-Count", strconv.Itoa(total+extra))
+		n := total + extra
+		if pageTotal != nil {
+			n = pageTotal(page, n)
+		}
+		w.Header().Set("X-Total-Count", strconv.Itoa(n))
 	}
 	writeJSON(w, out)
 }

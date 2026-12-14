@@ -384,14 +384,20 @@ func TestMalformedReplyIsNotTaken(t *testing.T) {
 	}
 }
 
-// forge が一覧の途中のページを、続きの情報と食い違う空の配列で返したら (Gitea は続きがあると言う空のページ、GitHub は前のページが
-// 続きを示した後の空のページ)、走査でも読み直しでも同じ応答が来ても一覧の末尾と読まず、その期間を取り終えた扱いにしない。
-// 次の正常な照会で、空のページの先にあった PR の変更ファイルが入る。
+// forge が一覧の途中のページを、「全部取れたか」の手がかりと食い違う空の配列で返したら (Gitea は続きがあると言う空のページ、
+// GitHub は前のページが続きを示した後の空のページ、Link の落ちた Gitea は総件数 (X-Total-Count) に満たない空のページ)、
+// 走査でも読み直しでも同じ応答が来ても一覧の末尾と読まず、その期間を取り終えた扱いにしない。
+// 次の正常な照会で (Link は落ちたままでも)、空のページの先にあった PR の変更ファイルが入る。
 func TestEmptyListPageIsNotTaken(t *testing.T) {
-	for _, kind := range []string{"gitea", "github"} {
-		t.Run(kind, func(t *testing.T) {
+	for _, c := range []struct {
+		kind   string
+		noLink bool
+	}{{"gitea", false}, {"github", false}, {"gitea", true}} {
+		kind := c.kind
+		t.Run(fmt.Sprintf("%s noLink=%v", kind, c.noLink), func(t *testing.T) {
 			e := newEnv(t)
 			srv := map[string]*forgetest.Server{"gitea": e.gitea, "github": e.github}[kind]
+			srv.NoLink = c.noLink
 			e.project(t, "p", kind, "o/r")
 			plan := e.addPlan(t, "p", planBody("2026-11-01 10:00 JST", filesSection, "| PR | PR 1 | 試しの実装 | 未着手 | — |\n"))
 			base := time.Date(2026, 11, 10, 0, 0, 0, 0, time.UTC)
