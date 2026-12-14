@@ -93,6 +93,8 @@ type server struct {
 	store  *store.Store
 	log    *slog.Logger
 	limits *limiter
+	// origins は MCP の口が受ける Origin (scheme://host[:port] を小文字で)。空なら Origin の付いた要求をすべて断る
+	origins map[string]bool
 }
 
 // New は API の口を返す。読む口 (GET) は認証なし、書く口 (POST) は token が要る。

@@ -15,7 +15,8 @@ const usage = `使い方:
     issuehub serve                     サーバを動かす (ISSUEHUB_DATABASE_URL・ISSUEHUB_ADDR (既定 :6020))。API (/api/v1/)・MCP (/mcp)・
                                        Gitea の webhook (/hooks/gitea。秘密は ISSUEHUB_WEBHOOK_SECRET_<プロジェクトの ID>) を配り、
                                        ISSUEHUB_PR_POLL_MINUTES (既定 10。0 で止める) ごとに PR の状態を照会する
-                                       (ISSUEHUB_GITEA_URL・ISSUEHUB_GITEA_TOKEN・ISSUEHUB_GITHUB_TOKEN)
+                                       (ISSUEHUB_GITEA_URL・ISSUEHUB_GITEA_TOKEN・ISSUEHUB_GITHUB_TOKEN)。MCP がブラウザのページから
+                                       受ける Origin は ISSUEHUB_MCP_ORIGINS (既定は空で、Origin の付いた要求を断る)
     issuehub migrate                   未適用の migration を流す (ISSUEHUB_DATABASE_URL・ISSUEHUB_BACKUP_DIR)
     issuehub version                   自分の版と、ISSUEHUB_URL があればサーバの版を出す
 

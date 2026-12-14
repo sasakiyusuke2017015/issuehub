@@ -46,7 +46,7 @@ func newRoutes(t *testing.T, spec store.ProjectSpec) *routesEnv {
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
-	e := &routesEnv{st: st, gitea: forgetest.New(t, "gitea"), logs: &syncBuffer{}, secret: map[string]string{}, limits: newLimiter()}
+	e := &routesEnv{st: st, gitea: forgetest.New(t, "gitea"), logs: &syncBuffer{}, secret: map[string]string{OriginsEnv: "https://board.example:6010"}, limits: newLimiter()}
 	e.importSample(t, spec)
 	log := slog.New(slog.NewTextHandler(e.logs, nil))
 	sy := &prsync.Syncer{Store: st, Forges: map[string]forge.Client{"gitea": forge.NewGitea(e.gitea.URL, "", nil)}, Log: log}
@@ -302,13 +302,13 @@ func TestMCPWriteRacingFreeze(t *testing.T) {
 	}
 }
 
-func (e *routesEnv) rpcWith(t *testing.T, token, body string, headers map[string]string) rpcReply {
+func (e *routesEnv) rpcWith(t *testing.T, token, body string, headers http.Header) rpcReply {
 	t.Helper()
 	req, _ := http.NewRequest("POST", e.srv.URL+"/mcp", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+token)
-	for k, v := range headers {
-		req.Header.Set(k, v)
+	for k, vs := range headers {
+		req.Header[k] = vs
 	}
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -322,8 +322,9 @@ func (e *routesEnv) rpcWith(t *testing.T, token, body string, headers map[string
 }
 
 // JSON-RPC の id は文字列か整数だけ (null・真偽値・オブジェクト・配列・小数は -32600 で実行しない)。id の無い要求は
-// notifications/ の知らせだけ 202 で、ほかは 400 (実行しない)。別のサイトの Origin は 403。MCP-Protocol-Version は
-// 付けなくてよく、付けたら受ける版だけ。
+// notifications/ の知らせだけ 202 で、ほかは 400 (実行しない)。Origin は配備が信頼する一覧 (ISSUEHUB_MCP_ORIGINS) にあるときだけ
+// 受け、要求の Host と同じでも一覧に無ければ 403 (DNS の付け替え)。Origin を送らない要求は受ける。MCP-Protocol-Version は
+// 付けなくてよく、付けたら値が 1 つで受ける版のときだけ (空・複数は 400)。
 func TestMCPRequestEnvelope(t *testing.T) {
 	e := newRoutes(t, store.ProjectSpec{ID: "sample"})
 	w := e.token(t, "sample", "write")
@@ -355,16 +356,32 @@ func TestMCPRequestEnvelope(t *testing.T) {
 	}
 	ping := `{"jsonrpc":"2.0","id":1,"method":"ping"}`
 	host := strings.TrimPrefix(e.srv.URL, "http://")
+	h := func(kv ...string) http.Header {
+		out := http.Header{}
+		for i := 0; i < len(kv); i += 2 {
+			out[http.CanonicalHeaderKey(kv[i])] = append(out[http.CanonicalHeaderKey(kv[i])], kv[i+1])
+		}
+		return out
+	}
 	for name, c := range map[string]struct {
-		headers map[string]string
+		headers http.Header
 		status  int
 	}{
-		"同じ Origin":   {map[string]string{"Origin": "http://" + host}, 200},
-		"別の Origin":   {map[string]string{"Origin": "http://evil.example"}, 403},
-		"読めない Origin": {map[string]string{"Origin": "null"}, 403},
-		"受ける版":        {map[string]string{"MCP-Protocol-Version": "2025-06-18"}, 200},
-		"受けない版":       {map[string]string{"MCP-Protocol-Version": "2024-11-05"}, 400},
-		"まとめた要求を受ける版": {map[string]string{"MCP-Protocol-Version": "2025-03-26"}, 400},
+		"Origin なし":              {h(), 200},
+		"信頼する Origin":            {h("Origin", "https://board.example:6010"), 200},
+		"信頼する Origin (大文字)":      {h("Origin", "HTTPS://Board.Example:6010"), 200},
+		"Host と同じだが信頼しない Origin": {h("Origin", "http://"+host), 403},
+		"別の Origin":              {h("Origin", "http://evil.example"), 403},
+		"信頼する host で別の scheme":   {h("Origin", "http://board.example:6010"), 403},
+		"読めない Origin":            {h("Origin", "null"), 403},
+		"空の Origin":              {h("Origin", ""), 403},
+		"2 つの Origin":            {h("Origin", "https://board.example:6010", "Origin", "http://evil.example"), 403},
+		"受ける版":                   {h("MCP-Protocol-Version", "2025-06-18"), 200},
+		"受けない版":                  {h("MCP-Protocol-Version", "2024-11-05"), 400},
+		"まとめた要求を受ける版":            {h("MCP-Protocol-Version", "2025-03-26"), 400},
+		"空の版":                    {h("MCP-Protocol-Version", ""), 400},
+		"2 つの版":                  {h("MCP-Protocol-Version", "2025-06-18", "MCP-Protocol-Version", "2025-11-25"), 400},
+		"カンマで並べた版":               {h("MCP-Protocol-Version", "2025-06-18, 2025-11-25"), 400},
 	} {
 		if r := e.rpcWith(t, w, ping, c.headers); r.status != c.status {
 			t.Errorf("%s: %d %s", name, r.status, r.raw)
@@ -548,5 +565,28 @@ func TestToolPayloadKeepsText(t *testing.T) {
 	b, err := toolPayload(map[string]json.RawMessage{"body": json.RawMessage(`"<a>&<b>"`)})
 	if err != nil || string(b) != `{"body":"<a>&<b>"}` {
 		t.Fatalf("本体 = %s %v", b, err)
+	}
+}
+
+// 信頼する Origin の一覧が空 (既定) なら、Origin の付いた要求はどれも 403 (認証と本文の前に断る)。Origin の無い要求は通る。
+func TestMCPOriginsEmptyRejectsAllOrigins(t *testing.T) {
+	if got := parseOrigins(" https://a.example:6010,http://B.example  https://c.example/path ftp://d.example null "); len(got) != 2 || !got["https://a.example:6010"] || !got["http://b.example"] {
+		t.Fatalf("parseOrigins = %v", got)
+	}
+	h := newMCP(nil, slog.New(slog.NewTextHandler(io.Discard, nil)), newLimiter(), parseOrigins(""))
+	for _, origin := range []string{"http://127.0.0.1:6020", "https://board.example:6010"} {
+		req := httptest.NewRequest("POST", "http://127.0.0.1:6020/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))
+		req.Header.Set("Origin", origin)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != 403 {
+			t.Errorf("一覧が空で Origin %s: %d %s", origin, rec.Code, rec.Body)
+		}
+	}
+	req := httptest.NewRequest("POST", "http://127.0.0.1:6020/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != 401 {
+		t.Errorf("Origin なしは Origin の検査を通って認証で止まるはず: %d %s", rec.Code, rec.Body)
 	}
 }

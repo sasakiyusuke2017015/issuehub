@@ -45,7 +45,7 @@ func Routes(st *store.Store, sy *prsync.Syncer, getenv func(string) string, log 
 
 func routesWith(st *store.Store, sy *prsync.Syncer, getenv func(string) string, log *slog.Logger, limits *limiter) http.Handler {
 	apiHandler := newAPI(st, log, limits)
-	mcpHandler := newMCP(st, log, limits)
+	mcpHandler := newMCP(st, log, limits, parseOrigins(getenv(OriginsEnv)))
 	hooksHandler := NewHooks(st, sy, getenv, log)
 	// 外側に ServeMux を置かない (置くとパスの正規化の 307 が API の誤りの形より先に返る)
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {

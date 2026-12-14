@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"unicode"
 	"unicode/utf8"
 
 	"issuehub/internal/store"
@@ -224,10 +225,36 @@ func writeRPC(w http.ResponseWriter, status int, id json.RawMessage, result any,
 	writeJSON(w, status, body)
 }
 
-// newMCP は `/mcp` の口を返す。limits は API の口と同じものを渡す (Routes)。
-func newMCP(st *store.Store, log *slog.Logger, limits *limiter) http.Handler {
-	s := &server{store: st, log: log, limits: limits}
+// OriginsEnv は MCP の口が受ける Origin を並べる環境変数の名前 (空白かカンマで区切る。例 https://board.example:6010)。
+const OriginsEnv = "ISSUEHUB_MCP_ORIGINS"
+
+// newMCP は `/mcp` の口を返す。limits は API の口と同じものを渡す (Routes)。origins は受ける Origin (parseOrigins)。
+func newMCP(st *store.Store, log *slog.Logger, limits *limiter, origins map[string]bool) http.Handler {
+	s := &server{store: st, log: log, limits: limits, origins: origins}
 	return http.HandlerFunc(s.mcp)
+}
+
+// parseOrigins は空白かカンマで区切った Origin を読む。scheme が http か https で host のあるものだけを
+// scheme://host[:port] の小文字で持つ (パスなどの付いたもの・読めないものは捨てる。一致しないので断る側に倒れる)。
+func parseOrigins(list string) map[string]bool {
+	out := map[string]bool{}
+	for _, o := range strings.FieldsFunc(list, func(r rune) bool { return r == ',' || unicode.IsSpace(r) }) {
+		if key, ok := originKey(o); ok {
+			out[key] = true
+		}
+	}
+	return out
+}
+
+// originKey は Origin の値を scheme://host[:port] の小文字にする。Origin の形 (パス・query・利用者の情報の無い
+// http か https の URL) でなければ ok = false。
+func originKey(origin string) (string, bool) {
+	u, err := url.Parse(origin)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil ||
+		(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
+		return "", false
+	}
+	return strings.ToLower(u.Scheme + "://" + u.Host), true
 }
 
 func (s *server) mcp(w http.ResponseWriter, req *http.Request) {
@@ -241,18 +268,25 @@ func (s *server) mcp(w http.ResponseWriter, req *http.Request) {
 		s.fail(w, req, &store.Error{Status: 405, Code: "method_not_allowed", Message: req.Method + " はこの口に無い (POST だけ)"})
 		return
 	}
-	// 別のサイトのページからの要求を受けない: Origin があれば、その host が要求の Host と同じときだけ受ける
-	// (DNS の付け替えでは Origin と Host がそろうので止めない。その要求も token が無ければ 401)
-	if origin := req.Header.Get("Origin"); origin != "" {
-		if u, err := url.Parse(origin); err != nil || u.Host == "" || !strings.EqualFold(u.Host, req.Host) {
-			s.fail(w, req, &store.Error{Status: 403, Code: "forbidden", Message: "別のサイトからの要求は受けない (Origin: " + origin + ")"})
+	// ブラウザのページからの要求は、配備が信頼する Origin (ISSUEHUB_MCP_ORIGINS) からだけ受ける。要求の Host とは照らさない
+	// (DNS の付け替えでは Origin と Host が同じ攻撃者の名前でそろう)。一覧が空なら Origin の付いた要求をすべて断る。
+	// Origin を送らない要求 (curl・コマンド・MCP のクライアント) はブラウザからでないので受ける
+	if origins, ok := req.Header["Origin"]; ok {
+		key, valid := "", len(origins) == 1
+		if valid {
+			key, valid = originKey(origins[0])
+		}
+		if !valid || !s.origins[key] {
+			s.fail(w, req, &store.Error{Status: 403, Code: "forbidden", Message: "この Origin からの要求は受けない (" + strings.Join(origins, ", ") + ")"})
 			return
 		}
 	}
-	// 版のヘッダは付けなくてよい (curl などの手の要求)。付けたら受ける版だけ
-	if v := req.Header.Get("MCP-Protocol-Version"); v != "" && !slices.Contains(mcpVersions, v) {
-		s.fail(w, req, badRequest("MCP-Protocol-Version %q は受けない (%s)", v, strings.Join(mcpVersions, "・")))
-		return
+	// 版のヘッダは付けなくてよい (curl などの手の要求)。付けたら、値が 1 つで受ける版のときだけ受ける (空・複数は 400)
+	if versions, ok := req.Header["Mcp-Protocol-Version"]; ok {
+		if len(versions) != 1 || !slices.Contains(mcpVersions, versions[0]) {
+			s.fail(w, req, badRequest("MCP-Protocol-Version %q は受けない (%s を 1 つ)", strings.Join(versions, ", "), strings.Join(mcpVersions, "・")))
+			return
+		}
 	}
 	who, err := s.authenticate(req)
 	if err != nil {

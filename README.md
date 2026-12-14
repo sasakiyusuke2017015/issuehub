@@ -83,6 +83,7 @@ forge（Gitea・GitHub）の PR の状態を取るときの環境変数（値は
 | `ISSUEHUB_GITHUB_TOKEN` | GitHub の pull request を読むだけの fine-grained token（空でもよい） |
 | `ISSUEHUB_GITHUB_API_URL` | GitHub の API の URL（既定 `https://api.github.com`） |
 | `ISSUEHUB_PR_POLL_MINUTES` | 定期の照会の間隔（分。既定 10。`0` で止める。起動の直後に 1 回流す） |
+| `ISSUEHUB_MCP_ORIGINS` | MCP の口がブラウザのページから受ける `Origin`（`https://board.example:6010` の形。空白かカンマで区切る。既定は空で、`Origin` の付いた要求をすべて 403 にする） |
 | `ISSUEHUB_WEBHOOK_SECRET_<ID>` | プロジェクトの Gitea の webhook の秘密（`<ID>` はプロジェクトの ID の英字を大文字に、`-` を `_` にしたもの）。無いプロジェクトへの配信は 401 |
 
 GitHub の webhook は受けない（GitHub のプロジェクトは定期の照会だけで PR を取る）。
@@ -127,7 +128,7 @@ export ISSUEHUB_TOKEN=<tokens create が出した値>
 - 一覧は `limit`（既定 50・上限 100）と `cursor` でページ分けする
 - 誤りはどの状態の番号でも同じ形（`Error`）で返す
 
-MCP（`/mcp`）は Streamable HTTP でセッションを持たない（POST だけ。まとめた要求（配列）は受けない）。受ける版は `2025-06-18` と `2025-11-25` で、`MCP-Protocol-Version` は付けなくてよく、付けたらこの 2 つだけを受ける（ほかは 400）。`Origin` があれば、その host が要求の `Host` と同じときだけ受ける（違えば 403）。JSON-RPC の `id` は文字列か整数で、`id` の無い要求は `notifications/` の知らせだけを 202 で受ける（ほかは 400）。認証は API と同じ token で、読む道具は `read`、書く道具は `write` の範囲が要り、回数の上限は API と合わせて数える。道具の入力の形は openapi.json の定義から作り、保存のときの検査と誤りの `code` は API と同じ。入口の検査は次が API と違う:
+MCP（`/mcp`）は Streamable HTTP でセッションを持たない（POST だけ。まとめた要求（配列）は受けない）。受ける版は `2025-06-18` と `2025-11-25` で、`MCP-Protocol-Version` は付けなくてよく、付けたら値が 1 つでこの 2 つのどちらかのときだけ受ける（ほかと空・複数の値は 400）。`Origin` の付いた要求は、`ISSUEHUB_MCP_ORIGINS` に並べた `Origin` からだけ受ける（要求の `Host` とは照らさない。一覧に無ければ 403、一覧が空なら `Origin` の付いた要求はすべて 403）。`Origin` を送らない要求（curl・コマンド・MCP のクライアント）は受ける。JSON-RPC の `id` は文字列か整数で、`id` の無い要求は `notifications/` の知らせだけを 202 で受ける（ほかは 400）。認証は API と同じ token で、読む道具は `read`、書く道具は `write` の範囲が要り、回数の上限は API と合わせて数える。道具の入力の形は openapi.json の定義から作り、保存のときの検査と誤りの `code` は API と同じ。入口の検査は次が API と違う:
 
 - MCP は引数のどこかに `null` があれば 400 にする（既定にするなら欄を省く）。API の本文の `null` は、欄を省いたのと同じに扱う
 - 記録を作るときに `id` を入れると、MCP は 422（`id_assigned_by_server`）、API は 400 を返す
