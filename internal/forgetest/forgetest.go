@@ -47,6 +47,13 @@ type Server struct {
 	replyHolds map[string]chan any // パスの断片 → 本文を決めた後で応答を止める (close で返す)
 	held       chan string
 	after      func(page int) // 閉じた PR の一覧の 1 ページを返した後に呼ぶ
+	rewrites   []rewrite
+}
+
+// rewrite は、要求の URI が match に当たる次の 1 つの応答の本文を fn で書き換える (状態と見出しはそのまま)。
+type rewrite struct {
+	match func(uri string) bool
+	fn    func(body []byte) []byte
 }
 
 // New は偽の forge を立てる (試験の終わりに止める)。
@@ -106,6 +113,14 @@ func (s *Server) FailNext(part string, n int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.fails[part] = n
+}
+
+// Rewrite は、要求の URI (パスと query) が match に当たる次の 1 つの応答の本文を fn で書き換える。状態 200 と見出し
+// (Link・X-Total-Count) はそのまま返す (forge か前段が形の違う本文を返した応答)。
+func (s *Server) Rewrite(match func(uri string) bool, fn func(body []byte) []byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.rewrites = append(s.rewrites, rewrite{match, fn})
 }
 
 // Hold は、パスに part を含む要求の応答を止める。返した関数を呼ぶと止めた応答を返す。Held は止めた要求が届くのを待つ。
@@ -193,6 +208,14 @@ func (s *Server) serve(w http.ResponseWriter, req *http.Request) {
 			delete(s.replyHolds, part)
 		}
 	}
+	var rw func([]byte) []byte
+	for i, r := range s.rewrites {
+		if r.match(full) {
+			rw = r.fn
+			s.rewrites = append(s.rewrites[:i:i], s.rewrites[i+1:]...)
+			break
+		}
+	}
 	fail := false
 	for part, n := range s.fails {
 		if n > 0 && strings.Contains(full, part) {
@@ -207,6 +230,16 @@ func (s *Server) serve(w http.ResponseWriter, req *http.Request) {
 	}
 	if fail {
 		http.Error(w, "偽の forge の失敗", http.StatusInternalServerError)
+		return
+	}
+	if rw != nil {
+		rec := httptest.NewRecorder()
+		s.reply(rec, req, path)
+		for k, v := range rec.Header() {
+			w.Header()[k] = v
+		}
+		w.WriteHeader(rec.Code)
+		w.Write(rw(rec.Body.Bytes()))
 		return
 	}
 	if replyHold != nil {

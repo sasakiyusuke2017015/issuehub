@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -325,6 +326,55 @@ func TestFailedRangeIsRetried(t *testing.T) {
 			}
 			if rep := e.sync(t, "p", false); rep.FailedRanges != 0 || rep.Ranges != 1 {
 				t.Fatalf("取り直し = %+v", rep)
+			}
+			if a, b := e.suspects(t, "p"); !hasSuspect(a, "overlap", plan, 50) || !hasSuspect(b, "overlap", plan, 50) {
+				t.Fatalf("取り直した後の候補: %+v %+v", a, b)
+			}
+		})
+	}
+}
+
+// forge が一覧の途中のページを 200 の null で返したら、一覧の末尾と読まずにその期間を取り終えた扱いにせず、次の照会で取り直す。
+// PR 1 本を null で返したら閉じた PR と読まずに状態を入れない。
+func TestMalformedReplyIsNotTaken(t *testing.T) {
+	for _, kind := range []string{"gitea", "github"} {
+		t.Run(kind, func(t *testing.T) {
+			e := newEnv(t)
+			srv := map[string]*forgetest.Server{"gitea": e.gitea, "github": e.github}[kind]
+			e.project(t, "p", kind, "o/r")
+			plan := e.addPlan(t, "p", planBody("2026-11-01 10:00 JST", filesSection, "| PR | PR 1 | 試しの実装 | 実装中 | #300 |\n"))
+			base := time.Date(2026, 11, 10, 0, 0, 0, 0, time.UTC)
+			for i := 1; i <= 120; i++ {
+				at := base.Add(time.Duration(i) * time.Minute)
+				srv.Put("o/r", forgetest.PR{Number: i, State: "closed", MergedAt: &at, Files: []string{"other.go"}})
+			}
+			// 50 は一覧の最後 (更新の一番古い) にいる。2 ページ目の null を末尾と読むと抜ける
+			srv.Put("o/r", forgetest.PR{Number: 50, State: "closed", MergedAt: &base, Files: []string{"web/a.go", "web/b.go", "web/c.go"}})
+			srv.Put("o/r", forgetest.PR{Number: 300, State: "open"})
+			null := func([]byte) []byte { return []byte("null") }
+			srv.Rewrite(func(u string) bool {
+				return strings.Contains(u, "/pulls?") && regexp.MustCompile(`[?&]page=2(&|$)`).MatchString(u)
+			}, null)
+			srv.Rewrite(func(u string) bool { return strings.HasSuffix(u, "/pulls/300") }, null)
+			_, prVersion := e.versions(t, "p")
+			rep := e.sync(t, "p", false)
+			if rep.FailedRanges != 1 || rep.Ranges != 0 || fmt.Sprint(rep.Failed) != "[300]" || len(rep.Read) != 0 {
+				t.Fatalf("照会 = %+v", rep)
+			}
+			if pr, err := e.s.GetPR(ctx, "p", 300); err != nil || pr.State != core.PRUnfetched {
+				t.Fatalf("#300 = %+v %v", pr, err)
+			}
+			if _, pv := e.versions(t, "p"); pv != prVersion {
+				t.Fatalf("形の違う応答で prVersion %d → %d", prVersion, pv)
+			}
+			if a, _ := e.suspects(t, "p"); len(a) != 0 {
+				t.Fatalf("形の違う応答で候補: %+v", a)
+			}
+			if rep := e.sync(t, "p", false); rep.FailedRanges != 0 || rep.Ranges != 1 || fmt.Sprint(rep.Read) != "[300]" {
+				t.Fatalf("取り直し = %+v", rep)
+			}
+			if pr, _ := e.s.GetPR(ctx, "p", 300); pr.State != core.PROpen {
+				t.Fatalf("取り直した #300 = %+v", pr)
 			}
 			if a, b := e.suspects(t, "p"); !hasSuspect(a, "overlap", plan, 50) || !hasSuspect(b, "overlap", plan, 50) {
 				t.Fatalf("取り直した後の候補: %+v %+v", a, b)

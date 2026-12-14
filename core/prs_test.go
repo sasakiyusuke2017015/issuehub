@@ -314,3 +314,42 @@ func TestMergedIndexMatchesFileMatches(t *testing.T) {
 		}
 	}
 }
+
+// 起票がすべて やらない のフロー (取り下げ) は、同じ PR を実施の対応に持っていても「済んでいる疑い」のフローと起票に出さない。
+// 進行中のフローは出す。audit と backlog の一覧は同じ候補を使う。
+func TestSuspectFlowsSkipRefused(t *testing.T) {
+	plan, _ := prsFixture(t)
+	plan = strings.Replace(plan, "| PR | PR 1 | 管理者の下限 | 未着手 | — |", "| PR | PR 1 | 管理者の下限 | 実装中 | #998 |", 1)
+	// backlog に載せるため検証行を足す (固定データの P-0340 は PR 2 の節だけを写していて検証行が無い)
+	plan = strings.Replace(plan, "| PR | PR 2 | admin.csv を users.csv に統合 | 未着手 | — |", "| PR | PR 2 | admin.csv を users.csv に統合 | 未着手 | — |\n| 検証 | 対象なし | — | スキップ | 試し |", 1)
+	issue := func(id, state string) string {
+		return "# " + id + ": x\n\n| 項目 | 値 |\n|---|---|\n| 優先度 | P2 |\n| 状態 | " + state + " |\n| 作成日時 | 2026-10-29 04:00 JST |\n\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n"
+	}
+	flow := func(id, issueID string) string {
+		return "# " + id + ": x\n\n| 項目 | 値 |\n|---|---|\n| 優先度 | P2 |\n| 状態 |  |\n| 担当 |  |\n| 作成日時 | 2026-10-29 04:00 JST |\n\n" +
+			"## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n\n## 完了条件\n\n| ID | 条件 | 備考 |\n|---|---|---|\n| c1 | x |  |\n\n" +
+			"## 起票の対応\n\n| 起票 | 条件 | 理由 | 確認 |\n|---|---|---|---|\n| " + issueID + " | c1 | 起票 |  |\n\n" +
+			"## 実施の対応\n\n| 条件 | 対象 | 行 | 役割 |\n|---|---|---|---|\n| c1 | #998 |  | 検証 |\n"
+	}
+	at := pr999At
+	lc, err := NewLineContext(Input{Records: []Record{
+		{ID: "P-0340", Name: "P-0340-admin-floor", Kind: KindPlan, Text: plan},
+		{ID: "F-0001", Name: "F-0001-admin-floor", Kind: KindFlow, Text: prsFlow},
+		{ID: "F-0002", Name: "F-0002-live", Kind: KindFlow, Text: flow("F-0002", "I-0300")},
+		{ID: "F-0003", Name: "F-0003-refused", Kind: KindFlow, Text: flow("F-0003", "I-0301")},
+		{ID: "I-0300", Name: "I-0300-live", Kind: KindIssue, Text: issue("I-0300", "")},
+		{ID: "I-0301", Name: "I-0301-refused", Kind: KindIssue, Text: issue("I-0301", "やらない")},
+	}, PRs: &PRView{Forge: true, States: map[int]PRInfo{998: {State: PRMerged, MergedAt: &at}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := lc.Backlog()
+	for name, list := range map[string][]Suspect{"audit": lc.Suspects(), "backlog": b.Suspects} {
+		if len(list) != 1 || list[0].PR != 998 {
+			t.Fatalf("%s の候補 = %+v", name, list)
+		}
+		if s := list[0]; !reflect.DeepEqual(s.Flows, []string{"F-0002"}) || !reflect.DeepEqual(s.Issues, []string{"I-0300"}) {
+			t.Errorf("%s のフローと起票 = %v %v", name, s.Flows, s.Issues)
+		}
+	}
+}

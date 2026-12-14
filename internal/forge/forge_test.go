@@ -2,8 +2,10 @@ package forge_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -290,5 +292,117 @@ func TestGiteaShrunkPagesWithoutLinkIsError(t *testing.T) {
 	srv.Put("o/r", forgetest.PR{Number: 7, State: "open", Files: files})
 	if got, err := forge.NewGitea(srv.URL, "", nil).PullFiles(ctx, "o/r", 7); err == nil {
 		t.Errorf("Link の無い縮んだページで %d 件を返した", len(got))
+	}
+}
+
+// page2 は、パスに part を含み 2 ページ目を求める要求に当たる。
+func page2(part string) func(uri string) bool {
+	re := regexp.MustCompile(`[?&]page=2(&|$)`)
+	return func(uri string) bool { return strings.Contains(uri, part) && re.MatchString(uri) }
+}
+
+func raw(s string) func([]byte) []byte { return func([]byte) []byte { return []byte(s) } }
+
+// editItems は一覧の応答の先頭の要素を fn で書き換える。
+func editItems(fn func(m map[string]any)) func([]byte) []byte {
+	return func(b []byte) []byte {
+		var list []map[string]any
+		if err := json.Unmarshal(b, &list); err != nil || len(list) == 0 {
+			panic(fmt.Sprintf("一覧でない応答: %s", b))
+		}
+		fn(list[0])
+		out, _ := json.Marshal(list)
+		return out
+	}
+}
+
+// editObject は PR 1 本の応答を fn で書き換える。
+func editObject(fn func(m map[string]any)) func([]byte) []byte {
+	return func(b []byte) []byte {
+		var m map[string]any
+		if err := json.Unmarshal(b, &m); err != nil {
+			panic(fmt.Sprintf("オブジェクトでない応答: %s", b))
+		}
+		fn(m)
+		out, _ := json.Marshal(m)
+		return out
+	}
+}
+
+// forge が 200 で形の違う本文 (null・空のオブジェクト・配列のはずのオブジェクト・番号の無い PR・知らない状態・名前の無いファイル) を
+// 返したら、一覧の末尾や閉じた PR と読まずに取得の誤りにする。次の要求で正しい応答が来れば読める。
+func TestMalformedResponsesAreErrors(t *testing.T) {
+	from := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	to := from.Add(30 * 24 * time.Hour)
+	listCases := map[string]func([]byte) []byte{
+		"null":      raw("null"),
+		"空のオブジェクト":  raw("{}"),
+		"オブジェクト":    raw(`{"items":[]}`),
+		"要素が null":  raw("[null]"),
+		"要素が空":      raw("[{}]"),
+		"番号が 0":     editItems(func(m map[string]any) { m["number"] = 0 }),
+		"番号が無い":     editItems(func(m map[string]any) { delete(m, "number") }),
+		"状態が空":      editItems(func(m map[string]any) { m["state"] = "" }),
+		"知らない状態":    editItems(func(m map[string]any) { m["state"] = "draft" }),
+		"更新の時刻が無い":  editItems(func(m map[string]any) { delete(m, "updated_at") }),
+		"基準ブランチが無い": editItems(func(m map[string]any) { delete(m, "base") }),
+		"マージ済みでマージの時刻が無い": editItems(func(m map[string]any) { m["merged"], m["merged_at"] = true, nil }),
+	}
+	pullCases := map[string]func([]byte) []byte{
+		"null":      raw("null"),
+		"空のオブジェクト":  raw("{}"),
+		"配列":        raw("[]"),
+		"番号が 0":     editObject(func(m map[string]any) { m["number"] = 0 }),
+		"別の番号":      editObject(func(m map[string]any) { m["number"] = 3 }),
+		"状態が空":      editObject(func(m map[string]any) { m["state"] = "" }),
+		"知らない状態":    editObject(func(m map[string]any) { m["state"] = "merged" }),
+		"基準ブランチが無い": editObject(func(m map[string]any) { delete(m, "base") }),
+		"マージ済みでマージの時刻が無い": editObject(func(m map[string]any) { m["merged_at"] = nil }),
+	}
+	fileCases := map[string]func([]byte) []byte{
+		"null":     raw("null"),
+		"空のオブジェクト": raw("{}"),
+		"要素が null": raw("[null]"),
+		"名前が空":     raw(`[{"filename":""}]`),
+		"名前が無い":    raw(`[{"status":"added"}]`),
+	}
+	for name, c := range clients(t) {
+		for i := 1; i <= 120; i++ {
+			at := from.Add(time.Duration(i) * time.Hour)
+			c.srv.Put("o/r", forgetest.PR{Number: i, State: "closed", MergedAt: &at})
+		}
+		files := []string{}
+		for i := 0; i < 230; i++ {
+			files = append(files, fmt.Sprintf("f%03d", i))
+		}
+		at := from.Add(time.Hour)
+		c.srv.Put("o/r", forgetest.PR{Number: 200, State: "closed", MergedAt: &at, Files: files, UpdatedAt: from.Add(-time.Hour)})
+		for cname, fn := range listCases {
+			c.srv.Rewrite(page2("/pulls?"), fn)
+			if got, err := c.client.MergedPulls(ctx, "o/r", "main", from, to); err == nil {
+				t.Errorf("%s 一覧の 2 ページ目が%s: 誤りにならず %d 件", name, cname, len(got))
+			}
+			if got, err := c.client.MergedPulls(ctx, "o/r", "main", from, to); err != nil || len(got) != 121 {
+				t.Errorf("%s 一覧の%sの後: %d 件 %v", name, cname, len(got), err)
+			}
+		}
+		for cname, fn := range pullCases {
+			c.srv.Rewrite(func(u string) bool { return strings.HasSuffix(u, "/pulls/2") }, fn)
+			if pr, err := c.client.Pull(ctx, "o/r", 2); err == nil {
+				t.Errorf("%s PR が%s: 誤りにならず %+v", name, cname, pr)
+			}
+			if pr, err := c.client.Pull(ctx, "o/r", 2); err != nil || pr.State != "merged" {
+				t.Errorf("%s PR の%sの後: %+v %v", name, cname, pr, err)
+			}
+		}
+		for cname, fn := range fileCases {
+			c.srv.Rewrite(page2("/pulls/200/files"), fn)
+			if got, err := c.client.PullFiles(ctx, "o/r", 200); err == nil {
+				t.Errorf("%s 変更ファイルの 2 ページ目が%s: 誤りにならず %d 件", name, cname, len(got))
+			}
+			if got, err := c.client.PullFiles(ctx, "o/r", 200); err != nil || len(got) != 230 {
+				t.Errorf("%s 変更ファイルの%sの後: %d 件 %v", name, cname, len(got), err)
+			}
+		}
 	}
 }

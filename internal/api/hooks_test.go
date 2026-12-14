@@ -139,6 +139,27 @@ func TestGiteaHookForgeDown(t *testing.T) {
 	}
 }
 
+// forge が PR を 200 の null・空のオブジェクト・番号の無い PR で返したら、閉じた PR と読まずに 502 にし、状態も配信の ID も入れない。
+func TestGiteaHookMalformedPull(t *testing.T) {
+	for name, body := range map[string]string{"null": "null", "空のオブジェクト": "{}", "番号なし": `{"state":"closed","base":{"ref":"main"}}`} {
+		t.Run(name, func(t *testing.T) {
+			e := newHookEnv(t)
+			hook := hookBody("o/r", 5)
+			sig := forge.SignGitea([]byte(hookSecret), hook)
+			e.gitea.Rewrite(func(u string) bool { return strings.HasSuffix(u, "/pulls/5") }, func([]byte) []byte { return []byte(body) })
+			if code, raw := e.hook(t, "/hooks/gitea", hook, sig, "pull_request", "d-1"); code != 502 || !strings.Contains(raw, "forge_unavailable") {
+				t.Fatalf("形の違う応答: %d %s", code, raw)
+			}
+			if seen, _ := e.st.DeliverySeen(context.Background(), "g", "d-1"); seen || e.prState(t, "g", 5) != "unfetched" {
+				t.Fatalf("形の違う応答で配信の ID (%v) か状態 (%s) が入った", seen, e.prState(t, "g", 5))
+			}
+			if code, raw := e.hook(t, "/hooks/gitea", hook, sig, "pull_request", "d-1"); code != 200 || e.prState(t, "g", 5) != "merged" {
+				t.Fatalf("送り直し: %d %s", code, raw)
+			}
+		})
+	}
+}
+
 // 前の世代で署名を確かめた配信を、配信の ID を入れる前で止め、drop と同じ ID・同じリポジトリでの作り直しの後に再開すると、
 // 配信の ID が入らずに 202。新しい世代へ同じ配信の ID を送ると受け付けて PR を読み直す。
 func TestGiteaHookAcrossRecreate(t *testing.T) {

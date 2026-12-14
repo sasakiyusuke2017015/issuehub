@@ -127,7 +127,10 @@ export ISSUEHUB_TOKEN=<tokens create が出した値>
 - 一覧は `limit`（既定 50・上限 100）と `cursor` でページ分けする
 - 誤りはどの状態の番号でも同じ形（`Error`）で返す
 
-MCP（`/mcp`）は Streamable HTTP でセッションを持たない（POST だけ）。認証は API と同じ token で、読む道具は `read`、書く道具は `write` の範囲が要り、回数の上限は API と合わせて数える。道具の入力の形は openapi.json の定義から作り、検査と誤りの `code` は API と同じ。
+MCP（`/mcp`）は Streamable HTTP でセッションを持たない（POST だけ）。認証は API と同じ token で、読む道具は `read`、書く道具は `write` の範囲が要り、回数の上限は API と合わせて数える。道具の入力の形は openapi.json の定義から作り、保存のときの検査と誤りの `code` は API と同じ。入口の検査は次が API と違う:
+
+- MCP は引数のどこかに `null` があれば 400 にする（既定にするなら欄を省く）。API の本文の `null` は、欄を省いたのと同じに扱う
+- 記録を作るときに `id` を入れると、MCP は 422（`id_assigned_by_server`）、API は 400 を返す
 
 Gitea の webhook（`/hooks/gitea`）は署名（`X-Gitea-Signature`）を確かめ、pull request の出来事を受けたら PR を forge から読み直して表を直す。同じ配信の ID（`X-Gitea-Delivery`）は 2 回目に何もしない。
 

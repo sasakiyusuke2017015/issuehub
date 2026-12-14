@@ -3,6 +3,7 @@
 package forge
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -63,7 +64,9 @@ type httpDo struct {
 	client *http.Client
 }
 
-func (h httpDo) get(ctx context.Context, path string, q url.Values, v any) (http.Header, error) {
+// get は path を読み、本文の最上位が want ('[' か '{') のときだけ v に読む。200 の null・空の本文・別の形を誤りにする
+// (Go の復号は null を誤りにせず v を空のままにするので、一覧の null が「末尾」、PR の null が「閉じた PR」に読める)。
+func (h httpDo) get(ctx context.Context, path string, q url.Values, want byte, v any) (http.Header, error) {
 	u := strings.TrimRight(h.base, "/") + path
 	if len(q) > 0 {
 		u += "?" + q.Encode()
@@ -93,10 +96,24 @@ func (h httpDo) get(ctx context.Context, path string, q url.Values, v any) (http
 		io.Copy(io.Discard, io.LimitReader(res.Body, 1<<20))
 		return nil, fmt.Errorf("forge の API が %d を返した (%s)", res.StatusCode, path)
 	}
-	if err := json.NewDecoder(io.LimitReader(res.Body, 64<<20)).Decode(v); err != nil {
+	body, err := io.ReadAll(io.LimitReader(res.Body, 64<<20))
+	if err != nil {
+		return nil, fmt.Errorf("forge の API の応答が途中で切れた (%s): %w", path, err)
+	}
+	if t := bytes.TrimLeft(body, " \t\r\n"); len(t) == 0 || t[0] != want {
+		return nil, fmt.Errorf("forge の API の応答の形が違う (%s): %s を待った", path, shapeName(want))
+	}
+	if err := json.Unmarshal(body, v); err != nil {
 		return nil, fmt.Errorf("forge の API の応答が読めない (%s): %w", path, err)
 	}
 	return res.Header, nil
+}
+
+func shapeName(want byte) string {
+	if want == '[' {
+		return "配列"
+	}
+	return "オブジェクト"
 }
 
 func splitRepo(repo string) (string, string, error) {
@@ -126,13 +143,59 @@ type pullJSON struct {
 	ChangedFiles int `json:"changed_files"`
 }
 
+// check は forge の PR の欄がそろっているかを返す。listed は一覧の要素 (更新の時刻で走査を止めるので、更新の時刻も要る)。
+// 欠けた PR を読み替える (番号 0・状態の空を閉じた PR に・基準ブランチの空を別のブランチに) と、取れていないものを取れたと記録する。
+func (p pullJSON) check(listed bool) error {
+	switch {
+	case p.Number <= 0:
+		return errors.New("PR の番号が無い")
+	case p.State != "open" && p.State != "closed":
+		return fmt.Errorf("PR #%d の状態 %q を知らない", p.Number, p.State)
+	case p.Base.Ref == "":
+		return fmt.Errorf("PR #%d の基準ブランチが無い", p.Number)
+	case p.Merged && p.MergedAt == nil:
+		return fmt.Errorf("PR #%d はマージ済みなのにマージの時刻が無い", p.Number)
+	case listed && p.UpdatedAt == nil:
+		return fmt.Errorf("PR #%d の更新の時刻が無い", p.Number)
+	}
+	return nil
+}
+
+// readPull は PR 1 本を読み、欄がそろい番号が求めたものと同じときだけ返す。
+func readPull(ctx context.Context, h httpDo, path string, number int) (PR, error) {
+	var p pullJSON
+	if _, err := h.get(ctx, path, nil, '{', &p); err != nil {
+		return PR{}, err
+	}
+	if err := p.check(false); err != nil {
+		return PR{}, fmt.Errorf("forge の API の応答の形が違う (%s): %w", path, err)
+	}
+	if p.Number != number {
+		return PR{}, fmt.Errorf("forge の API の応答の形が違う (%s): #%d を求めて #%d が返った", path, number, p.Number)
+	}
+	return p.pr(), nil
+}
+
+// readPulls は閉じた PR の一覧の 1 ページを読み、どの要素も欄がそろっているときだけ返す。
+func readPulls(ctx context.Context, h httpDo, path string, q url.Values) ([]pullJSON, error) {
+	var list []pullJSON
+	if _, err := h.get(ctx, path, q, '[', &list); err != nil {
+		return nil, err
+	}
+	for _, p := range list {
+		if err := p.check(true); err != nil {
+			return nil, fmt.Errorf("forge の API の応答の形が違う (%s 第 %s ページ): %w", path, q.Get("page"), err)
+		}
+	}
+	return list, nil
+}
+
+// pr は check を通った PR を読む (状態は open・closed・merged)。
 func (p pullJSON) pr() PR {
 	out := PR{Number: p.Number, State: p.State, HeadSHA: p.Head.SHA, Base: p.Base.Ref, ChangedFiles: p.ChangedFiles}
 	// GitHub の一覧は merged を返さないので、マージの時刻があればマージ済みと読む
 	if p.Merged || p.MergedAt != nil {
 		out.State, out.MergedAt = "merged", p.MergedAt
-	} else if out.State != "open" {
-		out.State = "closed"
 	}
 	return out
 }
@@ -257,11 +320,7 @@ func (g *Gitea) Pull(ctx context.Context, repo string, number int) (PR, error) {
 	if err != nil {
 		return PR{}, err
 	}
-	var p pullJSON
-	if _, err := g.h.get(ctx, fmt.Sprintf("/repos/%s/%s/pulls/%d", owner, name, number), nil, &p); err != nil {
-		return PR{}, err
-	}
-	return p.pr(), nil
+	return readPull(ctx, g.h, fmt.Sprintf("/repos/%s/%s/pulls/%d", owner, name, number), number)
 }
 
 func (g *Gitea) MergedPulls(ctx context.Context, repo, base string, from, to time.Time) ([]Merged, error) {
@@ -270,10 +329,8 @@ func (g *Gitea) MergedPulls(ctx context.Context, repo, base string, from, to tim
 		return nil, err
 	}
 	return mergedPulls(ctx, func(ctx context.Context, n int) ([]pullJSON, error) {
-		var list []pullJSON
 		q := url.Values{"state": {"closed"}, "sort": {"recentupdate"}, "page": {strconv.Itoa(n)}, "limit": {strconv.Itoa(giteaPage)}}
-		_, err := g.h.get(ctx, fmt.Sprintf("/repos/%s/%s/pulls", owner, name), q, &list)
-		return list, err
+		return readPulls(ctx, g.h, fmt.Sprintf("/repos/%s/%s/pulls", owner, name), q)
 	}, base, from, to)
 }
 
@@ -308,11 +365,14 @@ func pullFiles(ctx context.Context, h httpDo, path, sizeKey string, size, number
 			Filename string `json:"filename"`
 		}
 		q := url.Values{"page": {strconv.Itoa(n)}, sizeKey: {strconv.Itoa(size)}}
-		header, err := h.get(ctx, path, q, &list)
+		header, err := h.get(ctx, path, q, '[', &list)
 		if err != nil {
 			return nil, nil, err
 		}
 		for _, f := range list {
+			if f.Filename == "" {
+				return nil, nil, fmt.Errorf("forge の API の応答の形が違う (%s 第 %d ページ): ファイルの名前が無い", path, n)
+			}
 			out = append(out, f.Filename)
 		}
 		if !hasNextPage(header) && len(list) < size {
@@ -363,11 +423,7 @@ func (g *GitHub) Pull(ctx context.Context, repo string, number int) (PR, error) 
 	if err != nil {
 		return PR{}, err
 	}
-	var p pullJSON
-	if _, err := g.h.get(ctx, fmt.Sprintf("/repos/%s/%s/pulls/%d", owner, name, number), nil, &p); err != nil {
-		return PR{}, err
-	}
-	return p.pr(), nil
+	return readPull(ctx, g.h, fmt.Sprintf("/repos/%s/%s/pulls/%d", owner, name, number), number)
 }
 
 func (g *GitHub) MergedPulls(ctx context.Context, repo, base string, from, to time.Time) ([]Merged, error) {
@@ -376,10 +432,8 @@ func (g *GitHub) MergedPulls(ctx context.Context, repo, base string, from, to ti
 		return nil, err
 	}
 	return mergedPulls(ctx, func(ctx context.Context, n int) ([]pullJSON, error) {
-		var list []pullJSON
 		q := url.Values{"state": {"closed"}, "base": {base}, "sort": {"updated"}, "direction": {"desc"}, "page": {strconv.Itoa(n)}, "per_page": {strconv.Itoa(githubPage)}}
-		_, err := g.h.get(ctx, fmt.Sprintf("/repos/%s/%s/pulls", owner, name), q, &list)
-		return list, err
+		return readPulls(ctx, g.h, fmt.Sprintf("/repos/%s/%s/pulls", owner, name), q)
 	}, base, from, to)
 }
 

@@ -517,12 +517,13 @@ func (ctx *LineContext) Suspects() []Suspect {
 }
 
 // prFlows は PR 番号 → その PR を `## 実施の対応` に持つ現行のフローと、そのフローの起票 (どちらも ID の順)。
+// 起票がすべて やらない のフロー (取り下げ) は出さない。
 func (ctx *LineContext) prFlows() func(int) ([]string, []string) {
 	flows := map[int][]string{}
 	issues := map[int][]string{}
 	for _, id := range ctx.Flows.Order {
 		c := ctx.Flows.ByID[id]
-		if c == nil || !isCurrentFlow(c) {
+		if c == nil || !isCurrentFlow(c) || allIssuesRefused(c, ctx.Issues) {
 			continue
 		}
 		for _, e := range c.PlanMap {
