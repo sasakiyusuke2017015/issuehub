@@ -1,0 +1,83 @@
+# Review: P-0001 PR 3b のコードレビュー（Codex）
+
+| 項目 | 値 |
+|---|---|
+| レビュー ID | extract-issueflow-codex-code-review-23-8694cc89 |
+| 作成日時 | 2026-12-15 02:24 JST |
+| レビュアー | Codex |
+| ブランチ | `feature/extract-issueflow-pr3b` |
+| 対象版 | 8694cc89575c565f8257f7030ae54141599bd4bb |
+| レビュー種別 | 実装 |
+| 対象行 | PR 3b |
+| 比較元 | origin/main（c934d716543ad0cebf58968f68a76e55b41084bd） |
+| 関連 PR |  |
+
+## 系譜
+
+| 関係 | 相手 | 備考 |
+|---|---|---|
+| 対象 | P-0001 | PR 3b の Codex の 6 回目・通しで 23 回目 |
+
+## 依頼
+
+コードレビューをしてください。P-0001 の PR 3b（MCP・Gitea の webhook・PR の状態の表・Gitea と GitHub の定期の照会）の実装です。
+- 作業ディレクトリは issuehub のリポジトリで、レビュー対象のブランチ feature/extract-issueflow-pr3b をチェックアウトした worktree です
+- 手順と観点は .claude/commands/issue-code-review.md に従ってください（ai_edu から写したルールです。ai_edu の構成（pnpm verify・apps/web・Gitea・develop など）を指す箇所は、このリポジトリ（GitHub・基準のブランチ main）に読み替えてください）
+- 対象: outputs/plans/P-0001-extract-issueflow.md の PR 3b。差分は git diff origin/main...8694cc89575c565f8257f7030ae54141599bd4bb -- . :!outputs です
+- 前回のレビュー: Codex の v22（BLOCKED・outputs/reviews/R-new11-extract-issueflow-code-review.md）。B1・B2・N1・N2 を直しました。直しの差分は git diff e581ae8c2a195f7884b1939967d06d9def04e486 70436059da221400b8fea7441900770f3311bb57 -- . :!outputs です。R-new11 の末尾の対応の節に、直し方・確かめ方・ページをめくる口の全部の表（空のページ・件数が上限より少ないのに続きがある・続きの情報が無いのに満杯・見出しの扱い）・試験があります
+- その後のレビュー: Claude Code の 85 回目（APPROVE・outputs/reviews/R-new12-extract-issueflow-code-review.md。実装者と同じ製品の途中のレビュー）。NICE-TO-HAVE の 3 件は直さずに起票しました（末尾の対応の節）
+- 直し方の要点:
+  - B1: PR の一覧のページも Link を読み、続きがあると言う空のページと、前のページが続きを示したのに空のページを、走査でも読み直しでも取得の誤りにする（期間を保存しない）。変更ファイルの一覧も同じ判定にそろえた。forge の中でページをめくる口は、PR の一覧と変更ファイルの 2 つ（Gitea と GitHub で 4 口）だけです。空のページまで読み進める・縮んだページ・Link の無いページの扱いは変えていません
+  - B2: MCP の Origin は要求の Host と照らさず、配備が信頼する Origin の一覧（環境変数 ISSUEHUB_MCP_ORIGINS。空白かカンマで区切った scheme://host[:port]。既定は空で、Origin の付いた要求はすべて 403）と照らす。Origin を送らない要求（検証 1e の curl・コマンド・MCP のクライアント）は受ける。README・コマンドの案内・P-0001 の判断ログの M5 の行を今の動きに合わせた（前回の記録整理の FOLLOW-UP）。openapi.json は MCP の見出しを書いていないので変えていません
+  - N1: turn list の確認待ちの人が読む行の取った時刻を JST で出す。JSON は RFC 3339 のまま
+  - N2: MCP-Protocol-Version は、見出しがあれば値が 1 つで受ける版のときだけ受ける（空・複数の値は 400）。見出しの無い要求は今までどおり受ける
+- 実装担当が決めたこと: Claude Code の 85 回目の NICE-TO-HAVE は起票のまま進めます（outputs/issues/I-new-mcp-origins-default-port.md・I-new-pr-list-shrink-not-retried.md・I-new-jst-format-util.md）。差分の全体の読み直しで直したものと起票したものの一覧は、P-0001 の判断ログの 2026-12-14 の行（Codex の 4 回の差し戻しを受けて…で始まる行）にあります。これまでの人の決定（I-new-pr-files-never-complete と I-new-pr-hold-trigger-poll は起票のまま進め、Plan の本文は変えない）はそのままです
+- レビューの線: 1 回の操作で 1 度だけ走る、入力に比例する処理は、定数が大きくても BLOCKER にしません。当 PR の差分の外の既存コードの問題は BLOCKER にせず、起票があればそれを指してください
+- 実装担当が流した検査: 70436059（最後のコードの commit）で gofmt -l .（出力なし）・go build ./...・go vet ./...・go test -p 1 -count=1 -timeout 40m ./...（試験の DB あり。すべて ok）・go test -race -p 1 -count=1 で internal/forge・internal/prsync・core・internal/store・internal/api・cmd/issuehub（DB あり。すべて ok）。足した試験は直す前の版で落ちることを確かめた。pnpm issueflow sync と pnpm issueflow check --draft（ok）。確かめていないこと: 実在の Gitea と GitHub との接続と Link の出し方（試験は手元の偽の forge だけ）・Gitea が webhook を自動で送り直すか・ブラウザからの MCP の呼び出し
+- この実装を出す PR はまだ無く、番号もありません
+- 保存先: outputs/reviews/R-new13-extract-issueflow-code-review.md（この依頼文を書いた下書きです。この依頼の節は残し、判定と指摘を同じファイルに書いてください。仮の名前のまま、番号は振らないでください）
+- 対象版: 8694cc89575c565f8257f7030ae54141599bd4bb
+- 同じ対象・同じ対象版・同じ種類で、レビュアー欄が Codex の判定付き Review が既にあれば、レビューし直さずに「済み · <既存 Review のパス> · <verdict>」と返し、保存先にも同じ判定を書いてください（判定の表を同じ値で埋め、指摘の欄に「既存 Review <ID> を再利用」、末尾の verdict も同じ値）。レビュアー欄が別の製品（Claude Code など）の Review は、同じ対象版でも済みにせずレビューしてください
+- Review はこの保存先のファイルに判定を書いて完了です（「済み」も同じ）。チャットへの返答だけでは完了になりません。最後に保存先に判定があることを確かめてください
+- Review のレビュアー欄は Codex と書いてください
+- 指摘には下のレビュー方針の [BLOCKER] / [NICE-TO-HAVE] を付け、ファイルの末尾に verdict を 1 行で書いてください
+- 書いてよいのは保存先の Review ファイル（下書き）だけです。ほかのファイルは変更・作成・削除しないでください。git の commit もしないでください。pnpm issueflow assign・sync も流さないでください
+- コマンドからのネットワークは使えません。PR の画面や GitHub の API ではなく、手元のブランチを見てください
+
+レビュー方針:
+- 指摘は [BLOCKER] / [NICE-TO-HAVE] にラベル分けすること。
+- [BLOCKER] がなければ verdict は APPROVE。[NICE-TO-HAVE] のみで差し戻さない。
+- 現行スタック（Go の標準の HTTP サーバ / PostgreSQL と pgvector / Garage / React と TypeScript の SPA / @ai-education/ui）は変えない前提。
+  代替ライブラリや全面的な作り直しは指摘しない（レビューのスコープを絞るための線引きで、これらの設計を優遇する意味ではない）。
+- 当 PR で変更されていない既存コードの bad practice は指摘しない。
+- Review file 末尾に verdict (APPROVE / NEEDS WORK / BLOCKED) を 1 行で明示すること。
+
+## 判定
+
+| 項目 | 判定 | スコープ / 意味 |
+|---|---|---|
+| 最終判定 | BLOCKED | Gitea の PR 一覧で、総件数に満たないまま期間を取得済みにできる |
+| Plan 判定 | N/A | PR 3b の実装レビュー |
+| 実装判定 | BLOCKED | BLOCKER 1 件 |
+| 記録整理 | OK | README・`serve` の案内・P-0001 の M5 は今回の MCP の修正と整合する |
+
+## 指摘事項
+
+| 重大度 | ファイル・行 | 指摘 | 推奨修正 |
+|---|---|---|---|
+| HIGH [BLOCKER] B1 | [internal/forge/forge.go:203](../../internal/forge/forge.go#L203)・[internal/forge/forge.go:285](../../internal/forge/forge.go#L285)・[internal/forge/forge.go:320](../../internal/forge/forge.go#L320)・[internal/prsync/prsync.go:127](../../internal/prsync/prsync.go#L127) | Gitea の PR 一覧は `X-Total-Count` を読み捨てる。閉じた PR が 120 本あり、前段で `Link` が落ちた状態で、1 ページ目が 50 本、2 ページ目が `200 []`、両方の総件数が 120 と返ると、走査は末尾まで読んだ扱いにする。読み直しが同じ応答なら成功し、残り 70 本の変更ファイルが無いまま `pr_file_ranges` に期間が入る。次の定期照会と `prs sync` はその期間を取り直さない。既存の偽 Gitea の `NoLink` は Link だけを落とし、`Rewrite` は総件数を残して本文を置き換えるので、この組み合わせを試験できる。[Plan の期間保存要件](../plans/P-0001-extract-issueflow.md#forge-とのつながり)・[偽 Gitea の応答](../../internal/forgetest/forgetest.go#L334) | 更新時刻で打ち切る場合と、空ページを一覧の末尾とする場合を区別する。後者では Gitea の総件数が取得済みの PR 数を上回る応答を取得エラーにし、走査と読み直しの両方で期間の保存を止める。`TestEmptyListPageIsNotTaken` に Link が落ちて総件数が残る場合を加え、失敗した照会で期間が進まず、正常応答に戻した次の照会で候補が出ることを確かめる。 |
+
+## 実装レビュー
+
+- v22 の B1 で挙げた Link の矛盾は解消した。両 forge の PR 一覧と変更ファイル一覧が `emptyPageError` を使い、現在のページか前のページが続きを示す空ページを失敗にする。走査・読み直し・ファイル取得のエラーは、その期間の保存前に返る。今回の B1 は Gitea の一覧で総件数だけが不足を示す場合に当たる。[前回レビューの対応](R-new11-extract-issueflow-code-review.md#対応)・[ページ取得](../../internal/forge/forge.go#L206)・[期間保存](../../internal/prsync/prsync.go#L116)
+- v22 の B2・N1・N2 の解消を確認した。MCP は配備の許可一覧で Origin を照合し、Origin を省いた要求も Bearer 認証を通す。版ヘッダの空・複数は 400。`turn list` は人向けの取得時刻を JST に変換し、JSON は API の RFC 3339 を使う。MCP の各道具のプロジェクト権限、REST と共通の保存検査、および `confirm` が使う PR の状態判定も確認した。[MCP の入口](../../internal/api/mcp.go#L260)・[道具の権限](../../internal/api/mcp.go#L436)・[CLI の表示](../../cmd/issuehub/client.go#L370)・[確認の保存](../../internal/store/ops.go#L139)
+- webhook は Gitea のプロジェクトを選び、署名を検査して PR を forge から再取得する。書き込みはプロジェクト行のロック下で世代を照合し、配信 ID と PR 状態を同じトランザクションで保存する。定期照会と `prs sync` も世代を照合し、変更ファイルと期間をまとめて保存する。migration は既存プロジェクトに既定値 0 の `pr_version` を追加し、新設の 4 表はプロジェクト削除に連動する。[webhook](../../internal/api/hooks.go#L102)・[配信の保存](../../internal/store/prs.go#L443)・[migration](../../migrations/0003_prs.sql)
+- Claude Code 85 の 3 件は起票済み。変更ファイルを取得しきれない PR と保留トリガーも既存の人の判断に従う。[既定ポート](../issues/I-new-mcp-origins-default-port.md)・[一覧の縮み](../issues/I-new-pr-list-shrink-not-retried.md)・[JST 整形](../issues/I-new-jst-format-util.md)・[取得不能な変更ファイル](../issues/I-new-pr-files-never-complete.md)・[保留トリガー](../issues/I-new-pr-hold-trigger-poll.md)
+
+## 検証
+
+- `origin/main` との比較元は `c934d716543ad0cebf58968f68a76e55b41084bd`。指定版と `70436059` の `outputs/` 外の差分は空。指定範囲の `git diff --check` は通過し、`gofmt -l .` の出力は空だった。
+- 移植元の D4 を issuehub の比較範囲で実行し、該当は 0 件。Go の `*_test.go` は D4 の対象外なので、追加された否定アサーションを差分で確認した。削除した挙動との違いを固定する指摘はなかった。
+- B1 はソースと既存の試験用 forge の応答経路を照合して確認した。今回のレビューでビルド・Go テストは再実行していない。実装担当の報告では `70436059` でビルド、vet、DB 付きの全 Go テスト、関連パッケージの race テストが通過している。実在の Gitea・GitHub の接続と Link、Gitea の自動再送、ブラウザからの MCP 呼び出しは未確認。
+
+BLOCKED
