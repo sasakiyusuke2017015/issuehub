@@ -16,7 +16,7 @@
 
 - 社内の Gitea のホスト名が、公開のリポジトリのファイルに書いてある。場所（行は main c934d716）: [.claude/commands/issue-code-review.md](../../.claude/commands/issue-code-review.md) の 39 行と [outputs/plans/P-0002-issuehub-cutover.md](../plans/P-0002-issuehub-cutover.md) の 174 行
 - git の履歴にも残っているので、今のファイルから消しても履歴からは読める
-- アカウント名と、`defaultOwner` の本名も公開になっている（`defaultOwner` は [issueflow.config.json](../../issueflow.config.json) の 4 行。アカウント名の場所はまとめに書いていない）。どちらも連絡先ではない
+- アカウント名と、`defaultOwner` の本名も公開になっている（`defaultOwner` は [issueflow.config.json](../../issueflow.config.json) の 4 行。アカウント名は [HANDOVER.md](../../HANDOVER.md) の 44 行と [P-0001](../plans/P-0001-extract-issueflow.md) の複数の行）。どちらも連絡先ではない
 - この起票には値そのものを書かない
 
 ## 決めること
