@@ -88,3 +88,29 @@
 - [ ] 実在の forge には接続していない。同じ更新時刻の PR の並び順は未確認。B1 はコミット済みコードと公開仕様・実装の照合による指摘で、再現テストは未実行。
 
 BLOCKED
+
+## 対応
+
+取り込んだ側（実装担当の Claude Code）が書く。判定と指摘は書き換えていない。直した commit は 26585cb5。試験は直す前に流して落ちることを確かめてから直した。
+
+| 指摘 | 対応 |
+|---|---|
+| B1 | 直した（26585cb5）。PR の変更ファイルの一覧は、応答の Link ヘッダに rel=next がある間（Link が無くてもページが要求した件数で埋まっている間）次のページを読む。読み終えたら、Gitea は X-Total-Count（どのページにも付く総件数）と取れた件数を照らし、ヘッダが無いか合わなければ誤りにする。GitHub は一覧の上限（3000 件）に届いたら PR の詳細の changed_files と照らし、合わなければ誤りにする。誤りの期間は今までどおり pr_file_ranges に入れない。偽の forge に、1 ページの件数の上限（MaxPage。Gitea の MAX_RESPONSE_ITEMS）・Link と X-Total-Count のヘッダ・総件数を多く言う設定（ExtraTotal）・GitHub の変更ファイルの 3000 件の上限と PR の changed_files を足した。`TestGiteaShrunkPagesReadToEnd`（上限 30 で 35 ファイル。直す前は 30 件で成功した）・`TestGiteaFilesFewerThanTotalIsError`（総件数より 1 件少ない。直す前は成功した）・`TestGitHubFilesCapIsError`（3001 ファイルは誤り・ちょうど 3000 は成功。直す前は 3001 で成功した）で見る |
+| N1 | 直した（26585cb5）。`prs sync --json` も報告を書き出した後で、読めなかったものがあれば終了コード 1 にする。`TestVerify1eFixtures` の最後で、偽の Gitea の PR の要求を失敗させ、出力の形によらず終了コード 1 で、JSON の報告に errors があることを見る（直す前は --json で 0） |
+
+**同じ形をほかに探した範囲と結果**: forge の読む口（internal/forge/forge.go の全取得）と、外部の応答・本文を読む所（internal/api/hooks.go・internal/api/mcp.go）と、自前の API の一覧を読むコマンド（cmd/issuehub/client.go）を見た。
+
+- マージ済みの PR の一覧（mergedPulls）は件数でページの終わりを決めておらず、空のページか期間より古い PR で終わる。ページを縮める forge でも続きを読むことを `TestGiteaShrunkPagesReadToEnd` で確かめた（直す前から通っていた）
+- 応答の本文の 64 MiB の上限は、超えると JSON の復号が誤りになる（黙って切れない）。webhook と MCP の要求の本文は上限を超えると 413 を返す
+- cmd/issuehub/client.go の一覧はサーバの nextCursor で終わる（件数で決めていない）
+- 直したのは変更ファイルの 2 か所（Gitea と GitHub）だけ
+
+**forge の仕様のうち分かったことと分からないこと**（ネットワークで読んだもの）:
+
+- Gitea v1.24.7 のソース: `services/convert/utils.go` の ToCorrectPageSize が要求の件数を MAX_RESPONSE_ITEMS に縮める。`routers/api/v1/repo/pull.go` の GetPullRequestFiles と ListPullRequests は、SetLinkHeader（続きがあれば rel=next）と SetTotalCountHeader（X-Total-Count）を付ける。変更ファイルの総件数は diff の shortstat の数
+- GitHub の REST の文書（Pulls）: List pull requests files は最大 3000 ファイル・per_page の上限は 100・Get a pull request は changed_files を返す
+- 分からないこと: Gitea の古い版が同じヘッダを付けるか（読んだのは v1.24.7 だけ）・Gitea の shortstat の数と diff の一覧の数が食い違う場合があるか（食い違えばその PR の期間は誤りのまま残る）・GitHub の PR の一覧（List pull requests）に件数の上限があるか（文書に書かれていない）。実在の forge には繋いでいない
+
+検査（26585cb5 で）: `gofmt -l .`（出力なしを目で確かめた）・`go build ./...`・`go vet ./...`・`go test -p 1 -count=1 ./... -timeout 40m`（DB あり。すべて ok）・`go test -race -p 1 -count=1` で internal/forge・internal/prsync・cmd/issuehub（DB あり。すべて ok）。
+
+BLOCKED

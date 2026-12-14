@@ -1292,6 +1292,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 2026-12-14 | 保留のトリガーの PR は定期の照会に足さず、I-new-pr-hold-trigger-poll で追う（人の決定）。コードと Plan の本文は変えない | 照会の対象は P-0001 の「定期の照会」の定義のままにし、足すかは起票で決める |
 | 2026-12-14 | PR 3b の Codex のコードレビュー v18（R-new3-extract-issueflow-code-review・BLOCKED）の B1〜B4 と N1 を直した（見送りなし）。B2: マージ済みの PR の一覧は読み終えたら同じページを読み直し、並びが同じときだけ期間を取り終えた扱いにする。B3: PR の取った時刻は要求を出す前の時刻にし、マージ済みはマージしていない値で戻さない（forge の更新の時刻を表に持つ形は migration の列を足すので採らない） | Review の指摘のとおり。B3 はマージ済みが forge で戻らないことに頼り、閉じた・開いたの入れ替わりは要求の順で決める |
 | 2026-12-14 | PR 3b の Claude Code のコードレビュー 81（R-new4-extract-issueflow-code-review・APPROVE）の NICE-TO-HAVE を取り込んだ。N1（gofmt）・N2（マージしていない値の後に届いたマージ済みは取った時刻によらず入れる）・N3（一覧の 1 回の走査で同じ番号が 2 度出たら読み直す）を直し、N4（閉じた PR がよく更新されるリポジトリで長い期間が埋まらない）は I-new-pr-list-moving-range に起票した | N4 の期間の区切り方は I-new-pr-sync-limits の N5 と同じ設計の判断で、P-0001 は決めていない |
+| 2026-12-14 | PR 3b の Codex のコードレビュー v19（R-new5-extract-issueflow-code-review・BLOCKED）の B1 と N1 を直した（見送りなし）。B1: PR の変更ファイルの一覧は Link の rel=next で続きを読み、Gitea は X-Total-Count と、GitHub は一覧の上限（3000 件）に届いたら PR の changed_files と照らして、全件取れたと確かめられないときは誤りにする（期間を保存しない） | forge はページの件数を縮め（Gitea の MAX_RESPONSE_ITEMS）、GitHub は変更ファイルの一覧を 3000 件で黙って切るので、件数でページの終わりを決めると取れていない期間を取れたと記録する |
 
 ## 進捗
 
