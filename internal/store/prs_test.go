@@ -203,6 +203,36 @@ func TestSavePRsVersionAndOrder(t *testing.T) {
 	}
 }
 
+// マージ済みは forge で戻らないので、後に終わった照会がマージしていない状態を返しても (forge が先に答えた古い値)、マージ済みを戻さない。
+// マージ済みどうしは後から取った値で head と時刻を入れ替える。
+func TestSavePRsKeepsMerged(t *testing.T) {
+	s := newStore(t)
+	if err := s.CreateProject(ctx, ProjectSpec{ID: "g", Forge: "gitea", Repo: "o/r"}); err != nil {
+		t.Fatal(err)
+	}
+	p, _ := s.GetProject(ctx, "g")
+	t0 := time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
+	merged := t0.Add(-time.Minute)
+	save := func(r PRResult) {
+		t.Helper()
+		r.Number, r.Repo = 3, "o/r"
+		if err := s.SavePRs(ctx, "g", p.Generation, PRUpdate{States: []PRResult{r}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save(PRResult{State: core.PRMerged, MergedAt: &merged, HeadSHA: "m", FetchedAt: t0})
+	for _, st := range []string{core.PRClosed, core.PROpen} {
+		save(PRResult{State: st, HeadSHA: "old", FetchedAt: t0.Add(time.Hour)})
+		if pr, _ := s.GetPR(ctx, "g", 3); pr.State != core.PRMerged || pr.HeadSHA == nil || *pr.HeadSHA != "m" || pr.PRVersion != 1 {
+			t.Fatalf("%s でマージ済みを戻した: %+v", st, pr)
+		}
+	}
+	save(PRResult{State: core.PRMerged, MergedAt: &merged, HeadSHA: "m2", FetchedAt: t0.Add(2 * time.Hour)})
+	if pr, _ := s.GetPR(ctx, "g", 3); pr.State != core.PRMerged || *pr.HeadSHA != "m2" || !pr.FetchedAt.Equal(t0.Add(2*time.Hour)) {
+		t.Fatalf("マージ済みの読み直し: %+v", pr)
+	}
+}
+
 func TestRanges(t *testing.T) {
 	at := func(h int) time.Time { return time.Date(2026, 12, 1, h, 0, 0, 0, time.UTC) }
 	merged := MergeRanges([]TimeRange{{at(5), at(7)}, {at(1), at(3)}, {at(3), at(4)}, {at(6), at(8)}})
@@ -245,6 +275,40 @@ func TestConfirmWithForgeHugeNumber(t *testing.T) {
 	}
 	if v := version(t, s, "local"); v != before {
 		t.Fatalf("版 %d → %d", before, v)
+	}
+}
+
+
+// PR の番号が int には入るが表の integer に入らない行 (2147483648): forge のないプロジェクトは確認でき、forge のあるプロジェクトは
+// 未取得として 422 にする (どちらも 500 にしない)。
+func TestConfirmNumberAboveInteger(t *testing.T) {
+	for _, forgeName := range []string{"", "gitea"} {
+		s := newStore(t)
+		in, _, full := sample(t)
+		spec := ProjectSpec{ID: "local"}
+		if forgeName != "" {
+			spec.Forge, spec.Repo = forgeName, "o/r"
+		}
+		if _, err := s.Import(ctx, spec, in, full); err != nil {
+			t.Fatal(err)
+		}
+		who, _ := writerOf(t, s, "local")
+		const big = "#2147483648"
+		flow := body(t, s, "local", "F-0001")
+		flow = strings.Replace(flow, "| c1 | P-0001 | — | 実装 · 検証 |", "| c1 | P-0001 | — | 実装 · 検証 |\n| c1 | "+big+" |  | 検証 |", 1)
+		if _, err := s.Submit(ctx, "local", meta(who), ChangesetInput{Changes: []Change{{Op: "update", ID: "F-0001", Body: &flow}}}); err != nil {
+			t.Fatal(err)
+		}
+		_, err := s.Op(ctx, "local", "F-0001", "confirm", meta(who), OpInput{PR: big})
+		if forgeName == "" {
+			if err != nil {
+				t.Fatalf("forge なしの confirm = %v", err)
+			}
+			continue
+		}
+		if e := storeError(t, err); e.Status != 422 {
+			t.Fatalf("forge ありの confirm = %v", err)
+		}
 	}
 }
 

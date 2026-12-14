@@ -499,3 +499,43 @@ func TestTerminalRowDoesNotDriftOnStaleState(t *testing.T) {
 		}
 	}
 }
+
+// 定期の照会が閉じた PR を読み、その応答が遅れて届く間に、PR が開き直されてマージされ、webhook の読み直しがマージ済みを保存すると、
+// 遅れて届いた閉じた状態でマージ済みを戻さない。
+func TestLateClosedReplyDoesNotUndoMerged(t *testing.T) {
+	e := newEnv(t)
+	e.project(t, "p", "gitea", "o/r")
+	e.addPlan(t, "p", planBody("2026-11-01 10:00 JST", filesSection, "| PR | PR 1 | 試しの実装 | 実装中 | #12 |\n"))
+	e.gitea.Put("o/r", forgetest.PR{Number: 12, State: "closed", Head: "a"})
+	release := e.gitea.HoldReply("/repos/o/r/pulls/12")
+	done := make(chan Report, 1)
+	go func() {
+		rep, err := e.sy.SyncProject(ctx, "p", false)
+		if err != nil {
+			t.Error(err)
+		}
+		done <- rep
+	}()
+	e.gitea.Held(t)
+	e.clock.Add(time.Minute)
+	e.gitea.Put("o/r", forgetest.PR{Number: 12, State: "open", Head: "b"})
+	e.gitea.Merge("o/r", 12, e.clock.Now())
+	p, err := e.s.GetProject(ctx, "p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fp := store.ForgeProject{ID: "p", Forge: "gitea", Repo: "o/r", Generation: p.Generation}
+	state, err := e.sy.RefreshPR(ctx, fp, 12)
+	if err != nil || state.State != core.PRMerged {
+		t.Fatalf("webhook の読み直し: %+v %v", state, err)
+	}
+	if _, err := e.s.SaveDelivery(ctx, "p", p.Generation, "d-1", state); err != nil {
+		t.Fatal(err)
+	}
+	e.clock.Add(time.Minute)
+	release()
+	<-done
+	if pr, _ := e.s.GetPR(ctx, "p", 12); pr.State != core.PRMerged {
+		t.Fatalf("遅れた閉じた状態で戻した: %+v", pr)
+	}
+}

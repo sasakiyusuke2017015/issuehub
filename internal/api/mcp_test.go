@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"issuehub/internal/db"
@@ -331,4 +332,20 @@ func TestMCPCreateRecordIDAnyCase(t *testing.T) {
 			t.Errorf("%s: %s", key, r.raw)
 		}
 	}
+}
+
+// 起動直後 (openapi.json の定義をまだ読んでいない) に tools/list が重なっても、定義の読み込みと読み出しが競合しない (-race で見る)。
+func TestToolSchemaConcurrentFirstUse(t *testing.T) {
+	openAPISchemas = sync.OnceValue(loadOpenAPISchemas)
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for _, tool := range mcpTools {
+				toolSchema(tool)
+			}
+		}()
+	}
+	wg.Wait()
 }

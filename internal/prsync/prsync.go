@@ -138,9 +138,11 @@ func (s *Syncer) SyncProject(ctx context.Context, project string, full bool) (Re
 	return rep, err
 }
 
-// readPR は PR 1 本を forge から読む。
+// readPR は PR 1 本を forge から読む。取った時刻は要求を出す前の時刻にする (forge が答えた状態はそれより後のもの。
+// 応答が遅れて届いても、後に出した要求の値より新しい扱いにしない)。
 func (s *Syncer) readPR(ctx context.Context, p store.ForgeProject, client forge.Client, n int) (store.PRResult, error) {
 	s.log().Info("forge の API を呼んだ", "project", p.ID, "forge", p.Forge, "repo", p.Repo, "pr", n)
+	at := s.now()
 	pr, err := client.Pull(ctx, p.Repo, n)
 	if err != nil {
 		if !errors.Is(err, forge.ErrNotFound) {
@@ -148,7 +150,7 @@ func (s *Syncer) readPR(ctx context.Context, p store.ForgeProject, client forge.
 		}
 		return store.PRResult{}, err
 	}
-	return store.PRResult{Number: n, Repo: p.Repo, State: pr.State, MergedAt: pr.MergedAt, HeadSHA: pr.HeadSHA, FetchedAt: s.now()}, nil
+	return store.PRResult{Number: n, Repo: p.Repo, State: pr.State, MergedAt: pr.MergedAt, HeadSHA: pr.HeadSHA, FetchedAt: at}, nil
 }
 
 // readRange は期間に基準ブランチへマージされた PR と、各 PR の変更ファイルを読む。1 つでも読めなければ誤り (期間を取り終えた扱いにしない)。

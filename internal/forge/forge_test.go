@@ -153,3 +153,73 @@ func TestDotRepoRejected(t *testing.T) {
 		}
 	}
 }
+
+// 一覧のページの間に PR が動いても抜けない。既にマージ済みの PR が更新されて読み終えたページへ移るときと、
+// 読み終えたページの閉じた PR が開き直されて後ろの PR が繰り上がるときの両方。
+func TestMergedPullsSurviveMovesBetweenPages(t *testing.T) {
+	from := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	to := from.Add(30 * 24 * time.Hour)
+	cases := map[string]func(srv *forgetest.Server){
+		// #30 (後ろのページ) を更新して先頭へ動かす
+		"moved": func(srv *forgetest.Server) {
+			srv.Touch("o/r", 30, from.Add(29*24*time.Hour))
+		},
+		// 1 ページ目にある閉じた (マージしていない) #900 を開き直す
+		"reopened": func(srv *forgetest.Server) {
+			srv.Reopen("o/r", 900)
+		},
+	}
+	for kind, move := range cases {
+		for name, c := range clients(t) {
+			repo := "o/r"
+			for i := 1; i <= 230; i++ {
+				at := from.Add(time.Duration(i) * time.Hour)
+				c.srv.Put(repo, forgetest.PR{Number: i, State: "closed", MergedAt: &at})
+			}
+			c.srv.Put(repo, forgetest.PR{Number: 900, State: "closed", UpdatedAt: from.Add(500 * time.Hour)})
+			moved := false
+			c.srv.AfterList(func(page int) {
+				if page == 1 && !moved {
+					moved = true
+					move(c.srv)
+				}
+			})
+			got, err := c.client.MergedPulls(ctx, repo, "main", from, to)
+			c.srv.AfterList(nil)
+			if err != nil {
+				t.Fatal(kind, name, err)
+			}
+			nums := map[int]bool{}
+			for _, m := range got {
+				nums[m.Number] = true
+			}
+			for i := 1; i <= 230; i++ {
+				if !nums[i] {
+					t.Errorf("%s %s: #%d が抜けた", kind, name, i)
+				}
+			}
+		}
+	}
+}
+
+// 一覧が読むたびに動き続けるなら、取れたところまでを返さずに誤りにする (期間を取り終えた扱いにさせない)。
+func TestMergedPullsKeepMovingIsError(t *testing.T) {
+	from := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	for name, c := range clients(t) {
+		for i := 1; i <= 230; i++ {
+			at := from.Add(time.Duration(i) * time.Hour)
+			c.srv.Put("o/r", forgetest.PR{Number: i, State: "closed", MergedAt: &at})
+		}
+		bump := from.Add(1000 * time.Hour)
+		c.srv.AfterList(func(page int) {
+			if page == 1 {
+				bump = bump.Add(time.Minute)
+				c.srv.Touch("o/r", 1, bump)
+			}
+		})
+		if _, err := c.client.MergedPulls(ctx, "o/r", "main", from, from.Add(2000*time.Hour)); err == nil {
+			t.Errorf("%s: 動き続ける一覧を誤りにしない", name)
+		}
+		c.srv.AfterList(nil)
+	}
+}

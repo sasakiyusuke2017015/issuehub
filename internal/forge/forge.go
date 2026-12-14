@@ -136,32 +136,87 @@ func (p pullJSON) pr() PR {
 
 // mergedPulls は、閉じた PR の一覧を更新の新しい順に読み、base にマージされた PR のうちマージの時刻が [from, to) のものを
 // 集める。マージの時刻は更新の時刻より後にならないので、更新の時刻が from より前の PR が出たら、その先は読まない。
+//
+// 一覧はページ番号で読むので、読む間に PR が更新されて (先頭へ動く)、または開き直されて (一覧から外れる) 読み終えたページへ
+// 寄ると抜ける。読み終えたら同じページを読み直し、どのページも同じ並び (番号と更新の時刻) のときだけ結果を返す。
+// 一覧に入る PR はいつも先頭に来て、出た PR は戻るときに新しい更新の時刻を持つので、読み直しが同じなら読む間の動きは走査に効いていない。
+// scanAttempts 回とも動いていたら誤りにする (期間を取り終えた扱いにさせない)。
 func mergedPulls(ctx context.Context, page func(ctx context.Context, n int) ([]pullJSON, error), base string, from, to time.Time) ([]Merged, error) {
-	out := []Merged{}
+	for range scanAttempts {
+		pages, err := scanPulls(ctx, page, from)
+		if err != nil {
+			return nil, err
+		}
+		same, err := samePages(ctx, page, pages)
+		if err != nil {
+			return nil, err
+		}
+		if !same {
+			continue
+		}
+		out := []Merged{}
+		for _, list := range pages {
+			for _, p := range list {
+				pr := p.pr()
+				if pr.State != "merged" || pr.MergedAt == nil || pr.Base != base || pr.MergedAt.Before(from) || !pr.MergedAt.Before(to) {
+					continue
+				}
+				out = append(out, Merged{Number: pr.Number, MergedAt: *pr.MergedAt, Base: pr.Base})
+			}
+		}
+		return out, nil
+	}
+	return nil, fmt.Errorf("PR の一覧が読む間に動き続けた (%d 回読み直した)", scanAttempts)
+}
+
+// scanAttempts は、読む間に一覧が動いたときに読み直す回数の上限。
+const scanAttempts = 3
+
+// scanPulls は一覧を先頭から、空のページか更新の時刻が from より前の PR を含むページまで読む (最後のページも含めて返す)。
+func scanPulls(ctx context.Context, page func(ctx context.Context, n int) ([]pullJSON, error), from time.Time) ([][]pullJSON, error) {
+	pages := [][]pullJSON{}
 	for n := 1; n <= maxPages; n++ {
 		list, err := page(ctx, n)
 		if err != nil {
 			return nil, err
 		}
+		pages = append(pages, list)
 		if len(list) == 0 {
-			return out, nil
+			return pages, nil
 		}
-		older := false
 		for _, p := range list {
 			if p.UpdatedAt != nil && p.UpdatedAt.Before(from) {
-				older = true
+				return pages, nil
 			}
-			pr := p.pr()
-			if pr.State != "merged" || pr.MergedAt == nil || pr.Base != base || pr.MergedAt.Before(from) || !pr.MergedAt.Before(to) {
-				continue
-			}
-			out = append(out, Merged{Number: pr.Number, MergedAt: *pr.MergedAt, Base: pr.Base})
-		}
-		if older {
-			return out, nil
 		}
 	}
 	return nil, fmt.Errorf("PR の一覧が %d ページを超えた", maxPages)
+}
+
+// samePages は同じページを読み直し、どのページも番号と更新の時刻の並びが変わっていないかを返す。
+func samePages(ctx context.Context, page func(ctx context.Context, n int) ([]pullJSON, error), pages [][]pullJSON) (bool, error) {
+	for i, want := range pages {
+		got, err := page(ctx, i+1)
+		if err != nil {
+			return false, err
+		}
+		if len(got) != len(want) {
+			return false, nil
+		}
+		for j := range got {
+			if got[j].Number != want[j].Number || !sameTime(got[j].UpdatedAt, want[j].UpdatedAt) {
+				return false, nil
+			}
+		}
+	}
+	return true, nil
+}
+
+func sameTime(a, b *time.Time) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Equal(*b)
 }
 
 // ── Gitea ──

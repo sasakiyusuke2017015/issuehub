@@ -31,18 +31,20 @@ type Server struct {
 	Kind string
 	URL  string // Gitea は NewGitea に、GitHub は NewGitHub に渡す URL
 
-	mu    sync.Mutex
-	pulls map[string]map[int]*PR // repo → 番号 → PR
-	calls []string
-	fails map[string]int      // パスの断片 → 残りの失敗の回数
-	holds map[string]chan any // パスの断片 → 応答を止める (close で返す)
-	held  chan string
+	mu         sync.Mutex
+	pulls      map[string]map[int]*PR // repo → 番号 → PR
+	calls      []string
+	fails      map[string]int      // パスの断片 → 残りの失敗の回数
+	holds      map[string]chan any // パスの断片 → 応答を止める (close で返す)
+	replyHolds map[string]chan any // パスの断片 → 本文を決めた後で応答を止める (close で返す)
+	held       chan string
+	after      func(page int) // 閉じた PR の一覧の 1 ページを返した後に呼ぶ
 }
 
 // New は偽の forge を立てる (試験の終わりに止める)。
 func New(t testing.TB, kind string) *Server {
 	t.Helper()
-	s := &Server{Kind: kind, pulls: map[string]map[int]*PR{}, fails: map[string]int{}, holds: map[string]chan any{}, held: make(chan string, 16)}
+	s := &Server{Kind: kind, pulls: map[string]map[int]*PR{}, fails: map[string]int{}, holds: map[string]chan any{}, replyHolds: map[string]chan any{}, held: make(chan string, 16)}
 	srv := httptest.NewServer(http.HandlerFunc(s.serve))
 	t.Cleanup(srv.Close)
 	s.URL = srv.URL
@@ -77,6 +79,20 @@ func (s *Server) Merge(repo string, number int, at time.Time) {
 	p.State, p.MergedAt, p.UpdatedAt = "closed", &at, at
 }
 
+// Touch は PR の更新の時刻を at にする (コメントなどで更新された PR)。
+func (s *Server) Touch(repo string, number int, at time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.pulls[repo][number].UpdatedAt = at
+}
+
+// Reopen は閉じた PR を開き直す (閉じた PR の一覧から外れる)。
+func (s *Server) Reopen(repo string, number int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.pulls[repo][number].State = "open"
+}
+
 // FailNext は、パスに part を含む次の n 回の要求を 500 にする。
 func (s *Server) FailNext(part string, n int) {
 	s.mu.Lock()
@@ -96,6 +112,23 @@ func (s *Server) Hold(part string) func() {
 		s.mu.Unlock()
 		close(ch)
 	}
+}
+
+// AfterList は、閉じた PR の一覧の 1 ページを返した後に fn を呼ぶ (ページの間に PR を動かす試験)。
+func (s *Server) AfterList(fn func(page int)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.after = fn
+}
+
+// HoldReply は、パスが part で終わる次の 1 つの要求の本文をその時の PR で決めてから、応答を止める (遅れて届く古い応答)。
+// 返した関数を呼ぶと止めた応答を返す。止めた要求が届いたことは Held で待つ。2 つ目からの要求は止めない。
+func (s *Server) HoldReply(part string) func() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ch := make(chan any)
+	s.replyHolds[part] = ch
+	return func() { close(ch) }
 }
 
 // Held は止めた要求が 1 つ届くのを待ち、そのパスを返す。
@@ -140,10 +173,16 @@ func (s *Server) serve(w http.ResponseWriter, req *http.Request) {
 	full := req.URL.RequestURI()
 	s.mu.Lock()
 	s.calls = append(s.calls, full)
-	var hold chan any
+	var hold, replyHold chan any
 	for part, ch := range s.holds {
 		if strings.Contains(full, part) {
 			hold = ch
+		}
+	}
+	for part, ch := range s.replyHolds {
+		if strings.HasSuffix(full, part) {
+			replyHold = ch
+			delete(s.replyHolds, part)
 		}
 	}
 	fail := false
@@ -162,6 +201,23 @@ func (s *Server) serve(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "偽の forge の失敗", http.StatusInternalServerError)
 		return
 	}
+	if replyHold != nil {
+		rec := httptest.NewRecorder()
+		s.reply(rec, req, path)
+		s.held <- full
+		<-replyHold
+		for k, v := range rec.Header() {
+			w.Header()[k] = v
+		}
+		w.WriteHeader(rec.Code)
+		w.Write(rec.Body.Bytes())
+		return
+	}
+	s.reply(w, req, path)
+}
+
+// reply は要求に答える (止める・失敗させるの後)。
+func (s *Server) reply(w http.ResponseWriter, req *http.Request, path string) {
 	if s.Kind == "gitea" {
 		var ok bool
 		if path, ok = strings.CutPrefix(path, "/api/v1"); !ok {
@@ -243,6 +299,12 @@ func (s *Server) list(w http.ResponseWriter, req *http.Request, repo string) {
 		out = append(out, s.pullJSON(all[i], false))
 	}
 	writeJSON(w, out)
+	s.mu.Lock()
+	after := s.after
+	s.mu.Unlock()
+	if after != nil {
+		after(page)
+	}
 }
 
 func (s *Server) files(w http.ResponseWriter, req *http.Request, p PR) {

@@ -87,8 +87,9 @@ func (s *Store) Op(ctx context.Context, project, id, op string, meta WriteMeta, 
 	var reuse *WriteResult
 	w := writeOp{meta: meta, opID: in.OpID, base: in.Base, baseGeneration: in.BaseGeneration, message: op + " " + id, targets: []string{id}}
 	prState := core.PRUnfetched
-	prNumber, prErr := strconv.Atoi(strings.TrimPrefix(in.PR, "#"))
-	if op == "confirm" && prErr == nil && strings.HasPrefix(in.PR, "#") {
+	// pr_states.number は integer なので、それに入らない番号は引かずに未取得のまま (forge のあるプロジェクトは確認させない)
+	prNumber, prErr := strconv.ParseInt(strings.TrimPrefix(in.PR, "#"), 10, 32)
+	if op == "confirm" && prErr == nil && prNumber > 0 && strings.HasPrefix(in.PR, "#") {
 		w.prepare = func(ctx context.Context, q Querier) error {
 			err := q.QueryRow(ctx, `SELECT state FROM pr_states WHERE project = $1 AND number = $2`, project, prNumber).Scan(&prState)
 			if errors.Is(err, pgx.ErrNoRows) {

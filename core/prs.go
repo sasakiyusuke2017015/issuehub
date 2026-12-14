@@ -265,11 +265,7 @@ func rowSectionFiles(text string, rowIDs []string) map[string][]string {
 	if countWork != nil {
 		countWork("scan")
 	}
-	ids, maxLen := map[string]bool{}, 0
-	for _, id := range rowIDs {
-		ids[id] = true
-		maxLen = max(maxLen, len(id))
-	}
+	ids := newRowIDTrie(rowIDs)
 	out := map[string][]string{}
 	seen := map[string]map[string]bool{}
 	lines := splitLineBreaks(text)
@@ -282,7 +278,7 @@ func rowSectionFiles(text string, rowIDs []string) map[string][]string {
 		if isHeadingLine(l, 1, 3) {
 			in = nil
 			if strings.HasPrefix(l, "### ") {
-				in = headingRowIDs(jsTrim(strings.TrimPrefix(l, "### ")), ids, maxLen)
+				in = ids.headingRowIDs(jsTrim(strings.TrimPrefix(l, "### ")))
 			}
 			continue
 		}
@@ -311,13 +307,46 @@ func rowSectionFiles(text string, rowIDs []string) map[string][]string {
 	return out
 }
 
-// headingRowIDs は見出しの題が始まる行 ID (後ろが行 ID の続きでないもの)。題の先頭の部分を長さごとに引くので、
-// 手間は題の長さ (行 ID の最長まで) に比例し、行の数によらない。
-func headingRowIDs(title string, ids map[string]bool, maxLen int) []string {
+// rowIDTrie は行 ID の索引 (1 バイトずつの木)。見出しの題を先頭から 1 度だけ辿って、題が始まる行 ID をすべて拾う。
+type rowIDTrie struct {
+	next map[byte]*rowIDTrie
+	id   string // ここで終わる行 ID (無ければ空)
+}
+
+func newRowIDTrie(rowIDs []string) *rowIDTrie {
+	root := &rowIDTrie{}
+	for _, id := range rowIDs {
+		n := root
+		for i := 0; i < len(id); i++ {
+			if n.next == nil {
+				n.next = map[byte]*rowIDTrie{}
+			}
+			c := n.next[id[i]]
+			if c == nil {
+				c = &rowIDTrie{}
+				n.next[id[i]] = c
+			}
+			n = c
+		}
+		n.id = id
+	}
+	return root
+}
+
+// headingRowIDs は見出しの題が始まる行 ID (後ろが行 ID の続きでないもの)。手間は題の長さ (行 ID の最長まで) に比例し、
+// 行の数によらない。
+func (t *rowIDTrie) headingRowIDs(title string) []string {
 	out := []string{}
-	for n := 1; n <= len(title) && n <= maxLen; n++ {
-		if ids[title[:n]] && (n == len(title) || !isRowIDChar(title[n:])) {
-			out = append(out, title[:n])
+	n := t
+	for i := 0; i < len(title); i++ {
+		if countWork != nil {
+			countWork("heading")
+		}
+		if n = n.next[title[i]]; n == nil {
+			break
+		}
+		if n.id != "" && (i+1 == len(title) || !isRowIDChar(title[i+1:])) {
+			out = append(out, n.id)
 		}
 	}
 	return out
@@ -403,7 +432,7 @@ func (idx mergedIndex) overlaps(listed []string) map[int][]string {
 	return out
 }
 
-// countWork は試験が手間 (本文を読む回数・ファイルを比べる回数) を数えるためのもの。本番では nil。
+// countWork は試験が手間 (本文を読む回数・ファイルを比べる回数・見出しを辿るバイト数) を数えるためのもの。本番では nil。
 var countWork func(kind string)
 
 // Suspects は「済んでいる疑い」を Plan の ID の順・行の順・PR 番号の順に返す (PR の状態の写しが無ければ空)。

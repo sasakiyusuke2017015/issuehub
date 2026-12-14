@@ -237,7 +237,7 @@ func lockGeneration(ctx context.Context, tx pgx.Tx, project, generation string) 
 }
 
 // SavePRs は照会の結果を、控えた世代のプロジェクトにだけ保存する (行をロックして世代を照らし、違えば何も書かずに
-// errStaleGeneration)。状態が変わった (新しい行・状態・マージの時刻・head の sha のどれかが違う) PR があれば pr_version を 1 進める。
+// errStaleGeneration)。前に取った値より前に取った値と、マージ済みを戻すマージしていない値は書かない。状態が変わった (新しい行・状態・マージの時刻・head の sha のどれかが違う) PR があれば pr_version を 1 進める。
 func (s *Store) SavePRs(ctx context.Context, project, generation string, u PRUpdate) error {
 	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		if err := lockGeneration(ctx, tx, project, generation); err != nil {
@@ -262,6 +262,9 @@ func savePRsTx(ctx context.Context, tx pgx.Tx, project string, u PRUpdate) error
 			return err
 		case prev.fetched.After(r.FetchedAt):
 			// 後から取った値がもう入っている (遅れて終わった照会の古い値で戻さない)
+			continue
+		case prev.state == core.PRMerged && r.State != core.PRMerged:
+			// マージ済みは forge で戻らないので、マージしていない値は forge が先に答えた古いもの
 			continue
 		case prev.state != r.State || prev.head != r.HeadSHA || !sameTime(prev.mergedAt, mergedAt):
 			changed = true

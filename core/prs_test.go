@@ -235,9 +235,10 @@ func TestSuspectsWorkIsLinear(t *testing.T) {
 			merged = append(merged, MergedPR{Number: 1000 + i, MergedAt: pr999At, Files: files})
 		}
 		countWork = func(kind string) {
-			if kind == "scan" {
+			switch kind {
+			case "scan":
 				scans++
-			} else {
+			case "compare":
 				compares++
 			}
 		}
@@ -256,6 +257,38 @@ func TestSuspectsWorkIsLinear(t *testing.T) {
 		}
 		if (!common && c1 == 0) || c2 > 2*c1+10 {
 			t.Errorf("common=%v: 比べた回数 %d → %d (行と PR を 2 倍にして 2 倍を超えた)", common, c1, c2)
+		}
+	}
+}
+
+// 見出しから行 ID を拾う手間は、見出しと行 ID の長さに比例する (長さを 2 倍にしても 2 倍の内に収まる)。
+// 長い行 ID の節も、ほかの行 ID の続きの見出しを取り違えずに拾う。
+func TestHeadingRowIDsWorkIsLinear(t *testing.T) {
+	work := func(length int) (steps int, got map[string][]string) {
+		var b strings.Builder
+		ids := []string{}
+		for i := range 20 {
+			id := fmt.Sprintf("PR %d %s", i, strings.Repeat("a", length))
+			ids = append(ids, id)
+			fmt.Fprintf(&b, "### %s: 行\n\n`dir%d/f.go`\n\n### %sb: 続きの見出し\n\n`dir%d/g.go`\n\n", id, i, id, i)
+		}
+		countWork = func(kind string) {
+			if kind == "heading" {
+				steps++
+			}
+		}
+		defer func() { countWork = nil }()
+		return steps, rowSectionFiles(b.String(), ids)
+	}
+	s1, got := work(2000)
+	s2, _ := work(4000)
+	if s1 == 0 || s2 > 2*s1+100 {
+		t.Errorf("見出しを辿った手間 %d → %d (長さを 2 倍にして 2 倍を超えた)", s1, s2)
+	}
+	for i := range 20 {
+		id := fmt.Sprintf("PR %d %s", i, strings.Repeat("a", 2000))
+		if f := got[id]; len(f) != 1 || f[0] != fmt.Sprintf("dir%d/f.go", i) {
+			t.Errorf("%d の節: %v", i, f)
 		}
 	}
 }

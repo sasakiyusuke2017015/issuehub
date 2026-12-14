@@ -14,6 +14,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"issuehub/internal/store"
@@ -145,21 +146,19 @@ func toolSchema(t toolSpec) map[string]any {
 	return map[string]any{"type": "object", "properties": props, "required": required, "additionalProperties": false}
 }
 
-var openAPIComponents map[string]any
+// openAPISchemas は openapi.json の components.schemas。tools/list が並行に初めて呼んでも 1 度だけ読む。
+var openAPISchemas = sync.OnceValue(loadOpenAPISchemas)
 
-func openAPISchemas() map[string]any {
-	if openAPIComponents == nil {
-		var doc struct {
-			Components struct {
-				Schemas map[string]any `json:"schemas"`
-			} `json:"components"`
-		}
-		if err := json.Unmarshal(openAPI, &doc); err != nil {
-			panic(err)
-		}
-		openAPIComponents = doc.Components.Schemas
+func loadOpenAPISchemas() map[string]any {
+	var doc struct {
+		Components struct {
+			Schemas map[string]any `json:"schemas"`
+		} `json:"components"`
 	}
-	return openAPIComponents
+	if err := json.Unmarshal(openAPI, &doc); err != nil {
+		panic(err)
+	}
+	return doc.Components.Schemas
 }
 
 // resolveRefs は `#/components/schemas/<名前>` の $ref を中身に置き換えた写しを返す。
