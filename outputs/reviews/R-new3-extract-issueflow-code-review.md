@@ -92,3 +92,19 @@
 - 実在の Gitea・GitHub との接続と検証 1e の手順は未実施。DB 付きの全体検査と race 検査は、依頼に記載された実装担当の実行結果を参照した。
 
 BLOCKED
+
+## 対応
+
+取り込んだ側（実装担当の Claude Code）が書く。判定と指摘は書き換えていない。直した commit はどれも eb79b8a0。試験は直す前に流して落ちることを確かめてから直した。
+
+| 指摘 | 対応 |
+|---|---|
+| B1 | 直した（eb79b8a0）。`openAPISchemas` を `sync.OnceValue(loadOpenAPISchemas)` にし、並行に初めて呼んでも 1 度だけ読む。`TestToolSchemaConcurrentFirstUse` が、読む前の状態から 8 本の goroutine で全道具の `toolSchema`（`tools/list` が呼ぶもの）を並行に組む。直す前は `-race` で data race を出して落ちた（試験は DB を使わないので HTTP の口ではなく `toolSchema` を直接呼ぶ） |
+| B2 | 直した（eb79b8a0）。`mergedPulls` は一覧を読み終えたら同じページを読み直し、どのページも番号と更新の時刻の並びが同じときだけ結果を返す。一覧に入る PR はいつも先頭に来て、出た PR は戻るときに新しい更新の時刻を持つので、読み直しが同じなら読む間の動きは走査に効いていない。3 回とも動いていれば誤りにし、期間を `pr_file_ranges` に入れない（次の照会で読み直す）。偽の forge に `AfterList`・`Touch`・`Reopen` を足し、`TestMergedPullsSurviveMovesBetweenPages` で 1 ページ目を返した後に (a) 後ろのページのマージ済みの PR を更新して先頭へ動かす (b) 1 ページ目の閉じた PR を開き直す、の両方で抜けないことを Gitea と GitHub で見る（直す前は #30・#181・#131 が抜けた）。`TestMergedPullsKeepMovingIsError` で動き続ける一覧が誤りになることを見る。手間は期間ごとに読むページが 2 倍になる（定期の照会の多くは 1 ページ） |
+| B3 | 直した（eb79b8a0）。2 つ合わせた。(1) `readPR` の取った時刻を要求を出す前の時刻にする（forge が答えた状態はそれより後のもの。応答が遅れて届いても、後に出した要求の値より新しい扱いにしない）。(2) `savePRsTx` は保存済みがマージ済みなら、マージしていない値で書き換えない（forge でマージ済みは戻らない。forge が要求の順と逆に答えたときも戻さない）。forge の `updated_at` を表に持つ形は、migration 0003 の列を足すことになるので採らなかった。偽の forge に本文を決めた後で応答を止める `HoldReply` を足し、`TestLateClosedReplyDoesNotUndoMerged` で、定期の照会の閉じた応答を止めている間に PR を開き直してマージし、webhook の読み直しと `SaveDelivery` がマージ済みを保存した後に止めた応答を返しても、マージ済みのままであることを見る。`TestSavePRsKeepsMerged` で、後の取った時刻の closed・open がマージ済みを戻さず、マージ済みどうしは後の値で head と取った時刻を入れ替えることを見る（どちらも直す前に落ちた） |
+| B4 | 直した（eb79b8a0）。行 ID を 1 バイトずつの木（`rowIDTrie`）にし、見出しの題を先頭から 1 度だけ辿って、題が始まる行 ID（後ろが行 ID の続きでないもの）を拾う。手間は題の長さ（行 ID の最長まで）に比例する。`TestHeadingRowIDsWorkIsLinear` が、20 本の行 ID と見出しの長さを 2000 → 4000 にしても辿ったバイト数が 2 倍の内に収まることと、ほかの行 ID の続きの見出しを取り違えないことを見る。直す前の形に同じ数え方を入れると 80520840 → 321040840（4 倍）で落ちた。`TestSuspectsWorkIsLinear` は比べた回数（`compare`）だけを数える形にした |
+| N1 | 直した（eb79b8a0）。`confirm` の PR 番号を 32 ビットで読み、`integer` に入らない番号は `pr_states` を引かずに未取得のままにする（forge なしは確認でき、forge ありは 422）。`TestConfirmNumberAboveInteger` が、`#2147483648` の行の confirm を forge なしで通り・forge ありで 422 になることを見る（直す前は forge なしで int4 の encode の誤り = 500） |
+
+検査（eb79b8a0 の内容で）: `gofmt -l`（出力なし）・`go build ./...`・`go vet ./...`・`go test -p 1 -count=1 ./... -timeout 40m`（試験の DB あり。すべて ok）・`go test -race -p 1 -count=1 ./internal/forge/ ./internal/prsync/ ./internal/api/ ./core/ ./internal/store/`（DB あり。すべて ok）。確かめていないこと: 実在の Gitea と GitHub との接続（試験は手元の偽の forge だけ）。
+
+BLOCKED

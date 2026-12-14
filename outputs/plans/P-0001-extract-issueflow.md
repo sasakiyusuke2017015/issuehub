@@ -1287,6 +1287,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 2026-12-14 | PR 3b の Claude Code のコードレビュー 79（R-new-extract-issueflow-code-review・NEEDS WORK）を取り込んで直した。B1: 棚卸しの drift を、照会の対象と同じ行（開いた Plan の終端でないコード行）の PR だけで出す（レビュアーの案 (b)）。B2: 済んでいる疑いは Plan の本文を 1 度だけ読み、マージ済みの PR のファイルを名前の索引で引く（手間を数える試験を足した）。N2・N3・N4・N7・N8・N9・N10 を直した。N1 は I-new-pr-hold-trigger-poll、N5・N6 は I-new-pr-sync-limits に起票した | B1 で案 (a)（終端の行の open の PR も照会する）を採ると、この Plan の「定期の照会」の対象の定義が変わる。drift はこの Plan の `audit list` の報告に挙げていない（issueflow に合わせて足した）指摘で、issueflow の drift は forge の今の状態と表を比べる意味なので、読み直されない古い `pr_states` では比べない。失うのは、開いている PR の行を誤って `マージ済み` にした記入の検出だけ。N1 は照会の対象を足すと設計の本文が変わる。N5・N6 は設計が期間の区切り方と古い行の消し方を決めていない |
 | 2026-12-14 | PR 3b の Claude Code のコードレビュー 80（R-new2-extract-issueflow-code-review・APPROVE）の NICE-TO-HAVE を取り込んだ。N10（ありふれた名前はパスの接尾辞の索引で引く）・N11（drift の門の試験）・N14（`NewMCP` を消し、`Suspects` の行の条件を `polledRow` にした）を直した。N12・N13 は I-new-pr-drift-stale-states に起票した | N12・N13 はどちらも P-0001 の「定期の照会」の対象の定義を変えないと直らない。開き直した PR は `prs sync` で直せる。N10 の直しは出力を変えない（索引で引いた重なりと総当たりの `fileMatches` が同じことを試験で見る） |
 | 2026-12-14 | 保留のトリガーの PR は定期の照会に足さず、I-new-pr-hold-trigger-poll で追う（人の決定）。コードと Plan の本文は変えない | 照会の対象は P-0001 の「定期の照会」の定義のままにし、足すかは起票で決める |
+| 2026-12-14 | PR 3b の Codex のコードレビュー v18（R-new3-extract-issueflow-code-review・BLOCKED）の B1〜B4 と N1 を直した（見送りなし）。B2: マージ済みの PR の一覧は読み終えたら同じページを読み直し、並びが同じときだけ期間を取り終えた扱いにする。B3: PR の取った時刻は要求を出す前の時刻にし、マージ済みはマージしていない値で戻さない（forge の更新の時刻を表に持つ形は migration の列を足すので採らない） | Review の指摘のとおり。B3 はマージ済みが forge で戻らないことに頼り、閉じた・開いたの入れ替わりは要求の順で決める |
 
 ## 進捗
 
