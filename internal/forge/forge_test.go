@@ -347,6 +347,8 @@ func TestMalformedResponsesAreErrors(t *testing.T) {
 		"更新の時刻が無い":  editItems(func(m map[string]any) { delete(m, "updated_at") }),
 		"基準ブランチが無い": editItems(func(m map[string]any) { delete(m, "base") }),
 		"マージ済みでマージの時刻が無い": editItems(func(m map[string]any) { m["merged"], m["merged_at"] = true, nil }),
+		// Gitea (50 件ずつ・3 ページ) は 2 ページ目にも続きがある。GitHub (100 件ずつ・2 ページ) は 1 ページ目が続きを示し、2 ページ目が最後
+		"空の配列": raw("[]"),
 	}
 	pullCases := map[string]func([]byte) []byte{
 		"null":      raw("null"),
@@ -365,6 +367,7 @@ func TestMalformedResponsesAreErrors(t *testing.T) {
 		"要素が null": raw("[null]"),
 		"名前が空":     raw(`[{"filename":""}]`),
 		"名前が無い":    raw(`[{"status":"added"}]`),
+		"空の配列":     raw("[]"),
 	}
 	for name, c := range clients(t) {
 		for i := 1; i <= 120; i++ {
@@ -403,6 +406,26 @@ func TestMalformedResponsesAreErrors(t *testing.T) {
 			if got, err := c.client.PullFiles(ctx, "o/r", 200); err != nil || len(got) != 230 {
 				t.Errorf("%s 変更ファイルの%sの後: %d 件 %v", name, cname, len(got), err)
 			}
+		}
+	}
+}
+
+// 前のページが続きを示したのに、最後のページが (続きの情報なしの) 空で返ったら、途中までのファイルを全部と扱わずに誤りにする。
+func TestPullFilesEmptyLastPageIsError(t *testing.T) {
+	for name, c := range clients(t) {
+		files := []string{}
+		for i := 0; i < 230; i++ {
+			files = append(files, fmt.Sprintf("f%03d", i))
+		}
+		c.srv.Put("o/r", forgetest.PR{Number: 7, State: "open", Files: files})
+		last := map[string]string{"gitea": "5", "github": "3"}[name] // 230 件を 50 件ずつ・100 件ずつ
+		re := regexp.MustCompile(`[?&]page=` + last + `(&|$)`)
+		c.srv.Rewrite(func(u string) bool { return strings.Contains(u, "/pulls/7/files") && re.MatchString(u) }, raw("[]"))
+		if got, err := c.client.PullFiles(ctx, "o/r", 7); err == nil || !strings.Contains(err.Error(), "前のページが続きを示したのにページが空") {
+			t.Errorf("%s: %d 件 %v", name, len(got), err)
+		}
+		if got, err := c.client.PullFiles(ctx, "o/r", 7); err != nil || len(got) != 230 {
+			t.Errorf("%s 次の要求: %d 件 %v", name, len(got), err)
 		}
 	}
 }

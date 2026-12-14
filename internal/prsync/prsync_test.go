@@ -384,6 +384,50 @@ func TestMalformedReplyIsNotTaken(t *testing.T) {
 	}
 }
 
+// forge が一覧の途中のページを、続きの情報と食い違う空の配列で返したら (Gitea は続きがあると言う空のページ、GitHub は前のページが
+// 続きを示した後の空のページ)、走査でも読み直しでも同じ応答が来ても一覧の末尾と読まず、その期間を取り終えた扱いにしない。
+// 次の正常な照会で、空のページの先にあった PR の変更ファイルが入る。
+func TestEmptyListPageIsNotTaken(t *testing.T) {
+	for _, kind := range []string{"gitea", "github"} {
+		t.Run(kind, func(t *testing.T) {
+			e := newEnv(t)
+			srv := map[string]*forgetest.Server{"gitea": e.gitea, "github": e.github}[kind]
+			e.project(t, "p", kind, "o/r")
+			plan := e.addPlan(t, "p", planBody("2026-11-01 10:00 JST", filesSection, "| PR | PR 1 | 試しの実装 | 未着手 | — |\n"))
+			base := time.Date(2026, 11, 10, 0, 0, 0, 0, time.UTC)
+			for i := 1; i <= 120; i++ {
+				at := base.Add(time.Duration(i) * time.Minute)
+				srv.Put("o/r", forgetest.PR{Number: i, State: "closed", MergedAt: &at, Files: []string{"other.go"}})
+			}
+			// 50 は一覧の最後 (更新の一番古い) にいる。2 ページ目の空の配列を末尾と読むと抜ける
+			srv.Put("o/r", forgetest.PR{Number: 50, State: "closed", MergedAt: &base, Files: []string{"web/a.go", "web/b.go", "web/c.go"}})
+			page2 := func(u string) bool {
+				return strings.Contains(u, "/pulls?") && regexp.MustCompile(`[?&]page=2(&|$)`).MatchString(u)
+			}
+			empty := func([]byte) []byte { return []byte("[]") }
+			srv.Rewrite(page2, empty) // 走査
+			srv.Rewrite(page2, empty) // 読み直し
+			_, prVersion := e.versions(t, "p")
+			if rep := e.sync(t, "p", false); rep.FailedRanges != 1 || rep.Ranges != 0 {
+				t.Fatalf("照会 = %+v", rep)
+			}
+			if _, pv := e.versions(t, "p"); pv != prVersion {
+				t.Fatalf("空のページの応答で prVersion %d → %d", prVersion, pv)
+			}
+			if a, _ := e.suspects(t, "p"); len(a) != 0 {
+				t.Fatalf("空のページの応答で候補: %+v", a)
+			}
+			srv.DropRewrites()
+			if rep := e.sync(t, "p", false); rep.FailedRanges != 0 || rep.Ranges != 1 {
+				t.Fatalf("取り直し = %+v", rep)
+			}
+			if a, b := e.suspects(t, "p"); !hasSuspect(a, "overlap", plan, 50) || !hasSuspect(b, "overlap", plan, 50) {
+				t.Fatalf("取り直した後の候補: %+v %+v", a, b)
+			}
+		})
+	}
+}
+
 // 取り終えた期間の後から、マージの時刻が取り終えた期間の中にある PR がマージ済みになった (手動のマージ・直接の push を
 // forge が後から見つけたもの。マージの時刻はコミットの時刻) ときも、次の照会で取る (更新の時刻で一覧に出る)。
 // 一番古い Plan の作成日時より前にマージされた PR は取らない。

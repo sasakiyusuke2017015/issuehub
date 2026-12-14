@@ -179,18 +179,40 @@ func readPull(ctx context.Context, h httpDo, path string, number int) (PR, error
 	return p.pr(), nil
 }
 
+// pullPage は閉じた PR の一覧の 1 ページと、応答が続きのページを示したか (Link の rel="next")。
+type pullPage struct {
+	list []pullJSON
+	next bool
+}
+
+// pageFunc は閉じた PR の一覧の n ページ目 (1 から) を読む。
+type pageFunc func(ctx context.Context, n int) (pullPage, error)
+
 // readPulls は閉じた PR の一覧の 1 ページを読み、どの要素も欄がそろっているときだけ返す。
-func readPulls(ctx context.Context, h httpDo, path string, q url.Values) ([]pullJSON, error) {
+func readPulls(ctx context.Context, h httpDo, path string, q url.Values) (pullPage, error) {
 	var list []pullJSON
-	if _, err := h.get(ctx, path, q, '[', &list); err != nil {
-		return nil, err
+	header, err := h.get(ctx, path, q, '[', &list)
+	if err != nil {
+		return pullPage{}, err
 	}
 	for _, p := range list {
 		if err := p.check(true); err != nil {
-			return nil, fmt.Errorf("forge の API の応答の形が違う (%s 第 %s ページ): %w", path, q.Get("page"), err)
+			return pullPage{}, fmt.Errorf("forge の API の応答の形が違う (%s 第 %s ページ): %w", path, q.Get("page"), err)
 		}
 	}
-	return list, nil
+	return pullPage{list: list, next: hasNextPage(header)}, nil
+}
+
+// emptyPageError は、空のページが続きの情報と食い違うときの誤り (空のページなのに続きがあると言う・前のページが続きを示したのに空)。
+// 一覧の末尾と読むと、取れていない残りを取れたと扱うので誤りにする。食い違わなければ nil。
+func emptyPageError(what string, n int, empty, next, prevNext bool) error {
+	switch {
+	case empty && next:
+		return fmt.Errorf("forge の API の応答の形が違う (%s 第 %d ページ): 続きがあるのにページが空", what, n)
+	case empty && prevNext:
+		return fmt.Errorf("forge の API の応答の形が違う (%s 第 %d ページ): 前のページが続きを示したのにページが空", what, n)
+	}
+	return nil
 }
 
 // pr は check を通った PR を読む (状態は open・closed・merged)。
@@ -214,7 +236,7 @@ func (p pullJSON) pr() PR {
 // 1 回の走査で同じ番号が 2 度出たときも動いたと扱う (同じ更新の時刻の並びが要求ごとに揺れる forge では、境目で別の PR が抜けたまま
 // 読み直しも同じになりうる)。
 // scanAttempts 回とも動いていたら誤りにする (期間を取り終えた扱いにさせない)。
-func mergedPulls(ctx context.Context, page func(ctx context.Context, n int) ([]pullJSON, error), base string, from, to time.Time) ([]Merged, error) {
+func mergedPulls(ctx context.Context, page pageFunc, base string, from, to time.Time) ([]Merged, error) {
 	for range scanAttempts {
 		pages, dup, err := scanPulls(ctx, page, from)
 		if err != nil {
@@ -249,14 +271,21 @@ func mergedPulls(ctx context.Context, page func(ctx context.Context, n int) ([]p
 const scanAttempts = 3
 
 // scanPulls は一覧を先頭から、空のページか更新の時刻が from より前の PR を含むページまで読む (最後のページも含めて返す)。
-// dup は同じ番号が 2 度出たか。
-func scanPulls(ctx context.Context, page func(ctx context.Context, n int) ([]pullJSON, error), from time.Time) (pages [][]pullJSON, dup bool, err error) {
+// 続きのページは Link によらず空のページまで読む (forge がページを縮めても、Link を落としても読み進める)。空のページが
+// 続きの情報と食い違えば誤りにする (emptyPageError)。dup は同じ番号が 2 度出たか。
+func scanPulls(ctx context.Context, page pageFunc, from time.Time) (pages [][]pullJSON, dup bool, err error) {
 	seen := map[int]bool{}
+	prevNext := false
 	for n := 1; n <= maxPages; n++ {
-		list, err := page(ctx, n)
+		pg, err := page(ctx, n)
 		if err != nil {
 			return nil, false, err
 		}
+		list := pg.list
+		if err := emptyPageError("PR の一覧", n, len(list) == 0, pg.next, prevNext); err != nil {
+			return nil, false, err
+		}
+		prevNext = pg.next
 		pages = append(pages, list)
 		if len(list) == 0 {
 			return pages, dup, nil
@@ -278,13 +307,20 @@ func scanPulls(ctx context.Context, page func(ctx context.Context, n int) ([]pul
 	return nil, false, fmt.Errorf("PR の一覧が %d ページを超えた", maxPages)
 }
 
-// samePages は同じページを読み直し、どのページも番号と更新の時刻の並びが変わっていないかを返す。
-func samePages(ctx context.Context, page func(ctx context.Context, n int) ([]pullJSON, error), pages [][]pullJSON) (bool, error) {
+// samePages は同じページを読み直し、どのページも番号と更新の時刻の並びが変わっていないかを返す。読み直した空のページが
+// 続きの情報と食い違えば誤りにする (scanPulls と同じ)。
+func samePages(ctx context.Context, page pageFunc, pages [][]pullJSON) (bool, error) {
+	prevNext := false
 	for i, want := range pages {
-		got, err := page(ctx, i+1)
+		pg, err := page(ctx, i+1)
 		if err != nil {
 			return false, err
 		}
+		got := pg.list
+		if err := emptyPageError("PR の一覧", i+1, len(got) == 0, pg.next, prevNext); err != nil {
+			return false, err
+		}
+		prevNext = pg.next
 		if len(got) != len(want) {
 			return false, nil
 		}
@@ -333,7 +369,7 @@ func (g *Gitea) MergedPulls(ctx context.Context, repo, base string, from, to tim
 	if err != nil {
 		return nil, err
 	}
-	return mergedPulls(ctx, func(ctx context.Context, n int) ([]pullJSON, error) {
+	return mergedPulls(ctx, func(ctx context.Context, n int) (pullPage, error) {
 		q := url.Values{"state": {"closed"}, "sort": {"recentupdate"}, "page": {strconv.Itoa(n)}, "limit": {strconv.Itoa(giteaPage)}}
 		return readPulls(ctx, g.h, fmt.Sprintf("/repos/%s/%s/pulls", owner, name), q)
 	}, base, from, to)
@@ -362,9 +398,10 @@ func (g *Gitea) PullFiles(ctx context.Context, repo string, number int) ([]strin
 
 // pullFiles は PR の変更ファイルの一覧をページを進めて読み、最後のページの応答のヘッダとともに返す。続きのページは
 // Link の rel="next" で決める (forge がページの件数を要求より縮めても続きを読む)。Link が無くても、ページが要求した件数で
-// 埋まっていれば次のページを読む。空のページで終わる (Link に続きがあっても)。
+// 埋まっていれば次のページを読む。続きの情報の無い空のページで終わり、続きの情報と食い違う空のページは誤りにする (emptyPageError)。
 func pullFiles(ctx context.Context, h httpDo, path, sizeKey string, size, number int) ([]string, http.Header, error) {
 	out := []string{}
+	prevNext := false
 	for n := 1; n <= maxPages; n++ {
 		var list []struct {
 			Filename string `json:"filename"`
@@ -380,11 +417,13 @@ func pullFiles(ctx context.Context, h httpDo, path, sizeKey string, size, number
 			}
 			out = append(out, f.Filename)
 		}
-		// 続きがあると言いながら空のページを返す応答は誤りにする (上限のページ数まで読まず、途中までのファイルを全部とも扱わない)
-		if len(list) == 0 && hasNextPage(header) {
-			return nil, nil, fmt.Errorf("forge の API の応答の形が違う (%s 第 %d ページ): 続きがあるのにページが空", path, n)
+		next := hasNextPage(header)
+		// 上限のページ数まで読まず、途中までのファイルを全部とも扱わない
+		if err := emptyPageError(path, n, len(list) == 0, next, prevNext); err != nil {
+			return nil, nil, err
 		}
-		if len(list) == 0 || (!hasNextPage(header) && len(list) < size) {
+		prevNext = next
+		if len(list) == 0 || (!next && len(list) < size) {
 			return out, header, nil
 		}
 	}
@@ -440,7 +479,7 @@ func (g *GitHub) MergedPulls(ctx context.Context, repo, base string, from, to ti
 	if err != nil {
 		return nil, err
 	}
-	return mergedPulls(ctx, func(ctx context.Context, n int) ([]pullJSON, error) {
+	return mergedPulls(ctx, func(ctx context.Context, n int) (pullPage, error) {
 		q := url.Values{"state": {"closed"}, "base": {base}, "sort": {"updated"}, "direction": {"desc"}, "page": {strconv.Itoa(n)}, "per_page": {strconv.Itoa(githubPage)}}
 		return readPulls(ctx, g.h, fmt.Sprintf("/repos/%s/%s/pulls", owner, name), q)
 	}, base, from, to)

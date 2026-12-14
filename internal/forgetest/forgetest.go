@@ -125,6 +125,13 @@ func (s *Server) Rewrite(match func(uri string) bool, fn func(body []byte) []byt
 	s.rewrites = append(s.rewrites, rewrite{match, fn})
 }
 
+// DropRewrites は、まだ使われていない Rewrite を捨てる。
+func (s *Server) DropRewrites() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.rewrites = nil
+}
+
 // Hold は、パスに part を含む要求の応答を止める。返した関数を呼ぶと止めた応答を返す。Held は止めた要求が届くのを待つ。
 func (s *Server) Hold(part string) func() {
 	s.mu.Lock()

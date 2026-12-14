@@ -24,9 +24,51 @@ func TestMergedPullsDuplicateInScanIsMoved(t *testing.T) {
 		1: {pr(3, same), pr(2, same)},
 		2: {pr(2, same), pr(9, older)},
 	}
-	page := func(_ context.Context, n int) ([]pullJSON, error) { return pages[n], nil }
+	page := func(_ context.Context, n int) (pullPage, error) { return pullPage{list: pages[n]}, nil }
 	if got, err := mergedPulls(context.Background(), page, "main", from, from.Add(48*time.Hour)); err == nil {
 		t.Fatalf("同じ番号が 2 度出た走査の結果を返した: %+v", got)
+	}
+}
+
+// PR の一覧のページの続きの情報 (Link の rel="next") と中身の組み合わせ。続きの情報と食い違う空のページは、走査でも読み直しでも
+// 一覧の末尾と読まずに誤りにする。ページが縮んでいても (要求した件数より少ない)・Link が無くても、空のページまで読み進める。
+func TestMergedPullsPageShapes(t *testing.T) {
+	from := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	in := from.Add(time.Hour)
+	pr := func(n int) pullJSON {
+		at := in
+		p := pullJSON{Number: n, State: "closed", Merged: true, MergedAt: &at, UpdatedAt: &at}
+		p.Base.Ref = "main"
+		return p
+	}
+	type pg = pullPage
+	for name, c := range map[string]struct {
+		scan, reread map[int]pg // reread が nil なら読み直しも scan と同じ
+		want         int        // -1 は誤り
+	}{
+		"続きのある空のページ":          {scan: map[int]pg{1: {[]pullJSON{pr(1)}, true}, 2: {nil, true}}, want: -1},
+		"続きを示した次の空のページ":       {scan: map[int]pg{1: {[]pullJSON{pr(1)}, true}, 2: {nil, false}}, want: -1},
+		"続きを示さない次の空のページ":      {scan: map[int]pg{1: {[]pullJSON{pr(1)}, false}, 2: {nil, false}}, want: 1},
+		"縮んだページに続きがある":        {scan: map[int]pg{1: {[]pullJSON{pr(1)}, true}, 2: {[]pullJSON{pr(2)}, false}, 3: {nil, false}}, want: 2},
+		"Link の無いページの後も読む":    {scan: map[int]pg{1: {[]pullJSON{pr(1)}, false}, 2: {[]pullJSON{pr(2)}, false}, 3: {nil, false}}, want: 2},
+		"1 ページ目から続きのある空のページ":  {scan: map[int]pg{1: {nil, true}}, want: -1},
+		"読み直しで続きのある空のページになった": {scan: map[int]pg{1: {[]pullJSON{pr(1)}, false}, 2: {nil, false}}, reread: map[int]pg{1: {[]pullJSON{pr(1)}, true}, 2: {nil, false}}, want: -1},
+	} {
+		calls := map[int]int{}
+		page := func(_ context.Context, n int) (pullPage, error) {
+			calls[n]++
+			if c.reread != nil && calls[n] > 1 {
+				return c.reread[n], nil
+			}
+			return c.scan[n], nil
+		}
+		got, err := mergedPulls(context.Background(), page, "main", from, from.Add(48*time.Hour))
+		if c.want < 0 && err == nil {
+			t.Errorf("%s: 誤りにならず %d 件", name, len(got))
+		}
+		if c.want >= 0 && (err != nil || len(got) != c.want) {
+			t.Errorf("%s: %d 件 %v", name, len(got), err)
+		}
 	}
 }
 
