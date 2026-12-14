@@ -31,7 +31,13 @@ func cmdPrsSync(e env, args []string) error {
 			return err
 		}
 		if *asJSON {
-			return printJSON(e, rep)
+			if err := printJSON(e, rep); err != nil {
+				return err
+			}
+			if len(rep.Errors) > 0 {
+				return exitError(1)
+			}
+			return nil
 		}
 		fmt.Fprintf(e.stdout, "読んだ PR %d・forge に無い PR %d・読めなかった PR %d・変更ファイルを取ったマージ済みの PR %d (期間 %d・失敗 %d)\n",
 			len(rep.Read), len(rep.Missing), len(rep.Failed), rep.Merged, rep.Ranges, rep.FailedRanges)

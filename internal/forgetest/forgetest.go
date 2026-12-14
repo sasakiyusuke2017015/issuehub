@@ -27,9 +27,15 @@ type PR struct {
 }
 
 // Server は偽の forge。Kind は gitea か github (URL の形と応答の欄が変わる)。
+// 一覧の応答には実在の forge と同じく、続きのページがあれば Link の rel="next" を付け、Gitea は X-Total-Count に総件数を付ける。
+// GitHub の PR の変更ファイルは実在と同じく先頭の GitHubFileCap 件までしか返さない (PR の changed_files は全件の数)。
 type Server struct {
 	Kind string
 	URL  string // Gitea は NewGitea に、GitHub は NewGitHub に渡す URL
+	// MaxPage は 1 ページの件数の上限 (Gitea の MAX_RESPONSE_ITEMS。要求がこれより大きければ縮めて返す)。0 なら縮めない
+	MaxPage int
+	// ExtraTotal は X-Total-Count に足す件数 (forge が数えた総件数より一覧が少ない応答を作る)
+	ExtraTotal int
 
 	mu         sync.Mutex
 	pulls      map[string]map[int]*PR // repo → 番号 → PR
@@ -257,6 +263,9 @@ func (s *Server) reply(w http.ResponseWriter, req *http.Request, path string) {
 	}
 }
 
+// GitHubFileCap は GitHub の PR の変更ファイルの一覧が返す件数の上限 (文書の List pull requests files)。
+const GitHubFileCap = 3000
+
 func (s *Server) pageSize(req *http.Request) (int, int) {
 	page, _ := strconv.Atoi(req.URL.Query().Get("page"))
 	if page < 1 {
@@ -270,7 +279,35 @@ func (s *Server) pageSize(req *http.Request) (int, int) {
 	if size < 1 {
 		size = 30
 	}
+	s.mu.Lock()
+	if s.MaxPage > 0 && size > s.MaxPage {
+		size = s.MaxPage
+	}
+	s.mu.Unlock()
 	return page, size
+}
+
+// writePage は全件 total のうち page 番目 (1 から) の size 件を返し、続きがあれば Link の rel="next" を、Gitea は X-Total-Count を付ける。
+func (s *Server) writePage(w http.ResponseWriter, req *http.Request, total int, item func(i int) any) {
+	page, size := s.pageSize(req)
+	out := []any{}
+	for i := (page - 1) * size; i < total && i < page*size; i++ {
+		out = append(out, item(i))
+	}
+	if page*size < total {
+		u := *req.URL
+		q := u.Query()
+		q.Set("page", strconv.Itoa(page+1))
+		u.RawQuery = q.Encode()
+		w.Header().Set("Link", fmt.Sprintf(`<%s>; rel="next"`, u.String()))
+	}
+	if s.Kind == "gitea" {
+		s.mu.Lock()
+		extra := s.ExtraTotal
+		s.mu.Unlock()
+		w.Header().Set("X-Total-Count", strconv.Itoa(total+extra))
+	}
+	writeJSON(w, out)
 }
 
 func (s *Server) list(w http.ResponseWriter, req *http.Request, repo string) {
@@ -293,12 +330,8 @@ func (s *Server) list(w http.ResponseWriter, req *http.Request, repo string) {
 		}
 		return all[i].Number > all[j].Number
 	})
-	page, size := s.pageSize(req)
-	out := []map[string]any{}
-	for i := (page - 1) * size; i < len(all) && i < page*size; i++ {
-		out = append(out, s.pullJSON(all[i], false))
-	}
-	writeJSON(w, out)
+	s.writePage(w, req, len(all), func(i int) any { return s.pullJSON(all[i], false) })
+	page, _ := s.pageSize(req)
 	s.mu.Lock()
 	after := s.after
 	s.mu.Unlock()
@@ -308,12 +341,11 @@ func (s *Server) list(w http.ResponseWriter, req *http.Request, repo string) {
 }
 
 func (s *Server) files(w http.ResponseWriter, req *http.Request, p PR) {
-	page, size := s.pageSize(req)
-	out := []map[string]any{}
-	for i := (page - 1) * size; i < len(p.Files) && i < page*size; i++ {
-		out = append(out, map[string]any{"filename": p.Files[i]})
+	files := p.Files
+	if s.Kind == "github" && len(files) > GitHubFileCap {
+		files = files[:GitHubFileCap]
 	}
-	writeJSON(w, out)
+	s.writePage(w, req, len(files), func(i int) any { return map[string]any{"filename": files[i]} })
 }
 
 // pullJSON は PR を forge の形にする。GitHub の一覧は merged を持たない (merged_at だけ)。
@@ -328,6 +360,9 @@ func (s *Server) pullJSON(p PR, single bool) map[string]any {
 	}
 	if s.Kind == "gitea" || single {
 		m["merged"] = p.MergedAt != nil
+	}
+	if single {
+		m["changed_files"] = len(p.Files)
 	}
 	return m
 }

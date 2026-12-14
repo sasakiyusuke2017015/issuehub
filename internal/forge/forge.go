@@ -25,6 +25,8 @@ type PR struct {
 	MergedAt *time.Time
 	HeadSHA  string
 	Base     string
+	// ChangedFiles は PR の変えたファイルの数 (GitHub の changed_files。返さない forge では 0)
+	ChangedFiles int
 }
 
 // Merged は基準ブランチにマージされた PR 1 本。
@@ -121,10 +123,11 @@ type pullJSON struct {
 	Base struct {
 		Ref string `json:"ref"`
 	} `json:"base"`
+	ChangedFiles int `json:"changed_files"`
 }
 
 func (p pullJSON) pr() PR {
-	out := PR{Number: p.Number, State: p.State, HeadSHA: p.Head.SHA, Base: p.Base.Ref}
+	out := PR{Number: p.Number, State: p.State, HeadSHA: p.Head.SHA, Base: p.Base.Ref, ChangedFiles: p.ChangedFiles}
 	// GitHub の一覧は merged を返さないので、マージの時刻があればマージ済みと読む
 	if p.Merged || p.MergedAt != nil {
 		out.State, out.MergedAt = "merged", p.MergedAt
@@ -279,23 +282,58 @@ func (g *Gitea) PullFiles(ctx context.Context, repo string, number int) ([]strin
 	if err != nil {
 		return nil, err
 	}
+	out, last, err := pullFiles(ctx, g.h, fmt.Sprintf("/repos/%s/%s/pulls/%d/files", owner, name, number), "limit", giteaPage, number)
+	if err != nil {
+		return nil, err
+	}
+	// Gitea はページの件数を MAX_RESPONSE_ITEMS まで縮めて返し、どのページにも総件数 (X-Total-Count) を付ける。
+	// 総件数と取れた数が合うときだけ全件とする
+	total, err := strconv.Atoi(last.Get("X-Total-Count"))
+	if err != nil {
+		return nil, fmt.Errorf("PR #%d の変更ファイルの総件数 (X-Total-Count) が無く、全件取れたか確かめられない", number)
+	}
+	if total != len(out) {
+		return nil, fmt.Errorf("PR #%d の変更ファイルが %d 件のうち %d 件しか取れなかった", number, total, len(out))
+	}
+	return out, nil
+}
+
+// pullFiles は PR の変更ファイルの一覧をページを進めて読み、最後のページの応答のヘッダとともに返す。続きのページは
+// Link の rel="next" で決める (forge がページの件数を要求より縮めても続きを読む)。Link が無くても、ページが要求した件数で
+// 埋まっていれば次のページを読む (空のページで終わる)。
+func pullFiles(ctx context.Context, h httpDo, path, sizeKey string, size, number int) ([]string, http.Header, error) {
 	out := []string{}
 	for n := 1; n <= maxPages; n++ {
 		var list []struct {
 			Filename string `json:"filename"`
 		}
-		q := url.Values{"page": {strconv.Itoa(n)}, "limit": {strconv.Itoa(giteaPage)}}
-		if _, err := g.h.get(ctx, fmt.Sprintf("/repos/%s/%s/pulls/%d/files", owner, name, number), q, &list); err != nil {
-			return nil, err
+		q := url.Values{"page": {strconv.Itoa(n)}, sizeKey: {strconv.Itoa(size)}}
+		header, err := h.get(ctx, path, q, &list)
+		if err != nil {
+			return nil, nil, err
 		}
 		for _, f := range list {
 			out = append(out, f.Filename)
 		}
-		if len(list) < giteaPage {
-			return out, nil
+		if !hasNextPage(header) && len(list) < size {
+			return out, header, nil
 		}
 	}
-	return nil, fmt.Errorf("PR #%d のファイルが %d ページを超えた", number, maxPages)
+	return nil, nil, fmt.Errorf("PR #%d のファイルが %d ページを超えた", number, maxPages)
+}
+
+// hasNextPage は応答の Link ヘッダに rel="next" があるか (Gitea と GitHub の一覧のページの続き)。
+func hasNextPage(h http.Header) bool {
+	for _, v := range h.Values("Link") {
+		for _, part := range strings.Split(v, ",") {
+			for _, attr := range strings.Split(part, ";")[1:] {
+				if a := strings.ReplaceAll(strings.TrimSpace(attr), " ", ""); a == `rel="next"` || a == "rel=next" {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // ── GitHub ──
@@ -350,24 +388,25 @@ func (g *GitHub) PullFiles(ctx context.Context, repo string, number int) ([]stri
 	if err != nil {
 		return nil, err
 	}
-	out := []string{}
-	for n := 1; n <= maxPages; n++ {
-		var list []struct {
-			Filename string `json:"filename"`
+	out, _, err := pullFiles(ctx, g.h, fmt.Sprintf("/repos/%s/%s/pulls/%d/files", owner, name, number), "per_page", githubPage, number)
+	if err != nil {
+		return nil, err
+	}
+	// GitHub の変更ファイルの一覧は先頭の githubFileCap 件で切れ、切れたことを知らせない。上限に届いたら PR の changed_files と照らす
+	if len(out) >= githubFileCap {
+		pr, err := g.Pull(ctx, repo, number)
+		if err != nil {
+			return nil, fmt.Errorf("PR #%d の変更ファイルの数: %w", number, err)
 		}
-		q := url.Values{"page": {strconv.Itoa(n)}, "per_page": {strconv.Itoa(githubPage)}}
-		if _, err := g.h.get(ctx, fmt.Sprintf("/repos/%s/%s/pulls/%d/files", owner, name, number), q, &list); err != nil {
-			return nil, err
-		}
-		for _, f := range list {
-			out = append(out, f.Filename)
-		}
-		if len(list) < githubPage {
-			return out, nil
+		if pr.ChangedFiles != len(out) {
+			return nil, fmt.Errorf("PR #%d の変更ファイルが %d 件のうち %d 件しか取れなかった (GitHub の一覧の上限)", number, pr.ChangedFiles, len(out))
 		}
 	}
-	return nil, fmt.Errorf("PR #%d のファイルが %d ページを超えた", number, maxPages)
+	return out, nil
 }
+
+// githubFileCap は GitHub の PR の変更ファイルの一覧が返す件数の上限 (REST の List pull requests files)。
+const githubFileCap = 3000
 
 // VerifyGiteaSignature は Gitea の webhook の署名 (X-Gitea-Signature。本文の HMAC-SHA256 の 16 進) を確かめる。
 // 秘密が空なら照らさずに偽 (空の鍵で照らした署名を通さない)。

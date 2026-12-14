@@ -299,4 +299,15 @@ func TestVerify1eFixtures(t *testing.T) {
 			t.Errorf("行を直した後の %v の済んでいる疑い = %v", cmd, got)
 		}
 	}
+
+	// prs sync は --json でも、読めなかったものがあれば終了コード 1 (報告は書き出す)
+	gitea.FailNext("/pulls", 1000)
+	for _, args := range [][]string{{"prs", "sync", "trial"}, {"prs", "sync", "trial", "--json"}} {
+		if r := runWith(vars, args...); r.code != 1 {
+			t.Errorf("%v が読めなかったのに終了コード %d", args, r.code)
+		} else if args[len(args)-1] == "--json" && !strings.Contains(r.stdout, `"errors"`) {
+			t.Errorf("%v の報告: %q", args, r.stdout)
+		}
+	}
+	gitea.FailNext("/pulls", 0)
 }

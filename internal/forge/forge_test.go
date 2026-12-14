@@ -223,3 +223,57 @@ func TestMergedPullsKeepMovingIsError(t *testing.T) {
 		c.srv.AfterList(nil)
 	}
 }
+
+// Gitea が 1 ページの件数を要求より小さく縮めても (MAX_RESPONSE_ITEMS)、続きのページまで読み、変更ファイルとマージ済みの PR の一覧を全件取る。
+func TestGiteaShrunkPagesReadToEnd(t *testing.T) {
+	from := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	srv := forgetest.New(t, "gitea")
+	srv.MaxPage = 30
+	client := forge.NewGitea(srv.URL, "", nil)
+	files := []string{}
+	for i := range 35 {
+		files = append(files, fmt.Sprintf("dir/f%02d.go", i))
+	}
+	srv.Put("o/r", forgetest.PR{Number: 7, State: "open", Files: files})
+	got, err := client.PullFiles(ctx, "o/r", 7)
+	if err != nil || len(got) != 35 || got[34] != "dir/f34.go" {
+		t.Errorf("縮めたページの変更ファイル: %d 件 %v", len(got), err)
+	}
+	for i := 1; i <= 70; i++ {
+		at := from.Add(time.Duration(i) * time.Hour)
+		srv.Put("o/r", forgetest.PR{Number: 100 + i, State: "closed", MergedAt: &at})
+	}
+	merged, err := client.MergedPulls(ctx, "o/r", "main", from, from.Add(1000*time.Hour))
+	if err != nil || len(merged) != 70 {
+		t.Errorf("縮めたページのマージ済みの PR: %d 件 %v", len(merged), err)
+	}
+}
+
+// Gitea の総件数 (X-Total-Count) より取れた変更ファイルが少なければ、取れたところまでを返さずに誤りにする。
+func TestGiteaFilesFewerThanTotalIsError(t *testing.T) {
+	srv := forgetest.New(t, "gitea")
+	srv.ExtraTotal = 1
+	srv.Put("o/r", forgetest.PR{Number: 7, State: "open", Files: []string{"a.go", "b.go"}})
+	if got, err := forge.NewGitea(srv.URL, "", nil).PullFiles(ctx, "o/r", 7); err == nil {
+		t.Errorf("総件数より少ない変更ファイルを返した: %v", got)
+	}
+}
+
+// GitHub の変更ファイルの一覧は 3000 件で切れる。PR の changed_files より少なければ誤りにし、ちょうど 3000 件なら全件として返す。
+func TestGitHubFilesCapIsError(t *testing.T) {
+	srv := forgetest.New(t, "github")
+	client := forge.NewGitHub(srv.URL, "", nil)
+	for n, count := range map[int]int{1: forgetest.GitHubFileCap, 2: forgetest.GitHubFileCap + 1} {
+		files := []string{}
+		for i := range count {
+			files = append(files, fmt.Sprintf("dir/f%04d.go", i))
+		}
+		srv.Put("o/r", forgetest.PR{Number: n, State: "open", Files: files})
+	}
+	if got, err := client.PullFiles(ctx, "o/r", 1); err != nil || len(got) != forgetest.GitHubFileCap {
+		t.Errorf("ちょうど上限の変更ファイル: %d 件 %v", len(got), err)
+	}
+	if got, err := client.PullFiles(ctx, "o/r", 2); err == nil {
+		t.Errorf("上限で切れた変更ファイルを返した: %d 件", len(got))
+	}
+}
