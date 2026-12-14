@@ -149,13 +149,13 @@ func (ctx *LineContext) Audit(today string) []AuditReport {
 					if ctx.forgePRs() == nil || !polledRow(plan, row) {
 						break
 					}
-					st := ctx.forgePRs().info(n).state()
-					switch {
+					info := ctx.forgePRs().info(n)
+					switch st := info.state(); {
 					case st == PRUnfetched:
 					case st == PRMerged:
-						push("drift", plan.ID, row.ID, fmt.Sprintf("#%d はマージ済みなのに %s", n, row.State))
+						push("drift", plan.ID, row.ID, fmt.Sprintf("#%d はマージ済みなのに %s%s", n, row.State, info.fetchedNote()))
 					case st == PRClosed:
-						push("drift", plan.ID, row.ID, fmt.Sprintf("#%d は close (未マージ)。廃止 か 統合 の記入漏れ", n))
+						push("drift", plan.ID, row.ID, fmt.Sprintf("#%d は close (未マージ)。廃止 か 統合 の記入漏れ%s", n, info.fetchedNote()))
 					}
 				}
 				if row.State == "統合" {

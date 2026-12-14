@@ -20,10 +20,28 @@ const (
 	PRMerged    = "merged"
 )
 
-// PRInfo は PR 1 本の状態の写し。State が空なら未取得。
+// PRInfo は PR 1 本の状態の写し。State が空なら未取得。FetchedAt は forge から取った時刻 (未取得なら nil)。
 type PRInfo struct {
-	State    string
-	MergedAt *time.Time
+	State     string
+	MergedAt  *time.Time
+	FetchedAt *time.Time
+}
+
+// fetchedAtRFC3339 は取った時刻の RFC 3339 (UTC)。未取得なら nil。
+func (p PRInfo) fetchedAtRFC3339() *string {
+	if p.FetchedAt == nil {
+		return nil
+	}
+	s := p.FetchedAt.UTC().Format(time.RFC3339)
+	return &s
+}
+
+// fetchedNote は人が読む形に添える取った時刻 (未取得なら空)。
+func (p PRInfo) fetchedNote() string {
+	if p.FetchedAt == nil {
+		return ""
+	}
+	return "（取った時刻 " + p.FetchedAt.UTC().Add(9*time.Hour).Format("2006-01-02 15:04") + " JST）"
 }
 
 func (p PRInfo) state() string {
@@ -241,10 +259,23 @@ type Suspect struct {
 	Files  []string `json:"files"`
 	Issues []string `json:"issues"`
 	Flows  []string `json:"flows"`
+	// FetchedAt は merged の PR の状態を forge から取った時刻 (RFC 3339。overlap は null)
+	FetchedAt *string `json:"fetchedAt"`
 }
 
-// 重なりの閾値: 名前の 3 つ以上かつ行の挙げたファイルの半分以上。
+// 重なりの閾値: 名前の 3 つ以上かつ行の挙げたファイルの半分以上。名前はファイルの名前 (パスの最後) の種類で数える
+// (別のディレクトリの同じ名前のファイルは、名前だけで当たるので 1 つの変更が挙げた全部に当たる)。半分は、挙げたファイルの
+// うち重なったものの数と挙げたファイルの数で比べる。
 const overlapMinNames = 3
+
+// distinctNames は重なったファイルの名前の種類の数。
+func distinctNames(files []string) int {
+	names := map[string]bool{}
+	for _, f := range files {
+		names[path.Base(f)] = true
+	}
+	return len(names)
+}
 
 // commonFileNames はありふれた名前 (パスが一致したときだけ数える)。
 var commonFileNames = map[string]bool{
@@ -480,7 +511,7 @@ func (ctx *LineContext) Suspects() []Suspect {
 			prs := rowPRs(r.Ref)
 			if rowMarkOf(prs, v) == markMerged {
 				for _, n := range prs {
-					s := Suspect{Kind: "merged", Plan: plan.ID, Row: r.ID, State: r.State, PR: n, Files: []string{}}
+					s := Suspect{Kind: "merged", Plan: plan.ID, Row: r.ID, State: r.State, PR: n, Files: []string{}, FetchedAt: v.info(n).fetchedAtRFC3339()}
 					s.Flows, s.Issues = flowsOf(n)
 					out = append(out, s)
 				}
@@ -504,7 +535,7 @@ func (ctx *LineContext) Suspects() []Suspect {
 				if referenced[m.Number] || excluded[m.Number] || !m.MergedAt.After(created) {
 					continue
 				}
-				if len(hit) < overlapMinNames || 2*len(hit) < len(listed) {
+				if distinctNames(hit) < overlapMinNames || 2*len(hit) < len(listed) {
 					continue
 				}
 				s := Suspect{Kind: "overlap", Plan: plan.ID, Row: r.ID, State: r.State, PR: m.Number, Files: hit}

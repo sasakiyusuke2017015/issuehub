@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sort"
 	"time"
 
@@ -17,14 +18,14 @@ import (
 // loadPRView はプロジェクトの PR の状態の写しを読む (呼び出し側のスナップショットで)。
 func loadPRView(ctx context.Context, q Querier, p projectRow) (*core.PRView, error) {
 	v := &core.PRView{Forge: p.Forge != "", States: map[int]core.PRInfo{}, Merged: []core.MergedPR{}}
-	rows, err := q.Query(ctx, `SELECT number, state, merged_at FROM pr_states WHERE project = $1`, p.ID)
+	rows, err := q.Query(ctx, `SELECT number, state, merged_at, fetched_at FROM pr_states WHERE project = $1`, p.ID)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
 		var n int
 		var info core.PRInfo
-		if err := rows.Scan(&n, &info.State, &info.MergedAt); err != nil {
+		if err := rows.Scan(&n, &info.State, &info.MergedAt, &info.FetchedAt); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -251,9 +252,12 @@ func savePRsTx(ctx context.Context, tx pgx.Tx, project string, u PRUpdate) error
 	// プロジェクトの行のロックの下なので、同じプロジェクトの保存は 1 本ずつ流れ、読んだ前の値は書くまで変わらない
 	changed := false
 	for _, r := range u.States {
-		mergedAt := mergedAtOf(r)
+		mergedAt, err := mergedAtOf(r)
+		if err != nil {
+			return err
+		}
 		var prev prRow
-		err := tx.QueryRow(ctx, `SELECT state, head_sha, merged_at, fetched_at FROM pr_states WHERE project = $1 AND number = $2`, project, r.Number).
+		err = tx.QueryRow(ctx, `SELECT state, head_sha, merged_at, fetched_at FROM pr_states WHERE project = $1 AND number = $2`, project, r.Number).
 			Scan(&prev.state, &prev.head, &prev.mergedAt, &prev.fetched)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
@@ -279,13 +283,19 @@ func savePRsTx(ctx context.Context, tx pgx.Tx, project string, u PRUpdate) error
 			return err
 		}
 	}
+	// 変更ファイルは 1 回の往復にまとめて送る (行ごとに往復すると、プロジェクトの行をロックしたまま行の数だけ待つ)。
+	// 1 つの INSERT にまとめないのは、同じ PR の同じパスが 2 度来たときに ON CONFLICT が同じ行を 2 度直せず誤りになるため
+	files := &pgx.Batch{}
 	for _, f := range u.Files {
 		for _, path := range f.Paths {
-			if _, err := tx.Exec(ctx, `INSERT INTO pr_files (project, number, merged_at, base, path) VALUES ($1, $2, $3, $4, $5)
+			files.Queue(`INSERT INTO pr_files (project, number, merged_at, base, path) VALUES ($1, $2, $3, $4, $5)
 				ON CONFLICT (project, number, path) DO UPDATE SET merged_at = excluded.merged_at, base = excluded.base`,
-				project, f.Number, f.MergedAt, f.Base, path); err != nil {
-				return err
-			}
+				project, f.Number, f.MergedAt, f.Base, path)
+		}
+	}
+	if files.Len() > 0 {
+		if err := tx.SendBatch(ctx, files).Close(); err != nil {
+			return err
 		}
 	}
 	if len(u.Ranges) > 0 {
@@ -308,17 +318,16 @@ type prRow struct {
 	fetched  time.Time
 }
 
-// mergedAtOf は保存するマージの時刻。forge がマージの時刻を返さないとき (古い Gitea) は取った時刻で代える (表の制約:
-// マージ済みは時刻を持つ)。
-func mergedAtOf(r PRResult) *time.Time {
+// mergedAtOf は保存するマージの時刻 (マージ済みだけ)。マージ済みなのに時刻が無ければ誤り (表の制約: マージ済みは時刻を持つ。
+// forge の口は時刻の無いマージ済みを誤りにするので、取った時刻で代えて期間の外の時刻を入れない)。
+func mergedAtOf(r PRResult) (*time.Time, error) {
 	if r.State != core.PRMerged {
-		return nil
+		return nil, nil
 	}
 	if r.MergedAt == nil {
-		at := r.FetchedAt
-		return &at
+		return nil, fmt.Errorf("#%d はマージ済みなのにマージの時刻が無い", r.Number)
 	}
-	return r.MergedAt
+	return r.MergedAt, nil
 }
 
 func sameTime(a, b *time.Time) bool {

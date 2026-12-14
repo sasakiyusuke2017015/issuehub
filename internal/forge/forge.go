@@ -41,7 +41,10 @@ type Merged struct {
 type Client interface {
 	// Pull は PR 1 本を読む。無ければ ErrNotFound
 	Pull(ctx context.Context, repo string, number int) (PR, error)
-	// MergedPulls は base にマージされた PR のうち、マージの時刻が [from, to) のものを返す。ページの 1 つでも読めなければ誤り
+	// MergedPulls は base にマージされた PR のうち、マージの時刻が [from, to) のものと、マージの時刻が from より前で更新の時刻が
+	// from 以後のものを返す (後者は、from の後に更新されていれば返す:
+	// 手動のマージや直接の push を forge が後から見つけた PR は、マージの時刻がコミットの時刻で、見つけた時刻より前になる)。
+	// ページの 1 つでも読めなければ誤り
 	MergedPulls(ctx context.Context, repo, base string, from, to time.Time) ([]Merged, error)
 	// PullFiles は PR が変えたファイルのパスを返す。ページの 1 つでも読めなければ誤り
 	PullFiles(ctx context.Context, repo string, number int) ([]string, error)
@@ -200,8 +203,10 @@ func (p pullJSON) pr() PR {
 	return out
 }
 
-// mergedPulls は、閉じた PR の一覧を更新の新しい順に読み、base にマージされた PR のうちマージの時刻が [from, to) のものを
-// 集める。マージの時刻は更新の時刻より後にならないので、更新の時刻が from より前の PR が出たら、その先は読まない。
+// mergedPulls は、閉じた PR の一覧を更新の新しい順に読み、base にマージされた PR のうちマージの時刻が [from, to) のものと、
+// マージの時刻が from より前で更新の時刻が from 以後のものを集める。マージの時刻は更新の時刻より後にならないので、
+// 更新の時刻が from より前の PR が出たら、その先は読まない (マージの時刻が [from, to) の PR はそこまでにすべて出る)。マージの時刻が from より前の PR を落とさないのは、後からマージ済みに
+// なった PR (取り終えた期間の中のマージの時刻を持つ) を、どの期間でも取り損ねないため。
 //
 // 一覧はページ番号で読むので、読む間に PR が更新されて (先頭へ動く)、または開き直されて (一覧から外れる) 読み終えたページへ
 // 寄ると抜ける。読み終えたら同じページを読み直し、どのページも同じ並び (番号と更新の時刻) のときだけ結果を返す。
@@ -229,7 +234,7 @@ func mergedPulls(ctx context.Context, page func(ctx context.Context, n int) ([]p
 		for _, list := range pages {
 			for _, p := range list {
 				pr := p.pr()
-				if pr.State != "merged" || pr.MergedAt == nil || pr.Base != base || pr.MergedAt.Before(from) || !pr.MergedAt.Before(to) {
+				if pr.State != "merged" || pr.MergedAt == nil || pr.Base != base || !pr.MergedAt.Before(to) || (pr.MergedAt.Before(from) && p.UpdatedAt.Before(from)) {
 					continue
 				}
 				out = append(out, Merged{Number: pr.Number, MergedAt: *pr.MergedAt, Base: pr.Base})
@@ -357,7 +362,7 @@ func (g *Gitea) PullFiles(ctx context.Context, repo string, number int) ([]strin
 
 // pullFiles は PR の変更ファイルの一覧をページを進めて読み、最後のページの応答のヘッダとともに返す。続きのページは
 // Link の rel="next" で決める (forge がページの件数を要求より縮めても続きを読む)。Link が無くても、ページが要求した件数で
-// 埋まっていれば次のページを読む (空のページで終わる)。
+// 埋まっていれば次のページを読む。空のページで終わる (Link に続きがあっても)。
 func pullFiles(ctx context.Context, h httpDo, path, sizeKey string, size, number int) ([]string, http.Header, error) {
 	out := []string{}
 	for n := 1; n <= maxPages; n++ {
@@ -375,7 +380,9 @@ func pullFiles(ctx context.Context, h httpDo, path, sizeKey string, size, number
 			}
 			out = append(out, f.Filename)
 		}
-		if !hasNextPage(header) && len(list) < size {
+		// 空のページで終わる (続きがあると言い続けて空のページを返す応答で、上限のページ数まで読まない。取れていない分は
+		// Gitea は総件数、GitHub は上限に届いたときの changed_files で気づく)
+		if len(list) == 0 || (!hasNextPage(header) && len(list) < size) {
 			return out, header, nil
 		}
 	}

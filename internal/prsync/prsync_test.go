@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"strings"
 	"sync"
@@ -382,6 +383,82 @@ func TestMalformedReplyIsNotTaken(t *testing.T) {
 		})
 	}
 }
+
+// 取り終えた期間の後から、マージの時刻が取り終えた期間の中にある PR がマージ済みになった (手動のマージ・直接の push を
+// forge が後から見つけたもの。マージの時刻はコミットの時刻) ときも、次の照会で取る (更新の時刻で一覧に出る)。
+// 一番古い Plan の作成日時より前にマージされた PR は取らない。
+func TestLateMergedOldTimeIsTaken(t *testing.T) {
+	for _, kind := range []string{"gitea", "github"} {
+		t.Run(kind, func(t *testing.T) {
+			e := newEnv(t)
+			srv := map[string]*forgetest.Server{"gitea": e.gitea, "github": e.github}[kind]
+			e.project(t, "p", kind, "o/r")
+			plan := e.addPlan(t, "p", planBody("2026-11-01 10:00 JST", filesSection, "| PR | PR 1 | 試しの実装 | 未着手 | — |\n"))
+			if rep := e.sync(t, "p", false); rep.Ranges != 1 || rep.FailedRanges != 0 {
+				t.Fatalf("最初の照会 = %+v", rep)
+			}
+			old := time.Date(2026, 11, 10, 3, 0, 0, 0, time.UTC)
+			tooOld := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
+			now := e.clock.Now()
+			srv.Put("o/r", forgetest.PR{Number: 60, State: "closed", MergedAt: &old, UpdatedAt: now, Files: []string{"web/a.go", "web/b.go", "web/c.go"}})
+			srv.Put("o/r", forgetest.PR{Number: 61, State: "closed", MergedAt: &tooOld, UpdatedAt: now, Files: []string{"web/a.go", "web/b.go", "web/c.go"}})
+			srv.Reset()
+			if rep := e.sync(t, "p", false); rep.FailedRanges != 0 || rep.Merged != 1 {
+				t.Fatalf("後からマージ済みになった PR の照会 = %+v", rep)
+			}
+			if n := srv.CallsTo("/pulls/61/files"); n != 0 {
+				t.Errorf("一番古い Plan より前にマージされた PR の変更ファイルを %d 回読んだ", n)
+			}
+			if a, b := e.suspects(t, "p"); !hasSuspect(a, "overlap", plan, 60) || !hasSuspect(b, "overlap", plan, 60) || hasSuspect(a, "overlap", plan, 61) {
+				t.Fatalf("候補: %+v %+v", a, b)
+			}
+		})
+	}
+}
+
+// panicClient は読むたびに panic する forge (照会の途中の不具合)。
+type panicClient struct{}
+
+func (panicClient) Pull(context.Context, string, int) (forge.PR, error) {
+	panic("forge の読みの不具合")
+}
+func (panicClient) MergedPulls(context.Context, string, string, time.Time, time.Time) ([]forge.Merged, error) {
+	panic("forge の読みの不具合")
+}
+func (panicClient) PullFiles(context.Context, string, int) ([]string, error) {
+	panic("forge の読みの不具合")
+}
+
+// 定期の照会は、1 つのプロジェクトの照会が panic しても止まらず (サーバを落とさず)、誤りとしてログに出して残りを続ける。
+func TestSyncAllRecoversPanic(t *testing.T) {
+	e := newEnv(t)
+	logs := &strings.Builder{}
+	var mu sync.Mutex
+	e.sy.Log = slog.New(slog.NewTextHandler(writerFunc(func(b []byte) (int, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return logs.Write(b)
+	}), nil))
+	e.sy.Forges["github"] = panicClient{}
+	e.project(t, "a", "github", "o/a")
+	e.project(t, "b", "gitea", "o/b")
+	e.addPlan(t, "a", planBody("2026-12-01 10:00 JST", "", "| PR | PR 1 | 試しの実装 | 実装中 | #12 |\n"))
+	e.addPlan(t, "b", planBody("2026-12-01 10:00 JST", "", "| PR | PR 1 | 試しの実装 | 実装中 | #12 |\n"))
+	e.gitea.Put("o/b", forgetest.PR{Number: 12, State: "open"})
+	e.sy.SyncAll(ctx)
+	if pr, _ := e.s.GetPR(ctx, "b", 12); pr.State != core.PROpen {
+		t.Fatalf("panic の後のプロジェクトを照会しない: %+v", pr)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !strings.Contains(logs.String(), "PR の照会が panic した") || !strings.Contains(logs.String(), "project=a") {
+		t.Fatalf("ログ: %s", logs.String())
+	}
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(b []byte) (int, error) { return f(b) }
 
 // 照会の一覧を読んだ後にマージされた PR (照会の時刻から FileLag の内) は、次の照会で取られる。
 func TestMergedAfterListIsTakenNext(t *testing.T) {

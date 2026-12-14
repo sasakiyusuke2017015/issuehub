@@ -406,3 +406,22 @@ func TestMalformedResponsesAreErrors(t *testing.T) {
 		}
 	}
 }
+
+// 続きがあると言い続けて空のページを返す応答は、空のページで止める (上限のページ数まで読まない)。
+func TestPullFilesStopsAtEmptyPage(t *testing.T) {
+	for name, c := range clients(t) {
+		files := []string{}
+		for i := 0; i < 230; i++ {
+			files = append(files, fmt.Sprintf("f%03d", i))
+		}
+		c.srv.Put("o/r", forgetest.PR{Number: 7, State: "open", Files: files})
+		c.srv.AlwaysNext = true
+		got, err := c.client.PullFiles(ctx, "o/r", 7)
+		if err != nil || len(got) != 230 {
+			t.Errorf("%s: %d 件 %v", name, len(got), err)
+		}
+		if n := c.srv.CallsTo("/pulls/7/files"); n > 6 {
+			t.Errorf("%s: 空のページの後も読み続けた (%d 回)", name, n)
+		}
+	}
+}

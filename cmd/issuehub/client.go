@@ -343,6 +343,7 @@ func cmdTurnList(e env, args []string) error {
 			Confirmable bool    `json:"confirmable"`
 			PRState     string  `json:"prState"`
 			MergedAt    *string `json:"mergedAt"`
+			FetchedAt   *string `json:"fetchedAt"`
 		} `json:"confirm"`
 		Reviews []store.RecordMeta `json:"reviews"`
 	}
@@ -369,6 +370,9 @@ func cmdTurnList(e env, args []string) error {
 		state := prStateText(c.PRState)
 		if c.MergedAt != nil {
 			state += " " + *c.MergedAt
+		}
+		if c.FetchedAt != nil {
+			state += " (取った時刻 " + *c.FetchedAt + ")"
 		}
 		if state != "" {
 			state = "  " + state

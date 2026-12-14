@@ -38,6 +38,8 @@ type Server struct {
 	ExtraTotal int
 	// NoLink は Link ヘッダを付けない (前段のプロキシが落とした応答)
 	NoLink bool
+	// AlwaysNext は最後のページの後も Link の rel="next" を付け続ける (空のページにも続きがあると言う応答)
+	AlwaysNext bool
 
 	mu         sync.Mutex
 	pulls      map[string]map[int]*PR // repo → 番号 → PR
@@ -330,9 +332,9 @@ func (s *Server) writePage(w http.ResponseWriter, req *http.Request, total int, 
 		out = append(out, item(i))
 	}
 	s.mu.Lock()
-	noLink := s.NoLink
+	noLink, alwaysNext := s.NoLink, s.AlwaysNext
 	s.mu.Unlock()
-	if page*size < total && !noLink {
+	if (page*size < total || alwaysNext) && !noLink {
 		u := *req.URL
 		q := u.Query()
 		q.Set("page", strconv.Itoa(page+1))

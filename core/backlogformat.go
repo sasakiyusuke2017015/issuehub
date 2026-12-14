@@ -3,6 +3,7 @@ package core
 import (
 	"fmt"
 	"strings"
+	"time"
 )
 
 // backlog list の人が読む形 (issueflow の backlog.mjs の formatBacklog・backlog-flows.mjs の formatByFlow を、
@@ -170,6 +171,11 @@ func suspectLines(list []Suspect) []string {
 // FormatSuspect は「済んでいる疑い」1 件の人が読む形。
 func FormatSuspect(s Suspect) string {
 	what := fmt.Sprintf("参照の #%d がマージ済み", s.PR)
+	if s.FetchedAt != nil {
+		if t, err := time.Parse(time.RFC3339, *s.FetchedAt); err == nil {
+			what += PRInfo{FetchedAt: &t}.fetchedNote()
+		}
+	}
 	if s.Kind == "overlap" {
 		what = fmt.Sprintf("#%d が挙げたファイルを変えた（%s）", s.PR, strings.Join(s.Files, "・"))
 	}

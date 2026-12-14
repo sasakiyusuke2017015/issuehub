@@ -1,6 +1,7 @@
 package core
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -350,6 +351,85 @@ func TestSuspectFlowsSkipRefused(t *testing.T) {
 		}
 		if s := list[0]; !reflect.DeepEqual(s.Flows, []string{"F-0002"}) || !reflect.DeepEqual(s.Issues, []string{"I-0300"}) {
 			t.Errorf("%s のフローと起票 = %v %v", name, s.Flows, s.Issues)
+		}
+	}
+}
+
+// 確認待ち・済んでいる疑い・棚卸しのずれは、PR の状態の写しと一緒に取った時刻を返す (forge が止まっていても最後の値と取った時刻)。
+func TestPRStatesCarryFetchedAt(t *testing.T) {
+	plan, _ := prsFixture(t)
+	plan = strings.Replace(plan, "| PR | PR 1 | 管理者の下限 | 未着手 | — |", "| PR | PR 1 | 管理者の下限 | 実装中 | #999 |", 1)
+	at := pr999At
+	fetched := time.Date(2026, 12, 14, 3, 4, 0, 0, time.UTC)
+	lc := prsContext(t, plan, &PRView{Forge: true, States: map[int]PRInfo{999: {State: PRMerged, MergedAt: &at, FetchedAt: &fetched}}})
+	sp := lc.Suspects()
+	if len(sp) != 1 || sp[0].Kind != "merged" || sp[0].FetchedAt == nil || *sp[0].FetchedAt != "2026-12-14T03:04:00Z" {
+		t.Fatalf("済んでいる疑い = %+v", sp)
+	}
+	if text := FormatSuspect(sp[0]); !strings.Contains(text, "取った時刻 2026-12-14 12:04 JST") {
+		t.Errorf("疑いの表示 = %q", text)
+	}
+	drift := ""
+	for _, r := range lc.Audit("2026-12-14") {
+		if r.Kind == "drift" {
+			drift = r.Detail
+		}
+	}
+	if !strings.Contains(drift, "取った時刻 2026-12-14 12:04 JST") {
+		t.Errorf("ずれ = %q", drift)
+	}
+	var w *Wait
+	if c := lc.Turn("2026-12-14").Confirm; len(c) == 1 {
+		w = &c[0]
+	}
+	if w == nil || w.FetchedAt == nil || *w.FetchedAt != "2026-12-14T03:04:00Z" {
+		t.Fatalf("確認待ち = %+v", w)
+	}
+	b, _ := json.Marshal(w)
+	if !strings.Contains(string(b), `"fetchedAt":"2026-12-14T03:04:00Z"`) {
+		t.Errorf("確認待ちの JSON = %s", b)
+	}
+	// 未取得は fetchedAt が null
+	lc = prsContext(t, plan, &PRView{Forge: true})
+	for _, l := range lc.Turn("2026-12-14").Confirm {
+		if b, _ := json.Marshal(l); !strings.Contains(string(b), `"fetchedAt":null`) {
+			t.Errorf("未取得の確認待ちの JSON = %s", b)
+		}
+	}
+}
+
+// 重なりの閾値の「名前の 3 つ以上」は名前 (ファイルの名前) の種類で数える。同じ名前のファイルを 3 つ挙げた節に、その名前の
+// ファイルを 1 つ変えた PR は候補にしない (1 つの変更が挙げた 3 つに当たって 3 つに数えない)。別の名前 3 つなら候補にする。
+func TestSuspectOverlapCountsNames(t *testing.T) {
+	plan, _ := prsFixture(t)
+	head := "### PR 1: 管理者の下限 (`fix/admin-floor-guard`)\n\n1. trigger とガード行を足す\n"
+	if !strings.Contains(plan, head) {
+		t.Fatal("固定データの節が見つからない")
+	}
+	plan = strings.Replace(plan, head, "### PR 1: 管理者の下限 (`fix/admin-floor-guard`)\n\n1. `web/a/route.ts`・`web/b/route.ts`・`web/c/route.ts` を直す\n", 1)
+	after := pr999At
+	for name, c := range map[string]struct {
+		files []string
+		want  bool
+	}{
+		"同じ名前の 1 つ": {[]string{"web/a/route.ts"}, false},
+		"同じ名前の 3 つ": {[]string{"web/a/route.ts", "web/b/route.ts", "web/c/route.ts"}, false},
+		"別の名前の 3 つ": {nil, true},
+	} {
+		p := plan
+		files := c.files
+		if files == nil {
+			p = strings.Replace(plan, "`web/a/route.ts`・`web/b/route.ts`・`web/c/route.ts`", "`web/a/route.ts`・`web/b/page.tsx`・`web/c/layout.tsx`", 1)
+			files = []string{"web/a/route.ts", "web/b/page.tsx", "web/c/layout.tsx"}
+		}
+		got := []Suspect{}
+		for _, s := range prsContext(t, p, &PRView{Forge: true, Merged: []MergedPR{{Number: 77, MergedAt: after, Files: files}}}).Suspects() {
+			if s.Row == "PR 1" {
+				got = append(got, s)
+			}
+		}
+		if (len(got) == 1) != c.want {
+			t.Errorf("%s: 候補 = %+v (want %v)", name, got, c.want)
 		}
 	}
 }

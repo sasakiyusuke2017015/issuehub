@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -114,7 +115,7 @@ func (s *Syncer) SyncProject(ctx context.Context, project string, full bool) (Re
 	}
 	if plan.Oldest != nil {
 		for _, want := range store.MissingRanges(store.TimeRange{Start: *plan.Oldest, End: until}, plan.Ranges) {
-			files, err := s.readRange(ctx, plan.ForgeProject, client, want)
+			files, err := s.readRange(ctx, plan.ForgeProject, client, want, *plan.Oldest)
 			if err != nil {
 				rep.FailedRanges++
 				rep.Errors = append(rep.Errors, err.Error())
@@ -153,8 +154,10 @@ func (s *Syncer) readPR(ctx context.Context, p store.ForgeProject, client forge.
 	return store.PRResult{Number: n, Repo: p.Repo, State: pr.State, MergedAt: pr.MergedAt, HeadSHA: pr.HeadSHA, FetchedAt: at}, nil
 }
 
-// readRange は期間に基準ブランチへマージされた PR と、各 PR の変更ファイルを読む。1 つでも読めなければ誤り (期間を取り終えた扱いにしない)。
-func (s *Syncer) readRange(ctx context.Context, p store.ForgeProject, client forge.Client, r store.TimeRange) ([]store.MergedFiles, error) {
+// readRange は期間に基準ブランチへマージされた PR (期間の後からマージ済みになった、期間より前のマージの時刻の PR も含む。
+// ただし必要な期間の始まり oldest より前にマージされた PR は読まない) と、各 PR の変更ファイルを読む。1 つでも読めなければ誤り
+// (期間を取り終えた扱いにしない)。
+func (s *Syncer) readRange(ctx context.Context, p store.ForgeProject, client forge.Client, r store.TimeRange, oldest time.Time) ([]store.MergedFiles, error) {
 	s.log().Info("forge の API を呼んだ", "project", p.ID, "forge", p.Forge, "repo", p.Repo, "merged-since", r.Start.UTC().Format(time.RFC3339))
 	list, err := client.MergedPulls(ctx, p.Repo, p.BaseBranch, r.Start, r.End)
 	if err != nil {
@@ -162,6 +165,9 @@ func (s *Syncer) readRange(ctx context.Context, p store.ForgeProject, client for
 	}
 	out := []store.MergedFiles{}
 	for _, m := range list {
+		if m.MergedAt.Before(oldest) {
+			continue
+		}
 		s.log().Info("forge の API を呼んだ", "project", p.ID, "forge", p.Forge, "repo", p.Repo, "files-of", m.Number)
 		paths, err := client.PullFiles(ctx, p.Repo, m.Number)
 		if err != nil {
@@ -183,7 +189,7 @@ func (s *Syncer) SyncAll(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		rep, err := s.SyncProject(ctx, p.ID, false)
+		rep, err := s.syncRecovered(ctx, p.ID)
 		switch {
 		case err != nil:
 			s.log().Warn("PR の照会に失敗した", "project", p.ID, "err", err)
@@ -191,6 +197,18 @@ func (s *Syncer) SyncAll(ctx context.Context) {
 			s.log().Warn("PR の照会で読めなかったものがある (次の照会で読み直す)", "project", p.ID, "errors", len(rep.Errors), "first", rep.Errors[0])
 		}
 	}
+}
+
+// syncRecovered は定期の照会の 1 プロジェクト分。panic は誤りにして返す (定期の照会はサーバの goroutine で流れ、
+// HTTP の要求と違って panic を拾う者がいないので、1 つの記録の不具合でサーバごと落ちる)。
+func (s *Syncer) syncRecovered(ctx context.Context, project string) (rep Report, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			s.log().Error("PR の照会が panic した", "project", project, "panic", fmt.Sprint(r), "stack", string(debug.Stack()))
+			err = fmt.Errorf("PR の照会が panic した: %v", r)
+		}
+	}()
+	return s.SyncProject(ctx, project, false)
 }
 
 // Run は起動の直後に 1 回照会し、その後は interval ごとに照会する。interval が 0 以下なら何もせずに返る (定期の照会を止める)。

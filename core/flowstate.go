@@ -235,9 +235,10 @@ type Wait struct {
 	Reasons  []string
 	// Confirmable は confirm の待ちを人の確認だけで確認できるか (nil なら JSON に出さない)
 	Confirmable *bool
-	// PRState と MergedAt は confirm の待ちの PR の状態の写し (PRState が空なら JSON に出さない)
-	PRState  string
-	MergedAt *string
+	// PRState・MergedAt・FetchedAt は confirm の待ちの PR の状態の写しと取った時刻 (PRState が空なら JSON に出さない)
+	PRState   string
+	MergedAt  *string
+	FetchedAt *string
 }
 
 func (w Wait) MarshalJSON() ([]byte, error) {
@@ -265,7 +266,7 @@ func (w Wait) MarshalJSON() ([]byte, error) {
 			m["confirmable"] = *w.Confirmable
 		}
 		if w.PRState != "" {
-			m["prState"], m["mergedAt"] = w.PRState, w.MergedAt
+			m["prState"], m["mergedAt"], m["fetchedAt"] = w.PRState, w.MergedAt, w.FetchedAt
 			if w.PRState != PRUnfetched {
 				m["merged"] = w.PRState == PRMerged
 			}
@@ -417,7 +418,7 @@ func flowWaits(c *Flow, ctx flowCtx, reviewWait reviewWaitFunc) []Wait {
 				if ctx.prs != nil {
 					info := ctx.prs.info(n)
 					ok := ConfirmableFor(ctx.prs.Forge, info.state())
-					w.Confirmable, w.PRState = &ok, info.state()
+					w.Confirmable, w.PRState, w.FetchedAt = &ok, info.state(), info.fetchedAtRFC3339()
 					if info.MergedAt != nil {
 						at := info.MergedAt.UTC().Format(time.RFC3339)
 						w.MergedAt = &at

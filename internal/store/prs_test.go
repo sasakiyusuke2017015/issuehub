@@ -1,6 +1,7 @@
 package store
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -139,6 +140,9 @@ func TestConfirmWithForge(t *testing.T) {
 	c := turn.Confirm[0]
 	if c.PRState != core.PRMerged || !*c.Confirmable || c.MergedAt == nil || !strings.HasPrefix(*c.MergedAt, "2027-12-10") {
 		t.Fatalf("マージ済みの確認待ち: %+v (mergedAt %v)", c, c.MergedAt)
+	}
+	if c.FetchedAt == nil || *c.FetchedAt != "2027-12-10T01:02:03Z" {
+		t.Fatalf("確認待ちの取った時刻: %v", c.FetchedAt)
 	}
 	audit, err := s.Audit(ctx, "local")
 	if err != nil {
@@ -332,5 +336,60 @@ func TestProjectRepoRejectsDots(t *testing.T) {
 		if e := storeError(t, err); e.Status != 422 {
 			t.Errorf("%s: %v", repo, err)
 		}
+	}
+}
+
+// 変更ファイルはまとめて送っても全部入り、同じ PR の同じパスが 2 度来ても誤りにしない (後の値で入る)。
+func TestSavePRFilesBatch(t *testing.T) {
+	s := newStore(t)
+	if err := s.CreateProject(ctx, ProjectSpec{ID: "g", Forge: "gitea", Repo: "o/r"}); err != nil {
+		t.Fatal(err)
+	}
+	p, _ := s.GetProject(ctx, "g")
+	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	u := PRUpdate{}
+	for n := 1; n <= 30; n++ {
+		paths := []string{}
+		for i := 0; i < 20; i++ {
+			paths = append(paths, fmt.Sprintf("dir%d/f%d.go", n, i))
+		}
+		u.Files = append(u.Files, MergedFiles{Number: n, MergedAt: at, Base: "main", Paths: paths})
+	}
+	u.Files = append(u.Files, MergedFiles{Number: 1, MergedAt: at, Base: "release", Paths: []string{"dir1/f0.go", "dir1/f0.go"}})
+	if err := s.SavePRs(ctx, "g", p.Generation, u); err != nil {
+		t.Fatal(err)
+	}
+	var rows, release int
+	if err := s.Pool.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE base = 'release') FROM pr_files WHERE project = 'g'`).Scan(&rows, &release); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 600 || release != 1 {
+		t.Fatalf("pr_files = %d 行 (release %d)", rows, release)
+	}
+}
+
+// マージ済みの値はマージの時刻を持つ (forge の口はマージの時刻の無いマージ済みを誤りにする)。時刻の無いマージ済みは
+// 取った時刻で代えずに誤りにし、何も書かない。
+func TestSavePRsMergedNeedsTime(t *testing.T) {
+	s := newStore(t)
+	if err := s.CreateProject(ctx, ProjectSpec{ID: "g", Forge: "gitea", Repo: "o/r"}); err != nil {
+		t.Fatal(err)
+	}
+	p, _ := s.GetProject(ctx, "g")
+	t0 := time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
+	err := s.SavePRs(ctx, "g", p.Generation, PRUpdate{States: []PRResult{
+		{Number: 2, Repo: "o/r", State: core.PROpen, HeadSHA: "h", FetchedAt: t0},
+		{Number: 3, Repo: "o/r", State: core.PRMerged, HeadSHA: "h", FetchedAt: t0},
+	}})
+	if err == nil {
+		t.Fatal("マージの時刻の無いマージ済みを保存した")
+	}
+	for _, n := range []int{2, 3} {
+		if pr, _ := s.GetPR(ctx, "g", n); pr.State != core.PRUnfetched {
+			t.Fatalf("#%d = %+v", n, pr)
+		}
+	}
+	if q, _ := s.GetProject(ctx, "g"); q.PRVersion != 0 {
+		t.Fatalf("prVersion = %d", q.PRVersion)
 	}
 }
