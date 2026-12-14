@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"issuehub/core"
 	"issuehub/internal/store"
@@ -372,7 +373,7 @@ func cmdTurnList(e env, args []string) error {
 			state += " " + *c.MergedAt
 		}
 		if c.FetchedAt != nil {
-			state += " (取った時刻 " + *c.FetchedAt + ")"
+			state += " (取った時刻 " + jstText(*c.FetchedAt) + ")"
 		}
 		if state != "" {
 			state = "  " + state
@@ -446,3 +447,14 @@ func printRaw(e env, raw json.RawMessage) error {
 }
 
 func oneLineText(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+var jstZone = time.FixedZone("JST", 9*60*60)
+
+// jstText は API の RFC 3339 の時刻を、人が読む JST の `YYYY-MM-DD HH:MM JST` にする (読めなければそのまま)。
+func jstText(s string) string {
+	t, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		return s
+	}
+	return t.In(jstZone).Format("2006-01-02 15:04") + " JST"
+}
