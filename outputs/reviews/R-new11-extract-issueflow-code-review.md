@@ -89,4 +89,26 @@
 - 移植元の D4 関数を issuehub の指定範囲に対して実行した結果は 0 件。Go の `*_test.go` はその自動検査の対象外なので追加テストの否定アサーションを差分から読み、削除した挙動の不在を固定する指摘はなかった。
 - 実装担当の報告では 3d4fdb8b で DB 付きの全 Go テストと対象パッケージの race テストが通過した。実在の Gitea・GitHub への接続と Gitea の自動再送は未確認。
 
+## 対応
+
+実装担当（Claude Code）が取り込んだ。直しは 2a3b9277（B1）・6802d7be（B2・N2）・70436059（N1）。見送りは無い。
+
+- **B1（直した）**: 指摘のとおり、PR の一覧の 1 ページを読む口（readPulls）が応答の見出しを捨てていて、走査（scanPulls）は空の配列を一覧の末尾と読み、読み直し（samePages）でも同じ応答なら期間を保存していた（直す前の版で、偽の Gitea と偽の GitHub の 2 ページ目を空の配列にした照会が期間を取り終え、PR 50 本・100 本しか取らなかった）。
+  一覧のページに続きの情報（Link の rel=next）を持たせ、続きがあると言う空のページと、前のページが続きを示したのに空のページを、走査でも読み直しでも取得の誤りにする（期間を保存しない）。変更ファイルの一覧（pullFiles）も同じ判定（emptyPageError）にそろえ、前のページが続きを示した後の空の最後のページを誤りにした（GitHub は 3000 件に届かないと changed_files と照らさないので、直す前は途中までのファイルを全部と扱っていた。Gitea は総件数で気づいていた）
+  - ページをめくる口の全部: forge の中でページをめくるのは、PR の一覧（Gitea・GitHub。scanPulls と samePages が同じ口を呼ぶ）と、PR の変更ファイル（Gitea・GitHub。pullFiles）の 2 つだけ。PR 1 本の読み（webhook の読み直し・GitHub の changed_files の読みを含む）はページを持たない。扱いは次のとおり
+
+    | 口 | 空のページ | 件数が上限より少ないのに続きがある | 続きの情報が無いのに満杯 | 見出し |
+    |---|---|---|---|---|
+    | PR の一覧（Gitea・GitHub） | 続きがある・前のページが続きを示した → 誤り。それ以外 → 一覧の末尾 | 次のページを読む（空のページまで読み進める） | 次のページを読む | Link を読む。X-Total-Count は使わない（更新の時刻で途中で止めるので総件数と照らせない） |
+    | 変更ファイル（Gitea） | 同上 | 次のページを読む | 次のページを読む | Link を読み、最後のページの X-Total-Count と取れた数を照らす（Link の無い縮んだページで止まっても総件数で誤りになる） |
+    | 変更ファイル（GitHub） | 同上 | 次のページを読む | 次のページを読む | Link を読む。3000 件に届いたら PR の changed_files と照らす |
+
+  - 試験（直す前の版で落ちることを確かめた）: `TestMalformedResponsesAreErrors` に一覧と変更ファイルの 2 ページ目の空の配列を足した（Gitea は続きのある空のページ、GitHub の一覧は前のページが続きを示した空の最後のページ）。`TestPullFilesEmptyLastPageIsError`（変更ファイルの最後のページが空の配列。誤りになり、次の要求で全件が読める）。
+    `TestEmptyListPageIsNotTaken`（DB あり・両方の forge。一覧の 2 ページ目を走査でも読み直しでも空の配列で返した照会で、期間を保存せず・prVersion を進めず・候補を出さず、次の正常な照会で空のページの先にあった PR の変更ファイルが入って重なりの候補が出る）。
+    `TestMergedPullsPageShapes`（一覧の続きの情報と中身の組み合わせの表。縮んだページ・Link の無いページは読み進め、読み直しで食い違いが出ても誤り）は新しい口の単体の試験。偽の forge に、使われていない書き換えを捨てる口（DropRewrites）を足した
+- **B2（直した）**: Origin は要求の Host と照らさず、配備が信頼する Origin の一覧（環境変数 `ISSUEHUB_MCP_ORIGINS`。空白かカンマで区切った `scheme://host[:port]`。既存の設定と同じく環境変数で持つ）と、scheme と host を小文字にして照らす。一覧が空（既定）なら Origin の付いた要求はすべて 403。Origin を送らない要求（検証 1e の curl・コマンド・MCP のクライアント）は今までどおり受ける。値が複数・空・Origin の形でない（null・パス付き・http と https 以外）なら 403。検査は認証と本文の前。README の MCP の節と環境変数の表・コマンドの案内・P-0001 の判断ログの M5 の行を今の動きに合わせた（記録整理の FOLLOW-UP）。openapi.json は MCP の見出しを書いていないので変えていない
+  - 試験（直す前の版で落ちることを確かめた）: `TestMCPRequestEnvelope`（許可した Origin と大文字の同じ Origin は通る・Host と一致するが許可していない Origin は 403・別の scheme・null・空・2 つの Origin は 403・Origin なしは通る）、`TestMCPOriginsEmptyRejectsAllOrigins`（一覧が空なら Host と同じ Origin も 403、Origin なしは Origin の検査を通る。一覧の読み方）
+- **N1（直した）**: `issuehub turn list` の確認待ちの行の取った時刻を `YYYY-MM-DD HH:MM JST` で出す（読めない値はそのまま）。JSON は RFC 3339 のまま。試験 `TestTurnListFetchedAtInJST`（直す前は `2026-12-14T15:04:05Z` のまま出て落ちた）。マージの時刻は指摘の外なので今までどおり API の値で出す
+- **N2（直した）**: MCP-Protocol-Version は、見出しがあれば値が 1 つで受ける版のときだけ受け、空・複数の値（2 行・カンマで並べた値）は 400。見出しの無い要求は今までどおり受ける。試験は `TestMCPRequestEnvelope` の版の行（直す前は空と 2 行が 200 で落ちた）
+
 BLOCKED
