@@ -24,6 +24,7 @@
 | 派生先 | I-new-pr-hold-trigger-poll | 生成 |
 | 派生先 | I-new-pr-list-moving-range | 生成 |
 | 派生先 | I-new-pr-sync-limits | 生成 |
+| 派生先 | I-new-rest-json-null-defaults | 生成 |
 | 派生先 | I-new-rest-record-id-422 | 生成 |
 | 分岐先 | P-0002 | 生成 · PR 7 |
 | 分岐先 | P-0002 | 生成 · PR 8 |
@@ -1298,6 +1299,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 2026-12-14 | PR 3b の Codex のコードレビュー v19（R-new5-extract-issueflow-code-review・BLOCKED）の B1 と N1 を直した（見送りなし）。B1: PR の変更ファイルの一覧は Link の rel=next で続きを読み、Gitea は X-Total-Count と、GitHub は一覧の上限（3000 件）に届いたら PR の changed_files と照らして、全件取れたと確かめられないときは誤りにする（期間を保存しない） | forge はページの件数を縮め（Gitea の MAX_RESPONSE_ITEMS）、GitHub は変更ファイルの一覧を 3000 件で黙って切るので、件数でページの終わりを決めると取れていない期間を取れたと記録する |
 | 2026-12-14 | PR 3b の Claude Code のコードレビュー 82（R-new6-extract-issueflow-code-review・APPROVE）の NICE-TO-HAVE を取り込んだ。N2（Link の無い縮んだページと Link の rel の並びの試験）を足し、N1（取り直しても全件が取れない PR があると期間が取り終わらない）は I-new-pr-files-never-complete に起票した | N1 は「失敗した期間は取り終えた扱いにしない」の決まりに関わり、期間の区切り方とあわせて決める |
 | 2026-12-14 | 取り直しても全件が取れない PR があると期間が取り終わらない件は、I-new-pr-files-never-complete の起票のままで進める（人の決定）。Plan の本文は変えない | 「失敗した期間は取り終えた扱いにしない」の決まりを変えるかは、期間の区切り方とあわせて起票で決める |
+| 2026-12-14 | PR 3b の Codex のコードレビュー v20（R-new7-extract-issueflow-code-review・BLOCKED）の B1 を直した（見送りなし）。MCP の道具の引数の null は欄の深さによらず 400 にし、本体の外の文字列の欄の空の文字列も 400 にして、tools/list の入力の形に minLength 1 を付けた。同じ形の調査で見つけた REST の JSON の本文の null（PR 3 のコード）は I-new-rest-json-null-defaults に起票した | Go の JSON の復号は null を誤りにせず既定値のままにするので、公開する形が真偽値の欄でも null が「省いた」と同じになり、予行のつもりの要求が保存になる。REST の書き込みの口は当 PR の差分の外 |
 
 ## 進捗
 

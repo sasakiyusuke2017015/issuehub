@@ -83,4 +83,37 @@
 - [x] B1 の経路をコードとローカル Go 標準ライブラリの `encoding/json` の仕様で照合した。現行の正常系テストで予行と保存に使う変更を確認した。[mcp_test.go:229](../../internal/api/mcp_test.go#L229)
 - [ ] Go の build・vet・テストと実在の forge との接続は、レビュー側では未実行。Go の検査は依頼記載の実装担当の実行結果を参照した。Gitea の旧版のヘッダと GitHub の PR 一覧の件数上限は未確認。
 
+## 対応
+
+実装担当（Claude Code）が取り込んだ。直しは 293b36b7。見送りは無い。
+
+- **B1（直した）**: MCP の道具の引数に null があれば、欄の深さによらず（本体の外の欄・本体の欄・配列や入れ子の中）400 `bad_request` にし、どの欄の null かを返す。欄を省くのが既定値。
+  null の検査は書き込みの前（権限の検査の直後）で、`project` の null は権限の検査の前の読み取りで断る。null を探すのは JSON のトークンを 1 回読む走査で、入れ子が深くても読み直さない。
+  あわせて、本体の外の文字列の欄（`kind`・`by`・`target`・`targetSha`・`cursor`・`project`・`id`）の空の文字列を 400 にした（REST の query の空の値と同じ）。tools/list の入力の形の文字列の欄に `minLength: 1` を付け、公開する形と受ける値をそろえた
+- **試験**（直す前に落ちることを確かめた。直す前は null の 18 件の多くが通り、版が 1 から 6 に、記録が 8 から 13 に、改訂が 8 から 14 に増えた）:
+  `TestMCPNullArgumentsRejected`（dryRun・undo・base・入れ子の changes[0].body・images の値・project・id・limit・noVerdict・kind・at の null と、kind・by・target・cursor・project の空の文字列が 400 になり、版・記録・改訂が増えない）、
+  `TestNullPath`（null の場所の表と 5000 段の入れ子）、`TestToolSchemaMatchesCallTool`（公開する入力の形が null を許さず、本体の外の文字列の欄に minLength 1 がある）
+
+### 同じ形の調査（見た範囲と結果）
+
+- **MCP の道具の引数すべて**: 本体の外の欄（project・id・dryRun・kind・target・targetSha・noVerdict・limit・cursor・at・by）と、本体（RecordInput・ChangesetInput・OpInput・NoteInput）を見た
+  - null: 上のとおりすべて 400
+  - 型違い: 文字列・真偽値・整数の欄に別の型を入れると、復号が誤りを返して 400（直す前から）。limit と at は整数で読むので、JSON Schema では整数に当たる `1.0`・`1e2` も 400 になる（断る側に倒れるだけで、通さないものを通すことは無い）
+  - 未知の欄: 本体の外に無い欄は本体に回り、本体の形を持つ道具は decodeStrict の未知の欄の拒否で 400、本体を持たない道具（list_records など）は 400。op の道具は checkOpFields でも操作に無い欄を 400。本体の外の欄の名前は大文字小文字を区別する（`DryRun` は本体に回って 400）。本体の欄の名前は REST と同じく大文字小文字を区別しない
+- **MCP と REST の同じ操作の検査**（道具ごと）:
+
+| 道具 | REST の口 | 食い違い |
+|---|---|---|
+| list_records | GET /records | REST は未知の query と空の値（`?kind=`）を 400。MCP も空の文字列と null を 400 にしてそろえた。limit は REST が文字列の整数・MCP が整数、noVerdict は REST が 0・1・true・false・MCP が真偽値（受ける書き方の違いで、通す値の範囲は同じ） |
+| get_record | GET /records/{id} | at は REST が文字列の整数・MCP が整数。null と空は両方 400 |
+| line・backlog・turn | GET の各口 | by の空は両方 400 |
+| create_record | POST /records | id の欄を入れると MCP は 422・REST は 400（既存の起票 I-new-rest-record-id-422） |
+| submit_changeset・add_note | POST /changesets・POST /notes | 本体の null を MCP は 400、REST は省いたのと同じに扱う（下の起票） |
+| update_row ほか op の 7 つ | POST /records/{id}/ops/{op} | 本体の null（base・undo）を MCP は 400、REST は省いたのと同じ（下の起票）。images は両方 422（MCP は入力の形からも外している） |
+| すべての書き込み | 同上 | dryRun は REST が `""`・0・1・true・false、ほかは 400。MCP は真偽値だけで、null は 400。UTF-8・対になっていないサロゲート・欄の大きさの検査は共通 |
+
+- **webhook の本文**（giteaEvent の number・pull_request.number・repository.full_name）: null は 0 か空になり、知らないリポジトリか PR 番号なしとして 202 で捨てる。PR の状態は forge から読み直すので、null で状態が変わることは無い。直さない
+- **REST の JSON の本文（decodeStrict を通る所）**: null が既定値になり、省いたのと同じに扱われる。base の null は版の照合を外し、undo の null は false になって withdraw・wontdo が走る。Ref・Title・Body の null は変えない扱い。変更の body と images の値の null は別の理由の 422。
+  REST の書き込みの口は PR 3 のコードで当 PR の差分の外なので、直さずに I-new-rest-json-null-defaults に起票した。直すまで REST と MCP で null の扱いが食い違う
+
 BLOCKED
