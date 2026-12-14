@@ -19,10 +19,14 @@
 - アカウント名と、`defaultOwner` の本名も公開になっている（`defaultOwner` は [issueflow.config.json](../../issueflow.config.json) の 4 行。アカウント名は [HANDOVER.md](../../HANDOVER.md) の 44 行と [P-0001](../plans/P-0001-extract-issueflow.md) の複数の行）。どちらも連絡先ではない
 - この起票には値そのものを書かない
 
-## 決めること
+## 決定
 
-- 公開のままにするか（値を消すか、別の書き方にするか）を人が決める
-- 履歴をどうするか（そのままにするか、書き換えるか）を人が決める
+問い: 公開のままにするか、履歴をどうするか。2026-12-14 に人が決めた（D30）。
+
+- いまの版の 2 か所（[.claude/commands/issue-code-review.md](../../.claude/commands/issue-code-review.md) の 39 行と [outputs/plans/P-0002-issuehub-cutover.md](../plans/P-0002-issuehub-cutover.md) の 174 行）は、置き換えの表記（例 `<Gitea の URL>`）に直す
+- git の履歴は書き換えない。社内からしか届かないアドレスで、公開済みの履歴を強制で書き換えるほうが害が大きい
+- アカウント名と `defaultOwner` は今回は変えない（決めていない。連絡先ではない）
+- 着手は PR 3b のマージの後。`.claude/` を変えるので PR で出し、別の製品の APPROVE が要る
 
 ## 確からしさ
 
