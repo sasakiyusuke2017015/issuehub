@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"maps"
@@ -140,6 +141,11 @@ func toolSchema(t toolSpec) map[string]any {
 		}
 	}
 	for k, v := range t.Envelope {
+		// 本体の外の文字列の欄は空を受けない (callTool が 400 にする)
+		if v["type"] == "string" {
+			v = maps.Clone(v)
+			v["minLength"] = 1
+		}
 		props[k] = v
 	}
 	sort.Strings(required)
@@ -379,6 +385,17 @@ func (s *server) callTool(ctx context.Context, who store.Principal, t toolSpec, 
 	} else if err := who.AllowsRead(call.Project); err != nil {
 		return nil, err
 	}
+	// 公開している入力の形はどの欄も null を許さない。Go の復号は null を読んでも誤りにせず既定値のまま (dryRun: null が
+	// 保存になる) なので、欄の深さによらず null を 400 にする (欄を省くのが既定値)
+	if path := nullPath(raw); path != "" {
+		return nil, badRequest("%s に null は使えない (既定にするなら欄を省く)", path)
+	}
+	// 本体の外の欄の空の文字列は、REST の query の空の値 (checkQuery) と同じく 400 (省くのが既定)
+	for _, k := range slices.Sorted(maps.Keys(call.Env)) {
+		if string(bytes.TrimSpace(call.Env[k])) == `""` {
+			return nil, badRequest("%s の値が空 (既定にするなら欄を省く)", k)
+		}
+	}
 	if err := unmarshalString(call.Env["id"], &call.ID, "id"); err != nil {
 		return nil, err
 	}
@@ -420,9 +437,85 @@ func (s *server) callTool(ctx context.Context, who store.Principal, t toolSpec, 
 	return t.Run(s, ctx, call)
 }
 
+// nullPath は JSON の値の中で最初に見つかった null の欄の名前 (入れ子は . と [番号] でつなぐ) を返す。無ければ空。
+// 読めない JSON は空 (形の誤りはほかの検査が返す)。1 度だけ前から読む (入れ子が深くても値を読み直さない)。
+func nullPath(raw []byte) string {
+	type level struct {
+		array bool
+		index int
+		key   string
+		isKey bool // オブジェクトで次の字句が欄の名前
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	stack := []*level{}
+	path := func() string {
+		var b strings.Builder
+		for i, l := range stack {
+			if l.array {
+				fmt.Fprintf(&b, "[%d]", l.index)
+			} else {
+				if i > 0 {
+					b.WriteByte('.')
+				}
+				b.WriteString(l.key)
+			}
+		}
+		return b.String()
+	}
+	// value は値を 1 つ読み終えた後に、親の位置を進める
+	value := func() {
+		if n := len(stack); n > 0 {
+			if top := stack[n-1]; top.array {
+				top.index++
+			} else {
+				top.isKey = true
+			}
+		}
+	}
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			return ""
+		}
+		var top *level
+		if n := len(stack); n > 0 {
+			top = stack[n-1]
+		}
+		if top != nil && !top.array && top.isKey {
+			if d, ok := tok.(json.Delim); ok && d == '}' {
+				stack = stack[:len(stack)-1]
+				value()
+				continue
+			}
+			top.key, top.isKey = fmt.Sprint(tok), false
+			continue
+		}
+		switch t := tok.(type) {
+		case json.Delim:
+			switch t {
+			case '{':
+				stack = append(stack, &level{isKey: true})
+			case '[':
+				stack = append(stack, &level{array: true})
+			case ']':
+				stack = stack[:len(stack)-1]
+				value()
+			}
+		case nil:
+			return path()
+		default:
+			value()
+		}
+	}
+}
+
 func unmarshalString(raw json.RawMessage, dst *string, name string) error {
 	if len(raw) == 0 {
 		return nil
+	}
+	if string(bytes.TrimSpace(raw)) == "null" {
+		return badRequest("%s に null は使えない (既定にするなら欄を省く)", name)
 	}
 	if err := json.Unmarshal(raw, dst); err != nil {
 		return badRequest("%s は文字列: %s", name, raw)

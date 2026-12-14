@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -348,4 +349,113 @@ func TestToolSchemaConcurrentFirstUse(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+// 道具の引数の null は、公開している入力の形 (どの欄も null を許さない) のとおり 400 (bad_request) にし、何も入れない。
+// dryRun: null を省いたものと読んで保存してしまわない。本体の外の欄の空の文字列も、REST の query の空の値と同じく 400。
+func TestMCPNullArgumentsRejected(t *testing.T) {
+	e := newRoutes(t, store.ProjectSpec{ID: "sample"})
+	w := e.token(t, "sample", "write")
+	count := func(table string) int {
+		var n int
+		if err := e.st.Pool.QueryRow(context.Background(), "SELECT count(*) FROM "+table+" WHERE project = 'sample'").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	before, records, revisions := e.version(t, "sample"), count("records"), count("record_revisions")
+	note := map[string]any{"op": "create", "kind": "note", "body": "# メモ\n"}
+	for _, c := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"submit_changeset", map[string]any{"project": "sample", "changes": []any{note}, "dryRun": nil}},
+		{"create_record", map[string]any{"project": "sample", "kind": "issue", "title": "null の試し", "dryRun": nil}},
+		{"add_note", map[string]any{"project": "sample", "body": "# メモ\n", "dryRun": nil}},
+		{"withdraw", map[string]any{"project": "sample", "id": "P-0001", "undo": nil}},
+		{"submit_changeset", map[string]any{"project": "sample", "changes": []any{note}, "base": nil}},
+		{"submit_changeset", map[string]any{"project": "sample", "changes": []any{map[string]any{"op": "create", "kind": "note", "body": nil}}}},
+		{"submit_changeset", map[string]any{"project": "sample", "changes": []any{note}, "images": map[string]any{"x": nil}}},
+		{"add_note", map[string]any{"project": nil, "body": "# メモ\n"}},
+		{"update_row", map[string]any{"project": "sample", "id": nil, "row": "PR 1", "state": "実装中"}},
+		{"list_records", map[string]any{"project": "sample", "limit": nil}},
+		{"list_records", map[string]any{"project": "sample", "kind": "review", "noVerdict": nil}},
+		{"list_records", map[string]any{"project": "sample", "kind": nil}},
+		{"list_records", map[string]any{"project": "sample", "kind": ""}},
+		{"backlog", map[string]any{"project": "sample", "by": ""}},
+		{"list_records", map[string]any{"project": "sample", "kind": "review", "target": ""}},
+		{"list_records", map[string]any{"project": "sample", "cursor": ""}},
+		{"add_note", map[string]any{"project": "", "body": "# メモ\n"}},
+		{"get_record", map[string]any{"project": "sample", "id": "P-0001", "at": nil}},
+	} {
+		if r := e.call(t, w, c.tool, c.args); toolCode(r) != "bad_request" {
+			t.Errorf("%s %v: code %q", c.tool, c.args, toolCode(r))
+		}
+	}
+	if v, n, rv := e.version(t, "sample"), count("records"), count("record_revisions"); v != before || n != records || rv != revisions {
+		t.Fatalf("版 %d → %d・記録 %d → %d・改訂 %d → %d", before, v, records, n, revisions, rv)
+	}
+}
+
+// nullPath は最初の null の欄を入れ子の位置つきで返し、null が無ければ空。入れ子を深くしても 1 度だけ読む。
+func TestNullPath(t *testing.T) {
+	for in, want := range map[string]string{
+		`{"a":1,"b":{"c":[1,{"d":null}]}}`:   "b.c[1].d",
+		`{"a":null}`:                         "a",
+		`{"a":[null]}`:                       "a[0]",
+		`{"a":"null","b":[{},[],{"x":"y"}]}`: "",
+		`{"a":{},"b":[[]],"c":{"d":2}}`:      "",
+		`{"a":[1,2,{"b":[{},null]}]}`:        "a[2].b[1]",
+	} {
+		if got := nullPath([]byte(in)); got != want {
+			t.Errorf("%s = %q (want %q)", in, got, want)
+		}
+	}
+	deep := strings.Repeat("[", 5000) + "null" + strings.Repeat("]", 5000)
+	if got := nullPath([]byte(`{"a":` + deep + `}`)); !strings.HasPrefix(got, "a[0][0]") {
+		t.Errorf("深い入れ子: %.40q", got)
+	}
+}
+
+// 公開している入力の形は、callTool が断る値を受けない形にする: 本体の外の文字列の欄は minLength 1、どの欄も null を許さない。
+func TestToolSchemaMatchesCallTool(t *testing.T) {
+	var allowsNull func(v any) bool
+	allowsNull = func(v any) bool {
+		switch x := v.(type) {
+		case map[string]any:
+			if ty, ok := x["type"].([]any); ok && slices.Contains(ty, any("null")) {
+				return true
+			}
+			if x["type"] == "null" || x["nullable"] == true {
+				return true
+			}
+			for _, e := range x {
+				if allowsNull(e) {
+					return true
+				}
+			}
+		case []any:
+			for _, e := range x {
+				if allowsNull(e) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	for _, tool := range mcpTools {
+		schema := toolSchema(tool)
+		b, _ := json.Marshal(schema)
+		var generic map[string]any
+		json.Unmarshal(b, &generic)
+		if allowsNull(generic) {
+			t.Errorf("%s の入力の形が null を許す", tool.Name)
+		}
+		props := schema["properties"].(map[string]any)
+		for k, v := range tool.Envelope {
+			if v["type"] == "string" && props[k].(map[string]any)["minLength"] != 1 {
+				t.Errorf("%s の %s に minLength 1 が無い", tool.Name, k)
+			}
+		}
+	}
 }
