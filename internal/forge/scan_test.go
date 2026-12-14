@@ -2,6 +2,7 @@ package forge
 
 import (
 	"context"
+	"net/http"
 	"testing"
 	"time"
 )
@@ -26,5 +27,24 @@ func TestMergedPullsDuplicateInScanIsMoved(t *testing.T) {
 	page := func(_ context.Context, n int) ([]pullJSON, error) { return pages[n], nil }
 	if got, err := mergedPulls(context.Background(), page, "main", from, from.Add(48*time.Hour)); err == nil {
 		t.Fatalf("同じ番号が 2 度出た走査の結果を返した: %+v", got)
+	}
+}
+
+// Link ヘッダの rel が並ぶ形 (GitHub は next・last、最後のページは prev・first) から、続きのページの有無を読む。
+func TestHasNextPage(t *testing.T) {
+	for link, want := range map[string]bool{
+		`<https://api.github.com/repositories/1/pulls/2/files?page=2&per_page=100>; rel="next", <https://api.github.com/repositories/1/pulls/2/files?page=5&per_page=100>; rel="last"`:  true,
+		`<https://api.github.com/repositories/1/pulls/2/files?page=4&per_page=100>; rel="prev", <https://api.github.com/repositories/1/pulls/2/files?page=1&per_page=100>; rel="first"`: false,
+		`<https://gitea.example/api/v1/repos/o/r/pulls/2/files?limit=50&page=2>; rel="next",<https://gitea.example/api/v1/repos/o/r/pulls/2/files?limit=50&page=3>; rel="last"`:         true,
+		`<https://example.test/x?rel=next>; rel="last"`: false,
+		``: false,
+	} {
+		h := http.Header{}
+		if link != "" {
+			h.Set("Link", link)
+		}
+		if got := hasNextPage(h); got != want {
+			t.Errorf("%q = %v", link, got)
+		}
 	}
 }

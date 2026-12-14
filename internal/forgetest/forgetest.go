@@ -36,6 +36,8 @@ type Server struct {
 	MaxPage int
 	// ExtraTotal は X-Total-Count に足す件数 (forge が数えた総件数より一覧が少ない応答を作る)
 	ExtraTotal int
+	// NoLink は Link ヘッダを付けない (前段のプロキシが落とした応答)
+	NoLink bool
 
 	mu         sync.Mutex
 	pulls      map[string]map[int]*PR // repo → 番号 → PR
@@ -294,7 +296,10 @@ func (s *Server) writePage(w http.ResponseWriter, req *http.Request, total int, 
 	for i := (page - 1) * size; i < total && i < page*size; i++ {
 		out = append(out, item(i))
 	}
-	if page*size < total {
+	s.mu.Lock()
+	noLink := s.NoLink
+	s.mu.Unlock()
+	if page*size < total && !noLink {
 		u := *req.URL
 		q := u.Query()
 		q.Set("page", strconv.Itoa(page+1))

@@ -277,3 +277,18 @@ func TestGitHubFilesCapIsError(t *testing.T) {
 		t.Errorf("上限で切れた変更ファイルを返した: %d 件", len(got))
 	}
 }
+
+// Link を付けずにページを縮める応答 (前段のプロキシが Link を落とした Gitea) では、縮んだ 1 ページ目で読み終えたと見なすが、
+// 総件数 (X-Total-Count) と合わないので誤りにする。
+func TestGiteaShrunkPagesWithoutLinkIsError(t *testing.T) {
+	srv := forgetest.New(t, "gitea")
+	srv.MaxPage, srv.NoLink = 30, true
+	files := []string{}
+	for i := range 35 {
+		files = append(files, fmt.Sprintf("dir/f%02d.go", i))
+	}
+	srv.Put("o/r", forgetest.PR{Number: 7, State: "open", Files: files})
+	if got, err := forge.NewGitea(srv.URL, "", nil).PullFiles(ctx, "o/r", 7); err == nil {
+		t.Errorf("Link の無い縮んだページで %d 件を返した", len(got))
+	}
+}
