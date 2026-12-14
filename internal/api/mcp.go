@@ -387,7 +387,10 @@ func (s *server) callTool(ctx context.Context, who store.Principal, t toolSpec, 
 	}
 	// 公開している入力の形はどの欄も null を許さない。Go の復号は null を読んでも誤りにせず既定値のまま (dryRun: null が
 	// 保存になる) なので、欄の深さによらず null を 400 にする (欄を省くのが既定値)
-	if path := nullPath(raw); path != "" {
+	if path, ok := nullPath(raw); ok {
+		if path == "" {
+			path = "引数"
+		}
 		return nil, badRequest("%s に null は使えない (既定にするなら欄を省く)", path)
 	}
 	// 本体の外の欄の空の文字列は、REST の query の空の値 (checkQuery) と同じく 400 (省くのが既定)
@@ -437,9 +440,9 @@ func (s *server) callTool(ctx context.Context, who store.Principal, t toolSpec, 
 	return t.Run(s, ctx, call)
 }
 
-// nullPath は JSON の値の中で最初に見つかった null の欄の名前 (入れ子は . と [番号] でつなぐ) を返す。無ければ空。
-// 読めない JSON は空 (形の誤りはほかの検査が返す)。1 度だけ前から読む (入れ子が深くても値を読み直さない)。
-func nullPath(raw []byte) string {
+// nullPath は JSON の値の中で最初に見つかった null の欄の名前 (入れ子は . と [番号] でつなぐ。名前が空の欄は "") と、
+// 見つかったかを返す。値そのものが null なら名前は空で見つかった扱い。読めない JSON は見つからない扱い (形の誤りはほかの検査が返す)。1 度だけ前から読む (入れ子が深くても値を読み直さない)。
+func nullPath(raw []byte) (string, bool) {
 	type level struct {
 		array bool
 		index int
@@ -458,7 +461,11 @@ func nullPath(raw []byte) string {
 				if i > 0 {
 					b.WriteByte('.')
 				}
-				b.WriteString(l.key)
+				if l.key == "" {
+					b.WriteString(`""`)
+				} else {
+					b.WriteString(l.key)
+				}
 			}
 		}
 		return b.String()
@@ -476,7 +483,7 @@ func nullPath(raw []byte) string {
 	for {
 		tok, err := dec.Token()
 		if err != nil {
-			return ""
+			return "", false
 		}
 		var top *level
 		if n := len(stack); n > 0 {
@@ -503,7 +510,7 @@ func nullPath(raw []byte) string {
 				value()
 			}
 		case nil:
-			return path()
+			return path(), true
 		default:
 			value()
 		}

@@ -377,6 +377,7 @@ func TestMCPNullArgumentsRejected(t *testing.T) {
 		{"submit_changeset", map[string]any{"project": "sample", "changes": []any{map[string]any{"op": "create", "kind": "note", "body": nil}}}},
 		{"submit_changeset", map[string]any{"project": "sample", "changes": []any{note}, "images": map[string]any{"x": nil}}},
 		{"add_note", map[string]any{"project": nil, "body": "# メモ\n"}},
+		{"add_note", map[string]any{"project": "sample", "body": "# メモ\n", "": nil}},
 		{"update_row", map[string]any{"project": "sample", "id": nil, "row": "PR 1", "state": "実装中"}},
 		{"list_records", map[string]any{"project": "sample", "limit": nil}},
 		{"list_records", map[string]any{"project": "sample", "kind": "review", "noVerdict": nil}},
@@ -397,22 +398,29 @@ func TestMCPNullArgumentsRejected(t *testing.T) {
 	}
 }
 
-// nullPath は最初の null の欄を入れ子の位置つきで返し、null が無ければ空。入れ子を深くしても 1 度だけ読む。
+// nullPath は最初の null の欄を入れ子の位置つきで返す。名前が空の欄と引数そのものの null も見つける。入れ子を深くしても 1 度だけ読む。
 func TestNullPath(t *testing.T) {
-	for in, want := range map[string]string{
-		`{"a":1,"b":{"c":[1,{"d":null}]}}`:   "b.c[1].d",
-		`{"a":null}`:                         "a",
-		`{"a":[null]}`:                       "a[0]",
-		`{"a":"null","b":[{},[],{"x":"y"}]}`: "",
-		`{"a":{},"b":[[]],"c":{"d":2}}`:      "",
-		`{"a":[1,2,{"b":[{},null]}]}`:        "a[2].b[1]",
+	type want struct {
+		path  string
+		found bool
+	}
+	for in, w := range map[string]want{
+		`{"a":1,"b":{"c":[1,{"d":null}]}}`:   {"b.c[1].d", true},
+		`{"a":null}`:                         {"a", true},
+		`{"a":[null]}`:                       {"a[0]", true},
+		`{"a":"null","b":[{},[],{"x":"y"}]}`: {"", false},
+		`{"a":{},"b":[[]],"c":{"d":2}}`:      {"", false},
+		`{"a":[1,2,{"b":[{},null]}]}`:        {"a[2].b[1]", true},
+		`{"project":"sample","":null}`:       {`""`, true},
+		`{"a":{"":null}}`:                    {`a.""`, true},
+		`null`:                               {"", true},
 	} {
-		if got := nullPath([]byte(in)); got != want {
-			t.Errorf("%s = %q (want %q)", in, got, want)
+		if got, ok := nullPath([]byte(in)); got != w.path || ok != w.found {
+			t.Errorf("%s = %q, %v (want %q, %v)", in, got, ok, w.path, w.found)
 		}
 	}
 	deep := strings.Repeat("[", 5000) + "null" + strings.Repeat("]", 5000)
-	if got := nullPath([]byte(`{"a":` + deep + `}`)); !strings.HasPrefix(got, "a[0][0]") {
+	if got, ok := nullPath([]byte(`{"a":` + deep + `}`)); !ok || !strings.HasPrefix(got, "a[0][0]") {
 		t.Errorf("深い入れ子: %.40q", got)
 	}
 }
