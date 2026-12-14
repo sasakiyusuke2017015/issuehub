@@ -184,6 +184,7 @@ func readPull(ctx context.Context, h httpDo, path string, number int) (PR, error
 type pullPage struct {
 	list  []pullJSON
 	next  bool
+	last  int // Link の rel="last" のページ番号 (無ければ 0)
 	total int
 }
 
@@ -206,7 +207,8 @@ func readPulls(ctx context.Context, h httpDo, path string, q url.Values) (pullPa
 	if err != nil {
 		return pullPage{}, fmt.Errorf("forge の API の応答の形が違う (%s 第 %s ページ): %w", path, q.Get("page"), err)
 	}
-	return pullPage{list: list, next: hasNextPage(header), total: total}, nil
+	next, last := pageLinks(header)
+	return pullPage{list: list, next: next, last: last, total: total}, nil
 }
 
 // totalCount は応答の X-Total-Count (Gitea の総件数) を読む。無ければ -1 (手がかりなし)。あるのに 0 以上の整数でなければ誤り。
@@ -220,6 +222,35 @@ func totalCount(h http.Header) (int, error) {
 		return 0, fmt.Errorf("総件数 (X-Total-Count) が読めない: %q", strings.Join(v, ", "))
 	}
 	return n, nil
+}
+
+// pagingClues は、それまでに読んだページが示した続きの情報 (直前のページの rel="next" と、どのページかが示した rel="last" の
+// 最大のページ番号)。Link がどこかのページから落ちても、前のページが示した続きと照らす。
+type pagingClues struct {
+	prevNext bool
+	maxLast  int
+}
+
+// observe はページ n の続きの情報を照らし、覚える。空のページが、このページか前のページの続きの情報と食い違えば誤り
+// (emptyPageError と、どれかのページが n 以降を最後のページと示したのに空)。
+func (c *pagingClues) observe(what string, n int, empty, next bool, last int) error {
+	c.maxLast = max(c.maxLast, last)
+	if err := emptyPageError(what, n, empty, next, c.prevNext); err != nil {
+		return err
+	}
+	if empty && n <= c.maxLast {
+		return fmt.Errorf("forge の API の応答の形が違う (%s 第 %d ページ): 最後のページは第 %d ページと示されたのにページが空", what, n, c.maxLast)
+	}
+	c.prevNext = next
+	return nil
+}
+
+// shortEnd は、埋まっていないページ n で終わるときに、どれかのページが n より後を最後のページと示していれば誤り。
+func (c *pagingClues) shortEnd(what string, n int) error {
+	if n < c.maxLast {
+		return fmt.Errorf("forge の API の応答の形が違う (%s 第 %d ページ): 最後のページは第 %d ページと示されたのに埋まっていないページで終わった", what, n, c.maxLast)
+	}
+	return nil
 }
 
 // emptyPageError は、空のページが続きの情報と食い違うときの誤り (空のページなのに続きがあると言う・前のページが続きを示したのに空)。
@@ -299,7 +330,7 @@ const scanAttempts = 3
 // ページの間で総件数が違えば、読む間に一覧が動いたと扱う (dup と同じく読み直す)。dup は同じ番号が 2 度出たか。
 func scanPulls(ctx context.Context, page pageFunc, from time.Time) (pages []pullPage, dup bool, err error) {
 	seen := map[int]bool{}
-	prevNext := false
+	clues := pagingClues{}
 	total, read := -1, 0
 	for n := 1; n <= maxPages; n++ {
 		pg, err := page(ctx, n)
@@ -307,10 +338,9 @@ func scanPulls(ctx context.Context, page pageFunc, from time.Time) (pages []pull
 			return nil, false, err
 		}
 		list := pg.list
-		if err := emptyPageError("PR の一覧", n, len(list) == 0, pg.next, prevNext); err != nil {
+		if err := clues.observe("PR の一覧", n, len(list) == 0, pg.next, pg.last); err != nil {
 			return nil, false, err
 		}
-		prevNext = pg.next
 		if pg.total >= 0 {
 			if total >= 0 && pg.total != total {
 				dup = true
@@ -345,17 +375,16 @@ func scanPulls(ctx context.Context, page pageFunc, from time.Time) (pages []pull
 // samePages は同じページを読み直し、どのページも番号と更新の時刻の並びと総件数が変わっていないかを返す。読み直した空のページが
 // 続きの情報と食い違えば誤りにする (scanPulls と同じ)。総件数が同じなら、走査で照らした総件数と読んだ数の一致もそのまま成り立つ。
 func samePages(ctx context.Context, page pageFunc, pages []pullPage) (bool, error) {
-	prevNext := false
+	clues := pagingClues{}
 	for i, wantPage := range pages {
 		pg, err := page(ctx, i+1)
 		if err != nil {
 			return false, err
 		}
 		got, want := pg.list, wantPage.list
-		if err := emptyPageError("PR の一覧", i+1, len(got) == 0, pg.next, prevNext); err != nil {
+		if err := clues.observe("PR の一覧", i+1, len(got) == 0, pg.next, pg.last); err != nil {
 			return false, err
 		}
-		prevNext = pg.next
 		if pg.total != wantPage.total {
 			return false, nil
 		}
@@ -435,11 +464,12 @@ func (g *Gitea) PullFiles(ctx context.Context, repo string, number int) ([]strin
 }
 
 // filesRead は変更ファイルの一覧を読んだ結果と、「全部取れたか」の手がかり。total は総件数 (X-Total-Count。無ければ -1)、
-// sawNext はどれかのページが続きを示したか (Link の rel="next")。
+// endedEmpty は空のページで終わったか (埋まったページの後の空のページは、ちょうどページの倍数の件数とも、Link が落ちて
+// 途中の空のページを末尾と読んだ応答とも取れる)。
 type filesRead struct {
-	files   []string
-	total   int
-	sawNext bool
+	files      []string
+	total      int
+	endedEmpty bool
 }
 
 // pullFiles は PR の変更ファイルの一覧をページを進めて読む。続きのページは Link の rel="next" で決める (forge がページの件数を
@@ -448,7 +478,7 @@ type filesRead struct {
 // 総件数と読んだ数の照合は forge ごとの口が行う (Gitea は総件数、GitHub は changed_files)。
 func pullFiles(ctx context.Context, h httpDo, path, sizeKey string, size, number int) (filesRead, error) {
 	out := []string{}
-	prevNext, sawNext := false, false
+	clues := pagingClues{}
 	total := -1
 	for n := 1; n <= maxPages; n++ {
 		var list []struct {
@@ -465,9 +495,9 @@ func pullFiles(ctx context.Context, h httpDo, path, sizeKey string, size, number
 			}
 			out = append(out, f.Filename)
 		}
-		next := hasNextPage(header)
+		next, last := pageLinks(header)
 		// 上限のページ数まで読まず、途中までのファイルを全部とも扱わない
-		if err := emptyPageError(path, n, len(list) == 0, next, prevNext); err != nil {
+		if err := clues.observe(path, n, len(list) == 0, next, last); err != nil {
 			return filesRead{}, err
 		}
 		pageTotal, err := totalCount(header)
@@ -480,10 +510,14 @@ func pullFiles(ctx context.Context, h httpDo, path, sizeKey string, size, number
 			}
 			total = pageTotal
 		}
-		prevNext = next
-		sawNext = sawNext || next
-		if len(list) == 0 || (!next && len(list) < size) {
-			return filesRead{files: out, total: total, sawNext: sawNext}, nil
+		if len(list) == 0 {
+			return filesRead{files: out, total: total, endedEmpty: true}, nil
+		}
+		if !next && len(list) < size {
+			if err := clues.shortEnd(path, n); err != nil {
+				return filesRead{}, err
+			}
+			return filesRead{files: out, total: total}, nil
 		}
 	}
 	return filesRead{}, fmt.Errorf("PR #%d のファイルが %d ページを超えた", number, maxPages)
@@ -491,16 +525,32 @@ func pullFiles(ctx context.Context, h httpDo, path, sizeKey string, size, number
 
 // hasNextPage は応答の Link ヘッダに rel="next" があるか (Gitea と GitHub の一覧のページの続き)。
 func hasNextPage(h http.Header) bool {
+	next, _ := pageLinks(h)
+	return next
+}
+
+// pageLinks は応答の Link ヘッダから、続き (rel="next") の有無と、最後のページ (rel="last" の URL の page) の番号を読む
+// (最後のページが無い・読めなければ 0)。
+func pageLinks(h http.Header) (next bool, last int) {
 	for _, v := range h.Values("Link") {
 		for _, part := range strings.Split(v, ",") {
-			for _, attr := range strings.Split(part, ";")[1:] {
-				if a := strings.ReplaceAll(strings.TrimSpace(attr), " ", ""); a == `rel="next"` || a == "rel=next" {
-					return true
+			fields := strings.Split(part, ";")
+			for _, attr := range fields[1:] {
+				switch strings.ReplaceAll(strings.TrimSpace(attr), " ", "") {
+				case `rel="next"`, "rel=next":
+					next = true
+				case `rel="last"`, "rel=last":
+					ref := strings.TrimSpace(fields[0])
+					if u, err := url.Parse(strings.TrimSuffix(strings.TrimPrefix(ref, "<"), ">")); err == nil {
+						if n, err := strconv.Atoi(u.Query().Get("page")); err == nil && n > last {
+							last = n
+						}
+					}
 				}
 			}
 		}
 	}
-	return false
+	return next, last
 }
 
 // ── GitHub ──
@@ -555,9 +605,9 @@ func (g *GitHub) PullFiles(ctx context.Context, repo string, number int) ([]stri
 	}
 	out := res.files
 	// GitHub の変更ファイルの一覧は先頭の githubFileCap 件で切れ、切れたことを知らせない。上限に届いたら PR の changed_files と照らす。
-	// GitHub は総件数を返さないので、どのページも続きを示さず、埋まったページの後の空のページで終わったとき (Link が落ちて途中の
-	// 空のページを末尾と読む応答と、ちょうどページの倍数の件数とを区別できない) も changed_files と照らす (その数の PR だけ 1 回多く読む)
-	if len(out) >= githubFileCap || (!res.sawNext && len(out) > 0 && len(out)%githubPage == 0) {
+	// GitHub は総件数を返さないので、空のページで終わったとき (Link が落ちて途中の空のページを末尾と読む応答と、ちょうどページの
+	// 倍数の件数 (0 を含む) とを区別できない) も changed_files と照らす (その数の PR だけ 1 回多く読む)
+	if len(out) >= githubFileCap || res.endedEmpty {
 		pr, err := g.Pull(ctx, repo, number)
 		if err != nil {
 			return nil, fmt.Errorf("PR #%d の変更ファイルの数: %w", number, err)

@@ -46,13 +46,13 @@ func TestMergedPullsPageShapes(t *testing.T) {
 		scan, reread map[int]pg // reread が nil なら読み直しも scan と同じ
 		want         int        // -1 は誤り
 	}{
-		"続きのある空のページ":          {scan: map[int]pg{1: {[]pullJSON{pr(1)}, true, -1}, 2: {nil, true, -1}}, want: -1},
-		"続きを示した次の空のページ":       {scan: map[int]pg{1: {[]pullJSON{pr(1)}, true, -1}, 2: {nil, false, -1}}, want: -1},
-		"続きを示さない次の空のページ":      {scan: map[int]pg{1: {[]pullJSON{pr(1)}, false, -1}, 2: {nil, false, -1}}, want: 1},
-		"縮んだページに続きがある":        {scan: map[int]pg{1: {[]pullJSON{pr(1)}, true, -1}, 2: {[]pullJSON{pr(2)}, false, -1}, 3: {nil, false, -1}}, want: 2},
-		"Link の無いページの後も読む":    {scan: map[int]pg{1: {[]pullJSON{pr(1)}, false, -1}, 2: {[]pullJSON{pr(2)}, false, -1}, 3: {nil, false, -1}}, want: 2},
-		"1 ページ目から続きのある空のページ":  {scan: map[int]pg{1: {nil, true, -1}}, want: -1},
-		"読み直しで続きのある空のページになった": {scan: map[int]pg{1: {[]pullJSON{pr(1)}, false, -1}, 2: {nil, false, -1}}, reread: map[int]pg{1: {[]pullJSON{pr(1)}, true, -1}, 2: {nil, false, -1}}, want: -1},
+		"続きのある空のページ":          {scan: map[int]pg{1: {[]pullJSON{pr(1)}, true, 0, -1}, 2: {nil, true, 0, -1}}, want: -1},
+		"続きを示した次の空のページ":       {scan: map[int]pg{1: {[]pullJSON{pr(1)}, true, 0, -1}, 2: {nil, false, 0, -1}}, want: -1},
+		"続きを示さない次の空のページ":      {scan: map[int]pg{1: {[]pullJSON{pr(1)}, false, 0, -1}, 2: {nil, false, 0, -1}}, want: 1},
+		"縮んだページに続きがある":        {scan: map[int]pg{1: {[]pullJSON{pr(1)}, true, 0, -1}, 2: {[]pullJSON{pr(2)}, false, 0, -1}, 3: {nil, false, 0, -1}}, want: 2},
+		"Link の無いページの後も読む":    {scan: map[int]pg{1: {[]pullJSON{pr(1)}, false, 0, -1}, 2: {[]pullJSON{pr(2)}, false, 0, -1}, 3: {nil, false, 0, -1}}, want: 2},
+		"1 ページ目から続きのある空のページ":  {scan: map[int]pg{1: {nil, true, 0, -1}}, want: -1},
+		"読み直しで続きのある空のページになった": {scan: map[int]pg{1: {[]pullJSON{pr(1)}, false, 0, -1}, 2: {nil, false, 0, -1}}, reread: map[int]pg{1: {[]pullJSON{pr(1)}, true, 0, -1}, 2: {nil, false, 0, -1}}, want: -1},
 	} {
 		calls := map[int]int{}
 		page := func(_ context.Context, n int) (pullPage, error) {
@@ -73,20 +73,31 @@ func TestMergedPullsPageShapes(t *testing.T) {
 }
 
 // Link ヘッダの rel が並ぶ形 (GitHub は next・last、最後のページは prev・first) から、続きのページの有無を読む。
-func TestHasNextPage(t *testing.T) {
-	for link, want := range map[string]bool{
-		`<https://api.github.com/repositories/1/pulls/2/files?page=2&per_page=100>; rel="next", <https://api.github.com/repositories/1/pulls/2/files?page=5&per_page=100>; rel="last"`:  true,
-		`<https://api.github.com/repositories/1/pulls/2/files?page=4&per_page=100>; rel="prev", <https://api.github.com/repositories/1/pulls/2/files?page=1&per_page=100>; rel="first"`: false,
-		`<https://gitea.example/api/v1/repos/o/r/pulls/2/files?limit=50&page=2>; rel="next",<https://gitea.example/api/v1/repos/o/r/pulls/2/files?limit=50&page=3>; rel="last"`:         true,
-		`<https://example.test/x?rel=next>; rel="last"`: false,
-		``: false,
+func TestPageLinks(t *testing.T) {
+	type want struct {
+		next bool
+		last int
+	}
+	for link, w := range map[string]want{
+		`<https://api.github.com/repositories/1/pulls/2/files?page=2&per_page=100>; rel="next", <https://api.github.com/repositories/1/pulls/2/files?page=5&per_page=100>; rel="last"`:  {true, 5},
+		`<https://api.github.com/repositories/1/pulls/2/files?page=4&per_page=100>; rel="prev", <https://api.github.com/repositories/1/pulls/2/files?page=1&per_page=100>; rel="first"`: {false, 0},
+		`<https://gitea.example/api/v1/repos/o/r/pulls/2/files?limit=50&page=2>; rel="next",<https://gitea.example/api/v1/repos/o/r/pulls/2/files?limit=50&page=3>; rel="last"`:         {true, 3},
+		`<https://example.test/x?rel=next>; rel="last"`:                  {false, 0},
+		`<https://example.test/x?page=7>; rel=last`:                      {false, 7},
+		`<https://example.test/x?page=abc>; rel="last"`:                  {false, 0},
+		`<https://example.test/x?page=2>; rel="next", <%zz>; rel="last"`: {true, 0},
+		``: {false, 0},
 	} {
 		h := http.Header{}
 		if link != "" {
 			h.Set("Link", link)
 		}
-		if got := hasNextPage(h); got != want {
-			t.Errorf("%q = %v", link, got)
+		next, last := pageLinks(h)
+		if next != w.next || last != w.last {
+			t.Errorf("%q = %v %d", link, next, last)
+		}
+		if hasNextPage(h) != w.next {
+			t.Errorf("%q: hasNextPage と pageLinks が食い違う", link)
 		}
 	}
 }

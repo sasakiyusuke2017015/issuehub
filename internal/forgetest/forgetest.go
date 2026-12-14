@@ -40,6 +40,8 @@ type Server struct {
 	PageTotal func(page, total int) int
 	// NoLink は Link ヘッダを付けない (前段のプロキシが落とした応答)
 	NoLink bool
+	// NoLinkPage は、真を返すページだけ Link ヘッダを付けない (途中のページから Link が落ちた応答)。nil なら NoLink に従う
+	NoLinkPage func(page int) bool
 	// AlwaysNext は最後のページの後も Link の rel="next" を付け続ける (空のページにも続きがあると言う応答)
 	AlwaysNext bool
 
@@ -341,14 +343,22 @@ func (s *Server) writePage(w http.ResponseWriter, req *http.Request, total int, 
 		out = append(out, item(i))
 	}
 	s.mu.Lock()
-	noLink, alwaysNext := s.NoLink, s.AlwaysNext
+	noLink, alwaysNext, noLinkPage := s.NoLink, s.AlwaysNext, s.NoLinkPage
 	s.mu.Unlock()
+	if noLinkPage != nil {
+		noLink = noLinkPage(page)
+	}
 	if (page*size < total || alwaysNext) && !noLink {
-		u := *req.URL
-		q := u.Query()
-		q.Set("page", strconv.Itoa(page+1))
-		u.RawQuery = q.Encode()
-		w.Header().Set("Link", fmt.Sprintf(`<%s>; rel="next"`, u.String()))
+		// 実在の forge と同じく、続きがあるページには rel="next" と rel="last" (最後のページ) を付ける
+		link := func(p int) string {
+			u := *req.URL
+			q := u.Query()
+			q.Set("page", strconv.Itoa(p))
+			u.RawQuery = q.Encode()
+			return u.String()
+		}
+		last := max((total+size-1)/size, page+1)
+		w.Header().Set("Link", fmt.Sprintf(`<%s>; rel="next", <%s>; rel="last"`, link(page+1), link(last)))
 	}
 	if s.Kind == "gitea" {
 		s.mu.Lock()

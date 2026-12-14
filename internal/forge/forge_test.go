@@ -1,6 +1,7 @@
 package forge_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -464,40 +465,75 @@ func TestPagingCluesMismatchIsError(t *testing.T) {
 		}
 	}
 	alternate := func(s *forgetest.Server) { s.PageTotal = func(page, total int) int { return total + page%2 } }
+	// rewrite3 は 3 ページ目を body に 2 回 (走査と読み直し) 書き換える
+	rewrite3 := func(part, body string) func(s *forgetest.Server) {
+		re := regexp.MustCompile(`[?&]page=3(&|$)`)
+		return func(s *forgetest.Server) {
+			for range 2 {
+				s.Rewrite(func(uri string) bool { return strings.Contains(uri, part) && re.MatchString(uri) }, raw(body))
+			}
+		}
+	}
+	// noLink2 は 2 ページ目だけ Link を落とす (1 ページ目は rel="next" と rel="last" を示す)
+	noLink2 := func(s *forgetest.Server) { s.NoLinkPage = func(page int) bool { return page == 2 } }
+	// noLink23 は 2・3 ページ目の Link を落とす (書き換えた 3 ページ目を、続きの情報の無い末尾に見せる)
+	noLink23 := func(s *forgetest.Server) { s.NoLinkPage = func(page int) bool { return page == 2 || page == 3 } }
+	both := func(fs ...func(s *forgetest.Server)) func(s *forgetest.Server) {
+		return func(s *forgetest.Server) {
+			for _, f := range fs {
+				f(s)
+			}
+		}
+	}
 	for name, c := range map[string]struct {
 		kind  string
 		files bool // 変更ファイル (偽なら PR の一覧)
 		setup func(s *forgetest.Server)
 		ok    bool
+		prs   int // 期間の中の閉じた PR の数 (0 なら 120)
+		nfile int // PR 200 の変更ファイルの数 (0 なら 200)
 	}{
 		// PR の一覧
-		"Gitea 一覧: Link が落ち、2 ページ目が空で総件数が多い": {kind: "gitea", setup: func(s *forgetest.Server) { s.NoLink = true; empty2("/pulls?")(s) }},
-		"Gitea 一覧: Link は末尾、総件数が多い":          {kind: "gitea", setup: func(s *forgetest.Server) { s.ExtraTotal = 1 }},
-		"Gitea 一覧: ページの間で総件数が食い違い続ける":        {kind: "gitea", setup: alternate},
-		"Gitea 一覧: 続きのある空のページ":               {kind: "gitea", setup: empty2("/pulls?")},
-		"GitHub 一覧: 前のページが続きを示した空のページ":       {kind: "github", setup: empty2("/pulls?")},
-		"Gitea 一覧: Link が落ちても総件数と合えば読める":     {kind: "gitea", setup: func(s *forgetest.Server) { s.NoLink = true }, ok: true},
-		"GitHub 一覧: Link が落ちても読める (手がかりなし)":  {kind: "github", setup: func(s *forgetest.Server) { s.NoLink = true }, ok: true},
+		"Gitea 一覧: Link が落ち、2 ページ目が空で総件数が多い":              {kind: "gitea", setup: func(s *forgetest.Server) { s.NoLink = true; empty2("/pulls?")(s) }},
+		"Gitea 一覧: Link は末尾、総件数が多い":                       {kind: "gitea", setup: func(s *forgetest.Server) { s.ExtraTotal = 1 }},
+		"Gitea 一覧: ページの間で総件数が食い違い続ける":                     {kind: "gitea", setup: alternate},
+		"Gitea 一覧: 続きのある空のページ":                            {kind: "gitea", setup: empty2("/pulls?")},
+		"GitHub 一覧: 前のページが続きを示した空のページ":                    {kind: "github", setup: empty2("/pulls?")},
+		"Gitea 一覧: Link が落ちても総件数と合えば読める":                  {kind: "gitea", setup: func(s *forgetest.Server) { s.NoLink = true }, ok: true},
+		"GitHub 一覧: Link が落ちても読める (手がかりなし)":               {kind: "github", setup: func(s *forgetest.Server) { s.NoLink = true }, ok: true},
+		"GitHub 一覧: 途中のページから Link が落ち、rel=last より前の空のページ": {kind: "github", prs: 250, setup: both(noLink23, rewrite3("/pulls?", "[]"))},
+		"Gitea 一覧: 途中のページから Link が落ち、rel=last より前の空のページ":  {kind: "gitea", prs: 250, setup: both(noLink23, func(s *forgetest.Server) { s.ExtraTotal = -150 }, rewrite3("/pulls?", "[]"))},
+		"GitHub 一覧: 途中のページだけ Link が落ちても読める":               {kind: "github", prs: 250, setup: noLink2, ok: true},
 		// 変更ファイル
-		"Gitea ファイル: Link が落ち、2 ページ目が空で総件数が多い":  {kind: "gitea", files: true, setup: func(s *forgetest.Server) { s.NoLink = true; empty2("/pulls/200/files")(s) }},
-		"Gitea ファイル: ページの間で総件数が食い違う":            {kind: "gitea", files: true, setup: alternate},
-		"GitHub ファイル: Link が落ち、2 ページ目が空で数が合わない": {kind: "github", files: true, setup: func(s *forgetest.Server) { s.NoLink = true; empty2("/pulls/200/files")(s) }},
-		"GitHub ファイル: 続きのある空のページ":               {kind: "github", files: true, setup: empty2("/pulls/200/files")},
-		"Gitea ファイル: Link が落ちても総件数と合えば読める":      {kind: "gitea", files: true, setup: func(s *forgetest.Server) { s.NoLink = true }, ok: true},
-		"GitHub ファイル: Link が落ちても数が合えば読める":       {kind: "github", files: true, setup: func(s *forgetest.Server) { s.NoLink = true }, ok: true},
+		"Gitea ファイル: Link が落ち、2 ページ目が空で総件数が多い":                   {kind: "gitea", files: true, setup: func(s *forgetest.Server) { s.NoLink = true; empty2("/pulls/200/files")(s) }},
+		"Gitea ファイル: ページの間で総件数が食い違う":                             {kind: "gitea", files: true, setup: alternate},
+		"GitHub ファイル: Link が落ち、2 ページ目が空で数が合わない":                  {kind: "github", files: true, setup: func(s *forgetest.Server) { s.NoLink = true; empty2("/pulls/200/files")(s) }},
+		"GitHub ファイル: 続きのある空のページ":                                {kind: "github", files: true, setup: empty2("/pulls/200/files")},
+		"Gitea ファイル: Link が落ちても総件数と合えば読める":                       {kind: "gitea", files: true, setup: func(s *forgetest.Server) { s.NoLink = true }, ok: true},
+		"GitHub ファイル: Link が落ちても数が合えば読める":                        {kind: "github", files: true, setup: func(s *forgetest.Server) { s.NoLink = true }, ok: true},
+		"GitHub ファイル: 途中のページから Link が落ち、rel=last より前の空のページ":      {kind: "github", files: true, nfile: 500, setup: both(noLink23, rewrite3("/pulls/200/files", "[]"))},
+		"GitHub ファイル: 途中のページから Link が落ち、rel=last より前の埋まっていないページ": {kind: "github", files: true, nfile: 500, setup: both(noLink23, rewrite3("/pulls/200/files", `[{"filename":"x"}]`))},
+		"Gitea ファイル: 途中のページから Link が落ち、rel=last より前の埋まっていないページ":  {kind: "gitea", files: true, nfile: 500, setup: both(noLink23, func(s *forgetest.Server) { s.ExtraTotal = -399 }, rewrite3("/pulls/200/files", `[{"filename":"x"}]`))},
+		"GitHub ファイル: 途中のページだけ Link が落ちても読める":                    {kind: "github", files: true, nfile: 500, setup: noLink2, ok: true},
+		"GitHub ファイル: 0 件の PR を読める":                              {kind: "github", files: true, nfile: -1, ok: true},
 	} {
 		srv := forgetest.New(t, c.kind)
 		var client forge.Client = forge.NewGitea(srv.URL, "", nil)
 		if c.kind == "github" {
 			client = forge.NewGitHub(srv.URL, "", nil)
 		}
-		for i := 1; i <= 120; i++ {
+		prs, nfile := cmp.Or(c.prs, 120), cmp.Or(c.nfile, 200)
+		nfile = max(nfile, 0)
+		if c.setup == nil {
+			c.setup = func(*forgetest.Server) {}
+		}
+		for i := 1; i <= prs; i++ {
 			at := from.Add(time.Duration(i) * time.Hour)
 			srv.Put("o/r", forgetest.PR{Number: i, State: "closed", MergedAt: &at})
 		}
 		if c.files {
 			files := []string{}
-			for i := 0; i < 200; i++ { // GitHub は 100 件ずつ 2 ページちょうど (Link が落ちると末尾と区別できない数)
+			for i := 0; i < nfile; i++ { // 既定の 200 は GitHub の 100 件ずつ 2 ページちょうど (Link が落ちると末尾と区別できない数)
 				files = append(files, fmt.Sprintf("f%03d", i))
 			}
 			srv.Put("o/r", forgetest.PR{Number: 200, State: "open", Files: files})
@@ -515,7 +551,7 @@ func TestPagingCluesMismatchIsError(t *testing.T) {
 			got, err = client.MergedPulls(ctx, "o/r", "main", from, to)
 			n = len(got)
 		}
-		if c.ok && (err != nil || (c.files && n != 200) || (!c.files && n != 120)) {
+		if c.ok && (err != nil || (c.files && n != nfile) || (!c.files && n != prs)) {
 			t.Errorf("%s: 読めるはず: %d 件 %v", name, n, err)
 		}
 		if !c.ok && err == nil {
