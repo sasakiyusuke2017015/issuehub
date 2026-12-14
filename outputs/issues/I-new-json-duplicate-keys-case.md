@@ -10,12 +10,13 @@
 
 | 関係 | 相手 | 備考 |
 |---|---|---|
-| 派生元 | — | 2026-12-14 の全体のレビュー（main c934d716 を 5 つの観点で Claude Code が読んだ）。観点: 入力の扱い |
+| 派生元 | — | 2026-12-14 の全体のレビュー（main c934d716 を 5 つの観点で Claude Code が読んだ）。観点: 入力の扱い。2026-12-14 の PR 3b の差分の読み直し（Claude Code の読み手 4 人）で MCP の食い違いを足した |
 
 ## 経緯
 
 - `decodeStrict` は知らない欄と後ろの余りを 400 にするが、Go の `encoding/json` を使うので、同じキーが 2 回あれば後の値が勝ち、大文字小文字だけ違うキーも同じ欄として読む
 - 送った側と読んだ側で値の取り違えが起きうる
+- MCP の書く道具は `arguments` をいったん `map[string]json.RawMessage` に読んで欄を分け、本体を組み直してから `decodeStrict` に渡す（[internal/api/mcp.go](../../internal/api/mcp.go) の `splitArgs`）。大文字小文字だけ違う重複したキー（例 `slug` と `Slug`）は、map では別のキーとして残り、組み直した後の順で勝つ値が決まる。REST は本文の順で後の値が勝つので、同じ本文でも REST と MCP で勝つ値が変わりうる（PR 3b の差分の読み直しで足した）
 - 場所（行は main c934d716）: [internal/api/write.go](../../internal/api/write.go) の 246〜257 行
 
 ## 直し方の方向
