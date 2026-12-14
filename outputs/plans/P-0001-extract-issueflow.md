@@ -4,7 +4,7 @@
 
 | 項目 | 値 |
 |---|---|
-| ステータス | 🟧 コード差し戻し |
+| ステータス | 🟡 実装中 |
 | 作成日時 | 2026-12-05 02:25 JST |
 | 担当 | Claude Code + 笹木さん |
 | ブランチ | issuehub のリポジトリの作業ブランチ（PR 1〜PR 6。PR 4 は P-0003、PR 6 は P-0004）・ai_edu の作業ブランチ（PR 7・PR 8 は P-0002） |
@@ -214,6 +214,7 @@
 | レビュー | R-new5-extract-issueflow-code-review | 生成 |
 | レビュー | R-new6-extract-issueflow-code-review | 生成 |
 | レビュー | R-new7-extract-issueflow-code-review | 生成 |
+| レビュー | R-new8-extract-issueflow-code-review | 生成 |
 | 回収 | I-0001 | 生成 · F-0001 |
 
 ## 目的
@@ -1300,6 +1301,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 2026-12-14 | PR 3b の Claude Code のコードレビュー 82（R-new6-extract-issueflow-code-review・APPROVE）の NICE-TO-HAVE を取り込んだ。N2（Link の無い縮んだページと Link の rel の並びの試験）を足し、N1（取り直しても全件が取れない PR があると期間が取り終わらない）は I-new-pr-files-never-complete に起票した | N1 は「失敗した期間は取り終えた扱いにしない」の決まりに関わり、期間の区切り方とあわせて決める |
 | 2026-12-14 | 取り直しても全件が取れない PR があると期間が取り終わらない件は、I-new-pr-files-never-complete の起票のままで進める（人の決定）。Plan の本文は変えない | 「失敗した期間は取り終えた扱いにしない」の決まりを変えるかは、期間の区切り方とあわせて起票で決める |
 | 2026-12-14 | PR 3b の Codex のコードレビュー v20（R-new7-extract-issueflow-code-review・BLOCKED）の B1 を直した（見送りなし）。MCP の道具の引数の null は欄の深さによらず 400 にし、本体の外の文字列の欄の空の文字列も 400 にして、tools/list の入力の形に minLength 1 を付けた。同じ形の調査で見つけた REST の JSON の本文の null（PR 3 のコード）は I-new-rest-json-null-defaults に起票した | Go の JSON の復号は null を誤りにせず既定値のままにするので、公開する形が真偽値の欄でも null が「省いた」と同じになり、予行のつもりの要求が保存になる。REST の書き込みの口は当 PR の差分の外 |
+| 2026-12-14 | PR 3b の Claude Code のコードレビュー 83（R-new8-extract-issueflow-code-review・APPROVE）の NICE-TO-HAVE を取り込んだ（見送りなし）。N1（名前が空の欄の null が null の検査を素通りする）を直し、N2（起票の作成日時）を直した。直しは同じレビュアーが対象版の後の変更として APPROVE | 名前が空の欄は未知の欄の拒否で 400 になっていたが、null の検査をほかの検査に頼らせない |
 
 ## 進捗
 
@@ -1312,7 +1314,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | PR | PR 1 | 記録の中核（issueflow を仕様にして Go で書き直す）・照合のテスト・一致の検査（issuehub のリポジトリ） | マージ済み | v7 APPROVE · #2 · #3 |
 | PR | PR 2 | DB の migration・取り込み・書き出し・読む API・コマンドの読む口（issuehub のリポジトリ） | マージ済み | v11 APPROVE · #4 · 人の確認: DB の migration（issuehub 専用の DB） |
 | PR | PR 3 | 書き込み・番号・検査・人が書く状態・版・操作の口・token・メモ・Review の対象版・review-kit・backlog（issuehub のリポジトリ） | マージ済み | Claude Code 39 APPROVE · v8 NEEDS WORK（R-new47） · 40 NEEDS WORK（R-new48） · 41 APPROVE（R-new49） · v9 NEEDS WORK（R-new50） · 42 NEEDS WORK（R-new51） · 43 NEEDS WORK（R-new52） · 44 NEEDS WORK（R-new53） · 45 NEEDS WORK（R-new54） · 46 NEEDS WORK（R-new55） · 47 NEEDS WORK（R-new56） · 48 APPROVE（R-new57） · 49 APPROVE（R-new58） · v10 NEEDS WORK（R-new59） · 50 NEEDS WORK（R-new60） · 51 NEEDS WORK（R-new61） · 52 APPROVE（R-new62） · 53 APPROVE（R-new63） · v11 NEEDS WORK（R-new64） · 54 APPROVE（R-new65） · 55 NEEDS WORK（R-new66） · 56 APPROVE（R-new67） · 57 APPROVE（R-new68） · 58 APPROVE（R-new69） · v12 NEEDS WORK（R-new70） · 59 NEEDS WORK（R-new71） · 60 NEEDS WORK（R-new72） · 61 NEEDS WORK（R-new73） · 62 NEEDS WORK（R-new74） · 63 APPROVE（R-new75） · 64 APPROVE（R-new76） · v13 NEEDS WORK（R-new77） · 65 APPROVE（R-new78） · 66 NEEDS WORK（R-new79） · 67 NEEDS WORK（R-new80） · 68 NEEDS WORK（R-new81） · 69 APPROVE（R-new82） · 70 NEEDS WORK（R-new83） · 71 APPROVE（R-new84） · 72 APPROVE（R-new85） · v14 NEEDS WORK（R-new86） · 73 NEEDS WORK（R-new87） · 74 NEEDS WORK（R-new88） · 75 APPROVE（R-new89） · 76 APPROVE（R-new90） · v15 NEEDS WORK（R-new91） · 77・78 APPROVE（R-new92・R-new93） · v16 APPROVE（R-new94） · v17 APPROVE（R-0177） · #6 · 人の確認: 認証と書き込みの口 |
-| PR | PR 3b | MCP・Gitea の webhook・PR の状態の表・Gitea と GitHub の定期の照会（issuehub のリポジトリ） | 差し戻し | Claude Code 79 NEEDS WORK（R-new-extract-issueflow-code-review） · 80 APPROVE（R-new2-extract-issueflow-code-review） · Codex v18 BLOCKED（R-new3-extract-issueflow-code-review） · Claude Code 81 APPROVE（R-new4-extract-issueflow-code-review） · Codex v19 BLOCKED（R-new5-extract-issueflow-code-review） · Claude Code 82 APPROVE（R-new6-extract-issueflow-code-review） · Codex v20 BLOCKED（R-new7-extract-issueflow-code-review） · 人の確認: Gitea に webhook を足す |
+| PR | PR 3b | MCP・Gitea の webhook・PR の状態の表・Gitea と GitHub の定期の照会（issuehub のリポジトリ） | レビュー待ち | Claude Code 79 NEEDS WORK（R-new-extract-issueflow-code-review） · 80 APPROVE（R-new2-extract-issueflow-code-review） · Codex v18 BLOCKED（R-new3-extract-issueflow-code-review） · Claude Code 81 APPROVE（R-new4-extract-issueflow-code-review） · Codex v19 BLOCKED（R-new5-extract-issueflow-code-review） · Claude Code 82 APPROVE（R-new6-extract-issueflow-code-review） · Codex v20 BLOCKED（R-new7-extract-issueflow-code-review） · Claude Code 83 APPROVE（R-new8-extract-issueflow-code-review） · 人の確認: Gitea に webhook を足す |
 | PR | PR 4 | storage と添付・全文検索・埋め込み・ベクトル検索（issuehub のリポジトリ） | 統合 | P-0003 |
 | PR | PR 5 | 棚の画面（SPA。今の棚の画面を移す）と API・保存・forge の OAuth のログイン・自動の更新（issuehub のリポジトリ） | 未着手 | — · 人の確認: Gitea に OAuth2 のアプリ、GitHub に OAuth App を登録する |
 | PR | PR 6 | Dockerfile・compose・migrate・README・コマンドのバイナリを配る口・バックアップと復元・書き出しの写し・image の push・stg に立てる（issuehub のリポジトリ） | 統合 | P-0004 |
