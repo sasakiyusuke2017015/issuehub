@@ -380,8 +380,10 @@ func pullFiles(ctx context.Context, h httpDo, path, sizeKey string, size, number
 			}
 			out = append(out, f.Filename)
 		}
-		// 空のページで終わる (続きがあると言い続けて空のページを返す応答で、上限のページ数まで読まない。取れていない分は
-		// Gitea は総件数、GitHub は上限に届いたときの changed_files で気づく)
+		// 続きがあると言いながら空のページを返す応答は誤りにする (上限のページ数まで読まず、途中までのファイルを全部とも扱わない)
+		if len(list) == 0 && hasNextPage(header) {
+			return nil, nil, fmt.Errorf("forge の API の応答の形が違う (%s 第 %d ページ): 続きがあるのにページが空", path, n)
+		}
 		if len(list) == 0 || (!hasNextPage(header) && len(list) < size) {
 			return out, header, nil
 		}

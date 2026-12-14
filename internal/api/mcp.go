@@ -241,7 +241,8 @@ func (s *server) mcp(w http.ResponseWriter, req *http.Request) {
 		s.fail(w, req, &store.Error{Status: 405, Code: "method_not_allowed", Message: req.Method + " はこの口に無い (POST だけ)"})
 		return
 	}
-	// 別のサイトのページからの要求 (DNS の付け替えを含む) を受けない: Origin があれば、その host が要求の Host と同じときだけ受ける
+	// 別のサイトのページからの要求を受けない: Origin があれば、その host が要求の Host と同じときだけ受ける
+	// (DNS の付け替えでは Origin と Host がそろうので止めない。その要求も token が無ければ 401)
 	if origin := req.Header.Get("Origin"); origin != "" {
 		if u, err := url.Parse(origin); err != nil || u.Host == "" || !strings.EqualFold(u.Host, req.Host) {
 			s.fail(w, req, &store.Error{Status: 403, Code: "forbidden", Message: "別のサイトからの要求は受けない (Origin: " + origin + ")"})

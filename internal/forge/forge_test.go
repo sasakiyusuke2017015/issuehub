@@ -416,8 +416,9 @@ func TestPullFilesStopsAtEmptyPage(t *testing.T) {
 		}
 		c.srv.Put("o/r", forgetest.PR{Number: 7, State: "open", Files: files})
 		c.srv.AlwaysNext = true
+		// 続きがあると言う空のページは、途中までのファイルを全部と扱わずに誤りにする
 		got, err := c.client.PullFiles(ctx, "o/r", 7)
-		if err != nil || len(got) != 230 {
+		if err == nil || !strings.Contains(err.Error(), "続きがあるのにページが空") || got != nil {
 			t.Errorf("%s: %d 件 %v", name, len(got), err)
 		}
 		if n := c.srv.CallsTo("/pulls/7/files"); n > 6 {
