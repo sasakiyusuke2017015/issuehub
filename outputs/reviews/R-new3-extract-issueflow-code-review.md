@@ -105,6 +105,6 @@ BLOCKED
 | B4 | 直した（eb79b8a0）。行 ID を 1 バイトずつの木（`rowIDTrie`）にし、見出しの題を先頭から 1 度だけ辿って、題が始まる行 ID（後ろが行 ID の続きでないもの）を拾う。手間は題の長さ（行 ID の最長まで）に比例する。`TestHeadingRowIDsWorkIsLinear` が、20 本の行 ID と見出しの長さを 2000 → 4000 にしても辿ったバイト数が 2 倍の内に収まることと、ほかの行 ID の続きの見出しを取り違えないことを見る。直す前の形に同じ数え方を入れると 80520840 → 321040840（4 倍）で落ちた。`TestSuspectsWorkIsLinear` は比べた回数（`compare`）だけを数える形にした |
 | N1 | 直した（eb79b8a0）。`confirm` の PR 番号を 32 ビットで読み、`integer` に入らない番号は `pr_states` を引かずに未取得のままにする（forge なしは確認でき、forge ありは 422）。`TestConfirmNumberAboveInteger` が、`#2147483648` の行の confirm を forge なしで通り・forge ありで 422 になることを見る（直す前は forge なしで int4 の encode の誤り = 500） |
 
-検査（eb79b8a0 の内容で）: `gofmt -l`（出力なし）・`go build ./...`・`go vet ./...`・`go test -p 1 -count=1 ./... -timeout 40m`（試験の DB あり。すべて ok）・`go test -race -p 1 -count=1 ./internal/forge/ ./internal/prsync/ ./internal/api/ ./core/ ./internal/store/`（DB あり。すべて ok）。確かめていないこと: 実在の Gitea と GitHub との接続（試験は手元の偽の forge だけ）。
+検査（eb79b8a0 の内容で）: `gofmt -l` は `internal/store/prs_test.go` を出していた（実装担当がログを読み違えていた。R-new4-extract-issueflow-code-review の N1 で直した）・`go build ./...`・`go vet ./...`・`go test -p 1 -count=1 ./... -timeout 40m`（試験の DB あり。すべて ok）・`go test -race -p 1 -count=1 ./internal/forge/ ./internal/prsync/ ./internal/api/ ./core/ ./internal/store/`（DB あり。すべて ok）。確かめていないこと: 実在の Gitea と GitHub との接続（試験は手元の偽の forge だけ）。
 
 BLOCKED
