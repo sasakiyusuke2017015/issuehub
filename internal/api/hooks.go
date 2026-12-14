@@ -122,7 +122,11 @@ func (h *hooks) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		s.fail(w, req, &store.Error{Status: 401, Code: "unauthorized", Message: "webhook の署名が合わない"})
 		return
 	}
-	if event := req.Header.Get("X-Gitea-Event"); event != "pull_request" && event != "pull_request_sync" {
+	// X-Gitea-Event が無い配信 (Plan の検証の手順の curl) は、本文に pull_request の番号があれば PR の出来事として受ける。
+	// どちらでも状態は forge から読み直すので、本文の値を記録に入れない
+	event := req.Header.Get("X-Gitea-Event")
+	isPR := event == "pull_request" || event == "pull_request_sync" || (event == "" && ev.PullRequest.Number > 0)
+	if !isPR {
 		h.log.Info("pull request 以外の webhook を捨てた", "event", event)
 		accepted(w, "pull request 以外の出来事")
 		return

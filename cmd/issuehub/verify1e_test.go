@@ -201,8 +201,9 @@ func TestVerify1eFixtures(t *testing.T) {
 	// 5〜7: webhook
 	before := project("trial")
 	hook := fixture(t, "webhook/pr-merged.json")
+	// Plan の検証 1e の手順と同じく X-Gitea-Event を付けない (本文に pull_request の番号があれば PR の出来事)
 	headers := func(sig, delivery string) map[string]string {
-		return map[string]string{"X-Gitea-Event": "pull_request", "X-Gitea-Signature": sig, "X-Gitea-Delivery": delivery}
+		return map[string]string{"X-Gitea-Signature": sig, "X-Gitea-Delivery": delivery}
 	}
 	if r := post(t, srv.URL+"/hooks/gitea", hook, headers("00", "verify-1")); r.status != 401 {
 		t.Fatalf("違う署名: %d %s", r.status, r.raw)

@@ -716,7 +716,8 @@
                 "confirmable": { "type": "boolean", "description": "人の確認だけで確認できるか (forge の無いプロジェクトは真、forge のあるプロジェクトは PR がマージ済みのときだけ真)" },
                 "prState": { "type": "string", "enum": ["unfetched", "open", "closed", "merged"], "description": "PR の状態の写し (unfetched は未取得)" },
                 "merged": { "type": ["boolean", "null"], "description": "マージ済みか (未取得なら null)" },
-                "mergedAt": { "type": ["string", "null"], "description": "マージした時刻 (RFC 3339。マージ済みのときだけ)" }
+                "mergedAt": { "type": ["string", "null"], "description": "マージした時刻 (RFC 3339。マージ済みのときだけ)" },
+                "fetchedAt": { "type": ["string", "null"], "description": "PR の状態を forge から取った時刻 (RFC 3339。未取得なら null。forge が止まっていても最後に取った値と時刻を返す)" }
               }
             }
           },
@@ -749,7 +750,7 @@
       },
       "Suspect": {
         "type": "object",
-        "required": ["kind", "plan", "row", "state", "pr", "files", "issues", "flows"],
+        "required": ["kind", "plan", "row", "state", "pr", "files", "issues", "flows", "fetchedAt"],
         "properties": {
           "kind": { "type": "string", "enum": ["merged", "overlap"], "description": "merged: 終端でない行の参照の PR がマージ済み。overlap: 行の節が挙げるファイルを、Plan の作成日時より後に基準ブランチへマージされ、その Plan の進捗表が参照していない PR が変えている (名前の 3 つ以上かつ挙げたファイルの半分以上)" },
           "plan": { "type": "string" },
@@ -758,7 +759,8 @@
           "pr": { "type": "integer" },
           "files": { "type": "array", "items": { "type": "string" }, "description": "重なったファイル (行の挙げた形。merged は空)" },
           "issues": { "type": "array", "items": { "type": "string" }, "description": "その PR を ## 実施の対応 に持つフローの起票" },
-          "flows": { "type": "array", "items": { "type": "string" }, "description": "その PR を ## 実施の対応 に持つフロー" }
+          "flows": { "type": "array", "items": { "type": "string" }, "description": "その PR を ## 実施の対応 に持つフロー" },
+          "fetchedAt": { "type": ["string", "null"], "description": "merged の PR の状態を forge から取った時刻 (RFC 3339)。overlap は null" }
         }
       },
       "PRState": {

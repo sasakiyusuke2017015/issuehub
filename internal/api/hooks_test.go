@@ -139,6 +139,27 @@ func TestGiteaHookForgeDown(t *testing.T) {
 	}
 }
 
+// X-Gitea-Event が無い配信は、本文に pull_request の番号があれば PR の出来事として受ける (状態は forge から読み直す)。
+// 番号が本文の外 (number) にしか無いものと、ヘッダが PR 以外の出来事は 202 で forge を呼ばない。
+func TestGiteaHookWithoutEventHeader(t *testing.T) {
+	e := newHookEnv(t)
+	push, _ := json.Marshal(map[string]any{"number": 5, "repository": map[string]any{"full_name": "o/r"}})
+	if code, raw := e.hook(t, "/hooks/gitea", push, forge.SignGitea([]byte(hookSecret), push), "", "d-0"); code != 202 {
+		t.Fatalf("pull_request の無い本文: %d %s", code, raw)
+	}
+	body := hookBody("o/r", 5)
+	sig := forge.SignGitea([]byte(hookSecret), body)
+	if code, raw := e.hook(t, "/hooks/gitea", body, sig, "issues", "d-1"); code != 202 {
+		t.Fatalf("PR 以外の出来事: %d %s", code, raw)
+	}
+	if n := len(e.gitea.Calls()); n != 0 {
+		t.Fatalf("受けない配信で forge を %d 回呼んだ", n)
+	}
+	if code, raw := e.hook(t, "/hooks/gitea", body, sig, "", "d-2"); code != 200 || !strings.Contains(raw, "updated") || e.prState(t, "g", 5) != "merged" {
+		t.Fatalf("ヘッダなし: %d %s (%s)", code, raw, e.prState(t, "g", 5))
+	}
+}
+
 // forge が PR を 200 の null・空のオブジェクト・番号の無い PR で返したら、閉じた PR と読まずに 502 にし、状態も配信の ID も入れない。
 func TestGiteaHookMalformedPull(t *testing.T) {
 	for name, body := range map[string]string{"null": "null", "空のオブジェクト": "{}", "番号なし": `{"state":"closed","base":{"ref":"main"}}`} {

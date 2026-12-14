@@ -155,9 +155,14 @@ func TestMCPProtocol(t *testing.T) {
 	if strings.Join(names, " ") != want {
 		t.Fatalf("道具: %v", names)
 	}
-	r = e.rpc(t, rd, `{"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}`)
-	if !strings.Contains(r.raw, `"protocolVersion":"2025-03-26"`) {
+	r = e.rpc(t, rd, `{"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}`)
+	if !strings.Contains(r.raw, `"protocolVersion":"2025-11-25"`) {
 		t.Errorf("initialize: %s", r.raw)
+	}
+	// まとめた要求を受けない版 (2025-03-26 はまとめた要求を受ける版) は既定の版を返す
+	r = e.rpc(t, rd, `{"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}`)
+	if !strings.Contains(r.raw, `"protocolVersion":"2025-06-18"`) {
+		t.Errorf("initialize 2025-03-26: %s", r.raw)
 	}
 	if r := e.rpc(t, rd, `{"jsonrpc":"2.0","method":"notifications/initialized"}`); r.status != 202 || r.raw != "" {
 		t.Errorf("知らせ: %d %q", r.status, r.raw)
@@ -297,6 +302,76 @@ func TestMCPWriteRacingFreeze(t *testing.T) {
 	}
 }
 
+func (e *routesEnv) rpcWith(t *testing.T, token, body string, headers map[string]string) rpcReply {
+	t.Helper()
+	req, _ := http.NewRequest("POST", e.srv.URL+"/mcp", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+token)
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	raw, _ := io.ReadAll(res.Body)
+	out := rpcReply{status: res.StatusCode, header: res.Header, raw: string(raw)}
+	_ = json.Unmarshal(raw, &out)
+	return out
+}
+
+// JSON-RPC の id は文字列か整数だけ (null・真偽値・オブジェクト・配列・小数は -32600 で実行しない)。id の無い要求は
+// notifications/ の知らせだけ 202 で、ほかは 400 (実行しない)。別のサイトの Origin は 403。MCP-Protocol-Version は
+// 付けなくてよく、付けたら受ける版だけ。
+func TestMCPRequestEnvelope(t *testing.T) {
+	e := newRoutes(t, store.ProjectSpec{ID: "sample"})
+	w := e.token(t, "sample", "write")
+	before := e.version(t, "sample")
+	note := `"params":{"name":"add_note","arguments":{"project":"sample","body":"# メモ\n"}}`
+	for _, id := range []string{"null", "true", "{}", "[]", "1.5"} {
+		r := e.rpc(t, w, `{"jsonrpc":"2.0","id":`+id+`,"method":"tools/call",`+note+`}`)
+		if r.status != 400 || r.Error == nil || r.Error.Code != -32600 {
+			t.Errorf("id %s: %d %s", id, r.status, r.raw)
+		}
+	}
+	if r := e.rpc(t, w, `{"jsonrpc":"2.0","method":"tools/call",`+note+`}`); r.status != 400 || r.Error == nil || r.Error.Code != -32600 {
+		t.Errorf("id の無い tools/call: %d %s", r.status, r.raw)
+	}
+	if v := e.version(t, "sample"); v != before {
+		t.Fatalf("断った要求で版 %d → %d", before, v)
+	}
+	for _, id := range []string{`"a-1"`, "7"} {
+		if r := e.rpc(t, w, `{"jsonrpc":"2.0","id":`+id+`,"method":"ping"}`); r.status != 200 || !strings.Contains(r.raw, `"id":`+id) {
+			t.Errorf("id %s: %d %s", id, r.status, r.raw)
+		}
+	}
+	// at は改訂の番号 (DB の int4) の範囲だけ。超えたら REST と同じく 400 (500 にしない)
+	for _, at := range []any{2147483647, 2147483648, int64(1) << 40} {
+		r := e.call(t, w, "get_record", map[string]any{"project": "sample", "id": "P-0001", "at": at})
+		if code := toolCode(r); code == "internal" || (at != 2147483647 && code != "bad_request") {
+			t.Errorf("at %v: %s", at, r.raw)
+		}
+	}
+	ping := `{"jsonrpc":"2.0","id":1,"method":"ping"}`
+	host := strings.TrimPrefix(e.srv.URL, "http://")
+	for name, c := range map[string]struct {
+		headers map[string]string
+		status  int
+	}{
+		"同じ Origin":   {map[string]string{"Origin": "http://" + host}, 200},
+		"別の Origin":   {map[string]string{"Origin": "http://evil.example"}, 403},
+		"読めない Origin": {map[string]string{"Origin": "null"}, 403},
+		"受ける版":        {map[string]string{"MCP-Protocol-Version": "2025-06-18"}, 200},
+		"受けない版":       {map[string]string{"MCP-Protocol-Version": "2024-11-05"}, 400},
+		"まとめた要求を受ける版": {map[string]string{"MCP-Protocol-Version": "2025-03-26"}, 400},
+	} {
+		if r := e.rpcWith(t, w, ping, c.headers); r.status != c.status {
+			t.Errorf("%s: %d %s", name, r.status, r.raw)
+		}
+	}
+}
+
 // 同じ token の回数の上限は API と MCP で 1 つ: 上限まで使った token は、どちらの口でも 429。
 func TestRateLimitSharedByAPIAndMCP(t *testing.T) {
 	e := newRoutes(t, store.ProjectSpec{ID: "sample"})
@@ -308,8 +383,8 @@ func TestRateLimitSharedByAPIAndMCP(t *testing.T) {
 	for i := 0; i < rateLimit; i++ {
 		e.limits.allow(who.TokenID)
 	}
-	if r := e.rpc(t, w, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`); r.status != 429 {
-		t.Errorf("MCP: %d %s", r.status, r.raw)
+	if r := e.rpc(t, w, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`); r.status != 429 || r.header.Get("WWW-Authenticate") != "" {
+		t.Errorf("MCP: %d %s (WWW-Authenticate %q。401 のときだけ付ける)", r.status, r.raw, r.header.Get("WWW-Authenticate"))
 	}
 	req, _ := http.NewRequest("POST", e.srv.URL+"/api/v1/projects/sample/notes", strings.NewReader(`{"body":"# メモ"}`))
 	req.Header.Set("Authorization", "Bearer "+w)
@@ -465,5 +540,13 @@ func TestToolSchemaMatchesCallTool(t *testing.T) {
 				t.Errorf("%s の %s に minLength 1 が無い", tool.Name, k)
 			}
 		}
+	}
+}
+
+// 書く道具の本体は受けた JSON のまま渡す (< や & を \u003c に書き換えて大きくしない)。
+func TestToolPayloadKeepsText(t *testing.T) {
+	b, err := toolPayload(map[string]json.RawMessage{"body": json.RawMessage(`"<a>&<b>"`)})
+	if err != nil || string(b) != `{"body":"<a>&<b>"}` {
+		t.Fatalf("本体 = %s %v", b, err)
 	}
 }

@@ -11,7 +11,9 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"math"
 	"net/http"
+	"net/url"
 	"slices"
 	"sort"
 	"strings"
@@ -25,8 +27,8 @@ import (
 // MCP のサーバ (`/mcp`。Streamable HTTP・セッションを持たない)。認証は API と同じ token (Authorization: Bearer) で、
 // 読む道具も token が要る (read で足りる)。道具の入力の形は openapi.json の定義から作り、検査とエラーは REST と同じ store の口を通る。
 
-// mcpVersions は受ける MCP の版 (先頭が既定)。
-var mcpVersions = []string{"2025-06-18", "2025-03-26", "2025-11-25"}
+// mcpVersions は受ける MCP の版 (先頭が既定)。まとめた要求 (配列) を受けないので、まとめた要求を受ける版 (2025-03-26) は持たない。
+var mcpVersions = []string{"2025-06-18", "2025-11-25"}
 
 // mcpInstructions は初めの案内 (initialize の instructions)。
 const mcpInstructions = `issuehub は課題の記録 (Plan・Review・起票・Audit・フロー・検証台帳) とメモを持つ。
@@ -90,7 +92,7 @@ var mcpTools = []toolSpec{
 			"limit": {"type": "integer", "minimum": 1, "maximum": maxLimit}, "cursor": {"type": "string"}},
 		Required: []string{"project"}, Run: (*server).toolListRecords},
 	{Name: "get_record", Description: "記録 1 件の本文と版・世代 (at で改訂を指せる)",
-		Envelope: map[string]map[string]any{"project": envProject, "id": envID, "at": {"type": "integer", "minimum": 1}},
+		Envelope: map[string]map[string]any{"project": envProject, "id": envID, "at": {"type": "integer", "minimum": 1, "maximum": math.MaxInt32}},
 		Required: []string{"project", "id"}, Run: (*server).toolGetRecord},
 	{Name: "line", Description: "記録の ID からフロー (またがる Plan はすべて・過去の線) を引く",
 		Envelope: map[string]map[string]any{"project": envProject, "id": envID}, Required: []string{"project", "id"}, Run: (*server).toolLine},
@@ -239,9 +241,24 @@ func (s *server) mcp(w http.ResponseWriter, req *http.Request) {
 		s.fail(w, req, &store.Error{Status: 405, Code: "method_not_allowed", Message: req.Method + " はこの口に無い (POST だけ)"})
 		return
 	}
+	// 別のサイトのページからの要求 (DNS の付け替えを含む) を受けない: Origin があれば、その host が要求の Host と同じときだけ受ける
+	if origin := req.Header.Get("Origin"); origin != "" {
+		if u, err := url.Parse(origin); err != nil || u.Host == "" || !strings.EqualFold(u.Host, req.Host) {
+			s.fail(w, req, &store.Error{Status: 403, Code: "forbidden", Message: "別のサイトからの要求は受けない (Origin: " + origin + ")"})
+			return
+		}
+	}
+	// 版のヘッダは付けなくてよい (curl などの手の要求)。付けたら受ける版だけ
+	if v := req.Header.Get("MCP-Protocol-Version"); v != "" && !slices.Contains(mcpVersions, v) {
+		s.fail(w, req, badRequest("MCP-Protocol-Version %q は受けない (%s)", v, strings.Join(mcpVersions, "・")))
+		return
+	}
 	who, err := s.authenticate(req)
 	if err != nil {
-		w.Header().Set("WWW-Authenticate", `Bearer realm="issuehub"`)
+		var e *store.Error
+		if errors.As(err, &e) && e.Status == 401 {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="issuehub"`)
+		}
 		s.fail(w, req, err)
 		return
 	}
@@ -270,12 +287,21 @@ func (s *server) mcp(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	if r.JSONRPC != "2.0" || r.Method == "" {
-		writeRPC(w, 400, r.ID, nil, &rpcError{Code: -32600, Message: "JSON-RPC 2.0 の要求でない"})
+		writeRPC(w, 400, validID(r.ID), nil, &rpcError{Code: -32600, Message: "JSON-RPC 2.0 の要求でない"})
 		return
 	}
 	if len(r.ID) == 0 {
+		if !strings.HasPrefix(r.Method, "notifications/") {
+			// id の無い要求は知らせだけ。知らせでないメソッドは実行せず、受けないと返す
+			writeRPC(w, 400, nil, nil, &rpcError{Code: -32600, Message: "id の無い要求は notifications/ の知らせだけ: " + r.Method})
+			return
+		}
 		// 知らせ (notifications/initialized など) には応答の本文を返さない
 		w.WriteHeader(http.StatusAccepted)
+		return
+	}
+	if validID(r.ID) == nil {
+		writeRPC(w, 400, nil, nil, &rpcError{Code: -32600, Message: "id は文字列か整数: " + string(r.ID)})
 		return
 	}
 	switch r.Method {
@@ -327,6 +353,25 @@ func (s *server) mcp(w http.ResponseWriter, req *http.Request) {
 	default:
 		writeRPC(w, 200, r.ID, nil, &rpcError{Code: -32601, Message: "メソッドが無い: " + r.Method})
 	}
+}
+
+// validID は要求の id が文字列か整数ならそのまま、ほか (null・真偽値・オブジェクト・配列・小数) なら nil を返す。
+func validID(id json.RawMessage) json.RawMessage {
+	var v any
+	dec := json.NewDecoder(bytes.NewReader(id))
+	dec.UseNumber()
+	if len(id) == 0 || dec.Decode(&v) != nil {
+		return nil
+	}
+	switch x := v.(type) {
+	case string:
+		return id
+	case json.Number:
+		if _, err := x.Int64(); err == nil {
+			return id
+		}
+	}
+	return nil
 }
 
 func marshalNoEscape(v any) ([]byte, error) {
@@ -415,7 +460,7 @@ func (s *server) callTool(ctx context.Context, who store.Principal, t toolSpec, 
 		return nil, badRequest("%s は欄 %s を使わない", t.Name, strings.Join(keys, "・"))
 	}
 	if t.Schema != "" {
-		b, err := json.Marshal(payload)
+		b, err := toolPayload(payload)
 		if err != nil {
 			return nil, err
 		}
@@ -517,6 +562,12 @@ func nullPath(raw []byte) (string, bool) {
 	}
 }
 
+// toolPayload は道具の本体を JSON に組み直す。受けた値をそのまま並べる (json.Marshal は < や & を \u003c に書き換え、
+// 本体を最大 6 倍に大きくする)。
+func toolPayload(payload map[string]json.RawMessage) ([]byte, error) {
+	return marshalNoEscape(payload)
+}
+
 func unmarshalString(raw json.RawMessage, dst *string, name string) error {
 	if len(raw) == 0 {
 		return nil
@@ -565,7 +616,8 @@ func (s *server) toolListRecords(ctx context.Context, c toolCall) (any, error) {
 func (s *server) toolGetRecord(ctx context.Context, c toolCall) (any, error) {
 	at := 0
 	if v, ok := c.Env["at"]; ok {
-		if err := json.Unmarshal(v, &at); err != nil || at < 1 {
+		// 改訂の番号は DB の int4 (REST の at と同じ範囲)
+		if err := json.Unmarshal(v, &at); err != nil || at < 1 || at > math.MaxInt32 {
 			return nil, badRequest("at は 1 以上の改訂の番号: %s", v)
 		}
 	}
