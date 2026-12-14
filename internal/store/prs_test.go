@@ -204,7 +204,7 @@ func TestSavePRsVersionAndOrder(t *testing.T) {
 }
 
 // マージ済みは forge で戻らないので、後に終わった照会がマージしていない状態を返しても (forge が先に答えた古い値)、マージ済みを戻さない。
-// マージ済みどうしは後から取った値で head と時刻を入れ替える。
+// マージ済みどうしは後から取った値で head と時刻を入れ替え、マージしていない値の後に届いたマージ済みは取った時刻によらず入れる。
 func TestSavePRsKeepsMerged(t *testing.T) {
 	s := newStore(t)
 	if err := s.CreateProject(ctx, ProjectSpec{ID: "g", Forge: "gitea", Repo: "o/r"}); err != nil {
@@ -230,6 +230,19 @@ func TestSavePRsKeepsMerged(t *testing.T) {
 	save(PRResult{State: core.PRMerged, MergedAt: &merged, HeadSHA: "m2", FetchedAt: t0.Add(2 * time.Hour)})
 	if pr, _ := s.GetPR(ctx, "g", 3); pr.State != core.PRMerged || *pr.HeadSHA != "m2" || !pr.FetchedAt.Equal(t0.Add(2*time.Hour)) {
 		t.Fatalf("マージ済みの読み直し: %+v", pr)
+	}
+	// 先に出した要求のマージ済みが、後に出した要求の閉じた値の保存より後に届いても、マージ済みを入れる
+	save2 := func(n int, r PRResult) {
+		t.Helper()
+		r.Number, r.Repo = n, "o/r"
+		if err := s.SavePRs(ctx, "g", p.Generation, PRUpdate{States: []PRResult{r}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save2(4, PRResult{State: core.PRClosed, HeadSHA: "c", FetchedAt: t0.Add(2 * time.Hour)})
+	save2(4, PRResult{State: core.PRMerged, MergedAt: &merged, HeadSHA: "m", FetchedAt: t0.Add(time.Hour)})
+	if pr, _ := s.GetPR(ctx, "g", 4); pr.State != core.PRMerged || *pr.HeadSHA != "m" {
+		t.Fatalf("前に取ったマージ済みを捨てた: %+v", pr)
 	}
 }
 
@@ -277,7 +290,6 @@ func TestConfirmWithForgeHugeNumber(t *testing.T) {
 		t.Fatalf("版 %d → %d", before, v)
 	}
 }
-
 
 // PR の番号が int には入るが表の integer に入らない行 (2147483648): forge のないプロジェクトは確認でき、forge のあるプロジェクトは
 // 未取得として 422 にする (どちらも 500 にしない)。

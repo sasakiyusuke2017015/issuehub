@@ -140,12 +140,17 @@ func (p pullJSON) pr() PR {
 // 一覧はページ番号で読むので、読む間に PR が更新されて (先頭へ動く)、または開き直されて (一覧から外れる) 読み終えたページへ
 // 寄ると抜ける。読み終えたら同じページを読み直し、どのページも同じ並び (番号と更新の時刻) のときだけ結果を返す。
 // 一覧に入る PR はいつも先頭に来て、出た PR は戻るときに新しい更新の時刻を持つので、読み直しが同じなら読む間の動きは走査に効いていない。
+// 1 回の走査で同じ番号が 2 度出たときも動いたと扱う (同じ更新の時刻の並びが要求ごとに揺れる forge では、境目で別の PR が抜けたまま
+// 読み直しも同じになりうる)。
 // scanAttempts 回とも動いていたら誤りにする (期間を取り終えた扱いにさせない)。
 func mergedPulls(ctx context.Context, page func(ctx context.Context, n int) ([]pullJSON, error), base string, from, to time.Time) ([]Merged, error) {
 	for range scanAttempts {
-		pages, err := scanPulls(ctx, page, from)
+		pages, dup, err := scanPulls(ctx, page, from)
 		if err != nil {
 			return nil, err
+		}
+		if dup {
+			continue
 		}
 		same, err := samePages(ctx, page, pages)
 		if err != nil {
@@ -173,24 +178,33 @@ func mergedPulls(ctx context.Context, page func(ctx context.Context, n int) ([]p
 const scanAttempts = 3
 
 // scanPulls は一覧を先頭から、空のページか更新の時刻が from より前の PR を含むページまで読む (最後のページも含めて返す)。
-func scanPulls(ctx context.Context, page func(ctx context.Context, n int) ([]pullJSON, error), from time.Time) ([][]pullJSON, error) {
-	pages := [][]pullJSON{}
+// dup は同じ番号が 2 度出たか。
+func scanPulls(ctx context.Context, page func(ctx context.Context, n int) ([]pullJSON, error), from time.Time) (pages [][]pullJSON, dup bool, err error) {
+	seen := map[int]bool{}
 	for n := 1; n <= maxPages; n++ {
 		list, err := page(ctx, n)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		pages = append(pages, list)
 		if len(list) == 0 {
-			return pages, nil
+			return pages, dup, nil
 		}
+		older := false
 		for _, p := range list {
+			if seen[p.Number] {
+				dup = true
+			}
+			seen[p.Number] = true
 			if p.UpdatedAt != nil && p.UpdatedAt.Before(from) {
-				return pages, nil
+				older = true
 			}
 		}
+		if older {
+			return pages, dup, nil
+		}
 	}
-	return nil, fmt.Errorf("PR の一覧が %d ページを超えた", maxPages)
+	return nil, false, fmt.Errorf("PR の一覧が %d ページを超えた", maxPages)
 }
 
 // samePages は同じページを読み直し、どのページも番号と更新の時刻の並びが変わっていないかを返す。
