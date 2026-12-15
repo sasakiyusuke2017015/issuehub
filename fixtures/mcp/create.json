@@ -1,0 +1,14 @@
+{
+  "jsonrpc": "2.0",
+  "id": 2,
+  "method": "tools/call",
+  "params": {
+    "name": "create_record",
+    "arguments": {
+      "project": "trial",
+      "kind": "issue",
+      "slug": "mcp-check",
+      "title": "MCP の確認用の起票"
+    }
+  }
+}

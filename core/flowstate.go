@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // フローの状態と待ちの導出。仕様: issueflow の flows.mjs (conditionProgress・flowWaits・deriveFlowState)。
@@ -234,6 +235,10 @@ type Wait struct {
 	Reasons  []string
 	// Confirmable は confirm の待ちを人の確認だけで確認できるか (nil なら JSON に出さない)
 	Confirmable *bool
+	// PRState・MergedAt・FetchedAt は confirm の待ちの PR の状態の写しと取った時刻 (PRState が空なら JSON に出さない)
+	PRState   string
+	MergedAt  *string
+	FetchedAt *string
 }
 
 func (w Wait) MarshalJSON() ([]byte, error) {
@@ -259,6 +264,12 @@ func (w Wait) MarshalJSON() ([]byte, error) {
 		m["target"], m["pr"], m["merged"] = w.Target, w.PR, nil
 		if w.Confirmable != nil {
 			m["confirmable"] = *w.Confirmable
+		}
+		if w.PRState != "" {
+			m["prState"], m["mergedAt"], m["fetchedAt"] = w.PRState, w.MergedAt, w.FetchedAt
+			if w.PRState != PRUnfetched {
+				m["merged"] = w.PRState == PRMerged
+			}
 		}
 	case "organize":
 		m["reasons"] = w.Reasons
@@ -403,7 +414,17 @@ func flowWaits(c *Flow, ctx flowCtx, reviewWait reviewWaitFunc) []Wait {
 		case "pr":
 			if !confirmedRe.MatchString(jsTrim(e.RowsRaw)) {
 				n, _ := strconv.Atoi(e.Target[1:])
-				waits = append(waits, Wait{Kind: "confirm", Flow: c.ID, Target: c.ID, PR: &n, Confirmable: ctx.confirmable})
+				w := Wait{Kind: "confirm", Flow: c.ID, Target: c.ID, PR: &n}
+				if ctx.prs != nil {
+					info := ctx.prs.info(n)
+					ok := ConfirmableFor(ctx.prs.Forge, info.state())
+					w.Confirmable, w.PRState, w.FetchedAt = &ok, info.state(), info.fetchedAtRFC3339()
+					if info.MergedAt != nil {
+						at := info.MergedAt.UTC().Format(time.RFC3339)
+						w.MergedAt = &at
+					}
+				}
+				waits = append(waits, w)
 			}
 		}
 	}

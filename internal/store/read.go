@@ -20,6 +20,7 @@ type current struct {
 	Project  projectRow
 	Records  []RecordMeta
 	Rendered []core.Record // 生成物を差し込んだ文書 (derived)
+	PRs      *core.PRView  // PR の状態の写し (同じスナップショットで読む)
 }
 
 // RecordMeta は記録の一覧の 1 行。
@@ -67,7 +68,12 @@ func loadCurrent(ctx context.Context, q Querier, project string) (current, error
 		c.Records = append(c.Records, m)
 		c.Rendered = append(c.Rendered, coreRecord(m.ID, m.Kind, m.Slug, body))
 	}
-	return c, rows.Err()
+	if err := rows.Err(); err != nil {
+		return current{}, err
+	}
+	rows.Close()
+	c.PRs, err = loadPRView(ctx, q, p)
+	return c, err
 }
 
 // readTx は fn を読み取り専用の REPEATABLE READ のトランザクションで流す。いくつかの問い合わせが同じ版を見る (途中で書き込みが commit されても混ざらない)。
@@ -93,6 +99,8 @@ type Project struct {
 	Version    int64   `json:"version"`
 	Generation string  `json:"generation"`
 	Frozen     bool    `json:"frozen"`
+	// PRVersion は PR の状態の更新の番号 (pr_states の行が変わるたびに 1 進む。記録の版とは別)
+	PRVersion int64 `json:"prVersion"`
 }
 
 // ProjectDetail はプロジェクト 1 つ (種類ごとの次の番号と記録の数を含む)。
@@ -103,7 +111,7 @@ type ProjectDetail struct {
 }
 
 func projectOf(p projectRow) Project {
-	return Project{ID: p.ID, Name: p.Name, Forge: nullable(p.Forge), Repo: nullable(p.Repo), BaseBranch: p.BaseBranch, Version: p.Version, Generation: p.Generation, Frozen: p.Frozen}
+	return Project{ID: p.ID, Name: p.Name, Forge: nullable(p.Forge), Repo: nullable(p.Repo), BaseBranch: p.BaseBranch, Version: p.Version, Generation: p.Generation, Frozen: p.Frozen, PRVersion: p.PRVersion}
 }
 
 // listProjects はプロジェクトの一覧 (ID の順)。
@@ -120,7 +128,7 @@ func listProjects(ctx context.Context, q Querier, page Page) (Paged[Project], er
 		}
 		after = parts[0]
 	}
-	rows, err := q.Query(ctx, `SELECT id, name, coalesce(forge, ''), coalesce(repo, ''), base_branch, outputs_name, review_target_since, version, frozen, generation::text
+	rows, err := q.Query(ctx, `SELECT id, name, coalesce(forge, ''), coalesce(repo, ''), base_branch, outputs_name, review_target_since, version, frozen, generation::text, pr_version
 		FROM projects WHERE id > $1 ORDER BY id LIMIT $2`, after, page.Limit+1)
 	if err != nil {
 		return out, err
@@ -128,7 +136,7 @@ func listProjects(ctx context.Context, q Querier, page Page) (Paged[Project], er
 	defer rows.Close()
 	for rows.Next() {
 		var p projectRow
-		if err := rows.Scan(&p.ID, &p.Name, &p.Forge, &p.Repo, &p.BaseBranch, &p.OutputsName, &p.ReviewTargetSince, &p.Version, &p.Frozen, &p.Generation); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Forge, &p.Repo, &p.BaseBranch, &p.OutputsName, &p.ReviewTargetSince, &p.Version, &p.Frozen, &p.Generation, &p.PRVersion); err != nil {
 			return out, err
 		}
 		if len(out.Items) == page.Limit {

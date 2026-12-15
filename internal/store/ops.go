@@ -5,7 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"strconv"
 	"strings"
+
+	"github.com/jackc/pgx/v5"
 
 	"issuehub/core"
 )
@@ -83,6 +86,18 @@ func (s *Store) Op(ctx context.Context, project, id, op string, meta WriteMeta, 
 	owner := meta.Who.Name
 	var reuse *WriteResult
 	w := writeOp{meta: meta, opID: in.OpID, base: in.Base, baseGeneration: in.BaseGeneration, message: op + " " + id, targets: []string{id}}
+	prState := core.PRUnfetched
+	// pr_states.number は integer なので、それに入らない番号は引かずに未取得のまま (forge のあるプロジェクトは確認させない)
+	prNumber, prErr := strconv.ParseInt(strings.TrimPrefix(in.PR, "#"), 10, 32)
+	if op == "confirm" && prErr == nil && prNumber > 0 && strings.HasPrefix(in.PR, "#") {
+		w.prepare = func(ctx context.Context, q Querier) error {
+			err := q.QueryRow(ctx, `SELECT state FROM pr_states WHERE project = $1 AND number = $2`, project, prNumber).Scan(&prState)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			return err
+		}
+	}
 	w.build = func(m *model) ([]Change, map[string]string, error) {
 		r := m.recs[id]
 		if r == nil || !validRecordID(id) {
@@ -124,9 +139,9 @@ func (s *Store) Op(ctx context.Context, project, id, op string, meta WriteMeta, 
 			}
 		case "confirm":
 			if err = wantKind(r, "flow"); err == nil {
-				if m.forge != "" {
-					// forge のあるプロジェクトは PR がマージ済みかを確かめてから確認する (PR の状態の写しはまだ持たないので、今は確認しない)
-					return nil, nil, invalid("invalid", "forge のあるプロジェクトの確認待ちの行は、PR の状態を確かめられるまで確認できない", nil)
+				if !core.ConfirmableFor(m.forge != "", prState) {
+					// 照会の失敗で未取得のままの行・開いている PR・マージせずに閉じた PR の行を確認させない (番号を数として読めない行は未取得と同じ)
+					return nil, nil, invalid("invalid", fmt.Sprintf("forge のあるプロジェクトの確認待ちの行は、PR がマージ済みのときだけ確認できる (%s は %s)", in.PR, prState), nil)
 				}
 				next, err = core.ConfirmPR(text, in.PR, today(), owner, in.Note)
 			}

@@ -12,7 +12,11 @@ import (
 
 const usage = `使い方:
   バイナリ自身:
-    issuehub serve                     サーバを動かす (ISSUEHUB_DATABASE_URL・ISSUEHUB_ADDR (既定 :6020))
+    issuehub serve                     サーバを動かす (ISSUEHUB_DATABASE_URL・ISSUEHUB_ADDR (既定 :6020))。API (/api/v1/)・MCP (/mcp)・
+                                       Gitea の webhook (/hooks/gitea。秘密は ISSUEHUB_WEBHOOK_SECRET_<プロジェクトの ID>) を配り、
+                                       ISSUEHUB_PR_POLL_MINUTES (既定 10。0 で止める) ごとに PR の状態を照会する
+                                       (ISSUEHUB_GITEA_URL・ISSUEHUB_GITEA_TOKEN・ISSUEHUB_GITHUB_TOKEN)。MCP がブラウザのページから
+                                       受ける Origin は ISSUEHUB_MCP_ORIGINS (既定は空で、Origin の付いた要求を断る)
     issuehub migrate                   未適用の migration を流す (ISSUEHUB_DATABASE_URL・ISSUEHUB_BACKUP_DIR)
     issuehub version                   自分の版と、ISSUEHUB_URL があればサーバの版を出す
 
@@ -24,7 +28,7 @@ const usage = `使い方:
     issuehub backlog list <project> [--by flow] [--summary] [--json]
                                        承認済みで残りのある Plan (--by flow は実装の持ち主のフローごと)
     issuehub turn list <project> [--json]   人の番 (残っている検証・未決の論点・確認待ち・レビュー待ち)
-    issuehub audit list <project> [--json]  棚卸しの報告 (期限超過・保留のトリガー。何も書かない)
+    issuehub audit list <project> [--json]  棚卸しの報告 (期限超過・保留のトリガー・PR の状態との食い違い・済んでいる疑い。何も書かない)
     issuehub records get <project> <ID> [--at <改訂>] [--json]
     issuehub changesets list <project> [--json]
     issuehub records checkout <project> <ID>... [--dir <dir>]
@@ -78,12 +82,17 @@ const usage = `使い方:
                                        値を標準出力に 1 回だけ出す (--expires は 1〜36500。省くか 0 なら期限なし)
     issuehub tokens revoke --project <id> <名前>
     issuehub tokens list --project <id> [--json]
+    issuehub prs sync <project> [--json]
+                                       確認待ち・レビュー待ち・終端でないコード行が指す PR を、最後に取った状態によらず forge から読み直す
+                                       (forge の設定は serve と同じ)
 
   開発用 (DB を使わない):
     issuehub dev parity <clone> <sha>  リポジトリの clone の 1 つの commit の記録を中核で導き、commit 済みの生成物との違いを出す
     issuehub dev readmodel <clone> <sha> [<pulls.json>]
                                        その commit の記録から線・棚・ライフラインの読み取りモデルを JSON で出す
                                        (pulls.json は PR 番号 → {"merged": bool, "mergedAt": ISO} の PR の状態)
+    issuehub dev sign-webhook --project <id> <本文のファイル>
+                                       Gitea の webhook の署名を出す (秘密は ./.env の ISSUEHUB_WEBHOOK_SECRET_<ID>。秘密は出さない)
 `
 
 // errUsage は使い方の誤り (終了コード 2 で使い方を出す)。
@@ -133,6 +142,8 @@ var commands = map[string]command{
 	"tokens list":       cmdTokensList,
 	"dev parity":        cmdDevParity,
 	"dev readmodel":     cmdDevReadmodel,
+	"prs sync":          cmdPrsSync,
+	"dev sign-webhook":  cmdDevSignWebhook,
 }
 
 func main() {

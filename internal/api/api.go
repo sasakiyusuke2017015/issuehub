@@ -65,6 +65,7 @@ var routes = []route{
 	{"GET", "/api/v1/projects/{project}/turn", (*server).turn, nil},
 	{"GET", "/api/v1/projects/{project}/audit", (*server).audit, nil},
 	{"GET", "/api/v1/projects/{project}/export", (*server).export, nil},
+	{"GET", "/api/v1/projects/{project}/prs/{number}", (*server).pr, nil},
 }
 
 // checkQuery は要求の query を口の受ける欄に照らす: 形の崩れ・同じ欄の重複 (query)・受けない欄・値の空の欄 (`?dryRun`・
@@ -92,11 +93,20 @@ type server struct {
 	store  *store.Store
 	log    *slog.Logger
 	limits *limiter
+	// origins は MCP の口が受ける Origin (scheme://host[:port] を小文字で)。空なら Origin の付いた要求をすべて断る
+	origins map[string]bool
 }
 
 // New は API の口を返す。読む口 (GET) は認証なし、書く口 (POST) は token が要る。
 func New(st *store.Store, log *slog.Logger) http.Handler {
-	s := &server{store: st, log: log, limits: &limiter{windows: map[int64]*window{}, now: time.Now}}
+	return newAPI(st, log, newLimiter())
+}
+
+func newLimiter() *limiter { return &limiter{windows: map[int64]*window{}, now: time.Now} }
+
+// newAPI は token ごとの回数の上限 limits を受ける (Routes が MCP の口と同じものを渡す)。
+func newAPI(st *store.Store, log *slog.Logger, limits *limiter) http.Handler {
+	s := &server{store: st, log: log, limits: limits}
 	mux := http.NewServeMux()
 	byPattern := map[string][]route{}
 	order := []string{}
@@ -359,6 +369,20 @@ func (s *server) turn(w http.ResponseWriter, req *http.Request) error {
 
 func (s *server) audit(w http.ResponseWriter, req *http.Request) error {
 	res, err := s.store.Audit(req.Context(), req.PathValue("project"))
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 200, res)
+	return nil
+}
+
+func (s *server) pr(w http.ResponseWriter, req *http.Request) error {
+	v := req.PathValue("number")
+	n, err := strconv.ParseInt(v, 10, 32)
+	if err != nil || n < 1 || strconv.FormatInt(n, 10) != v {
+		return badRequest("PR の番号は 1 以上の整数: %q", v)
+	}
+	res, err := s.store.GetPR(req.Context(), req.PathValue("project"), int(n))
 	if err != nil {
 		return err
 	}

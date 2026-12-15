@@ -369,6 +369,20 @@
           "405": { "$ref": "#/components/responses/Error" }
         }
       }
+    },
+    "/api/v1/projects/{project}/prs/{number}": {
+      "get": {
+        "operationId": "getPR",
+        "summary": "PR 1 本の状態の写し (forge を呼ばない。取っていなければ state が unfetched で、ほかは null)",
+        "parameters": [{ "$ref": "#/components/parameters/project" }, { "name": "number", "in": "path", "required": true, "schema": { "type": "integer", "minimum": 1 } }],
+        "responses": {
+          "200": { "description": "PR の状態", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PRState" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "500": { "$ref": "#/components/responses/Error" },
+          "405": { "$ref": "#/components/responses/Error" }
+        }
+      }
     }
   },
   "components": {
@@ -391,7 +405,7 @@
         "required": ["error", "code", "details"],
         "properties": {
           "error": { "type": "string", "description": "人が読む 1 行" },
-          "code": { "type": "string", "description": "機械が読む語。409: base_conflict・generation_mismatch・base_ahead・duplicate_id・op_id_reused。422: id_assigned_by_server・target_fixed・revision_unavailable・generation_required・invalid_slug・image_missing・invalid_image_ref・generated_changed・check_failed・invalid。410: revision_unavailable。503: deadlock・shutting_down。400: bad_request。401: unauthorized。403: forbidden。404: not_found。405: method_not_allowed。413: too_large。423: frozen。429: rate_limited。500: internal" },
+          "code": { "type": "string", "description": "機械が読む語。409: base_conflict・generation_mismatch・base_ahead・duplicate_id・op_id_reused。422: id_assigned_by_server・target_fixed・revision_unavailable・generation_required・invalid_slug・image_missing・invalid_image_ref・generated_changed・check_failed・invalid。410: revision_unavailable。503: deadlock・shutting_down。400: bad_request。401: unauthorized。403: forbidden。404: not_found。405: method_not_allowed。413: too_large。423: frozen。429: rate_limited。500: internal。502: forge_unavailable (Gitea の webhook の受け口 /hooks/gitea が PR を forge から読み直せなかった。送り直してよい)" },
           "details": { "description": "422 は落ちた規則・記録・行の一覧、409 は base_conflict なら対象の記録の今の改訂、generation_mismatch と base_ahead なら今の世代と版" }
         }
       },
@@ -404,7 +418,7 @@
       "Kind": { "type": "string", "enum": ["plan", "review", "issue", "audit", "flow", "ledger", "note"] },
       "Project": {
         "type": "object",
-        "required": ["id", "name", "forge", "repo", "baseBranch", "version", "generation", "frozen"],
+        "required": ["id", "name", "forge", "repo", "baseBranch", "version", "generation", "frozen", "prVersion"],
         "properties": {
           "id": { "type": "string" },
           "name": { "type": "string" },
@@ -413,7 +427,8 @@
           "baseBranch": { "type": "string" },
           "version": { "type": "integer", "description": "記録の版の番号" },
           "generation": { "$ref": "#/components/schemas/Generation" },
-          "frozen": { "type": "boolean" }
+          "frozen": { "type": "boolean" },
+          "prVersion": { "type": "integer", "description": "PR の状態の更新の番号 (pr_states の行が変わるたびに 1 進む。記録の版とは別)" }
         }
       },
       "ProjectDetail": {
@@ -638,6 +653,8 @@
           "counts": { "type": "object" },
           "errors": { "type": "array", "items": { "type": "object" } },
           "pullNumbers": { "type": "array", "items": { "type": "integer" } },
+          "api": { "type": "string", "enum": ["ok"], "description": "PR の状態の写しで照合したとき ok (行に照合の印が付き、区分 stale (表が古いだけ) が出る)" },
+          "suspects": { "type": "array", "items": { "$ref": "#/components/schemas/Suspect" }, "description": "一覧に載せた Plan の済んでいる疑い (重なりの行には suspect の印も付く)" },
           "byFlow": { "type": "object", "description": "by=flow のときだけ。フローごとの残りの行 (issueflow backlog --by flow --json の形)" },
           "generation": { "type": "string" },
           "version": { "type": "integer" }
@@ -696,7 +713,11 @@
                 "flow": { "type": "string" },
                 "target": { "type": "string" },
                 "pr": { "type": "integer" },
-                "confirmable": { "type": "boolean", "description": "人の確認だけで確認できるか (forge のあるプロジェクトは PR の状態を確かめられるまで偽)" }
+                "confirmable": { "type": "boolean", "description": "人の確認だけで確認できるか (forge の無いプロジェクトは真、forge のあるプロジェクトは PR がマージ済みのときだけ真)" },
+                "prState": { "type": "string", "enum": ["unfetched", "open", "closed", "merged"], "description": "PR の状態の写し (unfetched は未取得)" },
+                "merged": { "type": ["boolean", "null"], "description": "マージ済みか (未取得なら null)" },
+                "mergedAt": { "type": ["string", "null"], "description": "マージした時刻 (RFC 3339。マージ済みのときだけ)" },
+                "fetchedAt": { "type": ["string", "null"], "description": "PR の状態を forge から取った時刻 (RFC 3339。未取得なら null。forge が止まっていても最後に取った値と時刻を返す)" }
               }
             }
           },
@@ -707,7 +728,7 @@
       },
       "AuditResult": {
         "type": "object",
-        "required": ["reports", "generation", "version"],
+        "required": ["reports", "suspects", "generation", "version"],
         "properties": {
           "reports": {
             "type": "array",
@@ -715,15 +736,43 @@
               "type": "object",
               "required": ["kind", "plan", "id", "detail"],
               "properties": {
-                "kind": { "type": "string", "enum": ["overdue", "long-hold", "trigger-reached", "trigger-gone", "merge-rechain", "ledger-candidate"] },
+                "kind": { "type": "string", "enum": ["overdue", "long-hold", "trigger-reached", "trigger-gone", "merge-rechain", "ledger-candidate", "drift", "issue-unconfirmed"] },
                 "plan": { "type": "string" },
                 "id": { "type": "string" },
                 "detail": { "type": "string" }
               }
             }
           },
+          "suspects": { "type": "array", "items": { "$ref": "#/components/schemas/Suspect" }, "description": "済んでいる疑い" },
           "generation": { "type": "string" },
           "version": { "type": "integer" }
+        }
+      },
+      "Suspect": {
+        "type": "object",
+        "required": ["kind", "plan", "row", "state", "pr", "files", "issues", "flows", "fetchedAt"],
+        "properties": {
+          "kind": { "type": "string", "enum": ["merged", "overlap"], "description": "merged: 終端でない行の参照の PR がマージ済み。overlap: 行の節が挙げるファイルを、Plan の作成日時より後に基準ブランチへマージされ、その Plan の進捗表が参照していない PR が変えている (名前の 3 つ以上かつ挙げたファイルの半分以上)" },
+          "plan": { "type": "string" },
+          "row": { "type": "string" },
+          "state": { "type": "string" },
+          "pr": { "type": "integer" },
+          "files": { "type": "array", "items": { "type": "string" }, "description": "重なったファイル (行の挙げた形。merged は空)" },
+          "issues": { "type": "array", "items": { "type": "string" }, "description": "その PR を ## 実施の対応 に持つフローの起票" },
+          "flows": { "type": "array", "items": { "type": "string" }, "description": "その PR を ## 実施の対応 に持つフロー" },
+          "fetchedAt": { "type": ["string", "null"], "description": "merged の PR の状態を forge から取った時刻 (RFC 3339)。overlap は null" }
+        }
+      },
+      "PRState": {
+        "type": "object",
+        "required": ["number", "state", "mergedAt", "headSha", "fetchedAt", "prVersion"],
+        "properties": {
+          "number": { "type": "integer" },
+          "state": { "type": "string", "enum": ["unfetched", "open", "closed", "merged"], "description": "unfetched は未取得 (画面とコマンドの人が読む出力は「未取得」)。closed はマージせずに閉じた" },
+          "mergedAt": { "type": ["string", "null"], "format": "date-time" },
+          "headSha": { "type": ["string", "null"] },
+          "fetchedAt": { "type": ["string", "null"], "format": "date-time", "description": "forge から取った時刻 (未取得なら null)" },
+          "prVersion": { "type": "integer" }
         }
       },
       "LineResult": {

@@ -249,3 +249,15 @@ func TestGetJSONRejectsTrailingData(t *testing.T) {
 		}
 	}
 }
+
+// turn list の確認待ちの人が読む行は、PR の状態を取った時刻を JST で出す (API の JSON は RFC 3339 の UTC のまま)。
+func TestTurnListFetchedAtInJST(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, `{"verify":[],"decide":[],"confirm":[{"kind":"confirm","flow":"F-0001","pr":12,"confirmable":true,"prState":"merged","mergedAt":"2026-12-14T03:00:00Z","fetchedAt":"2026-12-14T15:04:05Z"}],"review":[]}`)
+	}))
+	defer srv.Close()
+	r := runWith(map[string]string{"ISSUEHUB_URL": srv.URL}, "turn", "list", "sample")
+	if r.code != 0 || !strings.Contains(r.stdout, "(取った時刻 2026-12-15 00:04 JST)") {
+		t.Fatalf("turn list = %+v", r)
+	}
+}

@@ -24,7 +24,8 @@ type LineContext struct {
 	auditIDs    map[string]bool
 	status      map[string]string
 	material    *flowMaterial
-	confirmable *bool
+	prs         *PRView
+	planTexts   map[string]string
 }
 
 // NewLineContext は記録の集まりから線の文脈を作る。
@@ -37,15 +38,17 @@ func NewLineContext(in Input) (*LineContext, error) {
 	shared, audits, issues, flows := parseDocs(byKind)
 	reviews := deepCopy(shared) // 文脈は公開の欄で Review を出すので、覚えた値を写す
 	plans := NewPlans()
+	planTexts := map[string]string{}
 	for _, r := range byKind[KindPlan] {
 		plans.Add(planOf(r, r.Text))
+		planTexts[r.ID] = r.Text
 	}
 	ledger := newLedger()
 	if ledgerRec != nil {
 		ledger = ParseLedger(ledgerRec.Text)
 	}
 	ctx := &LineContext{Plans: plans, Reviews: reviews, Issues: issues, Flows: flows, Ledger: ledger,
-		reviewsOf: reviewIndex(reviews), reviewsByID: map[string]*Review{}, auditIDs: map[string]bool{}, status: res.Statuses, confirmable: in.Confirmable}
+		reviewsOf: reviewIndex(reviews), reviewsByID: map[string]*Review{}, auditIDs: map[string]bool{}, status: res.Statuses, prs: in.PRs, planTexts: planTexts}
 	for _, r := range reviews {
 		ctx.reviewsByID[r.ID] = r
 	}
@@ -89,7 +92,7 @@ func (ctx *LineContext) flowMat() *flowMaterial {
 }
 
 func (ctx *LineContext) flowCtx() flowCtx {
-	return flowCtx{plans: ctx.flowMat().derivedPlans, issues: ctx.Issues, ledger: ctx.Ledger, confirmable: ctx.confirmable}
+	return flowCtx{plans: ctx.flowMat().derivedPlans, issues: ctx.Issues, ledger: ctx.Ledger, prs: ctx.prs}
 }
 
 // LinePlan・LineReview・LineRow は線に載せる Plan・Review・進捗表の行。

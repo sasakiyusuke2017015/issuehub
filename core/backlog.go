@@ -72,6 +72,8 @@ type BacklogRow struct {
 	PRs   []int           `json:"prs"`
 	Mark  *string         `json:"mark"`
 	Flow  *BacklogFlowRef `json:"flow"`
+	// Suspect は「済んでいる疑い」の重なりの印 (`済んでいる疑い（#999）`。PR の状態の写しがあるときだけ)
+	Suspect *string `json:"suspect,omitempty"`
 }
 
 // BacklogPlan は区分に入れた Plan 1 本。
@@ -107,6 +109,10 @@ type Backlog struct {
 	Counts      map[string]int       `json:"counts"`
 	Errors      []BacklogError       `json:"errors"`
 	PullNumbers []int                `json:"pullNumbers"`
+	// API は PR の状態の写しで照合したとき ok (区分 0 の表が古いだけを出す)。照合が無ければ空
+	API string `json:"api,omitempty"`
+	// Suspects は一覧に載せた Plan の「済んでいる疑い」(照合したときだけ)
+	Suspects []Suspect `json:"suspects,omitempty"`
 }
 
 var (
@@ -212,7 +218,9 @@ func (ctx *LineContext) Backlog() Backlog {
 				pulls[n] = true
 			}
 			var mark *string
-			if len(prs) == 0 && backlogWaiting[r.State] && !bulkLandingRefRe.MatchString(r.Ref) {
+			if m := rowMarkOf(rowPRs(r.Ref), ctx.forgePRs()); m != "" {
+				mark = &m
+			} else if len(prs) == 0 && backlogWaiting[r.State] && !bulkLandingRefRe.MatchString(r.Ref) {
 				m := "PR 番号なし"
 				mark = &m
 			}
@@ -226,10 +234,17 @@ func (ctx *LineContext) Backlog() Backlog {
 			}
 			rows = append(rows, BacklogRow{Kind: r.Kind, ID: r.ID, State: r.State, Ref: r.Ref, PRs: prs, Mark: mark, Flow: flow})
 		}
-		key := backlogClass(rows, codeRows)
+		stale := ctx.forgePRs() != nil
+		for _, r := range rows {
+			stale = stale && r.Mark != nil && (*r.Mark == markMerged || *r.Mark == markClosed)
+		}
+		key := "stale"
+		if !stale {
+			key = backlogClass(rows, codeRows)
+		}
 		next := backlogGroup(key).Next
 		for _, r := range rows {
-			if r.State == "差し戻し" {
+			if !stale && r.State == "差し戻し" {
 				next = rejectedNext + " / " + next
 				break
 			}
@@ -251,6 +266,37 @@ func (ctx *LineContext) Backlog() Backlog {
 		out.Groups = append(out.Groups, BacklogGroupResult{Key: g.Key, Label: g.Label, Plans: ps})
 	}
 	out.Counts["total"] = total
+	if ctx.forgePRs() != nil {
+		out.API = "ok"
+		out.Suspects = []Suspect{}
+		listed := map[string]bool{}
+		for _, g := range out.Groups {
+			for _, p := range g.Plans {
+				listed[p.ID] = true
+			}
+		}
+		overlap := map[string][]int{}
+		for _, sp := range ctx.Suspects() {
+			if !listed[sp.Plan] {
+				continue
+			}
+			out.Suspects = append(out.Suspects, sp)
+			if sp.Kind == "overlap" {
+				overlap[sp.Plan+"\x00"+sp.Row] = append(overlap[sp.Plan+"\x00"+sp.Row], sp.PR)
+			}
+		}
+		for gi := range out.Groups {
+			for pi := range out.Groups[gi].Plans {
+				p := &out.Groups[gi].Plans[pi]
+				for ri := range p.Rows {
+					if prs := overlap[p.ID+"\x00"+p.Rows[ri].ID]; len(prs) > 0 {
+						m := SuspectMark(prs)
+						p.Rows[ri].Suspect = &m
+					}
+				}
+			}
+		}
+	}
 	for n := range pulls {
 		out.PullNumbers = append(out.PullNumbers, n)
 	}
