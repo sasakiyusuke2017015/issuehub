@@ -49,6 +49,17 @@ func (e *routesEnv) prState(t *testing.T, project string, n int) string {
 	return pr.State
 }
 
+// deliverySeen は、今の世代のプロジェクトがこの配信の ID を受けたか。
+func (e *routesEnv) deliverySeen(t *testing.T, project, delivery string) (bool, error) {
+	t.Helper()
+	p, err := e.st.GetProject(context.Background(), project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := e.st.DeliveryState(context.Background(), project, p.Generation, delivery)
+	return state == store.DeliveryDuplicate, err
+}
+
 func newHookEnv(t *testing.T) *routesEnv {
 	t.Helper()
 	e := newRoutes(t, store.ProjectSpec{ID: "g", Forge: "gitea", Repo: "o/r"})
@@ -132,7 +143,7 @@ func TestGiteaHookForgeDown(t *testing.T) {
 	if code, raw := e.hook(t, "/hooks/gitea", body, sig, "pull_request", "d-1"); code != 502 || !strings.Contains(raw, "forge_unavailable") {
 		t.Fatalf("forge が落ちている: %d %s", code, raw)
 	}
-	if seen, _ := e.st.DeliverySeen(context.Background(), "g", "d-1"); seen {
+	if seen, _ := e.deliverySeen(t, "g", "d-1"); seen {
 		t.Fatal("読めなかった配信の ID が入った")
 	}
 	if code, raw := e.hook(t, "/hooks/gitea", body, sig, "pull_request", "d-1"); code != 200 || e.prState(t, "g", 5) != "merged" {
@@ -172,7 +183,7 @@ func TestGiteaHookMalformedPull(t *testing.T) {
 			if code, raw := e.hook(t, "/hooks/gitea", hook, sig, "pull_request", "d-1"); code != 502 || !strings.Contains(raw, "forge_unavailable") {
 				t.Fatalf("形の違う応答: %d %s", code, raw)
 			}
-			if seen, _ := e.st.DeliverySeen(context.Background(), "g", "d-1"); seen || e.prState(t, "g", 5) != "unfetched" {
+			if seen, _ := e.deliverySeen(t, "g", "d-1"); seen || e.prState(t, "g", 5) != "unfetched" {
 				t.Fatalf("形の違う応答で配信の ID (%v) か状態 (%s) が入った", seen, e.prState(t, "g", 5))
 			}
 			if code, raw := e.hook(t, "/hooks/gitea", hook, sig, "pull_request", "d-1"); code != 200 || e.prState(t, "g", 5) != "merged" {
@@ -210,7 +221,7 @@ func TestGiteaHookAcrossRecreate(t *testing.T) {
 	if r := <-done; r.code != 202 {
 		t.Fatalf("前の世代の配信: %d %s", r.code, r.raw)
 	}
-	if seen, _ := e.st.DeliverySeen(context.Background(), "g", "d-1"); seen || e.prState(t, "g", 5) != "unfetched" {
+	if seen, _ := e.deliverySeen(t, "g", "d-1"); seen || e.prState(t, "g", 5) != "unfetched" {
 		t.Fatalf("前の世代の配信が新しい世代に入った (配信の ID %v・表 %s)", seen, e.prState(t, "g", 5))
 	}
 	if code, raw := e.hook(t, "/hooks/gitea", body, sig, "pull_request", "d-1"); code != 200 || e.prState(t, "g", 5) != "merged" {
@@ -304,7 +315,53 @@ func TestGiteaHookConcurrentAfterFailure(t *testing.T) {
 	if a+b != 502+200 || e.prState(t, "g", 5) != "merged" {
 		t.Fatalf("先の側の失敗の後: %d %d・表 %s", a, b, e.prState(t, "g", 5))
 	}
-	if seen, _ := e.st.DeliverySeen(context.Background(), "g", "d-1"); !seen {
+	if seen, _ := e.deliverySeen(t, "g", "d-1"); !seen {
 		t.Fatal("後の側が配信の ID を入れていない")
+	}
+}
+
+// 前の世代で同じ配信を 2 つ受け、後の側が先の側を待つ間にプロジェクトが作り直されて、新しい世代が同じ配信の ID を保存したら、
+// 後の側は新しい世代の行を重複と読まずに 202 を返す (R-new26 の B3)。新しい世代の表は前の世代の配信で変わらない。
+func TestGiteaHookWaiterAcrossRecreate(t *testing.T) {
+	type reply struct {
+		code int
+		raw  string
+	}
+	e := newHookEnv(t)
+	body := hookBody("o/r", 5)
+	sig := forge.SignGitea([]byte(hookSecret), body)
+	var once sync.Once
+	hold := e.gitea.HoldReply("/pulls/5")
+	release := func() { once.Do(hold) }
+	defer release()
+	first, second := make(chan reply, 1), make(chan reply, 1)
+	go func() {
+		code, raw := e.hook(t, "/hooks/gitea", body, sig, "pull_request", "d-1")
+		first <- reply{code, raw}
+	}()
+	e.gitea.Held(t)
+	go func() {
+		code, raw := e.hook(t, "/hooks/gitea", body, sig, "pull_request", "d-1")
+		second <- reply{code, raw}
+	}()
+	time.Sleep(300 * time.Millisecond) // 後の側が署名を確かめ、先の側の排他を待つところまで進める
+	if err := e.st.DropProject(context.Background(), "g", "g"); err != nil {
+		t.Fatal(err)
+	}
+	e.importSample(t, store.ProjectSpec{ID: "g", Forge: "gitea", Repo: "o/r"})
+	p, err := e.st.GetProject(context.Background(), "g")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res, err := e.st.SaveDelivery(context.Background(), "g", p.Generation, "d-1", store.PRResult{Number: 7, Repo: "o/r", State: "open", FetchedAt: time.Now()}); err != nil || res != store.DeliverySaved {
+		t.Fatalf("新しい世代の配信の保存: %v %v", res, err)
+	}
+	release()
+	a, b := <-first, <-second
+	if a.code != 202 || b.code != 202 {
+		t.Fatalf("前の世代の配信: 先の側 %d %s・後の側 %d %s", a.code, a.raw, b.code, b.raw)
+	}
+	if e.prState(t, "g", 5) != "unfetched" {
+		t.Fatalf("前の世代の配信が新しい世代の表を変えた: %s", e.prState(t, "g", 5))
 	}
 }

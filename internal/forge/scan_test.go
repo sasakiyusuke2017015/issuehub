@@ -2,7 +2,10 @@ package forge
 
 import (
 	"context"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -92,10 +95,13 @@ func TestPageLinks(t *testing.T) {
 		`<https://example.test/x?page=2>; rel="last", <https://example.test/x?page=3>; rel="last"`: {0, 2, true},
 		`<https://forge.example/git,team/api/v1/repos/o/r/pulls?page=2>; rel="next", <https://forge.example/git,team/api/v1/repos/o/r/pulls?page=3>; rel="last"`: {2, 3, false},
 		`<https://forge.example/git;team/x?page=2>; rel="next"; title="a, b; c", <https://forge.example/git;team/x?page=4>; rel=last`:                            {2, 4, false},
-		`<https://example.test/x?page=2>; rel="prev next"`: {2, 0, false},
-		`https://example.test/x?page=2; rel="next"`:        {0, 0, true},
-		`<https://example.test/x?page=2; rel="next"`:       {0, 0, true},
-		`<https://example.test/x?page=2>; rel="next`:       {0, 0, true},
+		`<https://example.test/x?page=2>; rel="prev next"`:                                                             {2, 0, false},
+		`<https://example.test/x?page=2>; title="a\"b, c; d"; rel="next", <https://example.test/x?page=4>; rel="last"`: {2, 4, false},
+		`<https://example.test/x?page=2>; rel="n\ext"`:                                                                 {2, 0, false},
+		`<https://example.test/x?page=2>; rel="next\"`:                                                                 {0, 0, true},
+		`https://example.test/x?page=2; rel="next"`:                                                                    {0, 0, true},
+		`<https://example.test/x?page=2; rel="next"`:                                                                   {0, 0, true},
+		`<https://example.test/x?page=2>; rel="next`:                                                                   {0, 0, true},
 		``: {0, 0, false},
 	} {
 		h := http.Header{}
@@ -289,6 +295,51 @@ func TestMergedPullsRereadIgnoresOrderInPage(t *testing.T) {
 		}
 		if !c.ok && err == nil {
 			t.Errorf("%s: 誤りにならず %d 件", name, len(got))
+		}
+	}
+}
+
+// 総件数を持たずに新しい PR を返し続ける応答は、ページ数でなく読んだ本数の上限 (maxItems) で誤りになる。
+func TestScanPullsEndlessNewItemsStops(t *testing.T) {
+	defer func(n int) { maxItems = n }(maxItems)
+	maxItems = 30
+	from := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	calls := 0
+	page := func(_ context.Context, n int) (pullPage, error) {
+		calls++
+		at := from.Add(time.Duration(-n) * time.Minute)
+		return pullPage{list: []pullJSON{{Number: n, State: "closed", Merged: &merged, MergedAt: &at, UpdatedAt: &at}}, next: true, total: -1}, nil
+	}
+	for name, shape := range map[string]pageShape{"gitea": {want: 50}, "github": {want: 1, full: true}} {
+		calls = 0
+		if _, err := mergedPulls(context.Background(), page, shape, "main", from.Add(-time.Hour*24*365), from); err == nil {
+			t.Errorf("%s: 誤りにならない", name)
+		}
+		if calls > maxItems+1 {
+			t.Errorf("%s: %d ページ読んだ", name, calls)
+		}
+	}
+}
+
+// 変更ファイルも、続きを示して新しいパスを返し続ける応答はページ数でなく本数の上限で、総件数より多く返す応答はそこで誤りになる。
+func TestPullFilesEndlessStops(t *testing.T) {
+	defer func(n int) { maxItems = n }(maxItems)
+	maxItems = 30
+	for name, total := range map[string]string{"総件数なし": "", "総件数より多い": "7"} {
+		calls := 0
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			calls++
+			n, _ := strconv.Atoi(req.URL.Query().Get("page"))
+			w.Header().Set("Link", fmt.Sprintf(`<%s?page=%d>; rel="next"`, req.URL.Path, n+1))
+			if total != "" {
+				w.Header().Set("X-Total-Count", total)
+			}
+			fmt.Fprintf(w, `[{"filename":"f%d-a"},{"filename":"f%d-b"}]`, n, n)
+		}))
+		_, err := pullFiles(context.Background(), httpDo{base: srv.URL, client: srv.Client()}, "/files", "per_page", 2, 1)
+		srv.Close()
+		if err == nil || calls > maxItems {
+			t.Errorf("%s: %d ページ読んで %v", name, calls, err)
 		}
 	}
 }

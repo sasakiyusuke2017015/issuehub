@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -387,8 +388,7 @@ func TestMalformedResponsesAreErrors(t *testing.T) {
 		"マージ済みでマージの時刻が無い":  editItems(func(m map[string]any) { m["merged"], m["merged_at"] = true, nil }),
 		"開いているのにマージの時刻":    editItems(func(m map[string]any) { m["state"] = "open"; delete(m, "merged") }),
 		"マージしていないのにマージの時刻": editItems(func(m map[string]any) { m["merged"] = false }),
-		// Gitea (50 件ずつ・3 ページ) は 2 ページ目にも続きがある。GitHub (100 件ずつ・2 ページ) は 1 ページ目が続きを示し、2 ページ目が最後
-		"空の配列": raw("[]"),
+		// 一覧の空の配列は、読む間に一覧が縮んだ応答と同じ形なので読み直す (TestListShrinkIsRetried)
 	}
 	pullCases := map[string]func([]byte) []byte{
 		"null":      raw("null"),
@@ -501,17 +501,17 @@ func TestPagingCluesMismatchIsError(t *testing.T) {
 	to := from.Add(30 * 24 * time.Hour)
 	empty2 := func(part string) func(s *forgetest.Server) {
 		return func(s *forgetest.Server) {
-			for range 2 { // 走査と読み直し
+			for range 6 { // 走査と読み直しの全部 (3 回ずつ。一覧は 1 回だけの空のページを読む間に縮んだ形として読み直す)
 				s.Rewrite(page2(part), raw("[]"))
 			}
 		}
 	}
 	alternate := func(s *forgetest.Server) { s.PageTotal = func(page, total int) int { return total + page%2 } }
-	// rewrite3 は 3 ページ目を body に 2 回 (走査と読み直し) 書き換える
+	// rewrite3 は 3 ページ目を body に、走査と読み直しの全部 (3 回ずつ) で書き換える
 	rewrite3 := func(part, body string) func(s *forgetest.Server) {
 		re := regexp.MustCompile(`[?&]page=3(&|$)`)
 		return func(s *forgetest.Server) {
-			for range 2 {
+			for range 6 {
 				s.Rewrite(func(uri string) bool { return strings.Contains(uri, part) && re.MatchString(uri) }, raw(body))
 			}
 		}
@@ -1087,6 +1087,171 @@ func TestLinkWithSeparatorsInURI(t *testing.T) {
 			}
 			if got, err := c.client.PullFiles(ctx, "o/r", 300); err != nil || len(got) != 230 {
 				t.Errorf("%s %s 変更ファイル: %d 件 %v", name, prefix, len(got), err)
+			}
+		}
+	}
+}
+
+// Gitea がページの件数を縮めても (MAX_RESPONSE_ITEMS が 1)、閉じた PR の一覧を 1,000 ページちょうどでも超えても読み終える。
+// 総件数を読み終えて続きの情報の無いページで終え、空のページを読みに行かない (R-new26 の B1)。
+func TestGiteaListPastThousandPages(t *testing.T) {
+	from := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	for _, n := range []int{1000, 1001} {
+		srv := forgetest.New(t, "gitea")
+		srv.MaxPage = 1
+		for i := 1; i <= n; i++ {
+			at := from.Add(time.Duration(i) * time.Minute)
+			srv.Put("o/r", forgetest.PR{Number: i, State: "closed", MergedAt: &at})
+		}
+		got, err := forge.NewGitea(srv.URL, "", nil).MergedPulls(ctx, "o/r", "main", from, from.Add(1000*time.Hour))
+		if err != nil || len(got) != n {
+			t.Fatalf("%d ページ: %d 本 %v", n, len(got), err)
+		}
+		if calls := srv.CallsTo("/pulls?"); calls != 2*n {
+			t.Errorf("%d ページ: 走査と読み直しで %d 回読んだ (%d 回のはず)", n, calls, 2*n)
+		}
+	}
+}
+
+// 進まない応答 (同じページを返し続ける・総件数が増え続ける) は、ページ数の上限によらず、動いた形の読み直しの上限で誤りになる。
+// 読む要求の数は読み直しの回数で抑えられる。
+func TestListNonAdvancingStops(t *testing.T) {
+	from := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	samePage := func(kind string, withTotal bool) *httptest.Server {
+		size := 50
+		if kind == "github" {
+			size = 100
+		}
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			n, _ := strconv.Atoi(req.URL.Query().Get("page"))
+			list := []map[string]any{}
+			for i := 1; i <= size; i++ {
+				at := from.Add(time.Duration(i) * time.Minute).Format(time.RFC3339)
+				list = append(list, map[string]any{"number": i, "state": "closed", "merged": true, "merged_at": at, "updated_at": at, "base": map[string]any{"ref": "main"}, "head": map[string]any{"sha": "x"}})
+			}
+			u := *req.URL
+			q := u.Query()
+			q.Set("page", strconv.Itoa(n+1))
+			u.RawQuery = q.Encode()
+			w.Header().Set("Link", fmt.Sprintf(`<%s>; rel="next"`, u.String()))
+			if withTotal {
+				w.Header().Set("X-Total-Count", "1000000")
+			}
+			_ = json.NewEncoder(w).Encode(list)
+		}))
+	}
+	type target struct {
+		client forge.Client
+		calls  func() int
+	}
+	cases := map[string]func(t *testing.T) target{
+		"Gitea: 同じページを返し続ける": func(t *testing.T) target {
+			var calls atomic.Int64
+			srv := samePage("gitea", true)
+			t.Cleanup(srv.Close)
+			wrapped := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				calls.Add(1)
+				srv.Config.Handler.ServeHTTP(w, req)
+			}))
+			t.Cleanup(wrapped.Close)
+			return target{forge.NewGitea(wrapped.URL, "", nil), func() int { return int(calls.Load()) }}
+		},
+		"GitHub: 同じページを返し続ける": func(t *testing.T) target {
+			var calls atomic.Int64
+			srv := samePage("github", false)
+			t.Cleanup(srv.Close)
+			wrapped := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				calls.Add(1)
+				srv.Config.Handler.ServeHTTP(w, req)
+			}))
+			t.Cleanup(wrapped.Close)
+			return target{forge.NewGitHub(wrapped.URL, "", nil), func() int { return int(calls.Load()) }}
+		},
+		"Gitea: 総件数が増え続ける": func(t *testing.T) target {
+			srv := forgetest.New(t, "gitea")
+			for i := 1; i <= 120; i++ {
+				at := from.Add(time.Duration(i) * time.Minute)
+				srv.Put("o/r", forgetest.PR{Number: i, State: "closed", MergedAt: &at})
+			}
+			srv.AlwaysNext = true
+			srv.PageTotal = func(page, total int) int { return total + page }
+			return target{forge.NewGitea(srv.URL, "", nil), func() int { return srv.CallsTo("/pulls?") }}
+		},
+	}
+	for name, mk := range cases {
+		t.Run(name, func(t *testing.T) {
+			c := mk(t)
+			if got, err := c.client.MergedPulls(ctx, "o/r", "main", from.Add(-time.Hour), from.Add(1000*time.Hour)); err == nil {
+				t.Fatalf("誤りにならず %d 本", len(got))
+			}
+			if n := c.calls(); n > 3*3 {
+				t.Errorf("%d 回読んだ (読み直しの上限で抑えられていない)", n)
+			}
+		})
+	}
+}
+
+// 読む間に PR が開き直されて一覧の末尾のページが消えても、走査中・読み直し中の 1 回なら同じ照会の中で読み直して取り終える。
+// 縮み続ければ誤り (R-new26 の B2)。
+func TestListShrinkIsRetried(t *testing.T) {
+	from := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	to := from.Add(1000 * time.Hour)
+	// page1 は 1 ページ目を返すたびに何回目かを渡して呼ぶ。page2 は 2 ページ目を返した後に呼ぶ
+	type hooks struct {
+		page1 func(srv *forgetest.Server, nth int)
+		page2 func(srv *forgetest.Server)
+	}
+	reopen := func(srv *forgetest.Server) { srv.Reopen("o/r", 900) }
+	for name, c := range map[string]struct {
+		h  hooks
+		ok bool
+	}{
+		"走査中に 1 回": {h: hooks{page1: func(srv *forgetest.Server, nth int) {
+			if nth == 1 {
+				reopen(srv)
+			}
+		}}, ok: true},
+		"読み直し中に 1 回": {h: hooks{page1: func(srv *forgetest.Server, nth int) {
+			if nth == 2 {
+				reopen(srv)
+			}
+		}}, ok: true},
+		// 1 ページ目の後に開き直し、2 ページ目の後に閉じ直す (閉じ直した PR は先頭に来る)
+		"縮み続ける": {h: hooks{
+			page1: func(srv *forgetest.Server, _ int) { reopen(srv) },
+			page2: func(srv *forgetest.Server) {
+				srv.Put("o/r", forgetest.PR{Number: 900, State: "closed", UpdatedAt: time.Now().UTC().Add(time.Hour)})
+			},
+		}},
+	} {
+		for kind, cl := range clients(t) {
+			size := 50
+			if kind == "github" {
+				size = 100
+			}
+			// 閉じた PR は size + 1 本 (2 ページ目は 1 本だけ)。#900 は閉じた (マージしていない) PR で、開き直すと 2 ページ目が消える
+			for i := 1; i <= size; i++ {
+				at := from.Add(time.Duration(i) * time.Minute)
+				cl.srv.Put("o/r", forgetest.PR{Number: i, State: "closed", MergedAt: &at})
+			}
+			cl.srv.Put("o/r", forgetest.PR{Number: 900, State: "closed", UpdatedAt: from.Add(500 * time.Hour)})
+			nth := 0
+			cl.srv.AfterList(func(page int) {
+				switch {
+				case page == 1 && c.h.page1 != nil:
+					nth++
+					c.h.page1(cl.srv, nth)
+				case page == 2 && c.h.page2 != nil:
+					c.h.page2(cl.srv)
+				}
+			})
+			got, err := cl.client.MergedPulls(ctx, "o/r", "main", from, to)
+			cl.srv.AfterList(nil)
+			if c.ok && (err != nil || len(got) != size) {
+				t.Errorf("%s %s: 読み直して %d 本を返すはず: %d 本 %v", name, kind, size, len(got), err)
+			}
+			if !c.ok && err == nil {
+				t.Errorf("%s %s: 誤りにならず %d 本", name, kind, len(got))
 			}
 		}
 	}

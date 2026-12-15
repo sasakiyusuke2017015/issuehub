@@ -421,14 +421,25 @@ func MissingRanges(want TimeRange, done []TimeRange) []TimeRange {
 // webhookHook は試験の継ぎ目: 署名を確かめた配信の ID を入れるトランザクションを始める前に呼ぶ。
 var webhookHook func(project string)
 
-// DeliverySeen は配信の ID をもう受けたか。
-func (s *Store) DeliverySeen(ctx context.Context, project, delivery string) (bool, error) {
-	var one int
-	err := s.Pool.QueryRow(ctx, `SELECT 1 FROM webhook_deliveries WHERE project = $1 AND delivery_id = $2`, project, delivery).Scan(&one)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
+// DeliveryState は、控えた世代のプロジェクトがこの配信の ID をもう受けたかを、プロジェクトの世代と配信の行を 1 回の読みで照らして返す。
+// プロジェクトが無い・世代が違えば DeliveryStale (作り直した後の世代の同じ配信の ID の行を、前の世代の配信の重複と読まない)、
+// 配信の行があれば DeliveryDuplicate、無ければ DeliveryUnseen。
+func (s *Store) DeliveryState(ctx context.Context, project, generation, delivery string) (Delivery, error) {
+	var gen string
+	var seen bool
+	err := s.Pool.QueryRow(ctx, `SELECT p.generation::text, EXISTS (SELECT 1 FROM webhook_deliveries d WHERE d.project = p.id AND d.delivery_id = $2)
+		FROM projects p WHERE p.id = $1`, project, delivery).Scan(&gen, &seen)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return DeliveryStale, nil
+	case err != nil:
+		return DeliveryStale, err
+	case gen != generation:
+		return DeliveryStale, nil
+	case seen:
+		return DeliveryDuplicate, nil
 	}
-	return err == nil, err
+	return DeliveryUnseen, nil
 }
 
 // Delivery は webhook の配信を保存した結果。
@@ -438,6 +449,7 @@ const (
 	DeliverySaved     Delivery = iota // 配信の ID を入れ、PR の状態を保存した
 	DeliveryDuplicate                 // 同じ配信の ID がもうある (何もしない)
 	DeliveryStale                     // 控えた世代のプロジェクトがもう無い (配信の ID を入れない)
+	DeliveryUnseen                    // 控えた世代のプロジェクトがこの配信の ID をまだ受けていない (DeliveryState だけが返す)
 )
 
 // SaveDelivery は、控えた世代のプロジェクトに配信の ID を入れ、読み直した PR の状態を同じトランザクションで保存する。

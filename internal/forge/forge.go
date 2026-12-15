@@ -56,8 +56,13 @@ var ErrNotFound = errors.New("PR が無い")
 const (
 	giteaPage  = 50
 	githubPage = 100
-	maxPages   = 1000
 )
+
+// maxItems は 1 つの一覧 (閉じた PR・変更ファイル) で読む本数の上限。ページ数では打ち切らない (forge はページの件数を縮めてよく、
+// 正常な一覧でもページ数は件数を縮めた幅で決まる)。読み進めるページはどれも、読んだことの無い要素を 1 つ以上持つ (同じ要素の
+// 繰り返しは動いた形か誤り) ので、ページ数もこの数で抑えられる。総件数も続きの情報も持たずに新しい要素を返し続ける応答だけがここで止まる。
+// 変数なのは試験で下げるため。
+var maxItems = 1_000_000
 
 // httpDo は forge の API を GET で読む共通の部分。token は値をログにも誤りの文にも出さない。
 type httpDo struct {
@@ -362,8 +367,8 @@ type pageShape struct {
 
 // listCheck は PR の一覧の 1 回の読み (走査か読み直し) で、読んだどのページにも同じ検査を掛ける (page)。ページの終わり方
 // (空のページ・更新の時刻での打ち切り・続きを読む) によらず、読んだページは全部この検査を通る。
-//   - 誤り: ページの続きの情報と空のページが食い違う (pagingClues.observe)
-//   - 動いた (moved に理由。呼ぶ側が読み直し、読み直しの上限まで続けば誤り): Link が読めない・それ自身と食い違う (linkError)・
+//   - 動いた (moved に理由。呼ぶ側が読み直し、読み直しの上限まで続けば誤り): ページの続きの情報と空のページが食い違う
+//     (pagingClues.observe。読む間に末尾のページが一覧から出た応答)・Link が読めない・それ自身と食い違う (linkError)・
 //     rel=last がページの間で違う・同じ番号が 2 度出た・ページの間で総件数が違う・要求した条件 (state・base) に反する要素がある・
 //     件数とページ番号の制約に反する (countError)
 //   - 打ち切りの前提に反する (unordered を立てる。走査は打ち切らずに末尾まで読む): 更新の時刻が新しい順でない・マージの時刻が
@@ -382,6 +387,7 @@ type listCheck struct {
 	prevLen     int  // 直前のページの件数
 	prevUpdated *time.Time
 	unordered   bool // 打ち切りの前提 (更新の新しい順・マージの時刻が更新の時刻以前) に反する PR を見た
+	more        bool // 直前のページが続きを示したか (rel=next か、rel=last がそのページより後)
 	moved       string
 }
 
@@ -395,12 +401,14 @@ func (c *listCheck) move(n int, format string, args ...any) {
 	}
 }
 
-// page はページ n (1 から) の検査。誤りは取得の誤り、動いた形は c.moved に覚える。
-func (c *listCheck) page(n int, pg pullPage) error {
+// page はページ n (1 から) の検査。動いた形は c.moved に覚える。
+func (c *listCheck) page(n int, pg pullPage) {
 	const what = "PR の一覧"
 	l := len(pg.list)
+	// 読む間に PR が開き直されて一覧が縮むと、前のページが示した続きのページが空で返る (Gitea は件数と一覧を別の読み取りで引く)。
+	// 一覧が落ち着けば読み直しで通るので、誤りにせず動いた形にする (続けば読み直しの上限で誤り)
 	if err := c.clues.observe(what, n, l == 0, pg.next, pg.last); err != nil {
-		return err
+		c.move(n, "%s", err)
 	}
 	if pg.linkBad != "" {
 		c.move(n, "%s", pg.linkBad)
@@ -445,8 +453,13 @@ func (c *listCheck) page(n int, pg pullPage) error {
 	if why := c.countError(n, l, more); why != "" {
 		c.move(n, "%s", why)
 	}
-	c.prevLen = l
-	return nil
+	c.prevLen, c.more = l, more
+}
+
+// complete は、ここまでのページで一覧を読み終えたか: 総件数 (X-Total-Count) があり、読んだ本数が総件数と等しく、最後に読んだ
+// ページが続きを示さない (Gitea の最後のページ)。空のページを読まずに終えてよい。
+func (c *listCheck) complete() bool {
+	return c.moved == "" && c.total >= 0 && c.read == c.total && !c.more
 }
 
 // countError は、ページ n (件数 l。続きがあるなら more) を読んだところで、ページの件数・総件数・rel=last・ページ番号の制約に
@@ -497,46 +510,56 @@ func (c *listCheck) countError(n, l int, more bool) string {
 	return ""
 }
 
-// scanPulls は一覧を先頭から、空のページまで読む (最後のページも含めて返す)。打ち切る forge (shape.cutoff) では、更新の時刻が
-// from より前の PR を含むページで止める。ただし、それまでに読んだページに打ち切りの前提に反する PR (listCheck.unordered) があれば
-// 止めない。
-// 続きのページは Link によらず空のページまで読む (forge がページを縮めても、Link を落としても読み進める)。読んだどのページにも
-// listCheck の検査を掛け、空のページで終わるときは、総件数 (X-Total-Count) があれば読んだ PR の数と照らして違えば誤り
-// (Link が落ちて途中の空のページを末尾と読む応答)。更新の時刻で打ち切るときは一覧の残りを読まないので、打ち切るページまでの
-// 手がかりだけで確かめる (打ち切りは更新の時刻の並びに頼り、samePages で確かめる)。moved は読む間に一覧が動いたと扱った理由
-// (空でなければ読み直す)。
+// scanPulls は一覧を先頭から読み、空のページか、総件数を読み終えて続きの情報の無いページ (listCheck.complete) で終える (最後の
+// ページも含めて返す)。打ち切る forge (shape.cutoff) では、更新の時刻が from より前の PR を含むページで止める。ただし、それまでに
+// 読んだページに打ち切りの前提に反する PR (listCheck.unordered) があれば止めない。
+// 続きのページは Link によらず読む (forge がページを縮めても、Link を落としても読み進める)。読んだどのページにも listCheck の検査を
+// 掛け、動いた形を見たらそこで止めて理由を moved に返す (呼ぶ側が先頭から読み直す)。空のページで終わるときは、総件数があれば
+// 読んだ PR の数と照らし、違えば動いた形にする (Link が落ちて途中の空のページを末尾と読む応答と、読む間に一覧が縮んだ応答)。
+// 更新の時刻で打ち切るときは一覧の残りを読まないので、打ち切るページまでの手がかりだけで確かめる (打ち切りは更新の時刻の並びに
+// 頼り、samePages で確かめる)。
+//
+// ページ数では打ち切らない。進まない応答は次で止まる: 同じページを返し続ける (同じ番号が 2 度出た)・総件数が増え続ける
+// (ページの間で総件数が違う)・総件数より多く返す・続きを示し続けるのに総件数を読み終えた (countError)。どれも動いた形で、
+// 読み直しの上限 (scanAttempts) まで続けば誤り。総件数も続きの情報も持たずに新しい PR を返し続ける応答は maxItems で誤り。
 func scanPulls(ctx context.Context, page pageFunc, shape pageShape, from time.Time) (pages []pullPage, moved string, err error) {
 	c := newListCheck(shape)
-	for n := 1; n <= maxPages; n++ {
+	for n := 1; ; n++ {
 		pg, err := page(ctx, n)
 		if err != nil {
 			return nil, "", err
 		}
-		if err := c.page(n, pg); err != nil {
-			return nil, "", err
-		}
+		c.page(n, pg)
 		pages = append(pages, pg)
+		if c.moved != "" {
+			return pages, c.moved, nil
+		}
 		if len(pg.list) == 0 {
-			if c.total >= 0 && c.moved == "" && c.total != c.read {
-				return nil, "", fmt.Errorf("PR の一覧の総件数 (X-Total-Count) は %d 本なのに、空のページまでに %d 本しか読めなかった", c.total, c.read)
+			if c.total >= 0 && c.total != c.read {
+				c.move(n, "総件数 (X-Total-Count) は %d 本なのに、空のページまでに %d 本しか読めなかった", c.total, c.read)
 			}
 			return pages, c.moved, nil
+		}
+		if c.complete() {
+			return pages, "", nil
+		}
+		if c.read > maxItems {
+			return nil, "", fmt.Errorf("PR の一覧が %d 本を超えた (総件数も続きの終わりも示さない応答)", maxItems)
 		}
 		if !shape.cutoff || c.unordered {
 			continue
 		}
 		for _, p := range pg.list {
 			if p.UpdatedAt.Before(from) {
-				return pages, c.moved, nil
+				return pages, "", nil
 			}
 		}
 	}
-	return nil, "", fmt.Errorf("PR の一覧が %d ページを超えた", maxPages)
 }
 
 // samePages は同じページを読み直し、どのページも同じかを返す (違えばその理由)。比べるのは、ページごとの PR (番号と更新の時刻。
 // ページの中の並びは問わない) と総件数に加えて、採用に使う欄 (状態・マージの時刻・基準ブランチ)。読み直したページにも scanPulls と同じ listCheck の検査を掛ける
-// (誤りは誤り、動いた形は違うと返す)。総件数が同じなら、走査で照らした総件数と読んだ数の一致もそのまま成り立つ。
+// (動いた形は違うと返す)。総件数が同じなら、走査で照らした総件数と読んだ数の一致もそのまま成り立つ。
 func samePages(ctx context.Context, page pageFunc, shape pageShape, pages []pullPage) (string, error) {
 	c := newListCheck(shape)
 	for i, wantPage := range pages {
@@ -545,9 +568,7 @@ func samePages(ctx context.Context, page pageFunc, shape pageShape, pages []pull
 		if err != nil {
 			return "", err
 		}
-		if err := c.page(n, pg); err != nil {
-			return "", err
-		}
+		c.page(n, pg)
 		if c.moved != "" {
 			return "読み直しで " + c.moved, nil
 		}
@@ -654,13 +675,14 @@ type filesRead struct {
 // pullFiles は PR の変更ファイルの一覧をページを進めて読む。続きのページは Link の rel="next" で決める (forge がページの件数を
 // 要求より縮めても続きを読む)。Link が無くても、ページが要求した件数で埋まっていれば次のページを読む。続きの情報の無い空のページか、
 // 続きの情報の無い埋まっていないページで終わる。続きの情報と食い違う空のページ (emptyPageError) と、ページの間で違う総件数は誤りにする。
+// ページ数では打ち切らない (一覧と同じく maxItems)。同じパスを返し続ける応答は 2 度出たパスで、総件数より多く返す応答はそこで誤りにする。
 // 総件数と読んだ数の照合は forge ごとの口が行う (Gitea は総件数、GitHub は changed_files)。
 func pullFiles(ctx context.Context, h httpDo, path, sizeKey string, size, number int) (filesRead, error) {
 	out := []string{}
 	seen := map[string]bool{}
 	clues := pagingClues{}
 	total := -1
-	for n := 1; n <= maxPages; n++ {
+	for n := 1; ; n++ {
 		var list []struct {
 			Filename string `json:"filename"`
 		}
@@ -711,8 +733,13 @@ func pullFiles(ctx context.Context, h httpDo, path, sizeKey string, size, number
 			}
 			return filesRead{files: out, total: total}, nil
 		}
+		if total >= 0 && len(out) > total {
+			return filesRead{}, fmt.Errorf("forge の API の応答の形が違う (%s 第 %d ページ): 総件数 (X-Total-Count) %d 件より多い %d 件を読んだ", path, n, total, len(out))
+		}
+		if len(out) > maxItems {
+			return filesRead{}, fmt.Errorf("PR #%d のファイルが %d 件を超えた (総件数も続きの終わりも示さない応答)", number, maxItems)
+		}
 	}
-	return filesRead{}, fmt.Errorf("PR #%d のファイルが %d ページを超えた", number, maxPages)
 }
 
 // linkInfo は 1 つの応答の Link ヘッダから読んだページの続きの情報。next は rel="next" の行き先のページ番号、last は
@@ -760,7 +787,7 @@ func pageLinks(h http.Header) linkInfo {
 // linkValue は Link の 1 つの項目 (URI と rel の値)。
 type linkValue struct{ uri, rel string }
 
-// splitLinks は Link の値 1 つを項目に分ける。山括弧の中の URI と、引用符の中の属性の値を保つ。形が違えば偽。
+// splitLinks は Link の値 1 つを項目に分ける。山括弧の中の URI と、引用符の中の属性の値 (バックスラッシュのエスケープを含む) を保つ。形が違えば偽。
 func splitLinks(v string) ([]linkValue, bool) {
 	var out []linkValue
 	i := 0
@@ -807,12 +834,21 @@ func splitLinks(v string) ([]linkValue, bool) {
 				i++
 				skip()
 				if i < len(v) && v[i] == '"' {
-					q := strings.IndexByte(v[i+1:], '"')
-					if q < 0 {
+					// quoted-string: バックスラッシュの次の 1 文字はそのまま値に入れ、引用符の終わりにしない
+					var b strings.Builder
+					i++
+					for i < len(v) && v[i] != '"' {
+						if v[i] == '\\' && i+1 < len(v) {
+							i++
+						}
+						b.WriteByte(v[i])
+						i++
+					}
+					if i >= len(v) {
 						return nil, false
 					}
-					value = v[i+1 : i+1+q]
-					i += q + 2
+					value = b.String()
+					i++
 				} else {
 					start := i
 					for i < len(v) && v[i] != ';' && v[i] != ',' {

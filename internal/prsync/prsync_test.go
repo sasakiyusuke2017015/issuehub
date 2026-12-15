@@ -413,8 +413,9 @@ func TestEmptyListPageIsNotTaken(t *testing.T) {
 				return strings.Contains(u, "/pulls?") && regexp.MustCompile(`[?&]page=2(&|$)`).MatchString(u)
 			}
 			empty := func([]byte) []byte { return []byte("[]") }
-			srv.Rewrite(page2, empty) // 走査
-			srv.Rewrite(page2, empty) // 読み直し
+			for range 6 { // 走査と読み直しの全部 (1 回だけの空のページは読む間に縮んだ形として読み直す。TestListShrinkDuringPollIsTaken)
+				srv.Rewrite(page2, empty)
+			}
 			_, prVersion := e.versions(t, "p")
 			if rep := e.sync(t, "p", false); rep.FailedRanges != 1 || rep.Ranges != 0 {
 				t.Fatalf("照会 = %+v", rep)
@@ -854,6 +855,75 @@ func TestGiteaManualMergeBeyondCutoff(t *testing.T) {
 	for _, n := range []int{60, 500} {
 		if !hasSuspect(a, "overlap", plan, n) || !hasSuspect(b, "overlap", plan, n) {
 			t.Fatalf("#%d が候補に無い: %+v %+v", n, a, b)
+		}
+	}
+}
+
+// 読む間に PR が開き直されて一覧の末尾のページが消えても、走査中・読み直し中の 1 回なら、その照会の中で読み直して期間を保存する。
+// 縮み続ければ期間を保存しない (R-new26 の B2)。
+func TestListShrinkDuringPollIsTaken(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		at   func(nth int) bool // 1 ページ目を返した何回目の後に開き直すか
+		back bool               // 2 ページ目を返した後に閉じ直す (縮み続ける)
+		ok   bool
+	}{
+		{"走査中に 1 回", func(nth int) bool { return nth == 1 }, false, true},
+		{"読み直し中に 1 回", func(nth int) bool { return nth == 2 }, false, true},
+		{"縮み続ける", func(int) bool { return true }, true, false},
+	} {
+		for _, kind := range []string{"gitea", "github"} {
+			t.Run(c.name+" "+kind, func(t *testing.T) {
+				e := newEnv(t)
+				srv := map[string]*forgetest.Server{"gitea": e.gitea, "github": e.github}[kind]
+				e.project(t, "p", kind, "o/r")
+				plan := e.addPlan(t, "p", planBody("2026-11-01 10:00 JST", filesSection, "| PR | PR 1 | 試しの実装 | 未着手 | — |\n"))
+				size := map[string]int{"gitea": 50, "github": 100}[kind]
+				base := time.Date(2026, 11, 10, 0, 0, 0, 0, time.UTC)
+				for i := 1; i <= size; i++ {
+					at := base.Add(time.Duration(i) * time.Minute)
+					files := []string{"other.go"}
+					if i == 1 { // 一覧の最後 (更新の一番古い)
+						files = []string{"web/a.go", "web/b.go", "web/c.go"}
+					}
+					srv.Put("o/r", forgetest.PR{Number: i, State: "closed", MergedAt: &at, Files: files})
+				}
+				// #900 は閉じた (マージしていない) PR。開き直すと閉じた PR が size 本になり、2 ページ目が消える
+				reclose := func() {
+					srv.Put("o/r", forgetest.PR{Number: 900, State: "closed", UpdatedAt: time.Now().UTC().Add(time.Hour)})
+				}
+				reclose()
+				nth := 0
+				srv.AfterList(func(page int) {
+					switch {
+					case page == 1:
+						nth++
+						if c.at(nth) {
+							srv.Reopen("o/r", 900)
+						}
+					case page == 2 && c.back:
+						reclose()
+					}
+				})
+				_, prVersion := e.versions(t, "p")
+				rep := e.sync(t, "p", false)
+				srv.AfterList(nil)
+				if !c.ok {
+					if rep.FailedRanges != 1 || rep.Ranges != 0 {
+						t.Fatalf("照会 = %+v", rep)
+					}
+					if _, pv := e.versions(t, "p"); pv != prVersion {
+						t.Fatalf("縮み続ける一覧で prVersion %d → %d", prVersion, pv)
+					}
+					return
+				}
+				if rep.FailedRanges != 0 || rep.Ranges != 1 {
+					t.Fatalf("照会 = %+v", rep)
+				}
+				if a, b := e.suspects(t, "p"); !hasSuspect(a, "overlap", plan, 1) || !hasSuspect(b, "overlap", plan, 1) {
+					t.Fatalf("候補: %+v %+v", a, b)
+				}
+			})
 		}
 	}
 }

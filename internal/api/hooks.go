@@ -227,13 +227,16 @@ func (h *hooks) deliver(ctx context.Context, p store.ForgeProject, delivery stri
 		return store.DeliveryStale, err
 	}
 	defer unlock()
-	seen, err := h.store.DeliverySeen(ctx, p.ID, delivery)
-	if err != nil {
+	// 待っていた間にプロジェクトが作り直されていれば、新しい世代の同じ配信の ID の行を重複と読まずに捨てる (保存でも世代を照らす)
+	switch seen, err := h.store.DeliveryState(ctx, p.ID, p.Generation, delivery); {
+	case err != nil:
 		return store.DeliveryStale, err
-	}
-	if seen {
+	case seen == store.DeliveryDuplicate:
 		h.log.Info("同じ配信の ID を飛ばした", "project", p.ID, "delivery", delivery)
-		return store.DeliveryDuplicate, nil
+		return seen, nil
+	case seen == store.DeliveryStale:
+		h.log.Info("署名を確かめた後にプロジェクトが作り直されたので、配信を捨てた", "project", p.ID, "delivery", delivery)
+		return seen, nil
 	}
 	state, err := h.sync.RefreshPR(ctx, p, number)
 	if errors.Is(err, forge.ErrNotFound) {
