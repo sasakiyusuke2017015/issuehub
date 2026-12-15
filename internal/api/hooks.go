@@ -2,12 +2,14 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 
 	"issuehub/internal/forge"
 	"issuehub/internal/prsync"
@@ -29,6 +31,49 @@ type hooks struct {
 	sync   *prsync.Syncer
 	getenv func(string) string
 	log    *slog.Logger
+	// deliveries は同じプロジェクト・世代・配信の ID の配信を 1 つずつ処理する。並行に届いた同じ配信が両方とも未処理と読んで
+	// forge を 2 回読み、後の側の読み直しの失敗で 502 を返さないため (先の側が保存した後は、後の側は同じ配信の ID として 200)
+	deliveries keyLocks
+}
+
+// keyLocks は鍵ごとの排他。使い終えた鍵は消す。
+type keyLocks struct {
+	mu sync.Mutex
+	m  map[string]*keyLock
+}
+
+type keyLock struct {
+	ch    chan struct{}
+	users int
+}
+
+// lock は key の排他を取る (ctx が終われば取らずに誤り)。返した関数で外す。
+func (k *keyLocks) lock(ctx context.Context, key string) (func(), error) {
+	k.mu.Lock()
+	if k.m == nil {
+		k.m = map[string]*keyLock{}
+	}
+	l := k.m[key]
+	if l == nil {
+		l = &keyLock{ch: make(chan struct{}, 1)}
+		k.m[key] = l
+	}
+	l.users++
+	k.mu.Unlock()
+	release := func() {
+		k.mu.Lock()
+		if l.users--; l.users == 0 {
+			delete(k.m, key)
+		}
+		k.mu.Unlock()
+	}
+	select {
+	case l.ch <- struct{}{}:
+		return func() { <-l.ch; release() }, nil
+	case <-ctx.Done():
+		release()
+		return nil, ctx.Err()
+	}
 }
 
 // NewHooks は `/hooks/gitea` の口を返す。getenv はプロジェクトの webhook の秘密を読む。
@@ -146,28 +191,7 @@ func (h *hooks) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	}
 	saved, dup := false, false
 	for _, p := range valid {
-		seen, err := h.store.DeliverySeen(ctx, p.ID, delivery)
-		if err != nil {
-			s.fail(w, req, err)
-			return
-		}
-		if seen {
-			h.log.Info("同じ配信の ID を飛ばした", "project", p.ID, "delivery", delivery)
-			dup = true
-			continue
-		}
-		state, err := h.sync.RefreshPR(ctx, p, number)
-		if errors.Is(err, forge.ErrNotFound) {
-			h.log.Info("webhook の PR が forge に無い", "project", p.ID, "pr", number)
-			continue
-		}
-		if err != nil {
-			// 配信の ID を入れずに返す (Gitea の再送か、次の定期の照会で読み直す)
-			h.log.Warn("webhook の PR を forge から読み直せなかった", "project", p.ID, "pr", number, "err", err)
-			s.fail(w, req, &store.Error{Status: 502, Code: "forge_unavailable", Message: "PR を forge から読み直せなかった (送り直してよい)"})
-			return
-		}
-		res, err := h.store.SaveDelivery(ctx, p.ID, p.Generation, delivery, state)
+		res, err := h.deliver(ctx, p, delivery, number)
 		if err != nil {
 			s.fail(w, req, err)
 			return
@@ -176,10 +200,7 @@ func (h *hooks) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		case store.DeliverySaved:
 			saved = true
 		case store.DeliveryDuplicate:
-			h.log.Info("同じ配信の ID を飛ばした", "project", p.ID, "delivery", delivery)
 			dup = true
-		case store.DeliveryStale:
-			h.log.Info("署名を確かめた後にプロジェクトが作り直されたので、配信を捨てた", "project", p.ID, "delivery", delivery)
 		}
 	}
 	switch {
@@ -194,4 +215,45 @@ func (h *hooks) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 
 func accepted(w http.ResponseWriter, why string) {
 	writeJSON(w, http.StatusAccepted, map[string]string{"status": "ignored", "reason": why})
+}
+
+// deliver はプロジェクト p への配信を 1 つ処理する: 同じ配信の ID を飛ばし、PR を forge から読み直して配信の ID と状態を保存する。
+// 同じプロジェクト・世代・配信の ID の処理は 1 つずつ (後の側は先の側が保存した後に同じ配信の ID と読む。先の側が失敗したら、
+// 後の側が読み直す)。保存の世代の照合と配信の ID の一意の制約はそのまま (別の世代・別のプロセスとの競合はそこで止まる)。
+// forge に PR が無い・世代が違うときは DeliveryStale を返す。
+func (h *hooks) deliver(ctx context.Context, p store.ForgeProject, delivery string, number int) (store.Delivery, error) {
+	unlock, err := h.deliveries.lock(ctx, p.ID+"\x00"+p.Generation+"\x00"+delivery)
+	if err != nil {
+		return store.DeliveryStale, err
+	}
+	defer unlock()
+	seen, err := h.store.DeliverySeen(ctx, p.ID, delivery)
+	if err != nil {
+		return store.DeliveryStale, err
+	}
+	if seen {
+		h.log.Info("同じ配信の ID を飛ばした", "project", p.ID, "delivery", delivery)
+		return store.DeliveryDuplicate, nil
+	}
+	state, err := h.sync.RefreshPR(ctx, p, number)
+	if errors.Is(err, forge.ErrNotFound) {
+		h.log.Info("webhook の PR が forge に無い", "project", p.ID, "pr", number)
+		return store.DeliveryStale, nil
+	}
+	if err != nil {
+		// 配信の ID を入れずに返す (Gitea の再送か、次の定期の照会で読み直す)
+		h.log.Warn("webhook の PR を forge から読み直せなかった", "project", p.ID, "pr", number, "err", err)
+		return store.DeliveryStale, &store.Error{Status: 502, Code: "forge_unavailable", Message: "PR を forge から読み直せなかった (送り直してよい)"}
+	}
+	res, err := h.store.SaveDelivery(ctx, p.ID, p.Generation, delivery, state)
+	if err != nil {
+		return store.DeliveryStale, err
+	}
+	switch res {
+	case store.DeliveryDuplicate:
+		h.log.Info("同じ配信の ID を飛ばした", "project", p.ID, "delivery", delivery)
+	case store.DeliveryStale:
+		h.log.Info("署名を確かめた後にプロジェクトが作り直されたので、配信を捨てた", "project", p.ID, "delivery", delivery)
+	}
+	return res, nil
 }

@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -231,5 +232,79 @@ func TestGiteaHookNoSecretAndTooLarge(t *testing.T) {
 	}
 	if n := len(e.gitea.Calls()); n != 0 {
 		t.Fatalf("forge を %d 回呼んだ", n)
+	}
+}
+
+// 同じ配信を並行に受けても forge を 1 回だけ読み、先の側が保存した後の側は同じ配信の ID として 200 を返す (R-new24 の B4)。
+func TestGiteaHookConcurrentSameDelivery(t *testing.T) {
+	type reply struct {
+		code int
+		raw  string
+	}
+	e := newHookEnv(t)
+	body := hookBody("o/r", 5)
+	sig := forge.SignGitea([]byte(hookSecret), body)
+	var once sync.Once
+	hold := e.gitea.HoldReply("/pulls/5")
+	release := func() { once.Do(hold) }
+	defer release() // 失敗で抜けても止めた応答を返す (返さないと試験のサーバが閉じない)
+	first, second := make(chan reply, 1), make(chan reply, 1)
+	go func() {
+		code, raw := e.hook(t, "/hooks/gitea", body, sig, "pull_request", "d-1")
+		first <- reply{code, raw}
+	}()
+	e.gitea.Held(t)
+	go func() {
+		code, raw := e.hook(t, "/hooks/gitea", body, sig, "pull_request", "d-1")
+		second <- reply{code, raw}
+	}()
+	select {
+	case r := <-second:
+		t.Fatalf("後の側が先の側の保存を待たずに返った: %d %s (forge を %d 回読んだ)", r.code, r.raw, e.gitea.CallsTo("/pulls/5"))
+	case <-time.After(300 * time.Millisecond):
+	}
+	release()
+	a, b := <-first, <-second
+	if n := e.gitea.CallsTo("/pulls/5"); n != 1 {
+		t.Fatalf("forge を %d 回読んだ", n)
+	}
+	if a.code != 200 || !strings.Contains(a.raw, "updated") || b.code != 200 || !strings.Contains(b.raw, "duplicate") {
+		t.Fatalf("先の側 %d %s・後の側 %d %s", a.code, a.raw, b.code, b.raw)
+	}
+}
+
+// 先の側が forge から読めずに 502 を返したら、待っていた後の側が読み直して保存する。
+func TestGiteaHookConcurrentAfterFailure(t *testing.T) {
+	e := newHookEnv(t)
+	body := hookBody("o/r", 5)
+	sig := forge.SignGitea([]byte(hookSecret), body)
+	reached, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	defer once.Do(func() { close(release) })
+	// 先の側を forge の応答の後 (失敗の判定の前) で止めるため、forge の応答を 1 回だけ失敗させ、止めは store の保存に置かない
+	e.gitea.FailNext("/pulls/5", 1)
+	hold := e.gitea.Hold("/pulls/5")
+	go func() {
+		e.gitea.Held(t)
+		close(reached)
+		<-release
+		hold()
+	}()
+	codes := make(chan int, 2)
+	for range 2 {
+		go func() {
+			code, _ := e.hook(t, "/hooks/gitea", body, sig, "pull_request", "d-1")
+			codes <- code
+		}()
+	}
+	<-reached
+	time.Sleep(300 * time.Millisecond)
+	once.Do(func() { close(release) })
+	a, b := <-codes, <-codes
+	if a+b != 502+200 || e.prState(t, "g", 5) != "merged" {
+		t.Fatalf("先の側の失敗の後: %d %d・表 %s", a, b, e.prState(t, "g", 5))
+	}
+	if seen, _ := e.st.DeliverySeen(context.Background(), "g", "d-1"); !seen {
+		t.Fatal("後の側が配信の ID を入れていない")
 	}
 }

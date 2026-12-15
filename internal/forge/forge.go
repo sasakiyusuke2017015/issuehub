@@ -14,6 +14,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -195,6 +196,7 @@ type pullPage struct {
 	last    int // Link の rel="last" のページ番号 (無ければ 0)
 	total   int
 	linkBad string // Link が読めない・それ自身やページ番号と食い違う理由 (空なら食い違わない。linkError)
+	outside string // 要求した条件 (state・base) に反する要素がある理由 (空なら無い)
 }
 
 // pageFunc は閉じた PR の一覧の n ページ目 (1 から) を読む。
@@ -211,12 +213,19 @@ func readPulls(ctx context.Context, h httpDo, path string, q url.Values) (pullPa
 		if err := p.check(true); err != nil {
 			return pullPage{}, fmt.Errorf("forge の API の応答の形が違う (%s 第 %s ページ): %w", path, q.Get("page"), err)
 		}
-		// 要求した条件 (閉じた PR・基準ブランチ) に反する要素を受けると、対象の PR が別のものに置き換わっても取れたと扱う
+	}
+	// 要求した条件 (閉じた PR・基準ブランチ) に反する要素は、読む間に PR が開き直された・基準ブランチが変わった応答でも返る
+	// (Gitea は閉じた PR を選んだ後に別の読み取りで状態を引く)。そのまま受けると対象の PR が別のものに置き換わっても取れたと
+	// 扱うので、一覧の全体を読み直す (続けば誤り)
+	outside := ""
+	for _, p := range list {
 		if want := q.Get("state"); want != "" && p.State != want {
-			return pullPage{}, fmt.Errorf("forge の API の応答の形が違う (%s 第 %s ページ): state=%s を求めて PR #%d の状態が %q", path, q.Get("page"), want, p.Number, p.State)
+			outside = fmt.Sprintf("state=%s を求めて PR #%d の状態が %q", want, p.Number, p.State)
+			break
 		}
 		if want := q.Get("base"); want != "" && p.Base.Ref != want {
-			return pullPage{}, fmt.Errorf("forge の API の応答の形が違う (%s 第 %s ページ): base=%s を求めて PR #%d の基準ブランチが %q", path, q.Get("page"), want, p.Number, p.Base.Ref)
+			outside = fmt.Sprintf("base=%s を求めて PR #%d の基準ブランチが %q", want, p.Number, p.Base.Ref)
+			break
 		}
 	}
 	total, err := totalCount(header)
@@ -225,7 +234,7 @@ func readPulls(ctx context.Context, h httpDo, path string, q url.Values) (pullPa
 	}
 	n, _ := strconv.Atoi(q.Get("page"))
 	li := pageLinks(header)
-	return pullPage{list: list, next: li.next > 0, last: li.last, total: total, linkBad: linkError(n, len(list), li)}, nil
+	return pullPage{list: list, next: li.next > 0, last: li.last, total: total, linkBad: linkError(n, len(list), li), outside: outside}, nil
 }
 
 // totalCount は応答の X-Total-Count (Gitea の総件数) を読む。無ければ -1 (手がかりなし)。あるのに 0 以上の整数でなければ誤り。
@@ -293,9 +302,14 @@ func (p pullJSON) pr() PR {
 }
 
 // mergedPulls は、閉じた PR の一覧を更新の新しい順に読み、base にマージされた PR のうちマージの時刻が [from, to) のものと、
-// マージの時刻が from より前で更新の時刻が from 以後のものを集める。マージの時刻は更新の時刻より後にならないので、
-// 更新の時刻が from より前の PR が出たら、その先は読まない (マージの時刻が [from, to) の PR はそこまでにすべて出る)。マージの時刻が from より前の PR を落とさないのは、後からマージ済みに
-// なった PR (取り終えた期間の中のマージの時刻を持つ) を、どの期間でも取り損ねないため。
+// マージの時刻が from より前で更新の時刻が from 以後のものを集める。マージの時刻が from より前の PR を落とさないのは、後から
+// マージ済みになった PR (取り終えた期間の中のマージの時刻を持つ) を、どの期間でも取り損ねないため。
+//
+// 一覧をどこまで読むかは shape.cutoff で決まる (scanPulls)。打ち切る forge (GitHub) は、更新の時刻が from より前の PR が出たら
+// その先を読まない。マージの時刻は更新の時刻より後にならず、一覧は更新の新しい順に並ぶので、マージの時刻が [from, to) の PR は
+// そこまでにすべて出る。読んだページでこの 2 つの前提に反する PR を見たら、打ち切らずに末尾まで読む。打ち切らない forge (Gitea) は
+// いつも末尾まで読む (Gitea は手で push したマージのマージの時刻にコミットの作者の時刻を使うので、マージの時刻が更新の時刻より
+// 後の正当な PR がある)。
 //
 // 一覧はページ番号で読むので、読む間に PR が更新されて (先頭へ動く)、または開き直されて (一覧から外れる) 読み終えたページへ
 // 寄ると抜ける。読み終えたら同じページを読み直し、どのページも同じ並び (番号と更新の時刻) のときだけ結果を返す。
@@ -338,18 +352,22 @@ func mergedPulls(ctx context.Context, page pageFunc, shape pageShape, base strin
 const scanAttempts = 3
 
 // pageShape は forge の PR の一覧のページの形。want は要求した 1 ページの件数 (forge はこれより多く返さない)、full は
-// forge がページを縮めない (続きのあるページはいつも want 件。GitHub) か。
+// forge がページを縮めない (続きのあるページはいつも want 件。GitHub) か、cutoff は更新の時刻で打ち切ってよい (マージの時刻が
+// 更新の時刻より後にならない。GitHub) か。
 type pageShape struct {
-	want int
-	full bool
+	want   int
+	full   bool
+	cutoff bool
 }
 
 // listCheck は PR の一覧の 1 回の読み (走査か読み直し) で、読んだどのページにも同じ検査を掛ける (page)。ページの終わり方
 // (空のページ・更新の時刻での打ち切り・続きを読む) によらず、読んだページは全部この検査を通る。
 //   - 誤り: ページの続きの情報と空のページが食い違う (pagingClues.observe)
 //   - 動いた (moved に理由。呼ぶ側が読み直し、読み直しの上限まで続けば誤り): Link が読めない・それ自身と食い違う (linkError)・
-//     rel=last がページの間で違う・同じ番号が 2 度出た・ページの間で総件数が違う・更新の時刻が新しい順でない・マージの時刻が
-//     更新の時刻より後・件数とページ番号の制約に反する (countError)
+//     rel=last がページの間で違う・同じ番号が 2 度出た・ページの間で総件数が違う・要求した条件 (state・base) に反する要素がある・
+//     件数とページ番号の制約に反する (countError)
+//   - 打ち切りの前提に反する (unordered を立てる。走査は打ち切らずに末尾まで読む): 更新の時刻が新しい順でない・マージの時刻が
+//     更新の時刻より後
 //
 // 欠けたページを返し続ける応答は読み直しの上限で誤りになる。読む間に一覧が動いた正常な応答は読み直しで通る。
 type listCheck struct {
@@ -363,6 +381,7 @@ type listCheck struct {
 	firstMore   bool // 1 ページ目が続きを示したか
 	prevLen     int  // 直前のページの件数
 	prevUpdated *time.Time
+	unordered   bool // 打ち切りの前提 (更新の新しい順・マージの時刻が更新の時刻以前) に反する PR を見た
 	moved       string
 }
 
@@ -400,6 +419,9 @@ func (c *listCheck) page(n int, pg pullPage) error {
 		}
 		c.total = pg.total
 	}
+	if pg.outside != "" {
+		c.move(n, "%s", pg.outside)
+	}
 	c.read += l
 	for _, p := range pg.list {
 		if c.seen[p.Number] {
@@ -407,13 +429,13 @@ func (c *listCheck) page(n int, pg pullPage) error {
 		}
 		c.seen[p.Number] = true
 		// 更新の時刻での打ち切りは、一覧が更新の新しい順に並び (同じ時刻は並びを問わない)、マージの時刻が更新の時刻より
-		// 後にならないことに頼る。反する並びの後ろには、期間の中の PR が残りうる
+		// 後にならないことに頼る。反する並びの後ろには期間の中の PR が残りうるので、見たら打ち切らない
 		if c.prevUpdated != nil && p.UpdatedAt.After(*c.prevUpdated) {
-			c.move(n, "PR #%d の更新の時刻が前の PR より新しい (更新の新しい順でない)", p.Number)
+			c.unordered = true
 		}
 		c.prevUpdated = p.UpdatedAt
 		if p.MergedAt != nil && p.MergedAt.After(*p.UpdatedAt) {
-			c.move(n, "PR #%d のマージの時刻が更新の時刻より後", p.Number)
+			c.unordered = true
 		}
 	}
 	more := pg.next || c.last > n
@@ -475,7 +497,9 @@ func (c *listCheck) countError(n, l int, more bool) string {
 	return ""
 }
 
-// scanPulls は一覧を先頭から、空のページか更新の時刻が from より前の PR を含むページまで読む (最後のページも含めて返す)。
+// scanPulls は一覧を先頭から、空のページまで読む (最後のページも含めて返す)。打ち切る forge (shape.cutoff) では、更新の時刻が
+// from より前の PR を含むページで止める。ただし、それまでに読んだページに打ち切りの前提に反する PR (listCheck.unordered) があれば
+// 止めない。
 // 続きのページは Link によらず空のページまで読む (forge がページを縮めても、Link を落としても読み進める)。読んだどのページにも
 // listCheck の検査を掛け、空のページで終わるときは、総件数 (X-Total-Count) があれば読んだ PR の数と照らして違えば誤り
 // (Link が落ちて途中の空のページを末尾と読む応答)。更新の時刻で打ち切るときは一覧の残りを読まないので、打ち切るページまでの
@@ -498,6 +522,9 @@ func scanPulls(ctx context.Context, page pageFunc, shape pageShape, from time.Ti
 			}
 			return pages, c.moved, nil
 		}
+		if !shape.cutoff || c.unordered {
+			continue
+		}
 		for _, p := range pg.list {
 			if p.UpdatedAt.Before(from) {
 				return pages, c.moved, nil
@@ -507,8 +534,8 @@ func scanPulls(ctx context.Context, page pageFunc, shape pageShape, from time.Ti
 	return nil, "", fmt.Errorf("PR の一覧が %d ページを超えた", maxPages)
 }
 
-// samePages は同じページを読み直し、どのページも同じかを返す (違えばその理由)。比べるのは、番号と更新の時刻の並びと総件数に
-// 加えて、採用に使う欄 (状態・マージの時刻・基準ブランチ)。読み直したページにも scanPulls と同じ listCheck の検査を掛ける
+// samePages は同じページを読み直し、どのページも同じかを返す (違えばその理由)。比べるのは、ページごとの PR (番号と更新の時刻。
+// ページの中の並びは問わない) と総件数に加えて、採用に使う欄 (状態・マージの時刻・基準ブランチ)。読み直したページにも scanPulls と同じ listCheck の検査を掛ける
 // (誤りは誤り、動いた形は違うと返す)。総件数が同じなら、走査で照らした総件数と読んだ数の一致もそのまま成り立つ。
 func samePages(ctx context.Context, page pageFunc, shape pageShape, pages []pullPage) (string, error) {
 	c := newListCheck(shape)
@@ -524,10 +551,11 @@ func samePages(ctx context.Context, page pageFunc, shape pageShape, pages []pull
 		if c.moved != "" {
 			return "読み直しで " + c.moved, nil
 		}
-		got, want := pg.list, wantPage.list
-		if pg.total != wantPage.total || len(got) != len(want) {
+		if pg.total != wantPage.total || len(pg.list) != len(wantPage.list) {
 			return fmt.Sprintf("読み直しで第 %d ページの件数か総件数が違う", n), nil
 		}
+		// ページの中の並びは問わない (同じ更新の時刻の PR の並びは要求ごとに揺れうる)。ページごとの PR と採用に使う欄を比べる
+		got, want := byNumber(pg.list), byNumber(wantPage.list)
 		for j := range got {
 			a, b := got[j].pr(), want[j].pr()
 			if got[j].Number != want[j].Number || !sameTime(got[j].UpdatedAt, want[j].UpdatedAt) ||
@@ -537,6 +565,13 @@ func samePages(ctx context.Context, page pageFunc, shape pageShape, pages []pull
 		}
 	}
 	return "", nil
+}
+
+// byNumber は PR を番号の順に並べた写し。
+func byNumber(list []pullJSON) []pullJSON {
+	out := slices.Clone(list)
+	slices.SortFunc(out, func(a, b pullJSON) int { return a.Number - b.Number })
+	return out
 }
 
 func sameTime(a, b *time.Time) bool {
@@ -687,7 +722,8 @@ type linkInfo struct {
 	bad        string
 }
 
-// pageLinks は応答の Link ヘッダの rel を全部読む。
+// pageLinks は応答の Link ヘッダの rel を全部読む (RFC 8288 の形: `<URI>; 属性=値` をカンマで並べる)。URI の中と引用符の中の
+// カンマ・セミコロンは区切りにしない (Gitea の ROOT_URL のサブパスに入りうる)。形が読めない Link は bad にする。
 func pageLinks(h http.Header) linkInfo {
 	var li linkInfo
 	set := func(dst *int, rel, ref string) {
@@ -702,19 +738,95 @@ func pageLinks(h http.Header) linkInfo {
 		}
 	}
 	for _, v := range h.Values("Link") {
-		for _, part := range strings.Split(v, ",") {
-			fields := strings.Split(part, ";")
-			for _, attr := range fields[1:] {
-				switch strings.ReplaceAll(strings.TrimSpace(attr), " ", "") {
-				case `rel="next"`, "rel=next":
-					set(&li.next, "next", fields[0])
-				case `rel="last"`, "rel=last":
-					set(&li.last, "last", fields[0])
+		links, ok := splitLinks(v)
+		if !ok {
+			li.bad = "Link の形が読めない"
+			continue
+		}
+		for _, l := range links {
+			for _, rel := range strings.Fields(l.rel) {
+				switch strings.ToLower(rel) {
+				case "next":
+					set(&li.next, "next", "<"+l.uri+">")
+				case "last":
+					set(&li.last, "last", "<"+l.uri+">")
 				}
 			}
 		}
 	}
 	return li
+}
+
+// linkValue は Link の 1 つの項目 (URI と rel の値)。
+type linkValue struct{ uri, rel string }
+
+// splitLinks は Link の値 1 つを項目に分ける。山括弧の中の URI と、引用符の中の属性の値を保つ。形が違えば偽。
+func splitLinks(v string) ([]linkValue, bool) {
+	var out []linkValue
+	i := 0
+	skip := func() {
+		for i < len(v) && (v[i] == ' ' || v[i] == '\t') {
+			i++
+		}
+	}
+	for {
+		skip()
+		for i < len(v) && v[i] == ',' { // 空の項目は飛ばす
+			i++
+			skip()
+		}
+		if i >= len(v) {
+			return out, true
+		}
+		if v[i] != '<' {
+			return nil, false
+		}
+		end := strings.IndexByte(v[i:], '>')
+		if end < 0 {
+			return nil, false
+		}
+		l := linkValue{uri: v[i+1 : i+end]}
+		i += end + 1
+		for {
+			skip()
+			if i >= len(v) || v[i] == ',' {
+				break
+			}
+			if v[i] != ';' {
+				return nil, false
+			}
+			i++
+			skip()
+			start := i
+			for i < len(v) && v[i] != '=' && v[i] != ';' && v[i] != ',' {
+				i++
+			}
+			name := strings.ToLower(strings.TrimSpace(v[start:i]))
+			value := ""
+			if i < len(v) && v[i] == '=' {
+				i++
+				skip()
+				if i < len(v) && v[i] == '"' {
+					q := strings.IndexByte(v[i+1:], '"')
+					if q < 0 {
+						return nil, false
+					}
+					value = v[i+1 : i+1+q]
+					i += q + 2
+				} else {
+					start := i
+					for i < len(v) && v[i] != ';' && v[i] != ',' {
+						i++
+					}
+					value = strings.TrimSpace(v[start:i])
+				}
+			}
+			if name == "rel" && l.rel == "" {
+				l.rel = value
+			}
+		}
+		out = append(out, l)
+	}
 }
 
 // linkPage は Link の `<URL>` の page の値を読む (1 以上の整数のときだけ)。
@@ -788,7 +900,7 @@ func (g *GitHub) MergedPulls(ctx context.Context, repo, base string, from, to ti
 	return mergedPulls(ctx, func(ctx context.Context, n int) (pullPage, error) {
 		q := url.Values{"state": {"closed"}, "base": {base}, "sort": {"updated"}, "direction": {"desc"}, "page": {strconv.Itoa(n)}, "per_page": {strconv.Itoa(githubPage)}}
 		return readPulls(ctx, g.h, fmt.Sprintf("/repos/%s/%s/pulls", owner, name), q)
-	}, pageShape{want: githubPage, full: true}, base, from, to)
+	}, pageShape{want: githubPage, full: true, cutoff: true}, base, from, to)
 }
 
 func (g *GitHub) PullFiles(ctx context.Context, repo string, number int) ([]string, error) {

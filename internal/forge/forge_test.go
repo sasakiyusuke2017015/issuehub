@@ -384,10 +384,9 @@ func TestMalformedResponsesAreErrors(t *testing.T) {
 		"知らない状態":    editItems(func(m map[string]any) { m["state"] = "draft" }),
 		"更新の時刻が無い":  editItems(func(m map[string]any) { delete(m, "updated_at") }),
 		"基準ブランチが無い": editItems(func(m map[string]any) { delete(m, "base") }),
-		"マージ済みでマージの時刻が無い":   editItems(func(m map[string]any) { m["merged"], m["merged_at"] = true, nil }),
-		"閉じた PR の一覧に開いた PR": editItems(func(m map[string]any) { m["state"], m["merged"], m["merged_at"] = "open", false, nil }),
-		"開いているのにマージの時刻":     editItems(func(m map[string]any) { m["state"] = "open"; delete(m, "merged") }),
-		"マージしていないのにマージの時刻":  editItems(func(m map[string]any) { m["merged"] = false }),
+		"マージ済みでマージの時刻が無い":  editItems(func(m map[string]any) { m["merged"], m["merged_at"] = true, nil }),
+		"開いているのにマージの時刻":    editItems(func(m map[string]any) { m["state"] = "open"; delete(m, "merged") }),
+		"マージしていないのにマージの時刻": editItems(func(m map[string]any) { m["merged"] = false }),
 		// Gitea (50 件ずつ・3 ページ) は 2 ページ目にも続きがある。GitHub (100 件ずつ・2 ページ) は 1 ページ目が続きを示し、2 ページ目が最後
 		"空の配列": raw("[]"),
 	}
@@ -1025,5 +1024,70 @@ func TestOversizeBodyIsError(t *testing.T) {
 	defer srv.Close()
 	if got, err := forge.NewGitea(srv.URL, "", nil).PullFiles(ctx, "o/r", 1); err == nil || !strings.Contains(err.Error(), "大きすぎる") {
 		t.Errorf("上限を超えた本文: %v %v", got, err)
+	}
+}
+
+// 閉じた PR の一覧に開いた PR が 1 回だけ入る応答 (Gitea が閉じた PR を選んだ後、状態を引く前に開き直された) は、一覧の全体を
+// 読み直して受ける。同じ形が続けば誤り (R-new24 の B3)。GitHub で求めた base と違う PR も同じ。
+func TestListOutsideRequestIsRetried(t *testing.T) {
+	from := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	to := from.Add(30 * 24 * time.Hour)
+	reopen := editItems(func(m map[string]any) { m["state"], m["merged"], m["merged_at"] = "open", false, nil })
+	otherBase := editItems(func(m map[string]any) { m["base"] = map[string]any{"ref": "release/1"} })
+	for name, c := range clients(t) {
+		for i := 1; i <= 120; i++ {
+			at := from.Add(time.Duration(i) * time.Hour)
+			c.srv.Put("o/r", forgetest.PR{Number: i, State: "closed", MergedAt: &at})
+		}
+		cases := map[string]func([]byte) []byte{"開いた PR": reopen}
+		if name == "github" {
+			cases["別の base"] = otherBase
+		}
+		for cname, fn := range cases {
+			c.srv.Rewrite(page2("/pulls?"), fn)
+			if got, err := c.client.MergedPulls(ctx, "o/r", "main", from, to); err != nil || len(got) != 120 {
+				t.Errorf("%s: %sが 1 回だけ: %d 件 %v", name, cname, len(got), err)
+			}
+			for range 10 {
+				c.srv.Rewrite(page2("/pulls?"), fn)
+			}
+			if got, err := c.client.MergedPulls(ctx, "o/r", "main", from, to); err == nil {
+				t.Errorf("%s: %sが続く: 誤りにならず %d 件", name, cname, len(got))
+			}
+			c.srv.DropRewrites()
+		}
+	}
+}
+
+// Link の URI の中のカンマ・セミコロン (Gitea の ROOT_URL のサブパス) と、引用符の中のカンマ・セミコロンを区切りに読まず、
+// 複数ページの一覧と変更ファイルを読める (R-new24 の B2)。
+func TestLinkWithSeparatorsInURI(t *testing.T) {
+	from := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	to := from.Add(30 * 24 * time.Hour)
+	for _, prefix := range []string{"https://forge.example/git,team", "https://forge.example/git;team", "https://forge.example/a,b;c"} {
+		for name, c := range clients(t) {
+			for i := 1; i <= 250; i++ {
+				at := from.Add(time.Duration(i) * time.Hour)
+				c.srv.Put("o/r", forgetest.PR{Number: i, State: "closed", MergedAt: &at})
+			}
+			files := []string{}
+			for i := 0; i < 230; i++ {
+				files = append(files, fmt.Sprintf("f%03d", i))
+			}
+			c.srv.Put("o/r", forgetest.PR{Number: 300, State: "open", Files: files})
+			c.srv.EditHeader = func(_ string, _ int, h http.Header) {
+				if v := h.Get("Link"); v != "" {
+					v = strings.ReplaceAll(v, "<", "<"+prefix)
+					v = strings.ReplaceAll(v, `rel="next"`, `rel="next"; title="次, のページ; です"`)
+					h.Set("Link", v)
+				}
+			}
+			if got, err := c.client.MergedPulls(ctx, "o/r", "main", from, to); err != nil || len(got) != 250 {
+				t.Errorf("%s %s 一覧: %d 件 %v", name, prefix, len(got), err)
+			}
+			if got, err := c.client.PullFiles(ctx, "o/r", 300); err != nil || len(got) != 230 {
+				t.Errorf("%s %s 変更ファイル: %d 件 %v", name, prefix, len(got), err)
+			}
+		}
 	}
 }

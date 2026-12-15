@@ -822,3 +822,38 @@ func TestCutoffPageGapIsNotTaken(t *testing.T) {
 		})
 	}
 }
+
+// Gitea の手で push したマージは、マージの時刻にコミットの作者の時刻を使うので、マージの時刻が更新の時刻より後の正当な PR がある。
+// その PR の更新の時刻が期間より前でも (更新の時刻で打ち切る境目より後ろのページにいても)、マージの時刻が期間の中なら取り、
+// ほかの期間の中の PR と一緒に期間を取り終える (R-new24 の B1)。
+func TestGiteaManualMergeBeyondCutoff(t *testing.T) {
+	e := newEnv(t)
+	e.project(t, "p", "gitea", "o/r")
+	plan := e.addPlan(t, "p", planBody("2026-11-01 10:00 JST", filesSection, "| PR | PR 1 | 試しの実装 | 未着手 | — |\n"))
+	inRange := time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC)
+	older := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
+	target := []string{"web/a.go", "web/b.go", "web/c.go"}
+	for i := 1; i <= 120; i++ {
+		at := inRange.Add(-time.Duration(i) * time.Minute)
+		if i > 60 {
+			at = older.Add(-time.Duration(i) * time.Minute)
+		}
+		files := []string{"other.go"}
+		if i == 60 {
+			files = target
+		}
+		e.gitea.Put("o/r", forgetest.PR{Number: i, State: "closed", MergedAt: &at, Files: files})
+	}
+	// 作者の時計が進んでいた手で push したマージ: マージの時刻は期間の中、更新の時刻は一番古い (3 ページ目)
+	merged, updated := inRange.Add(-30*time.Second), older.Add(-1000*time.Minute)
+	e.gitea.Put("o/r", forgetest.PR{Number: 500, State: "closed", MergedAt: &merged, UpdatedAt: updated, Files: target})
+	if rep := e.sync(t, "p", false); rep.FailedRanges != 0 || rep.Ranges != 1 {
+		t.Fatalf("照会 = %+v", rep)
+	}
+	a, b := e.suspects(t, "p")
+	for _, n := range []int{60, 500} {
+		if !hasSuspect(a, "overlap", plan, n) || !hasSuspect(b, "overlap", plan, n) {
+			t.Fatalf("#%d が候補に無い: %+v %+v", n, a, b)
+		}
+	}
+}
