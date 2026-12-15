@@ -1,6 +1,7 @@
 package forge_test
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -8,7 +9,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -380,7 +384,10 @@ func TestMalformedResponsesAreErrors(t *testing.T) {
 		"知らない状態":    editItems(func(m map[string]any) { m["state"] = "draft" }),
 		"更新の時刻が無い":  editItems(func(m map[string]any) { delete(m, "updated_at") }),
 		"基準ブランチが無い": editItems(func(m map[string]any) { delete(m, "base") }),
-		"マージ済みでマージの時刻が無い": editItems(func(m map[string]any) { m["merged"], m["merged_at"] = true, nil }),
+		"マージ済みでマージの時刻が無い":   editItems(func(m map[string]any) { m["merged"], m["merged_at"] = true, nil }),
+		"閉じた PR の一覧に開いた PR": editItems(func(m map[string]any) { m["state"], m["merged"], m["merged_at"] = "open", false, nil }),
+		"開いているのにマージの時刻":     editItems(func(m map[string]any) { m["state"] = "open"; delete(m, "merged") }),
+		"マージしていないのにマージの時刻":  editItems(func(m map[string]any) { m["merged"] = false }),
 		// Gitea (50 件ずつ・3 ページ) は 2 ページ目にも続きがある。GitHub (100 件ずつ・2 ページ) は 1 ページ目が続きを示し、2 ページ目が最後
 		"空の配列": raw("[]"),
 	}
@@ -393,7 +400,10 @@ func TestMalformedResponsesAreErrors(t *testing.T) {
 		"状態が空":      editObject(func(m map[string]any) { m["state"] = "" }),
 		"知らない状態":    editObject(func(m map[string]any) { m["state"] = "merged" }),
 		"基準ブランチが無い": editObject(func(m map[string]any) { delete(m, "base") }),
-		"マージ済みでマージの時刻が無い": editObject(func(m map[string]any) { m["merged_at"] = nil }),
+		"マージ済みでマージの時刻が無い":  editObject(func(m map[string]any) { m["merged_at"] = nil }),
+		"開いているのにマージの時刻":    editObject(func(m map[string]any) { m["state"] = "open"; delete(m, "merged") }),
+		"開いているのにマージ済み":     editObject(func(m map[string]any) { m["state"] = "open" }),
+		"マージしていないのにマージの時刻": editObject(func(m map[string]any) { m["merged"] = false }),
 	}
 	fileCases := map[string]func([]byte) []byte{
 		"null":     raw("null"),
@@ -413,7 +423,7 @@ func TestMalformedResponsesAreErrors(t *testing.T) {
 			files = append(files, fmt.Sprintf("f%03d", i))
 		}
 		at := from.Add(time.Hour)
-		c.srv.Put("o/r", forgetest.PR{Number: 200, State: "closed", MergedAt: &at, Files: files, UpdatedAt: from.Add(-time.Hour)})
+		c.srv.Put("o/r", forgetest.PR{Number: 200, State: "closed", MergedAt: &at, Files: files})
 		for cname, fn := range listCases {
 			c.srv.Rewrite(page2("/pulls?"), fn)
 			if got, err := c.client.MergedPulls(ctx, "o/r", "main", from, to); err == nil {
@@ -794,5 +804,226 @@ func TestCutoffPageClues(t *testing.T) {
 		if !c.ok && err == nil {
 			t.Errorf("%s: 誤りにならず %d 本", name, len(got))
 		}
+	}
+}
+
+// TestPagingContradictionsAreMoved は、ページの続きの情報 (Link)・総件数 (X-Total-Count)・ページの件数が互いに食い違う応答を、
+// 打ち切るページでも見逃さず、同じ応答が続けば誤りにすることを確かめる (R-new22 の B1 の表の 5 行と、その仲間)。
+// 実在の forge が返す形 (Gitea の縮んだページ・Gitea の prev と first・見出しの無い応答・件数がページの倍数・同じ時刻の並び) は読める。
+func TestPagingContradictionsAreMoved(t *testing.T) {
+	from := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	to := from.Add(60 * 24 * time.Hour)
+	// linkTo は要求の URI の page を p にした URL
+	linkTo := func(uri string, p int) string {
+		u, err := url.Parse(uri)
+		if err != nil {
+			t.Fatal(err)
+		}
+		q := u.Query()
+		q.Set("page", strconv.Itoa(p))
+		u.RawQuery = q.Encode()
+		return "https://forge.example" + u.String()
+	}
+	// links は rel と行き先のページの組から Link の値を作る
+	links := func(uri string, rels ...any) string {
+		parts := []string{}
+		for i := 0; i+1 < len(rels); i += 2 {
+			switch p := rels[i+1].(type) {
+			case int:
+				parts = append(parts, fmt.Sprintf(`<%s>; rel="%s"`, linkTo(uri, p), rels[i]))
+			case string:
+				parts = append(parts, fmt.Sprintf(`<%s>; rel="%s"`, p, rels[i]))
+			}
+		}
+		return strings.Join(parts, ", ")
+	}
+	// onList は一覧の第 page ページの見出しを fn で書き換える
+	onList := func(page int, fn func(uri string, h http.Header)) func(s *forgetest.Server) {
+		return func(s *forgetest.Server) {
+			s.EditHeader = func(uri string, p int, h http.Header) {
+				if strings.Contains(uri, "/pulls?") && p == page {
+					fn(uri, h)
+				}
+			}
+		}
+	}
+	// grow は一覧の第 page ページの末尾に、末尾と同じ時刻の別の番号の PR を 1 本足す (走査と読み直しの全部で)
+	grow := func(page int) func(s *forgetest.Server) {
+		re := regexp.MustCompile(fmt.Sprintf(`[?&]page=%d(&|$)`, page))
+		return func(s *forgetest.Server) {
+			for range 10 {
+				s.Rewrite(func(uri string) bool { return strings.Contains(uri, "/pulls?") && re.MatchString(uri) }, func(b []byte) []byte {
+					var l []map[string]any
+					if err := json.Unmarshal(b, &l); err != nil || len(l) == 0 {
+						return b
+					}
+					extra := map[string]any{}
+					for k, v := range l[len(l)-1] {
+						extra[k] = v
+					}
+					extra["number"] = 9999
+					out, _ := json.Marshal(append(l, extra))
+					return out
+				})
+			}
+		}
+	}
+	both := func(fs ...func(s *forgetest.Server)) func(s *forgetest.Server) {
+		return func(s *forgetest.Server) {
+			for _, f := range fs {
+				f(s)
+			}
+		}
+	}
+	extraTotal := func(n int) func(s *forgetest.Server) { return func(s *forgetest.Server) { s.ExtraTotal = n } }
+	for name, c := range map[string]struct {
+		kind    string
+		prs     int // 閉じた PR の数。番号の小さい順に更新が新しい
+		inRange int // 期間の中にマージされた PR の数 (残りは from より前。0 なら全部)
+		same    bool
+		setup   func(s *forgetest.Server)
+		ok      bool
+	}{
+		// 表の 1 行目: 続きがあるのに総件数を読み終えた
+		"表1 Gitea: 50 本・総件数 50・rel=next は第 2 ページ": {kind: "gitea", prs: 100, inRange: 30, setup: extraTotal(-50)},
+		"表1 Gitea: 50 本・総件数 50・rel=last だけ第 2 ページ": {kind: "gitea", prs: 100, inRange: 30, setup: both(extraTotal(-50), onList(1, func(uri string, h http.Header) {
+			h.Set("Link", links(uri, "last", 2))
+		}))},
+		// 表の 2 行目: 総件数を 1 ページ目の件数で数えたページ数が rel=last より少ない (と、あふれる大きさの総件数)
+		"表2 Gitea: 50 本・総件数 70・rel=last は第 3 ページ": {kind: "gitea", prs: 150, inRange: 30, setup: extraTotal(-80)},
+		"表2 Gitea: 総件数が int の上限": {kind: "gitea", prs: 150, inRange: 30, setup: func(s *forgetest.Server) {
+			s.EditHeader = func(uri string, p int, h http.Header) { h.Set("X-Total-Count", "9223372036854775807") }
+		}},
+		// 表の 3 行目: rel=last どうしの食い違い
+		"表3 GitHub: rel=last が第 2 ページから第 3 ページに変わる": {kind: "github", prs: 300, inRange: 150, setup: onList(1, func(uri string, h http.Header) {
+			h.Set("Link", links(uri, "next", 2, "last", 2))
+		})},
+		"表3 GitHub: 1 つの応答に食い違う rel=last が 2 つ": {kind: "github", prs: 300, inRange: 50, setup: onList(1, func(uri string, h http.Header) {
+			h.Set("Link", links(uri, "next", 2, "last", 3, "last", 4))
+		})},
+		"表3 GitHub: 中身のあるページの rel=last が前のページ": {kind: "github", prs: 300, inRange: 150, setup: onList(2, func(uri string, h http.Header) {
+			h.Set("Link", links(uri, "last", 1))
+		})},
+		"表3 GitHub: rel=last がこのページなのに rel=next もある": {kind: "github", prs: 300, inRange: 150, setup: onList(2, func(uri string, h http.Header) {
+			h.Set("Link", links(uri, "next", 3, "last", 2))
+		})},
+		// 表の 4 行目: rel=next の行き先と、読めない rel=last
+		"表4 GitHub: rel=next の行き先が第 3 ページ": {kind: "github", prs: 300, inRange: 50, setup: onList(1, func(uri string, h http.Header) {
+			h.Set("Link", links(uri, "next", 3, "last", 3))
+		})},
+		"表4 GitHub: rel=last の page が読めない": {kind: "github", prs: 300, inRange: 50, setup: onList(1, func(uri string, h http.Header) {
+			h.Set("Link", links(uri, "next", 2, "last", strings.Replace(linkTo(uri, 3), "page=3", "page=abc", 1)))
+		})},
+		// 表の 5 行目: 要求した件数より多いページ
+		"表5 GitHub: 要求した 100 件に 101 本": {kind: "github", prs: 300, inRange: 50, setup: grow(1)},
+		"表5 Gitea: 要求した 50 件に 51 本":    {kind: "gitea", prs: 150, inRange: 30, setup: both(grow(1), extraTotal(1))},
+		// 実在の forge が返す形
+		"Gitea: 30 件に縮んだページで打ち切る":        {kind: "gitea", prs: 100, inRange: 50, setup: func(s *forgetest.Server) { s.MaxPage = 30 }, ok: true},
+		"Gitea: 30 件に縮んだページの最後のページで打ち切る": {kind: "gitea", prs: 100, inRange: 95, setup: func(s *forgetest.Server) { s.MaxPage = 30 }, ok: true},
+		"Gitea: 30 件に縮んだページを空のページまで読む":   {kind: "gitea", prs: 100, setup: func(s *forgetest.Server) { s.MaxPage = 30 }, ok: true},
+		"Gitea: 件数がページの倍数 (空のページまで読む)":   {kind: "gitea", prs: 100, ok: true},
+		"GitHub: 件数がページの倍数 (空のページまで読む)":  {kind: "github", prs: 200, ok: true},
+		"Gitea: 閉じた PR が無い":              {kind: "gitea", ok: true},
+		"GitHub: 閉じた PR が無い":             {kind: "github", ok: true},
+		"Gitea: どの PR も同じ時刻":             {kind: "gitea", prs: 120, same: true, ok: true},
+		"GitHub: どの PR も同じ時刻":            {kind: "github", prs: 250, same: true, ok: true},
+		"Gitea: 見出し (Link・総件数) が無い": {kind: "gitea", prs: 120, inRange: 70, setup: func(s *forgetest.Server) {
+			s.EditHeader = func(_ string, _ int, h http.Header) { h.Del("Link"); h.Del("X-Total-Count") }
+		}, ok: true},
+		"Gitea: Link に prev と first も並ぶ (実在の形)": {kind: "gitea", prs: 150, inRange: 120, setup: func(s *forgetest.Server) {
+			s.EditHeader = func(uri string, p int, h http.Header) {
+				if p > 1 {
+					h.Add("Link", links(uri, "first", 1, "prev", p-1))
+				}
+			}
+		}, ok: true},
+	} {
+		srv := forgetest.New(t, c.kind)
+		var client forge.Client = forge.NewGitea(srv.URL, "", nil)
+		if c.kind == "github" {
+			client = forge.NewGitHub(srv.URL, "", nil)
+		}
+		inRange := cmp.Or(c.inRange, c.prs)
+		for i := 1; i <= c.prs; i++ {
+			at := from.Add(time.Duration(inRange-i)*time.Hour + 30*time.Minute)
+			if c.same {
+				at = from.Add(time.Hour)
+			}
+			srv.Put("o/r", forgetest.PR{Number: i, State: "closed", MergedAt: &at})
+		}
+		if c.setup != nil {
+			c.setup(srv)
+		}
+		got, err := client.MergedPulls(ctx, "o/r", "main", from, to)
+		if c.ok && (err != nil || len(got) != inRange) {
+			t.Errorf("%s: 読めるはず: %d 本 %v", name, len(got), err)
+		}
+		if !c.ok && err == nil {
+			t.Errorf("%s: 誤りにならず %d 本", name, len(got))
+		}
+	}
+}
+
+// 一覧が要求した条件 (GitHub の base) に反する要素を返したら、対象の PR が別のものに置き換わっても取れたと扱わずに誤りにする。
+// Gitea の一覧は base を求めずに読み、別の基準ブランチの PR を手元で落とす。
+func TestListOutsideRequestedBase(t *testing.T) {
+	from := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	to := from.Add(30 * 24 * time.Hour)
+	for name, c := range clients(t) {
+		for i := 1; i <= 120; i++ {
+			at := from.Add(time.Duration(i) * time.Hour)
+			c.srv.Put("o/r", forgetest.PR{Number: i, State: "closed", MergedAt: &at})
+		}
+		for range 6 { // 走査と読み直しの全部
+			c.srv.Rewrite(page2("/pulls?"), editItems(func(m map[string]any) { m["base"] = map[string]any{"ref": "release/1"} }))
+		}
+		got, err := c.client.MergedPulls(ctx, "o/r", "main", from, to)
+		switch name {
+		case "github":
+			if err == nil {
+				t.Errorf("github: base=main を求めて別の基準ブランチの PR を受けた: %d 本", len(got))
+			}
+		case "gitea":
+			if err != nil || len(got) != 119 {
+				t.Errorf("gitea: 別の基準ブランチの PR を手元で落とすはず: %d 本 %v", len(got), err)
+			}
+		}
+	}
+}
+
+// GitHub の変更ファイルの一覧に総件数 (X-Total-Count) が付いていたら、changed_files に加えてそれとも照らす (R-new22 の N1)。
+func TestGitHubFilesTotalHeader(t *testing.T) {
+	for total, ok := range map[string]bool{"2": false, "1": true} {
+		srv := forgetest.New(t, "github")
+		srv.Put("o/r", forgetest.PR{Number: 200, State: "open", Files: []string{"a.go"}})
+		srv.EditHeader = func(uri string, _ int, h http.Header) {
+			if strings.Contains(uri, "/files") {
+				h.Set("X-Total-Count", total)
+			}
+		}
+		got, err := forge.NewGitHub(srv.URL, "", nil).PullFiles(ctx, "o/r", 200)
+		if ok && (err != nil || len(got) != 1) {
+			t.Errorf("総件数 %s: 読めるはず: %v %v", total, got, err)
+		}
+		if !ok && err == nil {
+			t.Errorf("総件数 %s: 誤りにならず %v", total, got)
+		}
+	}
+}
+
+// 200 の応答の本文が上限 (64 MiB) を超えたら、上限までの部分が JSON として読めても取得の誤りにする (R-new22 の N2)。
+func TestOversizeBodyIsError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-Total-Count", "0")
+		w.Write([]byte("[]"))
+		pad := bytes.Repeat([]byte(" "), 1<<20)
+		for range 64 {
+			w.Write(pad)
+		}
+		w.Write([]byte("x"))
+	}))
+	defer srv.Close()
+	if got, err := forge.NewGitea(srv.URL, "", nil).PullFiles(ctx, "o/r", 1); err == nil || !strings.Contains(err.Error(), "大きすぎる") {
+		t.Errorf("上限を超えた本文: %v %v", got, err)
 	}
 }

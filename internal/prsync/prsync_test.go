@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"regexp"
 	"strings"
 	"sync"
@@ -718,14 +719,70 @@ func TestLateClosedReplyDoesNotUndoMerged(t *testing.T) {
 	}
 }
 
-// 更新の時刻で打ち切るページが欠けている (続きを示すのに埋まっていない・Gitea で最後のページなのに総件数に足りない) 応答では、
-// 期間を保存せず、候補も出さない。欠けが直った次の照会で取り直す。
+// 更新の時刻で打ち切るページの応答が食い違う (続きを示すのに埋まっていない・Gitea で最後のページなのに総件数に足りない・
+// 続きがあるのに総件数を読み終えた (R-new22 の B1)・読み直しで採用に使う欄が変わる (B4)) 照会では、期間を保存せず、候補も出さない。
+// 食い違いが直った次の照会で取り直す。
 func TestCutoffPageGapIsNotTaken(t *testing.T) {
-	for _, c := range []struct {
+	onPage := func(n int) func(u string) bool {
+		re := regexp.MustCompile(fmt.Sprintf(`[?&]page=%d(&|$)`, n))
+		return func(u string) bool { return strings.Contains(u, "/pulls?") && re.MatchString(u) }
+	}
+	// keepLast は 2 ページ目を、走査と読み直しの全部で末尾の (from より古い) 1 本だけにする
+	keepLast := func(srv *forgetest.Server, _ int) {
+		for range 6 {
+			srv.Rewrite(onPage(2), func(b []byte) []byte {
+				var l []json.RawMessage
+				if err := json.Unmarshal(b, &l); err != nil || len(l) == 0 {
+					return b
+				}
+				out, _ := json.Marshal(l[len(l)-1:])
+				return out
+			})
+		}
+	}
+	// unmergeOnScan は、target のいるページを、走査ではマージしていない閉じた PR に、読み直しでは元のマージ済みにする
+	unmergeOnScan := func(page int) func(srv *forgetest.Server, target int) {
+		return func(srv *forgetest.Server, target int) {
+			for range 3 {
+				srv.Rewrite(onPage(page), func(b []byte) []byte {
+					var l []map[string]any
+					if err := json.Unmarshal(b, &l); err != nil {
+						return b
+					}
+					for _, m := range l {
+						if n, _ := m["number"].(float64); int(n) == target {
+							m["merged_at"] = nil
+							if _, ok := m["merged"]; ok {
+								m["merged"] = false
+							}
+						}
+					}
+					out, _ := json.Marshal(l)
+					return out
+				})
+				srv.Rewrite(onPage(page), func(b []byte) []byte { return b })
+			}
+		}
+	}
+	for name, c := range map[string]struct {
 		kind         string
 		prs, inRange int
-	}{{"github", 250, 150}, {"gitea", 70, 60}} {
-		t.Run(c.kind, func(t *testing.T) {
+		setup        func(srv *forgetest.Server, target int)
+	}{
+		"github 打ち切るページの欠け": {"github", 250, 150, keepLast},
+		"gitea 打ち切るページの欠け":  {"gitea", 70, 60, keepLast},
+		"gitea 続きがあるのに総件数を読み終えた": {"gitea", 100, 30, func(srv *forgetest.Server, _ int) {
+			// 一覧の総件数だけを 1 ページ目の 50 本にする (変更ファイルの総件数はそのまま)
+			srv.EditHeader = func(uri string, _ int, h http.Header) {
+				if strings.Contains(uri, "/pulls?") {
+					h.Set("X-Total-Count", "50")
+				}
+			}
+		}},
+		"github 読み直しでマージ済みになる": {"github", 250, 150, unmergeOnScan(2)},
+		"gitea 読み直しでマージ済みになる":  {"gitea", 70, 60, unmergeOnScan(2)},
+	} {
+		t.Run(name, func(t *testing.T) {
 			e := newEnv(t)
 			srv := map[string]*forgetest.Server{"gitea": e.gitea, "github": e.github}[c.kind]
 			e.project(t, "p", c.kind, "o/r")
@@ -738,37 +795,24 @@ func TestCutoffPageGapIsNotTaken(t *testing.T) {
 					at = older.Add(-time.Duration(i) * time.Minute)
 				}
 				files := []string{"other.go"}
-				if i == c.inRange { // 2 ページ目にいる期間の中の PR。打ち切るページの欠けで抜ける
+				if i == c.inRange { // 打ち切るページにいる期間の中の PR。応答の食い違いで抜ける
 					files = []string{"web/a.go", "web/b.go", "web/c.go"}
 				}
 				srv.Put("o/r", forgetest.PR{Number: i, State: "closed", MergedAt: &at, Files: files})
 			}
-			// 2 ページ目を、走査と読み直しの全部で末尾の (from より古い) 1 本だけにする
-			page2 := func(u string) bool {
-				return strings.Contains(u, "/pulls?") && regexp.MustCompile(`[?&]page=2(&|$)`).MatchString(u)
-			}
-			keepLast := func(b []byte) []byte {
-				var l []json.RawMessage
-				if err := json.Unmarshal(b, &l); err != nil || len(l) == 0 {
-					return b
-				}
-				out, _ := json.Marshal(l[len(l)-1:])
-				return out
-			}
-			for range 6 {
-				srv.Rewrite(page2, keepLast)
-			}
+			c.setup(srv, c.inRange)
 			_, prVersion := e.versions(t, "p")
 			if rep := e.sync(t, "p", false); rep.FailedRanges != 1 || rep.Ranges != 0 {
 				t.Fatalf("照会 = %+v", rep)
 			}
 			if _, pv := e.versions(t, "p"); pv != prVersion {
-				t.Fatalf("欠けたページの応答で prVersion %d → %d", prVersion, pv)
+				t.Fatalf("食い違う応答で prVersion %d → %d", prVersion, pv)
 			}
 			if a, _ := e.suspects(t, "p"); len(a) != 0 {
-				t.Fatalf("欠けたページの応答で候補: %+v", a)
+				t.Fatalf("食い違う応答で候補: %+v", a)
 			}
 			srv.DropRewrites()
+			srv.EditHeader = nil
 			if rep := e.sync(t, "p", false); rep.FailedRanges != 0 || rep.Ranges != 1 {
 				t.Fatalf("取り直し = %+v", rep)
 			}

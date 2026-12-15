@@ -97,9 +97,13 @@ func (h httpDo) get(ctx context.Context, path string, q url.Values, want byte, v
 		io.Copy(io.Discard, io.LimitReader(res.Body, 1<<20))
 		return nil, fmt.Errorf("forge の API が %d を返した (%s)", res.StatusCode, path)
 	}
-	body, err := io.ReadAll(io.LimitReader(res.Body, 64<<20))
+	body, err := io.ReadAll(io.LimitReader(res.Body, maxBody+1))
 	if err != nil {
 		return nil, fmt.Errorf("forge の API の応答が途中で切れた (%s): %w", path, err)
+	}
+	// 上限で切った本文が JSON として読めると、残りを読まないまま取れたと扱う
+	if len(body) > maxBody {
+		return nil, fmt.Errorf("forge の API の応答が大きすぎる (%s): %d バイトを超えた", path, maxBody)
 	}
 	if t := bytes.TrimLeft(body, " \t\r\n"); len(t) == 0 || t[0] != want {
 		return nil, fmt.Errorf("forge の API の応答の形が違う (%s): %s を待った", path, shapeName(want))
@@ -109,6 +113,9 @@ func (h httpDo) get(ctx context.Context, path string, q url.Values, want byte, v
 	}
 	return res.Header, nil
 }
+
+// maxBody は forge の 200 の応答の本文の上限。
+const maxBody = 64 << 20
 
 func shapeName(want byte) string {
 	if want == '[' {
@@ -132,7 +139,7 @@ func dotSegment(s string) bool { return s == "." || s == ".." }
 type pullJSON struct {
 	Number    int        `json:"number"`
 	State     string     `json:"state"`
-	Merged    bool       `json:"merged"`
+	Merged    *bool      `json:"merged"` // GitHub の一覧は省く
 	MergedAt  *time.Time `json:"merged_at"`
 	UpdatedAt *time.Time `json:"updated_at"`
 	Head      struct {
@@ -153,8 +160,12 @@ func (p pullJSON) check(listed bool) error {
 		return fmt.Errorf("PR #%d の状態 %q を知らない", p.Number, p.State)
 	case p.Base.Ref == "":
 		return fmt.Errorf("PR #%d の基準ブランチが無い", p.Number)
-	case p.Merged && p.MergedAt == nil:
+	case p.Merged != nil && *p.Merged && p.MergedAt == nil:
 		return fmt.Errorf("PR #%d はマージ済みなのにマージの時刻が無い", p.Number)
+	case p.Merged != nil && !*p.Merged && p.MergedAt != nil:
+		return fmt.Errorf("PR #%d はマージしていないのにマージの時刻がある", p.Number)
+	case p.State == "open" && (p.MergedAt != nil || (p.Merged != nil && *p.Merged)):
+		return fmt.Errorf("PR #%d は開いているのにマージ済み", p.Number)
 	case listed && p.UpdatedAt == nil:
 		return fmt.Errorf("PR #%d の更新の時刻が無い", p.Number)
 	}
@@ -179,10 +190,11 @@ func readPull(ctx context.Context, h httpDo, path string, number int) (PR, error
 // pullPage は閉じた PR の一覧の 1 ページと、応答が続きのページを示したか (Link の rel="next") と、応答の総件数
 // (Gitea の X-Total-Count。返さない forge では -1)。
 type pullPage struct {
-	list  []pullJSON
-	next  bool
-	last  int // Link の rel="last" のページ番号 (無ければ 0)
-	total int
+	list    []pullJSON
+	next    bool
+	last    int // Link の rel="last" のページ番号 (無ければ 0)
+	total   int
+	linkBad string // Link が読めない・それ自身やページ番号と食い違う理由 (空なら食い違わない。linkError)
 }
 
 // pageFunc は閉じた PR の一覧の n ページ目 (1 から) を読む。
@@ -199,13 +211,21 @@ func readPulls(ctx context.Context, h httpDo, path string, q url.Values) (pullPa
 		if err := p.check(true); err != nil {
 			return pullPage{}, fmt.Errorf("forge の API の応答の形が違う (%s 第 %s ページ): %w", path, q.Get("page"), err)
 		}
+		// 要求した条件 (閉じた PR・基準ブランチ) に反する要素を受けると、対象の PR が別のものに置き換わっても取れたと扱う
+		if want := q.Get("state"); want != "" && p.State != want {
+			return pullPage{}, fmt.Errorf("forge の API の応答の形が違う (%s 第 %s ページ): state=%s を求めて PR #%d の状態が %q", path, q.Get("page"), want, p.Number, p.State)
+		}
+		if want := q.Get("base"); want != "" && p.Base.Ref != want {
+			return pullPage{}, fmt.Errorf("forge の API の応答の形が違う (%s 第 %s ページ): base=%s を求めて PR #%d の基準ブランチが %q", path, q.Get("page"), want, p.Number, p.Base.Ref)
+		}
 	}
 	total, err := totalCount(header)
 	if err != nil {
 		return pullPage{}, fmt.Errorf("forge の API の応答の形が違う (%s 第 %s ページ): %w", path, q.Get("page"), err)
 	}
-	next, last := pageLinks(header)
-	return pullPage{list: list, next: next, last: last, total: total}, nil
+	n, _ := strconv.Atoi(q.Get("page"))
+	li := pageLinks(header)
+	return pullPage{list: list, next: li.next > 0, last: li.last, total: total, linkBad: linkError(n, len(list), li)}, nil
 }
 
 // totalCount は応答の X-Total-Count (Gitea の総件数) を読む。無ければ -1 (手がかりなし)。あるのに 0 以上の整数でなければ誤り。
@@ -226,28 +246,6 @@ func totalCount(h http.Header) (int, error) {
 type pagingClues struct {
 	prevNext bool
 	maxLast  int
-	firstLen int // 1 ページ目の件数 (pageLen が覚える)
-	prevLen  int // 直前のページの件数
-}
-
-// pageLen は PR の一覧のページ n の件数 l を照らす。forge はページの件数を縮めるときもどのページも同じ件数に縮める
-// (Gitea の MAX_RESPONSE_ITEMS。GitHub は縮めない) ので、続きのある (次のページに PR がある) ページはどれも 1 ページ目と同じ
-// 件数になる。1 ページ目より少ないページの後に PR が続く・1 ページ目より多いページは、ページの中身が欠けた応答か、読む間に
-// 一覧が動いた応答 (呼ぶ側が読み直す)。
-// 最後のページの欠けはここでは分からない (Gitea は総件数で照らす。GitHub の一覧には件数の手がかりが無い)。
-func (c *pagingClues) pageLen(what string, n, l int) error {
-	defer func() { c.prevLen = l }()
-	if n == 1 {
-		c.firstLen = l
-		return nil
-	}
-	if l > c.firstLen {
-		return fmt.Errorf("forge の API の応答の形が違う (%s 第 %d ページ): 1 ページ目 (%d 件) より多い %d 件", what, n, c.firstLen, l)
-	}
-	if l > 0 && c.prevLen != c.firstLen {
-		return fmt.Errorf("forge の API の応答の形が違う (%s 第 %d ページ): 第 %d ページが %d 件で 1 ページ目 (%d 件) より少ないのに続きがある", what, n, n-1, c.prevLen, c.firstLen)
-	}
-	return nil
 }
 
 // observe はページ n の続きの情報を照らし、覚える。空のページが、このページか前のページの続きの情報と食い違えば誤り
@@ -288,7 +286,7 @@ func emptyPageError(what string, n int, empty, next, prevNext bool) error {
 func (p pullJSON) pr() PR {
 	out := PR{Number: p.Number, State: p.State, HeadSHA: p.Head.SHA, Base: p.Base.Ref}
 	// GitHub の一覧は merged を返さないので、マージの時刻があればマージ済みと読む
-	if p.Merged || p.MergedAt != nil {
+	if (p.Merged != nil && *p.Merged) || p.MergedAt != nil {
 		out.State, out.MergedAt = "merged", p.MergedAt
 	}
 	return out
@@ -305,20 +303,20 @@ func (p pullJSON) pr() PR {
 // 1 回の走査で同じ番号が 2 度出たときも動いたと扱う (同じ更新の時刻の並びが要求ごとに揺れる forge では、境目で別の PR が抜けたまま
 // 読み直しも同じになりうる)。
 // scanAttempts 回とも動いていたら誤りにする (期間を取り終えた扱いにさせない)。
-func mergedPulls(ctx context.Context, page pageFunc, full int, base string, from, to time.Time) ([]Merged, error) {
+func mergedPulls(ctx context.Context, page pageFunc, shape pageShape, base string, from, to time.Time) ([]Merged, error) {
+	why := ""
 	for range scanAttempts {
-		pages, dup, err := scanPulls(ctx, page, full, from)
+		pages, moved, err := scanPulls(ctx, page, shape, from)
 		if err != nil {
 			return nil, err
 		}
-		if dup {
+		if why = moved; why != "" {
 			continue
 		}
-		same, err := samePages(ctx, page, full, pages)
-		if err != nil {
+		if why, err = samePages(ctx, page, shape, pages); err != nil {
 			return nil, err
 		}
-		if !same {
+		if why != "" {
 			continue
 		}
 		out := []Merged{}
@@ -333,33 +331,49 @@ func mergedPulls(ctx context.Context, page pageFunc, full int, base string, from
 		}
 		return out, nil
 	}
-	return nil, fmt.Errorf("PR の一覧が読む間に動き続けた (%d 回読み直した)", scanAttempts)
+	return nil, fmt.Errorf("PR の一覧が読む間に動き続けた (%d 回読み直した。最後の理由: %s)", scanAttempts, why)
 }
 
 // scanAttempts は、読む間に一覧が動いたときに読み直す回数の上限。
 const scanAttempts = 3
 
+// pageShape は forge の PR の一覧のページの形。want は要求した 1 ページの件数 (forge はこれより多く返さない)、full は
+// forge がページを縮めない (続きのあるページはいつも want 件。GitHub) か。
+type pageShape struct {
+	want int
+	full bool
+}
+
 // listCheck は PR の一覧の 1 回の読み (走査か読み直し) で、読んだどのページにも同じ検査を掛ける (page)。ページの終わり方
 // (空のページ・更新の時刻での打ち切り・続きを読む) によらず、読んだページは全部この検査を通る。
-//   - 誤り: ページの続きの情報 (rel=next・rel=last) と空のページが食い違う (pagingClues.observe)
-//   - 動いた (moved。呼ぶ側が読み直し、読み直しの上限まで続けば誤り): 同じ番号が 2 度出た・ページの間で総件数が違う・
-//     続きのあるページの件数が 1 ページ目と違う (pagingClues.pageLen。ページを縮めない forge では要求した件数 full と違う)・このページが続き (rel=next か、このページより後の rel=last)
-//     を示すのに件数が 1 ページ目より少ない (forge がページを縮めないなら要求した件数 full より少ない)・総件数があり、このページが
-//     最後のページ (Link が示す最後・1 ページ目より少ない・総件数がそこまでに読んだ本数以下) なのに読んだ本数と違う・総件数を
-//     1 ページ目の件数で割ったページ数が rel=last より多い
+//   - 誤り: ページの続きの情報と空のページが食い違う (pagingClues.observe)
+//   - 動いた (moved に理由。呼ぶ側が読み直し、読み直しの上限まで続けば誤り): Link が読めない・それ自身と食い違う (linkError)・
+//     rel=last がページの間で違う・同じ番号が 2 度出た・ページの間で総件数が違う・更新の時刻が新しい順でない・マージの時刻が
+//     更新の時刻より後・件数とページ番号の制約に反する (countError)
 //
 // 欠けたページを返し続ける応答は読み直しの上限で誤りになる。読む間に一覧が動いた正常な応答は読み直しで通る。
 type listCheck struct {
-	clues pagingClues
-	full  int // forge がページを縮めないときの 1 ページの件数 (GitHub)。縮めうるなら 0
-	seen  map[int]bool
-	total int // 総件数 (X-Total-Count。無ければ -1)
-	read  int // ここまでに読んだ本数
-	moved bool
+	clues       pagingClues
+	shape       pageShape
+	seen        map[int]bool
+	total       int  // 総件数 (X-Total-Count。無ければ -1)
+	read        int  // ここまでに読んだ本数
+	last        int  // 最初に示された rel=last (無ければ 0)
+	firstLen    int  // 1 ページ目の件数
+	firstMore   bool // 1 ページ目が続きを示したか
+	prevLen     int  // 直前のページの件数
+	prevUpdated *time.Time
+	moved       string
 }
 
-func newListCheck(full int) *listCheck {
-	return &listCheck{full: full, seen: map[int]bool{}, total: -1}
+func newListCheck(shape pageShape) *listCheck {
+	return &listCheck{shape: shape, seen: map[int]bool{}, total: -1}
+}
+
+func (c *listCheck) move(n int, format string, args ...any) {
+	if c.moved == "" {
+		c.moved = fmt.Sprintf("第 %d ページ: ", n) + fmt.Sprintf(format, args...)
+	}
 }
 
 // page はページ n (1 から) の検査。誤りは取得の誤り、動いた形は c.moved に覚える。
@@ -369,103 +383,160 @@ func (c *listCheck) page(n int, pg pullPage) error {
 	if err := c.clues.observe(what, n, l == 0, pg.next, pg.last); err != nil {
 		return err
 	}
-	prevLen := c.clues.prevLen
-	if c.clues.pageLen(what, n, l) != nil {
-		c.moved = true
+	if pg.linkBad != "" {
+		c.move(n, "%s", pg.linkBad)
 	}
-	// ページを縮めない forge (GitHub) では、要求した件数より少ないページは最後のページ。その後に PR が続けば欠けている
-	// (どのページも同じ件数だけ欠けて Link も無い応答を、1 ページ目との比べでは見つけられない)
-	if c.full > 0 && n > 1 && l > 0 && prevLen < c.full {
-		c.moved = true
+	if pg.last != 0 {
+		if c.last != 0 && pg.last != c.last {
+			c.move(n, "rel=last がページの間で違う (第 %d ページと第 %d ページ)", c.last, pg.last)
+		}
+		if c.last == 0 {
+			c.last = pg.last
+		}
 	}
 	if pg.total >= 0 {
 		if c.total >= 0 && pg.total != c.total {
-			c.moved = true
+			c.move(n, "総件数 (X-Total-Count) がページの間で違う (%d と %d)", c.total, pg.total)
 		}
 		c.total = pg.total
 	}
 	c.read += l
 	for _, p := range pg.list {
 		if c.seen[p.Number] {
-			c.moved = true
+			c.move(n, "PR #%d が 2 度出た", p.Number)
 		}
 		c.seen[p.Number] = true
-	}
-	// 続きがある: このページの rel=next か、このページかそれまでのページが示した rel=last がこのページより後
-	more := pg.next || c.clues.maxLast > n
-	short := n > 1 && l < c.clues.firstLen
-	if l > 0 && more && ((c.full > 0 && l < c.full) || short) {
-		c.moved = true
-	}
-	if c.total >= 0 && l > 0 {
-		// 最後のページ: Link が示す最後・1 ページ目より少ない (forge はどのページも同じ件数に縮めるので、少ないページは最後)・
-		// 総件数がそこまでに読んだ本数以下
-		last := (!more && c.clues.maxLast == n) || short || c.total <= c.read
-		if last && c.total != c.read {
-			c.moved = true
+		// 更新の時刻での打ち切りは、一覧が更新の新しい順に並び (同じ時刻は並びを問わない)、マージの時刻が更新の時刻より
+		// 後にならないことに頼る。反する並びの後ろには、期間の中の PR が残りうる
+		if c.prevUpdated != nil && p.UpdatedAt.After(*c.prevUpdated) {
+			c.move(n, "PR #%d の更新の時刻が前の PR より新しい (更新の新しい順でない)", p.Number)
 		}
-		if c.clues.maxLast > 0 && c.clues.firstLen > 0 && (c.total+c.clues.firstLen-1)/c.clues.firstLen > c.clues.maxLast {
-			c.moved = true
+		c.prevUpdated = p.UpdatedAt
+		if p.MergedAt != nil && p.MergedAt.After(*p.UpdatedAt) {
+			c.move(n, "PR #%d のマージの時刻が更新の時刻より後", p.Number)
 		}
 	}
+	more := pg.next || c.last > n
+	if n == 1 {
+		c.firstLen, c.firstMore = l, more
+	}
+	if why := c.countError(n, l, more); why != "" {
+		c.move(n, "%s", why)
+	}
+	c.prevLen = l
 	return nil
+}
+
+// countError は、ページ n (件数 l。続きがあるなら more) を読んだところで、ページの件数・総件数・rel=last・ページ番号の制約に
+// 反する理由 (空なら反しない)。forge はページを縮めるときもどのページも同じ件数 (1 ページ目の件数) に縮めるので、続きのある
+// ページは 1 ページ目と同じ件数で、1 ページ目より少ないページは最後のページ。総件数とページ数は ceil(総件数 / 1 ページ目の件数)
+// で結ばれる。足し算をしない形で数える (総件数は見出しの値で、int の上限に近くてもよい)。
+func (c *listCheck) countError(n, l int, more bool) string {
+	if l == 0 {
+		return "" // 空のページは observe と、走査の終わりの総件数の照合が見る
+	}
+	want, first := c.shape.want, c.firstLen
+	switch {
+	case l > want:
+		return fmt.Sprintf("要求した %d 件より多い %d 件", want, l)
+	case n > 1 && l > first:
+		return fmt.Sprintf("1 ページ目 (%d 件) より多い %d 件", first, l)
+	case n > 1 && c.prevLen != first:
+		return fmt.Sprintf("第 %d ページが %d 件で 1 ページ目 (%d 件) と違うのに続きがある", n-1, c.prevLen, first)
+	case c.shape.full && n > 1 && c.prevLen < want:
+		return fmt.Sprintf("第 %d ページが要求した %d 件より少ない %d 件なのに続きがある", n-1, want, c.prevLen)
+	case more && c.shape.full && l < want:
+		return fmt.Sprintf("続きがあるのに要求した %d 件より少ない %d 件", want, l)
+	case more && n > 1 && l < first:
+		return fmt.Sprintf("続きがあるのに 1 ページ目 (%d 件) より少ない %d 件", first, l)
+	}
+	if c.total < 0 {
+		return ""
+	}
+	t, r := c.total, c.read
+	lastPage := !more && ((n > 1 && l < first) || (c.last != 0 && n == c.last))
+	switch {
+	case t < r:
+		return fmt.Sprintf("総件数 %d より多い %d 本を読んだ", t, r)
+	case more && t == r:
+		return fmt.Sprintf("続きがあるのに総件数 %d 本を読み終えた", t)
+	case lastPage && t != r:
+		return fmt.Sprintf("最後のページなのに総件数 %d 本のうち %d 本しか読めない", t, r)
+	}
+	if c.firstMore && c.last != 0 && first > 0 {
+		pages := 0
+		if t > 0 {
+			pages = (t-1)/first + 1
+		}
+		if pages != c.last {
+			return fmt.Sprintf("総件数 %d 本を 1 ページ %d 件で数えると %d ページなのに rel=last は第 %d ページ", t, first, pages, c.last)
+		}
+	}
+	return ""
 }
 
 // scanPulls は一覧を先頭から、空のページか更新の時刻が from より前の PR を含むページまで読む (最後のページも含めて返す)。
 // 続きのページは Link によらず空のページまで読む (forge がページを縮めても、Link を落としても読み進める)。読んだどのページにも
 // listCheck の検査を掛け、空のページで終わるときは、総件数 (X-Total-Count) があれば読んだ PR の数と照らして違えば誤り
 // (Link が落ちて途中の空のページを末尾と読む応答)。更新の時刻で打ち切るときは一覧の残りを読まないので、打ち切るページまでの
-// 手がかりだけで確かめる (打ち切りは更新の時刻の並びに頼り、samePages で確かめる)。dup は読む間に一覧が動いたか (読み直す)。
-func scanPulls(ctx context.Context, page pageFunc, full int, from time.Time) (pages []pullPage, dup bool, err error) {
-	c := newListCheck(full)
+// 手がかりだけで確かめる (打ち切りは更新の時刻の並びに頼り、samePages で確かめる)。moved は読む間に一覧が動いたと扱った理由
+// (空でなければ読み直す)。
+func scanPulls(ctx context.Context, page pageFunc, shape pageShape, from time.Time) (pages []pullPage, moved string, err error) {
+	c := newListCheck(shape)
 	for n := 1; n <= maxPages; n++ {
 		pg, err := page(ctx, n)
 		if err != nil {
-			return nil, false, err
+			return nil, "", err
 		}
 		if err := c.page(n, pg); err != nil {
-			return nil, false, err
+			return nil, "", err
 		}
 		pages = append(pages, pg)
 		if len(pg.list) == 0 {
-			if c.total >= 0 && !c.moved && c.total != c.read {
-				return nil, false, fmt.Errorf("PR の一覧の総件数 (X-Total-Count) は %d 本なのに、空のページまでに %d 本しか読めなかった", c.total, c.read)
+			if c.total >= 0 && c.moved == "" && c.total != c.read {
+				return nil, "", fmt.Errorf("PR の一覧の総件数 (X-Total-Count) は %d 本なのに、空のページまでに %d 本しか読めなかった", c.total, c.read)
 			}
 			return pages, c.moved, nil
 		}
 		for _, p := range pg.list {
-			if p.UpdatedAt != nil && p.UpdatedAt.Before(from) {
+			if p.UpdatedAt.Before(from) {
 				return pages, c.moved, nil
 			}
 		}
 	}
-	return nil, false, fmt.Errorf("PR の一覧が %d ページを超えた", maxPages)
+	return nil, "", fmt.Errorf("PR の一覧が %d ページを超えた", maxPages)
 }
 
-// samePages は同じページを読み直し、どのページも番号と更新の時刻の並びと総件数が変わっていないかを返す。読み直したページにも
-// scanPulls と同じ listCheck の検査を掛ける (誤りは誤り、動いた形は同じでないと返す)。総件数が同じなら、走査で照らした総件数と
-// 読んだ数の一致もそのまま成り立つ。
-func samePages(ctx context.Context, page pageFunc, full int, pages []pullPage) (bool, error) {
-	c := newListCheck(full)
+// samePages は同じページを読み直し、どのページも同じかを返す (違えばその理由)。比べるのは、番号と更新の時刻の並びと総件数に
+// 加えて、採用に使う欄 (状態・マージの時刻・基準ブランチ)。読み直したページにも scanPulls と同じ listCheck の検査を掛ける
+// (誤りは誤り、動いた形は違うと返す)。総件数が同じなら、走査で照らした総件数と読んだ数の一致もそのまま成り立つ。
+func samePages(ctx context.Context, page pageFunc, shape pageShape, pages []pullPage) (string, error) {
+	c := newListCheck(shape)
 	for i, wantPage := range pages {
-		pg, err := page(ctx, i+1)
+		n := i + 1
+		pg, err := page(ctx, n)
 		if err != nil {
-			return false, err
+			return "", err
 		}
-		if err := c.page(i+1, pg); err != nil {
-			return false, err
+		if err := c.page(n, pg); err != nil {
+			return "", err
+		}
+		if c.moved != "" {
+			return "読み直しで " + c.moved, nil
 		}
 		got, want := pg.list, wantPage.list
-		if c.moved || pg.total != wantPage.total || len(got) != len(want) {
-			return false, nil
+		if pg.total != wantPage.total || len(got) != len(want) {
+			return fmt.Sprintf("読み直しで第 %d ページの件数か総件数が違う", n), nil
 		}
 		for j := range got {
-			if got[j].Number != want[j].Number || !sameTime(got[j].UpdatedAt, want[j].UpdatedAt) {
-				return false, nil
+			a, b := got[j].pr(), want[j].pr()
+			if got[j].Number != want[j].Number || !sameTime(got[j].UpdatedAt, want[j].UpdatedAt) ||
+				a.State != b.State || !sameTime(a.MergedAt, b.MergedAt) || a.Base != b.Base {
+				return fmt.Sprintf("読み直しで第 %d ページの PR #%d が違う", n, got[j].Number), nil
 			}
 		}
 	}
-	return true, nil
+	return "", nil
 }
 
 func sameTime(a, b *time.Time) bool {
@@ -507,7 +578,7 @@ func (g *Gitea) MergedPulls(ctx context.Context, repo, base string, from, to tim
 	return mergedPulls(ctx, func(ctx context.Context, n int) (pullPage, error) {
 		q := url.Values{"state": {"closed"}, "sort": {"recentupdate"}, "page": {strconv.Itoa(n)}, "limit": {strconv.Itoa(giteaPage)}}
 		return readPulls(ctx, g.h, fmt.Sprintf("/repos/%s/%s/pulls", owner, name), q)
-	}, 0, base, from, to)
+	}, pageShape{want: giteaPage}, base, from, to)
 }
 
 func (g *Gitea) PullFiles(ctx context.Context, repo string, number int) ([]string, error) {
@@ -574,9 +645,16 @@ func pullFiles(ctx context.Context, h httpDo, path, sizeKey string, size, number
 			seen[f.Filename] = true
 			out = append(out, f.Filename)
 		}
-		next, last := pageLinks(header)
+		li := pageLinks(header)
+		next := li.next > 0
+		if why := linkError(n, len(list), li); why != "" {
+			return filesRead{}, fmt.Errorf("forge の API の応答の形が違う (%s 第 %d ページ): %s", path, n, why)
+		}
+		if len(list) > size {
+			return filesRead{}, fmt.Errorf("forge の API の応答の形が違う (%s 第 %d ページ): 要求した %d 件より多い %d 件", path, n, size, len(list))
+		}
 		// 上限のページ数まで読まず、途中までのファイルを全部とも扱わない
-		if err := clues.observe(path, n, len(list) == 0, next, last); err != nil {
+		if err := clues.observe(path, n, len(list) == 0, next, li.last); err != nil {
 			return filesRead{}, err
 		}
 		pageTotal, err := totalCount(header)
@@ -602,34 +680,74 @@ func pullFiles(ctx context.Context, h httpDo, path, sizeKey string, size, number
 	return filesRead{}, fmt.Errorf("PR #%d のファイルが %d ページを超えた", number, maxPages)
 }
 
-// hasNextPage は応答の Link ヘッダに rel="next" があるか (Gitea と GitHub の一覧のページの続き)。
-func hasNextPage(h http.Header) bool {
-	next, _ := pageLinks(h)
-	return next
+// linkInfo は 1 つの応答の Link ヘッダから読んだページの続きの情報。next は rel="next" の行き先のページ番号、last は
+// rel="last" のページ番号 (無ければ 0)。bad は Link が読めない・同じ応答の中で同じ rel が食い違う理由 (空なら読めた)。
+type linkInfo struct {
+	next, last int
+	bad        string
 }
 
-// pageLinks は応答の Link ヘッダから、続き (rel="next") の有無と、最後のページ (rel="last" の URL の page) の番号を読む
-// (最後のページが無い・読めなければ 0)。
-func pageLinks(h http.Header) (next bool, last int) {
+// pageLinks は応答の Link ヘッダの rel を全部読む。
+func pageLinks(h http.Header) linkInfo {
+	var li linkInfo
+	set := func(dst *int, rel, ref string) {
+		n, ok := linkPage(ref)
+		switch {
+		case !ok:
+			li.bad = fmt.Sprintf("Link の rel=%s のページ番号が読めない", rel)
+		case *dst != 0 && *dst != n:
+			li.bad = fmt.Sprintf("Link の rel=%s が 2 つあり食い違う (第 %d ページと第 %d ページ)", rel, *dst, n)
+		default:
+			*dst = n
+		}
+	}
 	for _, v := range h.Values("Link") {
 		for _, part := range strings.Split(v, ",") {
 			fields := strings.Split(part, ";")
 			for _, attr := range fields[1:] {
 				switch strings.ReplaceAll(strings.TrimSpace(attr), " ", "") {
 				case `rel="next"`, "rel=next":
-					next = true
+					set(&li.next, "next", fields[0])
 				case `rel="last"`, "rel=last":
-					ref := strings.TrimSpace(fields[0])
-					if u, err := url.Parse(strings.TrimSuffix(strings.TrimPrefix(ref, "<"), ">")); err == nil {
-						if n, err := strconv.Atoi(u.Query().Get("page")); err == nil && n > last {
-							last = n
-						}
-					}
+					set(&li.last, "last", fields[0])
 				}
 			}
 		}
 	}
-	return next, last
+	return li
+}
+
+// linkPage は Link の `<URL>` の page の値を読む (1 以上の整数のときだけ)。
+func linkPage(ref string) (int, bool) {
+	ref = strings.TrimSpace(ref)
+	if !strings.HasPrefix(ref, "<") || !strings.HasSuffix(ref, ">") {
+		return 0, false
+	}
+	u, err := url.Parse(ref[1 : len(ref)-1])
+	if err != nil {
+		return 0, false
+	}
+	n, err := strconv.Atoi(u.Query().Get("page"))
+	if err != nil || n < 1 {
+		return 0, false
+	}
+	return n, true
+}
+
+// linkError は、ページ n (件数 l) の Link が、読めない・それ自身やページ番号と食い違う理由 (空なら食い違わない)。
+// 範囲の外の空のページ (最後のページの次) は rel=last が前のページを指してよい。
+func linkError(n, l int, li linkInfo) string {
+	switch {
+	case li.bad != "":
+		return li.bad
+	case li.next != 0 && li.next != n+1:
+		return fmt.Sprintf("rel=next が第 %d ページの次でなく第 %d ページ", n, li.next)
+	case li.next != 0 && li.last != 0 && li.last <= n:
+		return fmt.Sprintf("rel=next があるのに rel=last が第 %d ページ", li.last)
+	case l > 0 && li.last != 0 && li.last < n:
+		return fmt.Sprintf("中身のある第 %d ページなのに rel=last が前の第 %d ページ", n, li.last)
+	}
+	return ""
 }
 
 // ── GitHub ──
@@ -670,7 +788,7 @@ func (g *GitHub) MergedPulls(ctx context.Context, repo, base string, from, to ti
 	return mergedPulls(ctx, func(ctx context.Context, n int) (pullPage, error) {
 		q := url.Values{"state": {"closed"}, "base": {base}, "sort": {"updated"}, "direction": {"desc"}, "page": {strconv.Itoa(n)}, "per_page": {strconv.Itoa(githubPage)}}
 		return readPulls(ctx, g.h, fmt.Sprintf("/repos/%s/%s/pulls", owner, name), q)
-	}, githubPage, base, from, to)
+	}, pageShape{want: githubPage, full: true}, base, from, to)
 }
 
 func (g *GitHub) PullFiles(ctx context.Context, repo string, number int) ([]string, error) {
@@ -694,6 +812,12 @@ func (g *GitHub) PullFiles(ctx context.Context, repo string, number int) ([]stri
 	}
 	if err := fileCountError(number, res.files, want, note); err != nil {
 		return nil, err
+	}
+	// GitHub は変更ファイルの一覧に総件数を付けない。付いていたら、それとも照らす
+	if res.total >= 0 {
+		if err := fileCountError(number, res.files, res.total, " (X-Total-Count)"); err != nil {
+			return nil, err
+		}
 	}
 	return res.files, nil
 }

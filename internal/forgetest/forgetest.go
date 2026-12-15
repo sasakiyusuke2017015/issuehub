@@ -44,6 +44,9 @@ type Server struct {
 	NoLinkPage func(page int) bool
 	// AlwaysNext は最後のページの後も Link の rel="next" を付け続ける (空のページにも続きがあると言う応答)
 	AlwaysNext bool
+	// EditHeader は一覧と変更ファイルの応答の見出し (Link・X-Total-Count) を書き換える (nil なら書き換えない)。uri は要求の URI、
+	// page は求められたページ。forge が自分で食い違う見出しを返す応答を作る
+	EditHeader func(uri string, page int, h http.Header)
 
 	mu         sync.Mutex
 	pulls      map[string]map[int]*PR // repo → 番号 → PR
@@ -369,6 +372,12 @@ func (s *Server) writePage(w http.ResponseWriter, req *http.Request, total int, 
 			n = pageTotal(page, n)
 		}
 		w.Header().Set("X-Total-Count", strconv.Itoa(n))
+	}
+	s.mu.Lock()
+	edit := s.EditHeader
+	s.mu.Unlock()
+	if edit != nil {
+		edit(req.URL.RequestURI(), page, w.Header())
 	}
 	writeJSON(w, out)
 }
