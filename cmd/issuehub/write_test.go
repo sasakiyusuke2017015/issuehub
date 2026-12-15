@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -428,6 +429,36 @@ func TestWriteRejectsSuccessNotForTheRequest(t *testing.T) {
 		srv.Close()
 		if r.code != 2 || calls != 3 || r.stdout != "" || !strings.Contains(r.stderr, "入っているかもしれない") {
 			t.Errorf("%s: %+v (%d 回送った)", c.name, r, calls)
+		}
+	}
+}
+
+// 要求から決まる、成功の応答の created の key と ID の接頭辞 (key を付けた作成だけ。台帳は接頭辞を見ない)。
+func TestExpectedResultCreatedKeys(t *testing.T) {
+	body := "# x"
+	for _, c := range []struct {
+		name     string
+		endpoint string
+		in       any
+		dryRun   bool
+		created  map[string]string
+	}{
+		{"起票", "http://h/api/v1/projects/p/issues", store.IssueInput{Title: "x"}, false, map[string]string{"issue": "I"}},
+		{"メモ", "http://h/api/v1/projects/p/notes", store.NoteInput{Body: body}, false, map[string]string{"note": "N"}},
+		{"Review の作成", "http://h/api/v1/projects/p/records", store.RecordInput{Kind: "review"}, false, map[string]string{"review": "R"}},
+		{"変更のまとまり", "http://h/api/v1/projects/p/changesets?dryRun=1", store.ChangesetInput{Changes: []store.Change{
+			{Op: "create", Kind: "issue", Key: "a", Body: &body},
+			{Op: "create", Kind: "ledger", Key: "v", Body: &body},
+			{Op: "create", Kind: "plan", Body: &body},
+			{Op: "update", ID: "P-0001", Body: &body},
+			{Op: "delete", ID: "N-0001"},
+		}}, true, map[string]string{"a": "I", "v": ""}},
+		{"ng-issue", "http://h/api/v1/projects/p/records/P-0001/ops/ng-issue", store.OpInput{}, false, map[string]string{"issue": "I"}},
+		{"ほかの操作", "http://h/api/v1/projects/p/records/P-0001/ops/row?dryRun=true", store.OpInput{}, true, map[string]string{}},
+	} {
+		w, err := expectedResult(c.endpoint, c.in)
+		if err != nil || w.dryRun != c.dryRun || !reflect.DeepEqual(w.created, c.created) {
+			t.Errorf("%s: %+v %v", c.name, w, err)
 		}
 	}
 }
