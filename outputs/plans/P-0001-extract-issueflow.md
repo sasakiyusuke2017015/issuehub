@@ -1367,6 +1367,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 2026-12-15 | 同じ修正の Codex のコードレビュー 1 回目（R-new3-extract-issueflow-code-review）の実装レビューの (d)（全部の試行が代理の 503 で終わると「入っているかもしれない」の案内が出ない）は、I-new-cli-proxy-503-unknown-note に起票して見送った | 同じ opId で送り直すので二重には入らず、欠けるのは案内だけ。直すと 503 の分け方（サーバの shutting_down・deadlock と代理の 503）が変わるので、別に扱う |
 | 2026-12-15 | 同じ修正の Codex のコードレビュー 2 回目（R-new4-extract-issueflow-code-review）の実装レビューの (c)（応答に opId の返却欄が無く、同じ対象・同じ種類の別の操作の応答までは見分けられない）は、I-new-write-result-op-id に起票して見送った | コマンドは対象・作った記録・世代・dryRun まで照らす。opId を応答に返すのは WriteResult の契約とこの Plan の「操作の ID」の記述を変えるので、計画の確認を取ってから直す |
 | 2026-12-15 | 同じ修正の Claude Code の途中のコードレビュー 5 回目（R-new7-extract-issueflow-code-review）の NICE-TO-HAVE 2 件（作った記録の ID の番号の形・記録の ID のエスケープの往復の試験）は、I-new-cli-result-id-shape に起票して見送った | 正常な応答を誤らず、今の ID の形では起きない |
+| 2026-12-16 | 人の決定（2026-12-16）: コマンドの書き込みの送り直しで、この要求のものでない成功の応答を見分ける検出は、要求から照らせる範囲（WriteResult の必須の欄・dryRun と状態・対象と作成の ID が records にあること・作成の ID の形・baseGeneration と世代）までを Codex のコードレビュー 2 回目（R-new4-extract-issueflow-code-review）までの直しで打ち止めにする。この先の同じ仲間（応答の取り違え・欠け）は BLOCKER にせず、起票 I-new-write-result-op-id（応答に opId を返す）で扱う。ほかの種類の BLOCKER は今までどおり差し戻す | 同じ仲間の差し戻しが Codex の 1 回目・2 回目と続いた。要求から照らせない残り（同じ対象・同じ種類の別の操作の応答）を見分けるには、応答に opId を返す API の変更が要り、計画の確認が要る |
 
 ## 進捗
 
