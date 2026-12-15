@@ -14,7 +14,7 @@
 
 ## 経緯
 
-- PR の変更ファイルは、全件取れたと確かめられないと誤りにする（Gitea は X-Total-Count と照らし、GitHub は一覧の上限 3000 件に届いたら PR の changed_files と照らす）
+- PR の変更ファイルは、全件取れたと確かめられないと誤りにする（取れた重複の無いパスの数を、Gitea は X-Total-Count と、GitHub は PR の詳細の changed_files と照らす。GitHub は一覧を 3000 件で切るので、changed_files が 3000 を超える PR はいつも誤りになる）
 - 取り直しても必ず誤りになる PR がある: GitHub の 3000 ファイルを超える PR・X-Total-Count を付けない Gitea か前段のプロキシ・Gitea の shortstat の数と diff の一覧の数の食い違い
 - マージ済みの PR の期間（readRange）は 1 本の失敗で期間ごと誤りにするので、その期間は取り終わらず、照会のたびに読み直して同じ誤りを出す。期間の中のほかの PR の「済んでいる疑い」も出ない
 - I-new-pr-sync-limits の N5（失敗の続く期間を毎回読み直す）と同じ経路だが、N5 は失敗が一時的なことを前提にしていて、確定して直らない失敗を書いていない
