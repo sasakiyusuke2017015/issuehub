@@ -2489,3 +2489,67 @@ func TestLedgerOpCommandsRefuseNonRowIDs(t *testing.T) {
 		t.Fatalf("台帳が変わった:\n%s", got)
 	}
 }
+
+// サーバが返す正常な成功の応答 (作成・更新・削除・操作・ng-issue の作成と既にある起票の再利用・dryRun・保存済みの結果の
+// 送り直し) は、どれもこの要求の結果として受け、1 回で終える。
+func TestWriteAcceptsEveryServerSuccess(t *testing.T) {
+	client, _, _ := clientFixture(t)
+	target, err := url.Parse(client["ISSUEHUB_URL"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	posts := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method == "POST" {
+			posts++
+		}
+		proxy.ServeHTTP(w, req)
+	}))
+	defer srv.Close()
+	via := map[string]string{"ISSUEHUB_URL": srv.URL, "ISSUEHUB_TOKEN": client["ISSUEHUB_TOKEN"]}
+	once := func(want string, args ...string) string {
+		t.Helper()
+		posts = 0
+		r := mustRun(t, via, args...)
+		if posts != 1 || want != "" && r.stdout != want {
+			t.Fatalf("%v = %+v (%d 回送った)", args, r, posts)
+		}
+		return strings.TrimSpace(r.stdout)
+	}
+	once("I-0003\n", "issues", "new", "sample", "a", "--title", "起票")
+	closed := filepath.Join(t.TempDir(), "plan.md")
+	writeFile(t, closed, "# Plan: 閉じた Plan\n\n| 項目 | 値 |\n|---|---|\n| ステータス | ❌ 撤回 |\n| 優先度 |  |\n| 作成日時 | 2026-12-08 10:00 JST |\n\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n")
+	once("P-0003\n", "plans", "new", "sample", "closed", "--from", closed)
+	once("A-0001\n", "audits", "new", "sample", "a")
+	once("R-0002\n", "reviews", "new", "sample", "--target", "P-0001@1")
+	note := once("", "notes", "add", "sample", "# メモ")
+	once("I-0004\n", "notes", "promote", "sample", note)
+	once("", "records", "row", "sample", "P-0001", "PR 1", "--state", "実装中")
+	once("", "records", "step", "sample", "P-0001", "検証 1", "2", "保存できない", "--ng")
+	issue := once("", "records", "ng-issue", "sample", "P-0001", "検証 1", "2", "--title", "保存できない")
+	once(issue+"\n", "records", "ng-issue", "sample", "P-0001", "検証 1", "2", "--title", "保存できない")
+	once("", "notes", "rm", "sample", note)
+	dir := t.TempDir()
+	mustRun(t, via, "records", "checkout", "sample", "P-0001", "--dir", dir)
+	plan := filepath.Join(dir, "plans", "P-0001-sample.md")
+	writeFile(t, plan, strings.Replace(readFile(t, plan), "試しの Plan。", "試しの Plan。書き足した。", 1))
+	once("", "records", "push", dir, "-m", "書き足す", "--dry-run")
+	once("", "records", "push", dir, "-m", "書き足す")
+	// 同じ opId の送り直しには保存済みの結果が返る (201・同じ版)
+	e := env{io.Discard, io.Discard, func(k string) string { return via[k] }}
+	base, err := apiBase(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p1 := "P1"
+	in := store.OpInput{OpID: "00000000-0000-4000-8000-000000000001", Priority: &p1}
+	first, err := postJSON(e, projectPath(base, "sample", "records", "P-0001", "ops", "priority"), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := postJSON(e, projectPath(base, "sample", "records", "P-0001", "ops", "priority"), in)
+	if err != nil || again.Version != first.Version {
+		t.Fatalf("保存済みの結果: %+v %+v %v", first, again, err)
+	}
+}

@@ -390,6 +390,48 @@ func TestWriteRetryExhaustedTellsUnknown(t *testing.T) {
 	}
 }
 
+// 成功の状態でも、この要求の結果と言えない応答 (欄が欠ける・版や世代が無い・dryRun や状態が要求と合わない・
+// 作った記録の key が無い) は入ったか分からない失敗として同じ opId で送り直し、使い切ったら確かめる案内を付けて終える。
+// 先の試行が 502 でも、後の試行のそうした応答を成功にしない。
+func TestWriteRejectsSuccessNotForTheRequest(t *testing.T) {
+	prev := postRetryWait
+	postRetryWait = 0
+	defer func() { postRetryWait = prev }()
+	const ok = `"version":3,"generation":"00000000-0000-0000-0000-000000000001","records":["I-0003"]`
+	for _, c := range []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{"空のオブジェクト", 200, `{}`},
+		{"201 と空のオブジェクト", 201, `{}`},
+		{"dryRun の応答", 200, `{` + ok + `,"created":{"issue":"I-0003"},"dryRun":true}`},
+		{"dryRun の応答を 201 で", 201, `{` + ok + `,"created":{"issue":"I-0003"},"dryRun":true}`},
+		{"200 の入れた応答", 200, `{` + ok + `,"created":{"issue":"I-0003"},"dryRun":false}`},
+		{"dryRun の欄が無い", 201, `{` + ok + `,"created":{"issue":"I-0003"}}`},
+		{"created が null", 201, `{` + ok + `,"created":null,"dryRun":false}`},
+		{"起票の ID が無い", 201, `{` + ok + `,"created":{},"dryRun":false}`},
+		{"起票でない ID", 201, `{` + ok + `,"created":{"issue":"N-0003"},"dryRun":false}`},
+		{"版が 0", 201, `{"version":0,"generation":"00000000-0000-0000-0000-000000000001","records":[],"created":{"issue":"I-0003"},"dryRun":false}`},
+	} {
+		calls := 0
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			calls++
+			if calls == 1 {
+				w.WriteHeader(502)
+				return
+			}
+			w.WriteHeader(c.status)
+			io.WriteString(w, c.body)
+		}))
+		r := runWith(map[string]string{"ISSUEHUB_URL": srv.URL, "ISSUEHUB_TOKEN": "ih_test"}, "issues", "new", "sample", "x", "--title", "起票")
+		srv.Close()
+		if r.code != 2 || calls != 3 || r.stdout != "" || !strings.Contains(r.stderr, "入っているかもしれない") {
+			t.Errorf("%s: %+v (%d 回送った)", c.name, r, calls)
+		}
+	}
+}
+
 // 書き込みの誤りの文は、詳細 (details) があるときだけ後ろに足す。詳細の無い誤り (サーバは空のオブジェクトを返す) は
 // `(<状態> <code>)` で終わる。
 func TestWriteErrorDetailsOnlyWhenPresent(t *testing.T) {
@@ -446,7 +488,7 @@ func TestOpBaseFlags(t *testing.T) {
 		json.NewDecoder(req.Body).Decode(&in)
 		sent = append(sent, in)
 		w.WriteHeader(201)
-		io.WriteString(w, `{"version":2,"generation":"g","created":{},"records":["P-0001"]}`)
+		io.WriteString(w, `{"version":2,"generation":"g","created":{},"records":["P-0001"],"dryRun":false}`)
 	}))
 	defer srv.Close()
 	vars := map[string]string{"ISSUEHUB_URL": srv.URL, "ISSUEHUB_TOKEN": "ih_test"}
