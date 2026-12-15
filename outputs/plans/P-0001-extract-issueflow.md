@@ -247,6 +247,7 @@
 | レビュー | R-0204 | 生成 |
 | レビュー | R-0205 | 生成 |
 | レビュー | R-new-extract-issueflow-code-review | 生成 |
+| レビュー | R-new2-extract-issueflow-code-review | 生成 |
 | 回収 | I-0001 | 生成 · F-0001 |
 
 ## 目的

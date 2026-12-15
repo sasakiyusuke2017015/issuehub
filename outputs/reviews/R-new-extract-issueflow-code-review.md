@@ -3,7 +3,7 @@
 | 項目 | 値 |
 |---|---|
 | レビュー ID | ledger-op-and-cli-5xx-claude-code-review-01-cd82183d |
-| 作成日時 | 2026-12-15 21:10 JST |
+| 作成日時 | 2026-12-15 20:45 JST |
 | レビュアー | Claude Code（code-reviewer） |
 | ブランチ | `fix/ledger-op-and-cli-5xx` |
 | 対象版 | cd82183df64790fc8269a6f78cebad9bb910d125 |
