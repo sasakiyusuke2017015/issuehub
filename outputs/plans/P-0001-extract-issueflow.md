@@ -252,6 +252,7 @@
 | レビュー | R-new4-extract-issueflow-code-review | 生成 |
 | レビュー | R-new5-extract-issueflow-code-review | 生成 |
 | レビュー | R-new6-extract-issueflow-code-review | 生成 |
+| レビュー | R-new7-extract-issueflow-code-review | 生成 |
 | 回収 | I-0001 | 生成 · F-0001 |
 
 ## 目的
@@ -1365,6 +1366,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 2026-12-15 | 起票 I-0087・I-0073 を Plan を作らずに直したコードレビューで、台帳の読みがフェンスの中の行を数える食い違いから出た指摘（Claude Code の 1 回目の N1・N3）は、既にある起票 I-0111・I-0112 に預けて見送った | 同じ根と同じ場所を書いた起票が既にあり、今の作りでもフェンスの中にしか無い行は 404 で何も書かない（正常な入力で誤りにも記録の破損にもならない） |
 | 2026-12-15 | 同じ修正の Codex のコードレビュー 1 回目（R-new3-extract-issueflow-code-review）の実装レビューの (d)（全部の試行が代理の 503 で終わると「入っているかもしれない」の案内が出ない）は、I-new-cli-proxy-503-unknown-note に起票して見送った | 同じ opId で送り直すので二重には入らず、欠けるのは案内だけ。直すと 503 の分け方（サーバの shutting_down・deadlock と代理の 503）が変わるので、別に扱う |
 | 2026-12-15 | 同じ修正の Codex のコードレビュー 2 回目（R-new4-extract-issueflow-code-review）の実装レビューの (c)（応答に opId の返却欄が無く、同じ対象・同じ種類の別の操作の応答までは見分けられない）は、I-new-write-result-op-id に起票して見送った | コマンドは対象・作った記録・世代・dryRun まで照らす。opId を応答に返すのは WriteResult の契約とこの Plan の「操作の ID」の記述を変えるので、計画の確認を取ってから直す |
+| 2026-12-15 | 同じ修正の Claude Code の途中のコードレビュー 5 回目（R-new7-extract-issueflow-code-review）の NICE-TO-HAVE 2 件（作った記録の ID の番号の形・記録の ID のエスケープの往復の試験）は、I-new-cli-result-id-shape に起票して見送った | 正常な応答を誤らず、今の ID の形では起きない |
 
 ## 進捗
 
