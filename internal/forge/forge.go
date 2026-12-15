@@ -343,7 +343,7 @@ const scanAttempts = 3
 // (空のページ・更新の時刻での打ち切り・続きを読む) によらず、読んだページは全部この検査を通る。
 //   - 誤り: ページの続きの情報 (rel=next・rel=last) と空のページが食い違う (pagingClues.observe)
 //   - 動いた (moved。呼ぶ側が読み直し、読み直しの上限まで続けば誤り): 同じ番号が 2 度出た・ページの間で総件数が違う・
-//     続きのあるページの件数が 1 ページ目と違う (pagingClues.pageLen)・このページが続き (rel=next か、このページより後の rel=last)
+//     続きのあるページの件数が 1 ページ目と違う (pagingClues.pageLen。ページを縮めない forge では要求した件数 full と違う)・このページが続き (rel=next か、このページより後の rel=last)
 //     を示すのに件数が 1 ページ目より少ない (forge がページを縮めないなら要求した件数 full より少ない)・総件数があり、このページが
 //     最後のページ (Link が示す最後・1 ページ目より少ない・総件数がそこまでに読んだ本数以下) なのに読んだ本数と違う・総件数を
 //     1 ページ目の件数で割ったページ数が rel=last より多い
@@ -369,7 +369,13 @@ func (c *listCheck) page(n int, pg pullPage) error {
 	if err := c.clues.observe(what, n, l == 0, pg.next, pg.last); err != nil {
 		return err
 	}
+	prevLen := c.clues.prevLen
 	if c.clues.pageLen(what, n, l) != nil {
+		c.moved = true
+	}
+	// ページを縮めない forge (GitHub) では、要求した件数より少ないページは最後のページ。その後に PR が続けば欠けている
+	// (どのページも同じ件数だけ欠けて Link も無い応答を、1 ページ目との比べでは見つけられない)
+	if c.full > 0 && n > 1 && l > 0 && prevLen < c.full {
 		c.moved = true
 	}
 	if pg.total >= 0 {

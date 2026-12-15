@@ -753,14 +753,27 @@ func TestCutoffPageClues(t *testing.T) {
 		"Gitea: 打ち切る 2 ページ目が Link を落とし古い 1 本だけ (1 ページ目は last を示した)":  {kind: "gitea", prs: 250, inRange: 80, setup: both(keepLast(2), func(s *forgetest.Server) { s.NoLinkPage = func(p int) bool { return p == 2 } })},
 		"GitHub: 打ち切る 2 ページ目が Link を落とし古い 1 本だけ (1 ページ目は last を示した)": {kind: "github", prs: 250, inRange: 150, setup: both(keepLast(2), func(s *forgetest.Server) { s.NoLinkPage = func(p int) bool { return p == 2 } })},
 		"Gitea: Link が無く、打ち切る 2 ページ目が古い 1 本だけで総件数に足りない":              {kind: "gitea", prs: 250, inRange: 80, setup: both(keepLast(2), func(s *forgetest.Server) { s.NoLink = true })},
-		"GitHub: 打ち切る 1 ページ目が続きを示したまま古い 1 本だけ":                       {kind: "github", prs: 250, inRange: 50, setup: keepLast(1)},
-		"Gitea: 打ち切る 1 ページ目が古い 1 本だけで、総件数と last が合わない":               {kind: "gitea", prs: 250, inRange: 30, setup: keepLast(1)},
-		"Gitea: Link が無くても続きのある埋まったページで打ち切る":                         {kind: "gitea", prs: 250, inRange: 80, setup: func(s *forgetest.Server) { s.NoLink = true }, ok: true},
-		"GitHub: 1 ページ目で打ち切る":                                        {kind: "github", prs: 250, inRange: 50, ok: true},
-		"GitHub: 続きのある埋まったページで打ち切る":                                  {kind: "github", prs: 250, inRange: 150, ok: true},
-		"Gitea: 続きのある埋まったページで打ち切る":                                   {kind: "gitea", prs: 250, inRange: 80, ok: true},
-		"Gitea: 最後のページで打ち切る":                                         {kind: "gitea", prs: 70, inRange: 60, ok: true},
-		"GitHub: 最後のページで打ち切る":                                        {kind: "github", prs: 250, inRange: 230, ok: true},
+		"GitHub: Link が無く、どのページも同じ 30 本ずつ欠けて打ち切る": {kind: "github", prs: 300, inRange: 250, setup: func(s *forgetest.Server) {
+			s.NoLink = true
+			for range 20 {
+				s.Rewrite(func(uri string) bool { return strings.Contains(uri, "/pulls?") }, func(b []byte) []byte {
+					var l []json.RawMessage
+					if err := json.Unmarshal(b, &l); err != nil || len(l) <= 70 {
+						return b
+					}
+					out, _ := json.Marshal(l[:70])
+					return out
+				})
+			}
+		}},
+		"GitHub: 打ち切る 1 ページ目が続きを示したまま古い 1 本だけ":         {kind: "github", prs: 250, inRange: 50, setup: keepLast(1)},
+		"Gitea: 打ち切る 1 ページ目が古い 1 本だけで、総件数と last が合わない": {kind: "gitea", prs: 250, inRange: 30, setup: keepLast(1)},
+		"Gitea: Link が無くても続きのある埋まったページで打ち切る":           {kind: "gitea", prs: 250, inRange: 80, setup: func(s *forgetest.Server) { s.NoLink = true }, ok: true},
+		"GitHub: 1 ページ目で打ち切る":                          {kind: "github", prs: 250, inRange: 50, ok: true},
+		"GitHub: 続きのある埋まったページで打ち切る":                    {kind: "github", prs: 250, inRange: 150, ok: true},
+		"Gitea: 続きのある埋まったページで打ち切る":                     {kind: "gitea", prs: 250, inRange: 80, ok: true},
+		"Gitea: 最後のページで打ち切る":                           {kind: "gitea", prs: 70, inRange: 60, ok: true},
+		"GitHub: 最後のページで打ち切る":                          {kind: "github", prs: 250, inRange: 230, ok: true},
 	} {
 		srv := forgetest.New(t, c.kind)
 		var client forge.Client = forge.NewGitea(srv.URL, "", nil)
