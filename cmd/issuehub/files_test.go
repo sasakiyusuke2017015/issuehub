@@ -2490,8 +2490,9 @@ func TestLedgerOpCommandsRefuseNonRowIDs(t *testing.T) {
 	}
 }
 
-// サーバが返す正常な成功の応答 (作成・更新・削除・操作・ng-issue の作成と既にある起票の再利用・dryRun・保存済みの結果の
-// 送り直し) は、どれもこの要求の結果として受け、1 回で終える。
+// サーバが返す正常な成功の応答 (記録の作成・メモからの起票・メモの削除・Plan と台帳への操作・本文の変わらない操作・
+// ng-issue の作成と既にある起票の再利用・変更のまとまり・push・dryRun・世代の照合・保存済みの結果の送り直し) は、
+// どれもこの要求の結果として受け、1 回で終える。
 func TestWriteAcceptsEveryServerSuccess(t *testing.T) {
 	client, _, _ := clientFixture(t)
 	target, err := url.Parse(client["ISSUEHUB_URL"])
@@ -2530,18 +2531,52 @@ func TestWriteAcceptsEveryServerSuccess(t *testing.T) {
 	issue := once("", "records", "ng-issue", "sample", "P-0001", "検証 1", "2", "--title", "保存できない")
 	once(issue+"\n", "records", "ng-issue", "sample", "P-0001", "検証 1", "2", "--title", "保存できない")
 	once("", "notes", "rm", "sample", note)
+	// 操作は本文が変わらなくても対象を records に返す (期限を今と同じ値に書く)
+	once("", "records", "due", "sample", "P-0001", "検証 1", "2026-12-31")
+	once("", "records", "due", "sample", "P-0001", "検証 1", "2027-01-31")
+	once("", "records", "log-decision", "sample", "P-0001", "試しに決めた", "試し")
+	once("", "records", "withdraw", "sample", "P-0002", "--undo")
+	once("", "records", "issue-update", "sample", "I-0002", "--title", "書き換えた題名")
+	once("", "records", "wontdo", "sample", "I-0002", "試しでやめる")
+	once("", "records", "wontdo", "sample", "I-0002", "--undo")
+	once("", "records", "step", "sample", "V", "V-001", "1", "出ない", "--ng")
+	ledgerIssue := once("", "records", "ng-issue", "sample", "V", "V-001", "1", "--title", "出ない")
+	once(ledgerIssue+"\n", "records", "ng-issue", "sample", "V", "V-001", "1", "--title", "出ない")
+	once("", "records", "due", "sample", "V", "V-001", "2027-01-31")
+	once("", "records", "skip", "sample", "V", "V-001", "試しで省く")
+	once("", "records", "row", "sample", "V", "V-001", "--state", "未")
+	once("", "records", "step", "sample", "V", "V-001", "--all-ok")
+	var project store.ProjectDetail
+	if err := getJSON(projectPath(client["ISSUEHUB_URL"], "sample"), &project); err != nil {
+		t.Fatal(err)
+	}
+	once("", "records", "priority", "sample", "P-0001", "P3", "--base-generation", project.Generation)
 	dir := t.TempDir()
 	mustRun(t, via, "records", "checkout", "sample", "P-0001", "--dir", dir)
 	plan := filepath.Join(dir, "plans", "P-0001-sample.md")
 	writeFile(t, plan, strings.Replace(readFile(t, plan), "試しの Plan。", "試しの Plan。書き足した。", 1))
 	once("", "records", "push", dir, "-m", "書き足す", "--dry-run")
 	once("", "records", "push", dir, "-m", "書き足す")
-	// 同じ opId の送り直しには保存済みの結果が返る (201・同じ版)
 	e := env{io.Discard, io.Discard, func(k string) string { return via[k] }}
 	base, err := apiBase(e)
 	if err != nil {
 		t.Fatal(err)
 	}
+	// 変更のまとまり (作成・更新・削除) は、dry-run も入れたときも、対象と作った記録を records に返す
+	kept, gone := once("", "notes", "add", "sample", "# 残すメモ"), once("", "notes", "add", "sample", "# 消すメモ")
+	added, edited := "# まとめて足したメモ", "# 書き換えたメモ"
+	set := store.ChangesetInput{BaseGeneration: project.Generation, Message: "まとめて", Changes: []store.Change{
+		{Op: "create", Kind: "note", Key: "n", Body: &added},
+		{Op: "update", ID: kept, Body: &edited},
+		{Op: "delete", ID: gone},
+	}}
+	for _, u := range []string{projectPath(base, "sample", "changesets") + "?dryRun=1", projectPath(base, "sample", "changesets")} {
+		posts = 0
+		if res, err := postJSON(e, u, set); err != nil || posts != 1 || len(res.Records) != 3 {
+			t.Fatalf("%s: %+v %v (%d 回送った)", u, res, err, posts)
+		}
+	}
+	// 同じ opId の送り直しには保存済みの結果が返る (201・同じ版)
 	p1 := "P1"
 	in := store.OpInput{OpID: "00000000-0000-4000-8000-000000000001", Priority: &p1}
 	first, err := postJSON(e, projectPath(base, "sample", "records", "P-0001", "ops", "priority"), in)

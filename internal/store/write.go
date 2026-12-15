@@ -436,8 +436,14 @@ func baseConflict(ctx context.Context, tx pgx.Tx, project string, base int64, id
 
 var kindPrefix = map[string]string{"plan": "P", "review": "R", "issue": "I", "audit": "A", "flow": "F", "note": "N"}
 
-// KindPrefix は記録の種類の ID の接頭辞 (P・R・I・A・F・N)。番号を振らない種類 (ledger) は空。
-func KindPrefix(kind string) string { return kindPrefix[kind] }
+// IsCreatedID は id が、kind の記録を作ったときに振る ID の形か (台帳は V、ほかは種類の接頭辞と番号)。
+func IsCreatedID(kind, id string) bool {
+	if kind == "ledger" {
+		return id == ledgerID
+	}
+	prefix := kindPrefix[kind]
+	return prefix != "" && strings.HasPrefix(id, prefix+"-")
+}
 
 type writer struct {
 	ctx     context.Context

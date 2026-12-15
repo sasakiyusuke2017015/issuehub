@@ -392,28 +392,42 @@ func TestWriteRetryExhaustedTellsUnknown(t *testing.T) {
 }
 
 // 成功の状態でも、この要求の結果と言えない応答 (欄が欠ける・版や世代が無い・dryRun や状態が要求と合わない・
-// 作った記録の key が無い) は入ったか分からない失敗として同じ opId で送り直し、使い切ったら確かめる案内を付けて終える。
+// 作った記録の key や ID の形が合わない・対象や作った記録が records に無い・世代が要求の baseGeneration と違う) は
+// 入ったか分からない失敗として同じ opId で送り直し、使い切ったら確かめる案内を付けて終える。
 // 先の試行が 502 でも、後の試行のそうした応答を成功にしない。
 func TestWriteRejectsSuccessNotForTheRequest(t *testing.T) {
 	prev := postRetryWait
 	postRetryWait = 0
 	defer func() { postRetryWait = prev }()
-	const ok = `"version":3,"generation":"00000000-0000-0000-0000-000000000001","records":["I-0003"]`
+	const g = `"generation":"00000000-0000-0000-0000-000000000001"`
+	const ok = `"version":3,` + g + `,"records":["I-0003"]`
+	issue := []string{"issues", "new", "sample", "x", "--title", "起票"}
+	rm := []string{"notes", "rm", "sample", "N-0001"}
+	ng := []string{"records", "ng-issue", "sample", "P-0001", "検証 1", "2", "--title", "保存できない"}
 	for _, c := range []struct {
 		name   string
+		args   []string
 		status int
 		body   string
 	}{
-		{"空のオブジェクト", 200, `{}`},
-		{"201 と空のオブジェクト", 201, `{}`},
-		{"dryRun の応答", 200, `{` + ok + `,"created":{"issue":"I-0003"},"dryRun":true}`},
-		{"dryRun の応答を 201 で", 201, `{` + ok + `,"created":{"issue":"I-0003"},"dryRun":true}`},
-		{"200 の入れた応答", 200, `{` + ok + `,"created":{"issue":"I-0003"},"dryRun":false}`},
-		{"dryRun の欄が無い", 201, `{` + ok + `,"created":{"issue":"I-0003"}}`},
-		{"created が null", 201, `{` + ok + `,"created":null,"dryRun":false}`},
-		{"起票の ID が無い", 201, `{` + ok + `,"created":{},"dryRun":false}`},
-		{"起票でない ID", 201, `{` + ok + `,"created":{"issue":"N-0003"},"dryRun":false}`},
-		{"版が 0", 201, `{"version":0,"generation":"00000000-0000-0000-0000-000000000001","records":[],"created":{"issue":"I-0003"},"dryRun":false}`},
+		{"空のオブジェクト", issue, 200, `{}`},
+		{"201 と空のオブジェクト", issue, 201, `{}`},
+		{"dryRun の応答", issue, 200, `{` + ok + `,"created":{"issue":"I-0003"},"dryRun":true}`},
+		{"dryRun の応答を 201 で", issue, 201, `{` + ok + `,"created":{"issue":"I-0003"},"dryRun":true}`},
+		{"200 の入れた応答", issue, 200, `{` + ok + `,"created":{"issue":"I-0003"},"dryRun":false}`},
+		{"dryRun の欄が無い", issue, 201, `{` + ok + `,"created":{"issue":"I-0003"}}`},
+		{"created が null", issue, 201, `{` + ok + `,"created":null,"dryRun":false}`},
+		{"起票の ID が無い", issue, 201, `{` + ok + `,"created":{},"dryRun":false}`},
+		{"起票でない ID", issue, 201, `{` + ok + `,"created":{"issue":"N-0003"},"dryRun":false}`},
+		{"版が 0", issue, 201, `{"version":0,` + g + `,"records":[],"created":{"issue":"I-0003"},"dryRun":false}`},
+		{"作った起票が records に無い", issue, 201, `{"version":3,` + g + `,"records":["F-0003"],"created":{"issue":"I-0003"},"dryRun":false}`},
+		{"起票の records が空", issue, 201, `{"version":3,` + g + `,"records":[],"created":{"issue":"I-0003"},"dryRun":false}`},
+		{"別のメモを消した応答", rm, 201, `{"version":3,` + g + `,"records":["N-0002"],"created":{},"dryRun":false}`},
+		{"削除の records が空", rm, 201, `{"version":3,` + g + `,"records":[],"created":{},"dryRun":false}`},
+		{"操作の対象が records に無い", ng, 201, `{"version":3,` + g + `,"records":["I-0003"],"created":{"issue":"I-0003"},"dryRun":false}`},
+		{"操作で作った起票が records に無い", ng, 201, `{"version":3,` + g + `,"records":["P-0001"],"created":{"issue":"I-0003"},"dryRun":false}`},
+		{"世代が要求と違う", []string{"records", "row", "sample", "P-0001", "PR 1", "--state", "実装中", "--base-generation", "00000000-0000-0000-0000-000000000002"},
+			201, `{"version":3,` + g + `,"records":["P-0001"],"created":{},"dryRun":false}`},
 	} {
 		calls := 0
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -425,40 +439,85 @@ func TestWriteRejectsSuccessNotForTheRequest(t *testing.T) {
 			w.WriteHeader(c.status)
 			io.WriteString(w, c.body)
 		}))
-		r := runWith(map[string]string{"ISSUEHUB_URL": srv.URL, "ISSUEHUB_TOKEN": "ih_test"}, "issues", "new", "sample", "x", "--title", "起票")
+		r := runWith(map[string]string{"ISSUEHUB_URL": srv.URL, "ISSUEHUB_TOKEN": "ih_test"}, c.args...)
 		srv.Close()
 		if r.code != 2 || calls != 3 || r.stdout != "" || !strings.Contains(r.stderr, "入っているかもしれない") {
 			t.Errorf("%s: %+v (%d 回送った)", c.name, r, calls)
 		}
 	}
+	// 台帳を作る変更のまとまり (コマンドからは送らない) の応答は、台帳の ID が V のときだけ受ける
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		calls++
+		if calls == 1 {
+			w.WriteHeader(502)
+			return
+		}
+		w.WriteHeader(201)
+		io.WriteString(w, `{"version":3,`+g+`,"records":["V","V-0001"],"created":{"v":"V-0001"},"dryRun":false}`)
+	}))
+	defer srv.Close()
+	body := "# 検証台帳\n"
+	e := env{io.Discard, io.Discard, func(k string) string { return map[string]string{"ISSUEHUB_TOKEN": "ih_test"}[k] }}
+	_, err := postJSON(e, srv.URL+"/api/v1/projects/sample/changesets", store.ChangesetInput{Changes: []store.Change{{Op: "create", Kind: "ledger", Key: "v", Body: &body}}})
+	if err == nil || calls != 3 || !strings.Contains(err.Error(), "入っているかもしれない") {
+		t.Errorf("台帳の ID が V でない: %v (%d 回送った)", err, calls)
+	}
 }
 
-// 要求から決まる、成功の応答の created の key と ID の接頭辞 (key を付けた作成だけ。台帳は接頭辞を見ない)。
-func TestExpectedResultCreatedKeys(t *testing.T) {
+// 要求から決まる、成功の応答の条件: created の key と種類 (key を付けた作成だけ)・records に要る ID (更新・削除・操作の対象)・
+// 照らす世代 (baseGeneration)・ng-issue だけ既にある起票の再利用を受ける。
+func TestExpectedResult(t *testing.T) {
 	body := "# x"
 	for _, c := range []struct {
 		name     string
 		endpoint string
 		in       any
-		dryRun   bool
-		created  map[string]string
+		want     resultWant
 	}{
-		{"起票", "http://h/api/v1/projects/p/issues", store.IssueInput{Title: "x"}, false, map[string]string{"issue": "I"}},
-		{"メモ", "http://h/api/v1/projects/p/notes", store.NoteInput{Body: body}, false, map[string]string{"note": "N"}},
-		{"Review の作成", "http://h/api/v1/projects/p/records", store.RecordInput{Kind: "review"}, false, map[string]string{"review": "R"}},
-		{"変更のまとまり", "http://h/api/v1/projects/p/changesets?dryRun=1", store.ChangesetInput{Changes: []store.Change{
+		{"起票", "http://h/api/v1/projects/p/issues", store.IssueInput{Title: "x"}, resultWant{created: map[string]string{"issue": "issue"}}},
+		{"メモ", "http://h/api/v1/projects/p/notes", store.NoteInput{Body: body}, resultWant{created: map[string]string{"note": "note"}}},
+		{"Review の作成", "http://h/api/v1/projects/p/records", store.RecordInput{Kind: "review"}, resultWant{created: map[string]string{"review": "review"}}},
+		{"変更のまとまり", "http://h/api/v1/projects/p/changesets?dryRun=1", store.ChangesetInput{BaseGeneration: "g", Changes: []store.Change{
 			{Op: "create", Kind: "issue", Key: "a", Body: &body},
 			{Op: "create", Kind: "ledger", Key: "v", Body: &body},
 			{Op: "create", Kind: "plan", Body: &body},
 			{Op: "update", ID: "P-0001", Body: &body},
 			{Op: "delete", ID: "N-0001"},
-		}}, true, map[string]string{"a": "I", "v": ""}},
-		{"ng-issue", "http://h/api/v1/projects/p/records/P-0001/ops/ng-issue", store.OpInput{}, false, map[string]string{"issue": "I"}},
-		{"ほかの操作", "http://h/api/v1/projects/p/records/P-0001/ops/row?dryRun=true", store.OpInput{}, true, map[string]string{}},
+		}}, resultWant{dryRun: true, created: map[string]string{"a": "issue", "v": "ledger"}, records: []string{"P-0001", "N-0001"}, generation: "g"}},
+		{"ng-issue", "http://h/api/v1/projects/p/records/V/ops/ng-issue", store.OpInput{}, resultWant{created: map[string]string{"issue": "issue"}, records: []string{"V"}, reusable: true}},
+		{"ほかの操作", "http://h/api/v1/projects/p%2Fq/records/P-0001/ops/row?dryRun=true", store.OpInput{BaseGeneration: "g"},
+			resultWant{dryRun: true, created: map[string]string{}, records: []string{"P-0001"}, generation: "g"}},
 	} {
 		w, err := expectedResult(c.endpoint, c.in)
-		if err != nil || w.dryRun != c.dryRun || !reflect.DeepEqual(w.created, c.created) {
+		if err != nil || !reflect.DeepEqual(w, c.want) {
 			t.Errorf("%s: %+v %v", c.name, w, err)
+		}
+	}
+}
+
+// サーバが返しうる成功の応答の形は受ける: 要求に無い ID (書き直した生成物) が records に増える・ng-issue が既にある起票を
+// 空の records で返す・台帳を作ったら V。
+func TestCheckResultAcceptsServerShapes(t *testing.T) {
+	const g = `"generation":"g"`
+	body := "# x"
+	for _, c := range []struct {
+		name     string
+		endpoint string
+		in       any
+		raw      string
+	}{
+		{"起票と最小のフロー", "http://h/api/v1/projects/p/issues", store.IssueInput{Title: "x"}, `{"version":2,` + g + `,"records":["F-0003","I-0003"],"created":{"issue":"I-0003"},"dryRun":false}`},
+		{"既にある起票", "http://h/api/v1/projects/p/records/P-0001/ops/ng-issue", store.OpInput{BaseGeneration: "g"}, `{"version":2,` + g + `,"records":[],"created":{"issue":"I-0001"},"dryRun":false}`},
+		{"台帳の作成", "http://h/api/v1/projects/p/changesets", store.ChangesetInput{Changes: []store.Change{{Op: "create", Kind: "ledger", Key: "v", Body: &body}}},
+			`{"version":2,` + g + `,"records":["P-0001","V"],"created":{"v":"V"},"dryRun":false}`},
+	} {
+		w, err := expectedResult(c.endpoint, c.in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := checkResult(201, []byte(c.raw), w); err != nil {
+			t.Errorf("%s: %v", c.name, err)
 		}
 	}
 }
@@ -513,17 +572,17 @@ func TestWriteDialFailureIsNotUnknown(t *testing.T) {
 
 // 操作の照合の欄 (--base・--base-generation) は送るか使い方の誤りにし、黙って捨てない。
 func TestOpBaseFlags(t *testing.T) {
+	const gen = "00000000-0000-0000-0000-000000000001"
 	var sent []map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		var in map[string]any
 		json.NewDecoder(req.Body).Decode(&in)
 		sent = append(sent, in)
 		w.WriteHeader(201)
-		io.WriteString(w, `{"version":2,"generation":"g","created":{},"records":["P-0001"],"dryRun":false}`)
+		io.WriteString(w, `{"version":2,"generation":"`+gen+`","created":{},"records":["P-0001"],"dryRun":false}`)
 	}))
 	defer srv.Close()
 	vars := map[string]string{"ISSUEHUB_URL": srv.URL, "ISSUEHUB_TOKEN": "ih_test"}
-	const gen = "00000000-0000-0000-0000-000000000001"
 	for _, c := range []struct {
 		name  string
 		flags []string

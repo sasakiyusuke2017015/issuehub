@@ -191,15 +191,19 @@ func hasDetails(d any) bool {
 	return true
 }
 
-// resultWant は、成功の応答がこの要求の結果と言えるための条件: dryRun の有無と、作る記録の key ごとの ID の接頭辞
-// (接頭辞の無い種類は空。key の集まりは過不足なく一致させる)。
+// resultWant は、成功の応答がこの要求の結果と言えるための条件。サーバは作った記録・本文を変えた記録・消した記録の
+// ID をすべて records に返し、同じ変更で書き直した生成物 (フローなど) も足す。応答の records は要求に無い ID を含みうる。
 type resultWant struct {
-	dryRun  bool
-	created map[string]string
+	dryRun     bool
+	created    map[string]string // 作る記録の key → 種類 (key の集まりは過不足なく一致させる)
+	records    []string          // 応答の records に要る ID (更新・削除・操作の対象)
+	generation string            // 要求の baseGeneration (空なら照らさない)
+	reusable   bool              // ng-issue: 既にある起票を返すときは何も書かず、records は空
 }
 
 // expectedResult は送る要求から resultWant を組む。サーバは作る記録の key だけを created に返す
 // (起票・メモ・記録の作成は種類の名前、ng-issue は issue、変更のまとまりは key を付けた作成)。
+// 世代は、要求に baseGeneration があれば応答と同じになる (サーバは世代の違う要求を、保存済みの結果を返すより先に 409 で断る)。
 func expectedResult(endpoint string, in any) (resultWant, error) {
 	u, err := url.Parse(endpoint)
 	if err != nil {
@@ -209,28 +213,44 @@ func expectedResult(endpoint string, in any) (resultWant, error) {
 	w := resultWant{dryRun: v == "1" || v == "true", created: map[string]string{}}
 	switch x := in.(type) {
 	case store.IssueInput:
-		w.created["issue"] = store.KindPrefix("issue")
+		w.created["issue"] = "issue"
 	case store.NoteInput:
-		w.created["note"] = store.KindPrefix("note")
+		w.created["note"] = "note"
 	case store.RecordInput:
-		w.created[x.Kind] = store.KindPrefix(x.Kind)
+		w.created[x.Kind] = x.Kind
 	case store.ChangesetInput:
+		w.generation = x.BaseGeneration
 		for _, c := range x.Changes {
-			if c.Op == "create" && c.Key != "" {
-				w.created[c.Key] = store.KindPrefix(c.Kind)
+			switch {
+			case c.Op == "create" && c.Key != "":
+				w.created[c.Key] = c.Kind
+			case c.Op == "update" || c.Op == "delete":
+				w.records = append(w.records, c.ID)
 			}
 		}
 	case store.OpInput:
-		if strings.HasSuffix(u.Path, "/ops/ng-issue") {
-			w.created["issue"] = store.KindPrefix("issue")
+		w.generation = x.BaseGeneration
+		segs := strings.Split(u.EscapedPath(), "/")
+		n := len(segs)
+		if n < 4 || segs[n-4] != "records" || segs[n-2] != "ops" {
+			return resultWant{}, fmt.Errorf("操作の口でない: %s", endpoint)
+		}
+		id, err := url.PathUnescape(segs[n-3])
+		if err != nil {
+			return resultWant{}, err
+		}
+		w.records = append(w.records, id)
+		if segs[n-1] == "ng-issue" {
+			w.created["issue"], w.reusable = "issue", true
 		}
 	}
 	return w, nil
 }
 
 // checkResult は成功の応答の本文を WriteResult として読み、公開している形 (必須の欄・版は 1 以上・世代がある) と
-// 状態 (入れたら 201・dryRun なら 200)・要求の dryRun・作った記録の key が、この要求の結果に合うかを確かめる。
-// 合わなければ、代理や別の口の応答を受けたかもしれず、入ったかが分からない。
+// 状態 (入れたら 201・dryRun なら 200)・要求の dryRun・作った記録の key と ID の形・records に対象と作った記録があること・
+// 要求の baseGeneration が、この要求の結果に合うかを確かめる。合わなければ、代理や別の口の応答か、送り直しの間に
+// 入った別の要求の応答を受けたかもしれず、入ったかが分からない。
 func checkResult(status int, raw []byte, want resultWant) (store.WriteResult, error) {
 	var res store.WriteResult
 	var wire struct {
@@ -250,6 +270,8 @@ func checkResult(status int, raw []byte, want resultWant) (store.WriteResult, er
 	switch {
 	case res.Version < 1 || res.Generation == "":
 		return res, fmt.Errorf("書き込みの応答の版 (%d) か世代 (%q) が無い", res.Version, res.Generation)
+	case want.generation != "" && res.Generation != want.generation:
+		return res, fmt.Errorf("書き込みの応答の世代 (%s) が要求 (%s) と違う", res.Generation, want.generation)
 	case res.DryRun != want.dryRun:
 		return res, fmt.Errorf("書き込みの応答の dryRun (%v) が要求 (%v) と違う", res.DryRun, want.dryRun)
 	case want.dryRun && status != 200 || !want.dryRun && status != 201:
@@ -257,10 +279,20 @@ func checkResult(status int, raw []byte, want resultWant) (store.WriteResult, er
 	case len(res.Created) != len(want.created):
 		return res, fmt.Errorf("書き込みの応答の created が要求と合わない: %v", res.Created)
 	}
-	for k, prefix := range want.created {
+	need := slices.Clone(want.records)
+	for k, kind := range want.created {
 		id, ok := res.Created[k]
-		if !ok || id == "" || prefix != "" && !strings.HasPrefix(id, prefix+"-") {
+		if !ok || !store.IsCreatedID(kind, id) {
 			return res, fmt.Errorf("書き込みの応答の created が要求と合わない: %v", res.Created)
+		}
+		need = append(need, id)
+	}
+	if want.reusable && len(res.Records) == 0 {
+		return res, nil
+	}
+	for _, id := range need {
+		if !slices.Contains(res.Records, id) {
+			return res, fmt.Errorf("書き込みの応答の records (%s) に %s が無い", strings.Join(res.Records, " "), id)
 		}
 	}
 	return res, nil
