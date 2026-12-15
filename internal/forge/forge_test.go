@@ -207,6 +207,37 @@ func TestMergedPullsSurviveMovesBetweenPages(t *testing.T) {
 	}
 }
 
+// 埋まっていないページまで読んだ後に PR が閉じられて一覧が先頭から伸びても、読み直して全部を返す (誤りにしない)。
+func TestMergedPullsGrowAfterShortPageIsRetried(t *testing.T) {
+	from := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	to := from.Add(60 * 24 * time.Hour)
+	for name, c := range clients(t) {
+		n := 99 // Gitea は 50 本ずつ: 50・49 と読んだ後に伸びる
+		if name == "github" {
+			n = 199
+		}
+		for i := 1; i <= n; i++ {
+			at := from.Add(time.Duration(i) * time.Hour)
+			c.srv.Put("o/r", forgetest.PR{Number: i, State: "closed", MergedAt: &at})
+		}
+		grown := false
+		c.srv.AfterList(func(page int) {
+			if page == 2 && !grown {
+				grown = true
+				for j := 1; j <= 2; j++ {
+					at := from.Add(time.Duration(n+j) * time.Hour)
+					c.srv.Put("o/r", forgetest.PR{Number: 1000 + j, State: "closed", MergedAt: &at})
+				}
+			}
+		})
+		got, err := c.client.MergedPulls(ctx, "o/r", "main", from, to)
+		c.srv.AfterList(nil)
+		if err != nil || len(got) != n+2 {
+			t.Errorf("%s: 読み直して %d 本を返すはず: %d 本 %v", name, n+2, len(got), err)
+		}
+	}
+}
+
 // 一覧が読むたびに動き続けるなら、取れたところまでを返さずに誤りにする (期間を取り終えた扱いにさせない)。
 func TestMergedPullsKeepMovingIsError(t *testing.T) {
 	from := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)

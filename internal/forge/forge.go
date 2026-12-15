@@ -234,7 +234,8 @@ type pagingClues struct {
 
 // pageLen は PR の一覧のページ n の件数 l を照らす。forge はページの件数を縮めるときもどのページも同じ件数に縮める
 // (Gitea の MAX_RESPONSE_ITEMS。GitHub は縮めない) ので、続きのある (次のページに PR がある) ページはどれも 1 ページ目と同じ
-// 件数になる。1 ページ目より少ないページの後に PR が続く・1 ページ目より多いページは、ページの中身が欠けた応答で誤り。
+// 件数になる。1 ページ目より少ないページの後に PR が続く・1 ページ目より多いページは、ページの中身が欠けた応答か、読む間に
+// 一覧が動いた応答 (呼ぶ側が読み直す)。
 // 最後のページの欠けはここでは分からない (Gitea は総件数で照らす。GitHub の一覧には件数の手がかりが無い)。
 func (c *pagingClues) pageLen(what string, n, l int) error {
 	defer func() { c.prevLen = l }()
@@ -347,9 +348,9 @@ const scanAttempts = 3
 //     違えば誤り (Link が落ちて途中の空のページを末尾と読む応答)
 //   - 更新の時刻で打ち切る: 一覧の残りは読まないので、総件数とは照らせない (打ち切りは更新の時刻の並びに頼り、samePages で確かめる)
 //
-// どの終わり方でも、ページの続きの情報 (rel=next・rel=last) と食い違えば誤り (pagingClues.observe)、続きのあるページの件数が
-// 1 ページ目と違えば誤り (pagingClues.pageLen)。同じ番号が 2 度出たら (dup)、読む間に一覧が動いたと扱って読み直す。
-// ページの間で総件数が違うときも同じく読み直す。
+// どの終わり方でも、ページの続きの情報 (rel=next・rel=last) と食い違えば誤り (pagingClues.observe)。同じ番号が 2 度出た・
+// ページの間で総件数が違う・続きのあるページの件数が 1 ページ目と違う (pagingClues.pageLen) ときは、読む間に一覧が動いたと
+// 扱って読み直す (dup)。読み直しの上限まで続けば誤り。
 func scanPulls(ctx context.Context, page pageFunc, from time.Time) (pages []pullPage, dup bool, err error) {
 	seen := map[int]bool{}
 	clues := pagingClues{}
@@ -363,8 +364,10 @@ func scanPulls(ctx context.Context, page pageFunc, from time.Time) (pages []pull
 		if err := clues.observe("PR の一覧", n, len(list) == 0, pg.next, pg.last); err != nil {
 			return nil, false, err
 		}
-		if err := clues.pageLen("PR の一覧", n, len(list)); err != nil {
-			return nil, false, err
+		// 読む間に PR が閉じられて一覧が先頭から伸びると、読み終えた埋まっていないページの後に続きが出る。動いたと扱って
+		// 読み直し、欠けたページを返し続ける応答は読み直しの上限で誤りにする
+		if clues.pageLen("PR の一覧", n, len(list)) != nil {
+			dup = true
 		}
 		if pg.total >= 0 {
 			if total >= 0 && pg.total != total {
@@ -410,8 +413,8 @@ func samePages(ctx context.Context, page pageFunc, pages []pullPage) (bool, erro
 		if err := clues.observe("PR の一覧", i+1, len(got) == 0, pg.next, pg.last); err != nil {
 			return false, err
 		}
-		if err := clues.pageLen("PR の一覧", i+1, len(got)); err != nil {
-			return false, err
+		if clues.pageLen("PR の一覧", i+1, len(got)) != nil {
+			return false, nil
 		}
 		if pg.total != wantPage.total {
 			return false, nil
