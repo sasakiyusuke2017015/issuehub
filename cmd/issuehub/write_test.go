@@ -345,8 +345,8 @@ func TestWriteCommands(t *testing.T) {
 	}
 }
 
-// 送り直しが失敗で終わったとき (使い切った・断られて止めた)、先の試行に入ったか分からない失敗 (応答の前に切れた) が
-// あれば、最後の誤りに「入っているかもしれないので確かめる」を足す。どれも 503 (入れる前に断った) なら足さない。
+// 送り直しが失敗で終わったとき (使い切った・断られて止めた)、先の試行に入ったか分からない失敗 (応答の前に切れた・
+// 503 でない 5xx) があれば、最後の誤りに「入っているかもしれないので確かめる」を足す。どれも 503 (入れる前に断った) なら足さない。
 func TestWriteRetryExhaustedTellsUnknown(t *testing.T) {
 	prev := postRetryWait
 	postRetryWait = 0
@@ -365,6 +365,8 @@ func TestWriteRetryExhaustedTellsUnknown(t *testing.T) {
 		{"1 回目が切れて 2 回目は 409", 1, 409, `{"error":"版が違う","code":"conflict"}`, 2, "conflict", true},
 		{"1 回目が切れて 2 回目は 422", 1, 422, `{"error":"本文が違う","code":"invalid_body"}`, 2, "invalid_body", true},
 		{"切れずに 409", 0, 409, `{"error":"版が違う","code":"conflict"}`, 1, "conflict", false},
+		{"どれも 502", 0, 502, `{"error":"代理が受けられない","code":"bad_gateway"}`, 3, "bad_gateway", true},
+		{"どれも 500", 0, 500, `{"error":"内部の誤り","code":"internal"}`, 3, "internal", true},
 	} {
 		calls := 0
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {

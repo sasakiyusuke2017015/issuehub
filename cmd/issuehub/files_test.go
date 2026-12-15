@@ -2371,6 +2371,56 @@ func TestWriteRetriesWithSameOpID(t *testing.T) {
 	}
 }
 
+// 書き込みを入れた後に途中の代理やサーバが 5xx (503 を除く) を返したときは、入ったか分からないので同じ opId で送り直し、
+// 保存済みの結果を受け取る (起票が 2 件にならない)。
+func TestWriteRetriesAfter5xx(t *testing.T) {
+	client, _, _ := clientFixture(t)
+	target, err := url.Parse(client["ISSUEHUB_URL"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	status := 0
+	ids := []string{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method != "POST" {
+			proxy.ServeHTTP(w, req)
+			return
+		}
+		raw, _ := io.ReadAll(req.Body)
+		var in struct {
+			OpID string `json:"opId"`
+		}
+		json.Unmarshal(raw, &in)
+		ids = append(ids, in.OpID)
+		req.Body = io.NopCloser(bytes.NewReader(raw))
+		if len(ids) == 1 {
+			// 書き込みは入れ、応答の代わりに 5xx を返す
+			proxy.ServeHTTP(httptest.NewRecorder(), req)
+			w.WriteHeader(status)
+			io.WriteString(w, "<html>bad gateway</html>")
+			return
+		}
+		proxy.ServeHTTP(w, req)
+	}))
+	defer srv.Close()
+	prev := postRetryWait
+	postRetryWait = 0
+	defer func() { postRetryWait = prev }()
+	via := map[string]string{"ISSUEHUB_URL": srv.URL, "ISSUEHUB_TOKEN": client["ISSUEHUB_TOKEN"]}
+	for i, code := range []int{500, 502, 504} {
+		status, ids = code, ids[:0]
+		want := fmt.Sprintf("I-%04d\n", 3+i)
+		r := mustRun(t, via, "issues", "new", "sample", fmt.Sprintf("s%d", code), "--title", fmt.Sprintf("%d の後の起票", code))
+		if r.stdout != want || len(ids) != 2 || ids[0] == "" || ids[0] != ids[1] {
+			t.Fatalf("%d の後の送り直し = %+v (opId %v)", code, r, ids)
+		}
+	}
+	if list := mustRun(t, client, "issues", "list", "sample").stdout; strings.Contains(list, "I-0006") {
+		t.Fatalf("起票が二重にできた:\n%s", list)
+	}
+}
+
 // 成功の状態を受けた後に応答の本文が途中で切れたときも、同じ opId で送り直して保存済みの結果を受け取る。
 func TestWriteRetriesWhenSuccessBodyIsCut(t *testing.T) {
 	client, _, _ := clientFixture(t)
@@ -2416,5 +2466,26 @@ func TestWriteRetriesWhenSuccessBodyIsCut(t *testing.T) {
 	}
 	if list := mustRun(t, client, "issues", "list", "sample").stdout; strings.Contains(list, "I-0004") {
 		t.Fatalf("起票が 2 件できた:\n%s", list)
+	}
+}
+
+// 台帳の行の操作のコマンドは、台帳の行でない ID (見出し行の ID・無い行) を 404 で終え、台帳を変えない。
+func TestLedgerOpCommandsRefuseNonRowIDs(t *testing.T) {
+	client, _, _ := clientFixture(t)
+	before := mustRun(t, client, "records", "get", "sample", "V").stdout
+	v := projectVersion(t, client)
+	for _, id := range []string{"ID", "V-999"} {
+		for _, args := range [][]string{
+			{"records", "row", "sample", "V", id, "--state", "済み", "--ref", "2026-12-08 test"},
+			{"records", "skip", "sample", "V", id, "要らない"},
+			{"records", "due", "sample", "V", id, "2027-01-31"},
+		} {
+			if r := runWith(client, args...); r.code == 0 || !strings.Contains(r.stderr, "404 not_found") {
+				t.Errorf("%v = %+v", args, r)
+			}
+		}
+	}
+	if got := mustRun(t, client, "records", "get", "sample", "V").stdout; got != before || projectVersion(t, client) != v {
+		t.Fatalf("台帳が変わった:\n%s", got)
 	}
 }

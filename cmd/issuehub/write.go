@@ -25,7 +25,7 @@ import (
 // 書き込みのコマンド: 操作の口・起票・記録の作成・メモ。ISSUEHUB_URL のサーバへ ISSUEHUB_TOKEN で送る。
 
 // postJSON は書き込みの口へ JSON を送り、応答の WriteResult を返す。要求に opId が無ければ 1 つ作って付け、
-// 応答の前に接続が切れたとき・成功の応答の本文が途中で切れたときと 503 (deadlock・shutting_down) のときは
+// 応答の前に接続が切れたとき・成功の応答の本文が途中で切れたとき・503 でない 5xx と、503 (deadlock・shutting_down) のときは
 // 同じ opId で送り直す (同じ書き込みを二重に入れない)。
 func postJSON(e env, url string, in any) (store.WriteResult, error) {
 	var res store.WriteResult
@@ -62,7 +62,7 @@ func unknownNote(err error, unknown bool) error {
 	if !unknown {
 		return err
 	}
-	return fmt.Errorf("%w (先の送信は応答の前に切れたので、入っているかもしれない。流し直す前に changesets list か記録の一覧で確かめる)", err)
+	return fmt.Errorf("%w (先の送信は入ったか分からないまま終わった (応答の前に切れた・5xx) ので、入っているかもしれない。流し直す前に changesets list か記録の一覧で確かめる)", err)
 }
 
 const postAttempts = 3
@@ -73,7 +73,7 @@ type postOutcome int
 const (
 	postFinal   postOutcome = iota // 送り直さない (成功・断られた)
 	postRefused                    // 入れる前に断られた (503)。同じ opId で送り直す
-	postUnknown                    // 入ったか分からない (応答の前に切れた・成功の本文が途中で切れた)。同じ opId で送り直す
+	postUnknown                    // 入ったか分からない (応答の前に切れた・成功の本文が途中で切れた・503 でない 5xx)。同じ opId で送り直す
 )
 
 var postRetryWait = time.Second
@@ -208,8 +208,12 @@ func postOnce(url, token string, body []byte) (store.WriteResult, postOutcome, e
 	defer r.Body.Close()
 	if r.StatusCode != 200 && r.StatusCode != 201 {
 		outcome := postFinal
-		if r.StatusCode == 503 {
+		switch {
+		case r.StatusCode == 503:
 			outcome = postRefused
+		case r.StatusCode >= 500:
+			// サーバや途中の代理は、書き込みを入れた後に 500・502・504 を返しうる
+			outcome = postUnknown
 		}
 		var e struct {
 			Error, Code string

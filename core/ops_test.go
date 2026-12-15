@@ -435,3 +435,37 @@ func TestOpsKeepOneLineValues(t *testing.T) {
 		t.Fatalf("改行を空白にした備考: %q %v", note, err)
 	}
 }
+
+// 台帳と進捗表の行の操作は、行として読める行の ID だけを受ける。見出し行・ほかの表の行・無い行の ID は 404 (NotFoundError) で、本文を返さない。
+func TestRowOpsRefuseNonRowIDs(t *testing.T) {
+	ledger := "# 検証台帳\n\n| ID | 内容 | 担当 | 期限 / トリガー | 状態 | 実施記録 |\n|---|---|---|---|---|---|\n| V-001 | 共有の検証 | sasaki | 2026-12-31 | 未 | |\n\n" +
+		"## 凡例\n\n| 状態 | 意味 | 担当 | 期限 | 備考 | 例 |\n|---|---|---|---|---|---|\n| 未 | まだ | a | b | c | d |\n\n## 手順\n\n### V-001\n\n- [ ] 開く → 出る\n"
+	ref := "2026-12-08 sasaki"
+	for _, c := range []struct {
+		kind Kind
+		text string
+		ids  []string
+	}{
+		{KindLedger, ledger, []string{"ID", "状態", "未", "V-999", "", "---"}},
+		{KindPlan, opsPlan, []string{"ID", "種類", "論点 1", "日付", "PR 9", ""}},
+	} {
+		for _, id := range c.ids {
+			for name, run := range map[string]func() (string, error){
+				"row":     func() (string, error) { return SetRow(c.kind, c.text, id, "済み", nil) },
+				"row+ref": func() (string, error) { return SetRow(c.kind, c.text, id, "済み", &ref) },
+				"skip":    func() (string, error) { return SkipRow(c.kind, c.text, id, "要らない") },
+				"due":     func() (string, error) { return SetDue(c.kind, c.text, id, "2027-01-31") },
+			} {
+				next, err := run()
+				if !errors.As(err, new(*NotFoundError)) || next != "" {
+					t.Errorf("%s %s %q: %v\n%s", c.kind, name, id, err, next)
+				}
+			}
+		}
+	}
+	// 台帳の行そのものは書ける
+	next, err := SetDue(KindLedger, ledger, "V-001", "2027-01-31")
+	if err != nil || !strings.Contains(next, "| V-001 | 共有の検証 | sasaki | 2027-01-31 | 未 |  |") {
+		t.Fatalf("台帳の行: %v\n%s", err, next)
+	}
+}

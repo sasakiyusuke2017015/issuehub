@@ -66,6 +66,15 @@ func progressRow(text, rowID string) *ProgressRow {
 	return nil
 }
 
+// ledgerRowError は台帳の行として読める行 (parseLedger が読む V-NNN の行) が無ければ NotFoundError。
+// setTableCell は見出し行やほかの表の行も ID の列で当てるので、書く前に行を確かめる。
+func ledgerRowError(text, rowID string) error {
+	if !sharedLedger(text).has(rowID) {
+		return &NotFoundError{What: "台帳の行 " + rowID}
+	}
+	return nil
+}
+
 // SetRow は進捗表の行 (Plan) か台帳の行 (ledger) の状態と参照 (台帳は実施記録) を書く。ref が nil なら参照を変えない。
 func SetRow(kind Kind, text, rowID, state string, ref *string) (string, error) {
 	state, err := cellValue(state, "状態")
@@ -75,6 +84,9 @@ func SetRow(kind Kind, text, rowID, state string, ref *string) (string, error) {
 	if kind == KindLedger {
 		if !contains(checkStates, state) {
 			return "", &OpError{"台帳の状態は " + strings.Join(checkStates, " / ") + " のどれか: " + state}
+		}
+		if err := ledgerRowError(text, rowID); err != nil {
+			return "", err
 		}
 		next, err := tableCell(text, "", 0, rowID, ledgerStateCol, state)
 		if err != nil || ref == nil {
@@ -132,6 +144,9 @@ func SetDue(kind Kind, text, rowID, due string) (string, error) {
 		return "", &OpError{"期限は YYYY-MM-DD: " + due}
 	}
 	if kind == KindLedger {
+		if err := ledgerRowError(text, rowID); err != nil {
+			return "", err
+		}
 		return tableCell(text, "", 0, rowID, ledgerDueCol, due)
 	}
 	row := progressRow(text, rowID)
