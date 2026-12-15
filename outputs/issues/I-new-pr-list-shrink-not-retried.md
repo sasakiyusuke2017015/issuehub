@@ -29,3 +29,5 @@
 ## 状況
 
 PR 3b の Codex のコードレビュー v27（R-new24-extract-issueflow-code-review）の対応で、Gitea の一覧を更新の時刻で打ち切らずに毎回末尾まで読むようにしたので、読む間に PR が開き直されて末尾が縮む機会が照会のたびに広がった（Claude Code のコードレビュー 93（R-new25-extract-issueflow-code-review）の N1。閉じた PR 1,251 本で第 25 ページの後に 1 本開き直すと、その照会が誤りになる）。期間は保存しないので取れていないものを取れたと記録することは無く、次の照会で取り直す。照会の失敗が増えうるので優先度を P2 に上げた
+
+PR 3b の Codex のコードレビュー v28（R-new26-extract-issueflow-code-review）は、同じ経路を正常な Gitea の応答で照会が誤りで終わる形として B2（BLOCKER）にした。その対応で直した: PR の一覧で、空のページが続きの情報と食い違う形（前のページが続きを示したのに空・示された最後のページより前で空）と、空のページで終えた走査の総件数の食い違いは、誤りにせず読み直しに回す（走査と `samePages` の両方。縮み続ければ読み直しの上限で誤り）。試験は `TestListShrinkIsRetried` と `TestListShrinkDuringPollIsTaken`（走査中・読み直し中に 1 回縮んでもその照会で期間を保存する）。この起票の直し方の方向のとおりで、残りは無い
