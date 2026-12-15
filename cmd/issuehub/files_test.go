@@ -18,6 +18,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 
@@ -2380,6 +2382,7 @@ func TestWriteRetriesAfter5xx(t *testing.T) {
 		t.Fatal(err)
 	}
 	proxy := httputil.NewSingleHostReverseProxy(target)
+	var mu sync.Mutex
 	status := 0
 	ids := []string{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -2392,12 +2395,15 @@ func TestWriteRetriesAfter5xx(t *testing.T) {
 			OpID string `json:"opId"`
 		}
 		json.Unmarshal(raw, &in)
+		mu.Lock()
 		ids = append(ids, in.OpID)
+		first, code := len(ids) == 1, status
+		mu.Unlock()
 		req.Body = io.NopCloser(bytes.NewReader(raw))
-		if len(ids) == 1 {
+		if first {
 			// 書き込みは入れ、応答の代わりに 5xx を返す
 			proxy.ServeHTTP(httptest.NewRecorder(), req)
-			w.WriteHeader(status)
+			w.WriteHeader(code)
 			io.WriteString(w, "<html>bad gateway</html>")
 			return
 		}
@@ -2409,11 +2415,16 @@ func TestWriteRetriesAfter5xx(t *testing.T) {
 	defer func() { postRetryWait = prev }()
 	via := map[string]string{"ISSUEHUB_URL": srv.URL, "ISSUEHUB_TOKEN": client["ISSUEHUB_TOKEN"]}
 	for i, code := range []int{500, 502, 504} {
+		mu.Lock()
 		status, ids = code, ids[:0]
+		mu.Unlock()
 		want := fmt.Sprintf("I-%04d\n", 3+i)
 		r := mustRun(t, via, "issues", "new", "sample", fmt.Sprintf("s%d", code), "--title", fmt.Sprintf("%d の後の起票", code))
-		if r.stdout != want || len(ids) != 2 || ids[0] == "" || ids[0] != ids[1] {
-			t.Fatalf("%d の後の送り直し = %+v (opId %v)", code, r, ids)
+		mu.Lock()
+		sent := slices.Clone(ids)
+		mu.Unlock()
+		if r.stdout != want || len(sent) != 2 || sent[0] == "" || sent[0] != sent[1] {
+			t.Fatalf("%d の後の送り直し = %+v (opId %v)", code, r, sent)
 		}
 	}
 	if list := mustRun(t, client, "issues", "list", "sample").stdout; strings.Contains(list, "I-0006") {
@@ -2469,12 +2480,18 @@ func TestWriteRetriesWhenSuccessBodyIsCut(t *testing.T) {
 	}
 }
 
-// 台帳の行の操作のコマンドは、台帳の行でない ID (見出し行の ID・無い行) を 404 で終え、台帳を変えない。
+// 台帳の行の操作のコマンドは、台帳の行でない ID (見出し行の ID・無い行・別の表の見出しの行の ID) を 404 で終え、台帳を変えない。
 func TestLedgerOpCommandsRefuseNonRowIDs(t *testing.T) {
-	client, _, _ := clientFixture(t)
+	client, _, _ := clientFixtureEdited(t, func(src string) {
+		p := filepath.Join(src, "outputs", "verification-ledger.md")
+		writeFile(t, p, strings.Replace(readFile(t, p), "## 手順", "## 参考\n\n| V-998 | 参考情報 | b | 2027-01-01 | 未 | 補足 |\n|---|---|---|---|---|---|\n| 見出しが ID の形の表 | a | b | c | d | e |\n\n## 手順", 1))
+	})
 	before := mustRun(t, client, "records", "get", "sample", "V").stdout
+	if !strings.Contains(before, "| V-998 | 参考情報 |") {
+		t.Fatalf("台帳に参考の表が無い:\n%s", before)
+	}
 	v := projectVersion(t, client)
-	for _, id := range []string{"ID", "V-999"} {
+	for _, id := range []string{"ID", "V-999", "V-998"} {
 		for _, args := range [][]string{
 			{"records", "row", "sample", "V", id, "--state", "済み", "--ref", "2026-12-08 test"},
 			{"records", "skip", "sample", "V", id, "要らない"},
@@ -2500,10 +2517,10 @@ func TestWriteAcceptsEveryServerSuccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	proxy := httputil.NewSingleHostReverseProxy(target)
-	posts := 0
+	var posts atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if req.Method == "POST" {
-			posts++
+			posts.Add(1)
 		}
 		proxy.ServeHTTP(w, req)
 	}))
@@ -2511,10 +2528,10 @@ func TestWriteAcceptsEveryServerSuccess(t *testing.T) {
 	via := map[string]string{"ISSUEHUB_URL": srv.URL, "ISSUEHUB_TOKEN": client["ISSUEHUB_TOKEN"]}
 	once := func(want string, args ...string) string {
 		t.Helper()
-		posts = 0
+		posts.Store(0)
 		r := mustRun(t, via, args...)
-		if posts != 1 || want != "" && r.stdout != want {
-			t.Fatalf("%v = %+v (%d 回送った)", args, r, posts)
+		if n := posts.Load(); n != 1 || want != "" && r.stdout != want {
+			t.Fatalf("%v = %+v (%d 回送った)", args, r, n)
 		}
 		return strings.TrimSpace(r.stdout)
 	}
@@ -2571,9 +2588,9 @@ func TestWriteAcceptsEveryServerSuccess(t *testing.T) {
 		{Op: "delete", ID: gone},
 	}}
 	for _, u := range []string{projectPath(base, "sample", "changesets") + "?dryRun=1", projectPath(base, "sample", "changesets")} {
-		posts = 0
-		if res, err := postJSON(e, u, set); err != nil || posts != 1 || len(res.Records) != 3 {
-			t.Fatalf("%s: %+v %v (%d 回送った)", u, res, err, posts)
+		posts.Store(0)
+		if res, err := postJSON(e, u, set); err != nil || posts.Load() != 1 || len(res.Records) != 3 {
+			t.Fatalf("%s: %+v %v (%d 回送った)", u, res, err, posts.Load())
 		}
 	}
 	// 同じ opId の送り直しには保存済みの結果が返る (201・同じ版)

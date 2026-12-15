@@ -251,20 +251,28 @@ func setTableCell(text, heading string, idColumn int, id string, column int, val
 	if found < 0 {
 		return "", fmt.Errorf("行が見つからない: %s", id)
 	}
-	cells := splitTableRow(lines[found])
+	if err := setRowCell(d, found, id, column, value); err != nil {
+		return "", err
+	}
+	return d.String(), nil
+}
+
+// setRowCell は d の at 行目の表の行の 1 セルだけを書き換える (同じ値なら行を変えない)。列が足りなければエラー。
+func setRowCell(d *lineDoc, at int, id string, column int, value string) error {
+	cells := splitTableRow(d.lines[at])
 	if column >= len(cells) {
-		return "", fmt.Errorf("列が足りない: %s の %d 列目", id, column+1)
+		return fmt.Errorf("列が足りない: %s の %d 列目", id, column+1)
 	}
 	if cells[column] == value {
-		return text, nil
+		return nil
 	}
 	cells[column] = value
 	esc := make([]string, len(cells))
 	for i, c := range cells {
 		esc[i] = escCell(c)
 	}
-	lines[found] = "| " + strings.Join(esc, " | ") + " |"
-	return d.String(), nil
+	d.lines[at] = "| " + strings.Join(esc, " | ") + " |"
+	return nil
 }
 
 func cellAt(cells []string, i int) string {

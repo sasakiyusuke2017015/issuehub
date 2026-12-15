@@ -439,7 +439,8 @@ func TestOpsKeepOneLineValues(t *testing.T) {
 // 台帳と進捗表の行の操作は、行として読める行の ID だけを受ける。見出し行・ほかの表の行・無い行の ID は 404 (NotFoundError) で、本文を返さない。
 func TestRowOpsRefuseNonRowIDs(t *testing.T) {
 	ledger := "# 検証台帳\n\n| ID | 内容 | 担当 | 期限 / トリガー | 状態 | 実施記録 |\n|---|---|---|---|---|---|\n| V-001 | 共有の検証 | sasaki | 2026-12-31 | 未 | |\n\n" +
-		"## 凡例\n\n| 状態 | 意味 | 担当 | 期限 | 備考 | 例 |\n|---|---|---|---|---|---|\n| 未 | まだ | a | b | c | d |\n\n## 手順\n\n### V-001\n\n- [ ] 開く → 出る\n"
+		"## 凡例\n\n| 状態 | 意味 | 担当 | 期限 | 備考 | 例 |\n|---|---|---|---|---|---|\n| 未 | まだ | a | b | c | d |\n\n" +
+		"## 参考\n\n| V-999 | 参考情報 | b | 2027-01-01 | 未 | 補足 |\n|---|---|---|---|---|---|\n| 見出しが ID の形の表 | a | b | c | d | e |\n\n## 手順\n\n### V-001\n\n- [ ] 開く → 出る\n"
 	ref := "2026-12-08 sasaki"
 	for _, c := range []struct {
 		kind Kind
@@ -476,5 +477,29 @@ func TestRowOpsRefuseNonRowIDs(t *testing.T) {
 	next, err := SetDue(KindLedger, ledger, "V-001", "2027-01-31")
 	if err != nil || !strings.Contains(next, "| V-001 | 共有の検証 | sasaki | 2027-01-31 | 未 |  |") {
 		t.Fatalf("台帳の行: %v\n%s", err, next)
+	}
+}
+
+// 台帳の表のデータの行は、Archive の表・列の多い行・見出しが ID の形の表の本文の行も書け、書くのは確かめた行だけ
+// (同じ ID の見出しの行は変えない)。
+func TestLedgerRowOpsWriteDataRows(t *testing.T) {
+	ledger := "# 検証台帳\n\n| ID | 内容 | 担当 | 期限 / トリガー | 状態 | 実施記録 |\n|---|---|---|---|---|---|\n| V-001 | 共有の検証 | sasaki | 2026-12-31 | 未 | |\n" +
+		"| V-002 | 列の多い行 | sasaki | 2026-12-31 | 未 | | 追記 |\n\n" +
+		"## Archive\n\n| ID | 内容 | 担当 | 期限 / トリガー | 状態 | 実施記録 |\n|---|---|---|---|---|---|\n| V-003 | 閉じた検証 | sasaki | 2026-11-30 | 済み | 2026-11-30 sasaki |\n\n" +
+		"## 参考\n\n| V-004 | 参考情報 | b | 2027-01-01 | 未 | 補足 |\n|---|---|---|---|---|---|\n| V-004 | 本文の行 | sasaki | 2026-12-31 | 未 | |\n"
+	ref := "2026-12-16 sasaki"
+	for _, c := range []struct {
+		name, id, want string
+		run            func(id string) (string, error)
+	}{
+		{"台帳の表", "V-001", "| V-001 | 共有の検証 | sasaki | 2026-12-31 | 済み | 2026-12-16 sasaki |", func(id string) (string, error) { return SetRow(KindLedger, ledger, id, "済み", &ref) }},
+		{"列の多い行", "V-002", "| V-002 | 列の多い行 | sasaki | 2027-01-31 | 未 |  | 追記 |", func(id string) (string, error) { return SetDue(KindLedger, ledger, id, "2027-01-31") }},
+		{"Archive の表", "V-003", "| V-003 | 閉じた検証 | sasaki | 2026-11-30 | スキップ | 要らない |", func(id string) (string, error) { return SkipRow(KindLedger, ledger, id, "要らない") }},
+		{"見出しが ID の形の表の本文", "V-004", "| V-004 | 本文の行 | sasaki | 2027-01-31 | 未 |  |", func(id string) (string, error) { return SetDue(KindLedger, ledger, id, "2027-01-31") }},
+	} {
+		next, err := c.run(c.id)
+		if err != nil || !strings.Contains(next, c.want) || !strings.Contains(next, "| V-004 | 参考情報 | b | 2027-01-01 | 未 | 補足 |") {
+			t.Errorf("%s: %v\n%s", c.name, err, next)
+		}
 	}
 }

@@ -66,11 +66,38 @@ func progressRow(text, rowID string) *ProgressRow {
 	return nil
 }
 
-// ledgerRowError は台帳の行として読める行 (parseLedger が読む V-NNN の行) が無ければ NotFoundError。
-// setTableCell は見出し行やほかの表の行も ID の列で当てるので、書く前に行を確かめる。
-func ledgerRowError(text, rowID string) error {
-	if !sharedLedger(text).has(rowID) {
-		return &NotFoundError{What: "台帳の行 " + rowID}
+// ledgerRow は台帳の行 rowID の位置 (無ければ NotFoundError)。行は V-NNN の ID を、フェンスの外の表のデータの行の
+// ID の列で探し、表の見出しの行 (| の行の塊の先頭で、次が区切りの行) は ID の形でも行にしない。書くのはここで確かめた行だけ。
+func ledgerRow(text, rowID string) (*lineDoc, int, error) {
+	if !ledgerIDCellRe.MatchString(rowID) {
+		return nil, 0, &NotFoundError{What: "台帳の行 " + rowID}
+	}
+	d := newLineDoc(text)
+	fenced := fencedLineIndexes(d.lines)
+	pipe := func(i int) bool { return i >= 0 && i < len(d.lines) && !fenced[i] && startsWithPipe(d.lines[i]) }
+	found := -1
+	for i, line := range d.lines {
+		if !pipe(i) || isSeparatorRow(line) || cellAt(splitTableRow(line), 0) != rowID {
+			continue
+		}
+		if !pipe(i-1) && pipe(i+1) && isSeparatorRow(d.lines[i+1]) {
+			continue
+		}
+		if found >= 0 {
+			return nil, 0, &OpError{"同じ ID の行が 2 つある: " + rowID}
+		}
+		found = i
+	}
+	if found < 0 {
+		return nil, 0, &NotFoundError{What: "台帳の行 " + rowID}
+	}
+	return d, found, nil
+}
+
+// ledgerCell は ledgerRow で確かめた行の 1 セルを書く。
+func ledgerCell(d *lineDoc, at int, rowID string, column int, value string) error {
+	if err := setRowCell(d, at, rowID, column, value); err != nil {
+		return &OpError{err.Error()}
 	}
 	return nil
 }
@@ -82,21 +109,26 @@ func SetRow(kind Kind, text, rowID, state string, ref *string) (string, error) {
 		return "", err
 	}
 	if kind == KindLedger {
-		if err := ledgerRowError(text, rowID); err != nil {
+		d, at, err := ledgerRow(text, rowID)
+		if err != nil {
 			return "", err
 		}
 		if !contains(checkStates, state) {
 			return "", &OpError{"台帳の状態は " + strings.Join(checkStates, " / ") + " のどれか: " + state}
 		}
-		next, err := tableCell(text, "", 0, rowID, ledgerStateCol, state)
-		if err != nil || ref == nil {
-			return next, err
-		}
-		v, err := cellValue(*ref, "実施記録")
-		if err != nil {
+		if err := ledgerCell(d, at, rowID, ledgerStateCol, state); err != nil {
 			return "", err
 		}
-		return tableCell(next, "", 0, rowID, ledgerRecCol, v)
+		if ref != nil {
+			v, err := cellValue(*ref, "実施記録")
+			if err != nil {
+				return "", err
+			}
+			if err := ledgerCell(d, at, rowID, ledgerRecCol, v); err != nil {
+				return "", err
+			}
+		}
+		return d.String(), nil
 	}
 	row := progressRow(text, rowID)
 	if row == nil {
@@ -144,10 +176,14 @@ func SetDue(kind Kind, text, rowID, due string) (string, error) {
 		return "", &OpError{"期限は YYYY-MM-DD: " + due}
 	}
 	if kind == KindLedger {
-		if err := ledgerRowError(text, rowID); err != nil {
+		d, at, err := ledgerRow(text, rowID)
+		if err != nil {
 			return "", err
 		}
-		return tableCell(text, "", 0, rowID, ledgerDueCol, due)
+		if err := ledgerCell(d, at, rowID, ledgerDueCol, due); err != nil {
+			return "", err
+		}
+		return d.String(), nil
 	}
 	row := progressRow(text, rowID)
 	if row == nil {
