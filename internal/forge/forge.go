@@ -141,8 +141,6 @@ type pullJSON struct {
 	Base struct {
 		Ref string `json:"ref"`
 	} `json:"base"`
-	// ChangedFiles は GitHub の PR の詳細の changed_files (無い・null なら nil)。変更ファイルの件数の照合だけが読む
-	ChangedFiles *int `json:"changed_files"`
 }
 
 // check は forge の PR の欄がそろっているかを返す。listed は一覧の要素 (更新の時刻で走査を止めるので、更新の時刻も要る)。
@@ -307,16 +305,16 @@ func (p pullJSON) pr() PR {
 // 1 回の走査で同じ番号が 2 度出たときも動いたと扱う (同じ更新の時刻の並びが要求ごとに揺れる forge では、境目で別の PR が抜けたまま
 // 読み直しも同じになりうる)。
 // scanAttempts 回とも動いていたら誤りにする (期間を取り終えた扱いにさせない)。
-func mergedPulls(ctx context.Context, page pageFunc, base string, from, to time.Time) ([]Merged, error) {
+func mergedPulls(ctx context.Context, page pageFunc, full int, base string, from, to time.Time) ([]Merged, error) {
 	for range scanAttempts {
-		pages, dup, err := scanPulls(ctx, page, from)
+		pages, dup, err := scanPulls(ctx, page, full, from)
 		if err != nil {
 			return nil, err
 		}
 		if dup {
 			continue
 		}
-		same, err := samePages(ctx, page, pages)
+		same, err := samePages(ctx, page, full, pages)
 		if err != nil {
 			return nil, err
 		}
@@ -341,85 +339,118 @@ func mergedPulls(ctx context.Context, page pageFunc, base string, from, to time.
 // scanAttempts は、読む間に一覧が動いたときに読み直す回数の上限。
 const scanAttempts = 3
 
-// scanPulls は一覧を先頭から、空のページか更新の時刻が from より前の PR を含むページまで読む (最後のページも含めて返す)。
-// 続きのページは Link によらず空のページまで読む (forge がページを縮めても、Link を落としても読み進める)。終わり方ごとに
-// 「全部取れたか」の手がかりと照らす:
-//   - 空のページで終わる: 続きの情報 (Link) と食い違えば誤り (emptyPageError)。総件数 (X-Total-Count) があり、読んだ PR の数と
-//     違えば誤り (Link が落ちて途中の空のページを末尾と読む応答)
-//   - 更新の時刻で打ち切る: 一覧の残りは読まないので、総件数とは照らせない (打ち切りは更新の時刻の並びに頼り、samePages で確かめる)
+// listCheck は PR の一覧の 1 回の読み (走査か読み直し) で、読んだどのページにも同じ検査を掛ける (page)。ページの終わり方
+// (空のページ・更新の時刻での打ち切り・続きを読む) によらず、読んだページは全部この検査を通る。
+//   - 誤り: ページの続きの情報 (rel=next・rel=last) と空のページが食い違う (pagingClues.observe)
+//   - 動いた (moved。呼ぶ側が読み直し、読み直しの上限まで続けば誤り): 同じ番号が 2 度出た・ページの間で総件数が違う・
+//     続きのあるページの件数が 1 ページ目と違う (pagingClues.pageLen)・このページが続き (rel=next か、このページより後の rel=last)
+//     を示すのに件数が 1 ページ目より少ない (forge がページを縮めないなら要求した件数 full より少ない)・総件数があり、このページが
+//     最後のページ (Link が示す最後・1 ページ目より少ない・総件数がそこまでに読んだ本数以下) なのに読んだ本数と違う・総件数を
+//     1 ページ目の件数で割ったページ数が rel=last より多い
 //
-// どの終わり方でも、ページの続きの情報 (rel=next・rel=last) と食い違えば誤り (pagingClues.observe)。同じ番号が 2 度出た・
-// ページの間で総件数が違う・続きのあるページの件数が 1 ページ目と違う (pagingClues.pageLen) ときは、読む間に一覧が動いたと
-// 扱って読み直す (dup)。読み直しの上限まで続けば誤り。
-func scanPulls(ctx context.Context, page pageFunc, from time.Time) (pages []pullPage, dup bool, err error) {
-	seen := map[int]bool{}
-	clues := pagingClues{}
-	total, read := -1, 0
+// 欠けたページを返し続ける応答は読み直しの上限で誤りになる。読む間に一覧が動いた正常な応答は読み直しで通る。
+type listCheck struct {
+	clues pagingClues
+	full  int // forge がページを縮めないときの 1 ページの件数 (GitHub)。縮めうるなら 0
+	seen  map[int]bool
+	total int // 総件数 (X-Total-Count。無ければ -1)
+	read  int // ここまでに読んだ本数
+	moved bool
+}
+
+func newListCheck(full int) *listCheck {
+	return &listCheck{full: full, seen: map[int]bool{}, total: -1}
+}
+
+// page はページ n (1 から) の検査。誤りは取得の誤り、動いた形は c.moved に覚える。
+func (c *listCheck) page(n int, pg pullPage) error {
+	const what = "PR の一覧"
+	l := len(pg.list)
+	if err := c.clues.observe(what, n, l == 0, pg.next, pg.last); err != nil {
+		return err
+	}
+	if c.clues.pageLen(what, n, l) != nil {
+		c.moved = true
+	}
+	if pg.total >= 0 {
+		if c.total >= 0 && pg.total != c.total {
+			c.moved = true
+		}
+		c.total = pg.total
+	}
+	c.read += l
+	for _, p := range pg.list {
+		if c.seen[p.Number] {
+			c.moved = true
+		}
+		c.seen[p.Number] = true
+	}
+	// 続きがある: このページの rel=next か、このページかそれまでのページが示した rel=last がこのページより後
+	more := pg.next || c.clues.maxLast > n
+	short := n > 1 && l < c.clues.firstLen
+	if l > 0 && more && ((c.full > 0 && l < c.full) || short) {
+		c.moved = true
+	}
+	if c.total >= 0 && l > 0 {
+		// 最後のページ: Link が示す最後・1 ページ目より少ない (forge はどのページも同じ件数に縮めるので、少ないページは最後)・
+		// 総件数がそこまでに読んだ本数以下
+		last := (!more && c.clues.maxLast == n) || short || c.total <= c.read
+		if last && c.total != c.read {
+			c.moved = true
+		}
+		if c.clues.maxLast > 0 && c.clues.firstLen > 0 && (c.total+c.clues.firstLen-1)/c.clues.firstLen > c.clues.maxLast {
+			c.moved = true
+		}
+	}
+	return nil
+}
+
+// scanPulls は一覧を先頭から、空のページか更新の時刻が from より前の PR を含むページまで読む (最後のページも含めて返す)。
+// 続きのページは Link によらず空のページまで読む (forge がページを縮めても、Link を落としても読み進める)。読んだどのページにも
+// listCheck の検査を掛け、空のページで終わるときは、総件数 (X-Total-Count) があれば読んだ PR の数と照らして違えば誤り
+// (Link が落ちて途中の空のページを末尾と読む応答)。更新の時刻で打ち切るときは一覧の残りを読まないので、打ち切るページまでの
+// 手がかりだけで確かめる (打ち切りは更新の時刻の並びに頼り、samePages で確かめる)。dup は読む間に一覧が動いたか (読み直す)。
+func scanPulls(ctx context.Context, page pageFunc, full int, from time.Time) (pages []pullPage, dup bool, err error) {
+	c := newListCheck(full)
 	for n := 1; n <= maxPages; n++ {
 		pg, err := page(ctx, n)
 		if err != nil {
 			return nil, false, err
 		}
-		list := pg.list
-		if err := clues.observe("PR の一覧", n, len(list) == 0, pg.next, pg.last); err != nil {
+		if err := c.page(n, pg); err != nil {
 			return nil, false, err
 		}
-		// 読む間に PR が閉じられて一覧が先頭から伸びると、読み終えた埋まっていないページの後に続きが出る。動いたと扱って
-		// 読み直し、欠けたページを返し続ける応答は読み直しの上限で誤りにする
-		if clues.pageLen("PR の一覧", n, len(list)) != nil {
-			dup = true
-		}
-		if pg.total >= 0 {
-			if total >= 0 && pg.total != total {
-				dup = true
-			}
-			total = pg.total
-		}
 		pages = append(pages, pg)
-		read += len(list)
-		if len(list) == 0 {
-			if total >= 0 && !dup && total != read {
-				return nil, false, fmt.Errorf("PR の一覧の総件数 (X-Total-Count) は %d 本なのに、空のページまでに %d 本しか読めなかった", total, read)
+		if len(pg.list) == 0 {
+			if c.total >= 0 && !c.moved && c.total != c.read {
+				return nil, false, fmt.Errorf("PR の一覧の総件数 (X-Total-Count) は %d 本なのに、空のページまでに %d 本しか読めなかった", c.total, c.read)
 			}
-			return pages, dup, nil
+			return pages, c.moved, nil
 		}
-		older := false
-		for _, p := range list {
-			if seen[p.Number] {
-				dup = true
-			}
-			seen[p.Number] = true
+		for _, p := range pg.list {
 			if p.UpdatedAt != nil && p.UpdatedAt.Before(from) {
-				older = true
+				return pages, c.moved, nil
 			}
-		}
-		if older {
-			return pages, dup, nil
 		}
 	}
 	return nil, false, fmt.Errorf("PR の一覧が %d ページを超えた", maxPages)
 }
 
-// samePages は同じページを読み直し、どのページも番号と更新の時刻の並びと総件数が変わっていないかを返す。読み直した空のページが
-// 続きの情報と食い違えば誤りにする (scanPulls と同じ)。総件数が同じなら、走査で照らした総件数と読んだ数の一致もそのまま成り立つ。
-func samePages(ctx context.Context, page pageFunc, pages []pullPage) (bool, error) {
-	clues := pagingClues{}
+// samePages は同じページを読み直し、どのページも番号と更新の時刻の並びと総件数が変わっていないかを返す。読み直したページにも
+// scanPulls と同じ listCheck の検査を掛ける (誤りは誤り、動いた形は同じでないと返す)。総件数が同じなら、走査で照らした総件数と
+// 読んだ数の一致もそのまま成り立つ。
+func samePages(ctx context.Context, page pageFunc, full int, pages []pullPage) (bool, error) {
+	c := newListCheck(full)
 	for i, wantPage := range pages {
 		pg, err := page(ctx, i+1)
 		if err != nil {
 			return false, err
 		}
-		got, want := pg.list, wantPage.list
-		if err := clues.observe("PR の一覧", i+1, len(got) == 0, pg.next, pg.last); err != nil {
+		if err := c.page(i+1, pg); err != nil {
 			return false, err
 		}
-		if clues.pageLen("PR の一覧", i+1, len(got)) != nil {
-			return false, nil
-		}
-		if pg.total != wantPage.total {
-			return false, nil
-		}
-		if len(got) != len(want) {
+		got, want := pg.list, wantPage.list
+		if c.moved || pg.total != wantPage.total || len(got) != len(want) {
 			return false, nil
 		}
 		for j := range got {
@@ -470,7 +501,7 @@ func (g *Gitea) MergedPulls(ctx context.Context, repo, base string, from, to tim
 	return mergedPulls(ctx, func(ctx context.Context, n int) (pullPage, error) {
 		q := url.Values{"state": {"closed"}, "sort": {"recentupdate"}, "page": {strconv.Itoa(n)}, "limit": {strconv.Itoa(giteaPage)}}
 		return readPulls(ctx, g.h, fmt.Sprintf("/repos/%s/%s/pulls", owner, name), q)
-	}, base, from, to)
+	}, 0, base, from, to)
 }
 
 func (g *Gitea) PullFiles(ctx context.Context, repo string, number int) ([]string, error) {
@@ -633,7 +664,7 @@ func (g *GitHub) MergedPulls(ctx context.Context, repo, base string, from, to ti
 	return mergedPulls(ctx, func(ctx context.Context, n int) (pullPage, error) {
 		q := url.Values{"state": {"closed"}, "base": {base}, "sort": {"updated"}, "direction": {"desc"}, "page": {strconv.Itoa(n)}, "per_page": {strconv.Itoa(githubPage)}}
 		return readPulls(ctx, g.h, fmt.Sprintf("/repos/%s/%s/pulls", owner, name), q)
-	}, base, from, to)
+	}, githubPage, base, from, to)
 }
 
 func (g *GitHub) PullFiles(ctx context.Context, repo string, number int) ([]string, error) {
@@ -665,7 +696,11 @@ func (g *GitHub) PullFiles(ctx context.Context, repo string, number int) ([]stri
 // 0 件の一覧を取れたと扱う)。
 func (g *GitHub) changedFiles(ctx context.Context, owner, name string, number int) (int, error) {
 	path := fmt.Sprintf("/repos/%s/%s/pulls/%d", owner, name, number)
-	var p pullJSON
+	// 件数の照合だけが読む欄なので、PR の状態の取得 (pullJSON) とは別の形で読む (状態の取得はこの欄の形を問わない)
+	var p struct {
+		Number       int  `json:"number"`
+		ChangedFiles *int `json:"changed_files"`
+	}
 	if _, err := g.h.get(ctx, path, nil, '{', &p); err != nil {
 		return 0, fmt.Errorf("PR #%d の変更ファイルの数: %w", number, err)
 	}

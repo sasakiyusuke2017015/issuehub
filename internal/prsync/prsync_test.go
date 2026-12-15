@@ -2,6 +2,7 @@ package prsync
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -714,5 +715,66 @@ func TestLateClosedReplyDoesNotUndoMerged(t *testing.T) {
 	<-done
 	if pr, _ := e.s.GetPR(ctx, "p", 12); pr.State != core.PRMerged {
 		t.Fatalf("遅れた閉じた状態で戻した: %+v", pr)
+	}
+}
+
+// 更新の時刻で打ち切るページが欠けている (続きを示すのに埋まっていない・Gitea で最後のページなのに総件数に足りない) 応答では、
+// 期間を保存せず、候補も出さない。欠けが直った次の照会で取り直す。
+func TestCutoffPageGapIsNotTaken(t *testing.T) {
+	for _, c := range []struct {
+		kind         string
+		prs, inRange int
+	}{{"github", 250, 150}, {"gitea", 70, 60}} {
+		t.Run(c.kind, func(t *testing.T) {
+			e := newEnv(t)
+			srv := map[string]*forgetest.Server{"gitea": e.gitea, "github": e.github}[c.kind]
+			e.project(t, "p", c.kind, "o/r")
+			plan := e.addPlan(t, "p", planBody("2026-11-01 10:00 JST", filesSection, "| PR | PR 1 | 試しの実装 | 未着手 | — |\n"))
+			inRange := time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC)
+			older := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
+			for i := 1; i <= c.prs; i++ {
+				at := inRange.Add(-time.Duration(i) * time.Minute)
+				if i > c.inRange {
+					at = older.Add(-time.Duration(i) * time.Minute)
+				}
+				files := []string{"other.go"}
+				if i == c.inRange { // 2 ページ目にいる期間の中の PR。打ち切るページの欠けで抜ける
+					files = []string{"web/a.go", "web/b.go", "web/c.go"}
+				}
+				srv.Put("o/r", forgetest.PR{Number: i, State: "closed", MergedAt: &at, Files: files})
+			}
+			// 2 ページ目を、走査と読み直しの全部で末尾の (from より古い) 1 本だけにする
+			page2 := func(u string) bool {
+				return strings.Contains(u, "/pulls?") && regexp.MustCompile(`[?&]page=2(&|$)`).MatchString(u)
+			}
+			keepLast := func(b []byte) []byte {
+				var l []json.RawMessage
+				if err := json.Unmarshal(b, &l); err != nil || len(l) == 0 {
+					return b
+				}
+				out, _ := json.Marshal(l[len(l)-1:])
+				return out
+			}
+			for range 6 {
+				srv.Rewrite(page2, keepLast)
+			}
+			_, prVersion := e.versions(t, "p")
+			if rep := e.sync(t, "p", false); rep.FailedRanges != 1 || rep.Ranges != 0 {
+				t.Fatalf("照会 = %+v", rep)
+			}
+			if _, pv := e.versions(t, "p"); pv != prVersion {
+				t.Fatalf("欠けたページの応答で prVersion %d → %d", prVersion, pv)
+			}
+			if a, _ := e.suspects(t, "p"); len(a) != 0 {
+				t.Fatalf("欠けたページの応答で候補: %+v", a)
+			}
+			srv.DropRewrites()
+			if rep := e.sync(t, "p", false); rep.FailedRanges != 0 || rep.Ranges != 1 {
+				t.Fatalf("取り直し = %+v", rep)
+			}
+			if a, b := e.suspects(t, "p"); !hasSuspect(a, "overlap", plan, c.inRange) || !hasSuspect(b, "overlap", plan, c.inRange) {
+				t.Fatalf("取り直した後の候補: %+v %+v", a, b)
+			}
+		})
 	}
 }

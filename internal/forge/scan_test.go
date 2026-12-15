@@ -25,7 +25,7 @@ func TestMergedPullsDuplicateInScanIsMoved(t *testing.T) {
 		2: {pr(2, same), pr(9, older)},
 	}
 	page := func(_ context.Context, n int) (pullPage, error) { return pullPage{list: pages[n], total: -1}, nil }
-	if got, err := mergedPulls(context.Background(), page, "main", from, from.Add(48*time.Hour)); err == nil {
+	if got, err := mergedPulls(context.Background(), page, 0, "main", from, from.Add(48*time.Hour)); err == nil {
 		t.Fatalf("同じ番号が 2 度出た走査の結果を返した: %+v", got)
 	}
 }
@@ -62,7 +62,7 @@ func TestMergedPullsPageShapes(t *testing.T) {
 			}
 			return c.scan[n], nil
 		}
-		got, err := mergedPulls(context.Background(), page, "main", from, from.Add(48*time.Hour))
+		got, err := mergedPulls(context.Background(), page, 0, "main", from, from.Add(48*time.Hour))
 		if c.want < 0 && err == nil {
 			t.Errorf("%s: 誤りにならず %d 件", name, len(got))
 		}
