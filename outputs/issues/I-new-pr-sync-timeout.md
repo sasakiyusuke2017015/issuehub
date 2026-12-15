@@ -11,6 +11,7 @@
 | 関係 | 相手 | 備考 |
 |---|---|---|
 | 派生元 | P-0001 | PR 3b の Claude Code のコードレビュー 94（R-new27-extract-issueflow-code-review） の N2 |
+| 派生元 | R-new28-extract-issueflow-code-review | PR 3b の Codex のコードレビュー v29 の N3（NICE-TO-HAVE・見送り） |
 
 ## 経緯
 
@@ -24,3 +25,7 @@
 ## いつ
 
 照会が長引くのをログで見たとき、または照会の間隔や上限を次に触るとき（I-new-pr-sync-limits と一緒に決めてよい）。
+
+## 状況
+
+PR 3b の Codex のコードレビュー v29（R-new28-extract-issueflow-code-review）の N3 をここに足した: `maxItems` のコメントと誤りの文は「総件数も続きの終わりも示さない応答」を前提に書いているが、総件数が 100 万本を超えて総件数と Link がページの間でそろっている一覧でも上限に当たる。時間の上限を足すときに、コメントと誤りの文を「読んだ本数の上限に達した」と分かる文言にそろえる（直すとコードが変わるので、APPROVE の後には直さず起票に入れた）
