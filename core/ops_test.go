@@ -463,6 +463,15 @@ func TestRowOpsRefuseNonRowIDs(t *testing.T) {
 			}
 		}
 	}
+	// 行と値の両方が誤っていれば、進捗表と同じく行の無いほうを先に返す
+	for _, c := range []struct {
+		kind     Kind
+		text, id string
+	}{{KindLedger, ledger, "ID"}, {KindPlan, opsPlan, "ID"}} {
+		if _, err := SetRow(c.kind, c.text, c.id, "完了", nil); !errors.As(err, new(*NotFoundError)) {
+			t.Errorf("%s の行と値の誤り: %v", c.kind, err)
+		}
+	}
 	// 台帳の行そのものは書ける
 	next, err := SetDue(KindLedger, ledger, "V-001", "2027-01-31")
 	if err != nil || !strings.Contains(next, "| V-001 | 共有の検証 | sasaki | 2027-01-31 | 未 |  |") {

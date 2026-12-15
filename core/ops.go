@@ -82,11 +82,11 @@ func SetRow(kind Kind, text, rowID, state string, ref *string) (string, error) {
 		return "", err
 	}
 	if kind == KindLedger {
-		if !contains(checkStates, state) {
-			return "", &OpError{"台帳の状態は " + strings.Join(checkStates, " / ") + " のどれか: " + state}
-		}
 		if err := ledgerRowError(text, rowID); err != nil {
 			return "", err
+		}
+		if !contains(checkStates, state) {
+			return "", &OpError{"台帳の状態は " + strings.Join(checkStates, " / ") + " のどれか: " + state}
 		}
 		next, err := tableCell(text, "", 0, rowID, ledgerStateCol, state)
 		if err != nil || ref == nil {
