@@ -26,16 +26,28 @@ ai_edu のセッションで進めていた issuehub の計画を、このリポ
 
 ## 次にやること
 
-### 1. PR 3（コードレビュー中）
+### 1. 次の PR（PR 4・PR 5・PR 6）
 
-ブランチ `feature/extract-issueflow-pr3`（main の上）。実装の PR はまだ無く、新しく作る（#5 はマージ済みで、入ったのは計画の改訂と計画レビューの記録だけ）。書き込み・番号・検査・人が書く状態・版・操作の口・token・メモ・Review の対象版・review-kit・backlog（P-0001 の実装計画の 3）。マージの前に人の確認（認証と書き込みの口）。
+P-0001 の PR 1〜PR 3b は main にマージ済み。残りのコード行と、それぞれの前に要ることは [P-0001](outputs/plans/P-0001-extract-issueflow.md) の進捗表が正。
 
-- P-0001 の計画レビューは計画 v48 で承認済み。PR 3 の進み具合と指摘への対応は [P-0001](outputs/plans/P-0001-extract-issueflow.md) の進捗表（PR 3 の行）と判断ログが正
-- PR 3 はコードレビュー中。どのレビューの指摘を直しているか・次に誰のレビューを待つかは、P-0001 の進捗表（PR 3 の行）と判断ログを見る。別の製品（Codex）のコードレビューの起動は人の `/ask-codex`
-- 手元のブランチに未 push の commit がある（記録は仮の名前のまま）。push と PR の作成は人に確かめてから行い、push の直前に `pnpm issueflow assign` で番号を振る
-- 子 Plan の 3 本（[P-0003](outputs/plans/P-0003-issuehub-storage-search.md)・[P-0004](outputs/plans/P-0004-issuehub-deploy-backup.md)・[P-0002](outputs/plans/P-0002-issuehub-cutover.md)）は計画レビューの前
+- PR 4（storage と添付・全文検索・埋め込み・ベクトル検索）は [P-0003](outputs/plans/P-0003-issuehub-storage-search.md) に統合した。P-0003 は計画レビューの前
+- PR 5（棚の画面と API・保存・forge の OAuth のログイン・自動の更新）は P-0001 の行で未着手。マージの前に人の確認（Gitea に OAuth2 のアプリ、GitHub に OAuth App を登録する）
+- PR 6（Dockerfile・compose・バックアップと復元・stg に立てる）は [P-0004](outputs/plans/P-0004-issuehub-deploy-backup.md) に統合した。P-0004 は計画レビューの前。検証 1a・1b・1e は PR 6 の compose ができた後
+- 切り替え（PR 7・PR 8）は [P-0002](outputs/plans/P-0002-issuehub-cutover.md)。計画レビューの前
+- 確認待ちの行: フローの `## 実施の対応` の #6 の 6 本（F-0007・F-0010〜F-0014）と #7 の 2 本（F-0111・F-0112）は、条件を人が確かめたら `行` に確認の印を付ける
 
-### 2. PR 2（マージ済み）
+### 2. PR 3b（マージ済み）
+
+MCP（`/mcp`）・Gitea の webhook（`/hooks/gitea`）・PR の状態の表（`migrations/0003_prs.sql`）・Gitea と GitHub の定期の照会・`prs sync`・`dev sign-webhook`。#7 でマージ。最後のコードレビューは Codex v29（R-0205）と Claude Code 94（R-0204）で APPROVE。決めたことは P-0001 の判断ログ。
+
+- 実在の Gitea・GitHub での照会と webhook は検証 1e で確かめる。Gitea に webhook を足す作業が要る（秘密は `ISSUEHUB_WEBHOOK_SECRET_<ID>`。環境変数は [README](README.md) の「サーバを動かす」）
+- forge の応答が自分で食い違う形の検出は打ち止めにした（P-0001 の判断ログの 2026-12-15 の人の決定）。この仲間は起票で扱う
+
+### 3. PR 3（マージ済み）
+
+書き込み・番号・検査・人が書く状態・版・操作の口・token・メモ・Review の対象版・review-kit・backlog。#6 でマージ。最後のコードレビューは Codex v17（R-0177）で APPROVE。
+
+### 4. PR 2（マージ済み）
 
 DB の migration（`migrations/0001_records.sql`）・`issuehub migrate`・取り込みと書き出し（`projects import`・`export [--legacy]`・`parity`）・読む API（`/api/v1/`。定義は `internal/api/openapi.json`）・コマンドの読む口・`serve`・`version`。#4 でマージ。コードレビューは v11（Codex）で APPROVE（R-0053）。見送った NICE-TO-HAVE は I-0007〜I-0010。決めたことは P-0001 の判断ログ（2026-12-08 の PR 2 の行）。
 
@@ -43,7 +55,7 @@ DB の migration（`migrations/0001_records.sql`）・`issuehub migrate`・取�
 - `issuehub migrate` の接続の指定に書けるパスワードは URL の userinfo だけ（ほかは `PGPASSWORD` か `.pgpass`）。pg_dump の接続先は、migration のセッションが実際に繋いだサーバ（相手のアドレス）と、そのセッションの DB・利用者を指定の末尾に足して固定する（足した後の指定を pgx で読み直し、効かなければ止める）
 - 取り込みの確かめ: `ISSUEHUB_DATABASE_URL`・`ISSUEHUB_BACKUP_DIR` を入れて `issuehub migrate` → `issuehub projects import ai-edu-copy ../ai_edu 243759e436bc24d33ae9e8c77b81473a525732f9 --forge gitea --repo sasaki_yusuke/ai_edu` → `issuehub projects parity ai-edu-copy ../ai_edu 243759e4…`（違い 0 件）
 
-### 3. PR 1（マージ済み）
+### 5. PR 1（マージ済み）
 
 中核（`core/`）・fixture と照合のテスト・`issuehub dev parity`・CI。仕様の sha・対応の表・照合の結果は P-0001 の判断ログ（2026-12-08）。コードレビューは v7（Codex）で APPROVE（R-0038）。#1・#3 で main にマージ済み。
 
@@ -59,7 +71,7 @@ DB の migration（`migrations/0001_records.sql`）・`issuehub migrate`・取�
 
 origin の `docs/extract-issueflow` は別の端末が push した v19 の下書きまで。手元はそれを merge した先にあり、push は fast-forward で済む（未 push）。push と GitHub の PR は人に確かめてから（仮の名前の記録は push の直前に `issueflow assign` で番号を振る）。
 
-### 4. このリポジトリの整備（計画と並行してよい）
+### 6. このリポジトリの整備（計画と並行してよい）
 
 - `.claude/rules/git-workflow.md`・`git-recovery.md`・`check-placement.md`・`agent-orchestration.md` の ai_edu 前提（develop・Gitea・`pnpm verify`・`/integration-verify`）を、このリポジトリに合わせて直す。直すまでは: 基準のブランチは `main`、PR は GitHub、検査は `pnpm issueflow check`
 - このリポジトリ（GitHub）では、PR は Draft で作る。git-workflow.md の「タイトルの先頭に `WIP:` を付ける」は「Draft で作る」に、「`WIP:` を外す」は「Ready for review にする」に読み替える。外す前の 3 つの確かめは同じ
