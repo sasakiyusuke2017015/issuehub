@@ -26,8 +26,6 @@ type PR struct {
 	MergedAt *time.Time
 	HeadSHA  string
 	Base     string
-	// ChangedFiles は PR の変えたファイルの数 (GitHub の changed_files。返さない forge では 0)
-	ChangedFiles int
 }
 
 // Merged は基準ブランチにマージされた PR 1 本。
@@ -143,7 +141,8 @@ type pullJSON struct {
 	Base struct {
 		Ref string `json:"ref"`
 	} `json:"base"`
-	ChangedFiles int `json:"changed_files"`
+	// ChangedFiles は GitHub の PR の詳細の changed_files (無い・null なら nil)。変更ファイルの件数の照合だけが読む
+	ChangedFiles *int `json:"changed_files"`
 }
 
 // check は forge の PR の欄がそろっているかを返す。listed は一覧の要素 (更新の時刻で走査を止めるので、更新の時刻も要る)。
@@ -229,6 +228,27 @@ func totalCount(h http.Header) (int, error) {
 type pagingClues struct {
 	prevNext bool
 	maxLast  int
+	firstLen int // 1 ページ目の件数 (pageLen が覚える)
+	prevLen  int // 直前のページの件数
+}
+
+// pageLen は PR の一覧のページ n の件数 l を照らす。forge はページの件数を縮めるときもどのページも同じ件数に縮める
+// (Gitea の MAX_RESPONSE_ITEMS。GitHub は縮めない) ので、続きのある (次のページに PR がある) ページはどれも 1 ページ目と同じ
+// 件数になる。1 ページ目より少ないページの後に PR が続く・1 ページ目より多いページは、ページの中身が欠けた応答で誤り。
+// 最後のページの欠けはここでは分からない (Gitea は総件数で照らす。GitHub の一覧には件数の手がかりが無い)。
+func (c *pagingClues) pageLen(what string, n, l int) error {
+	defer func() { c.prevLen = l }()
+	if n == 1 {
+		c.firstLen = l
+		return nil
+	}
+	if l > c.firstLen {
+		return fmt.Errorf("forge の API の応答の形が違う (%s 第 %d ページ): 1 ページ目 (%d 件) より多い %d 件", what, n, c.firstLen, l)
+	}
+	if l > 0 && c.prevLen != c.firstLen {
+		return fmt.Errorf("forge の API の応答の形が違う (%s 第 %d ページ): 第 %d ページが %d 件で 1 ページ目 (%d 件) より少ないのに続きがある", what, n, n-1, c.prevLen, c.firstLen)
+	}
+	return nil
 }
 
 // observe はページ n の続きの情報を照らし、覚える。空のページが、このページか前のページの続きの情報と食い違えば誤り
@@ -267,7 +287,7 @@ func emptyPageError(what string, n int, empty, next, prevNext bool) error {
 
 // pr は check を通った PR を読む (状態は open・closed・merged)。
 func (p pullJSON) pr() PR {
-	out := PR{Number: p.Number, State: p.State, HeadSHA: p.Head.SHA, Base: p.Base.Ref, ChangedFiles: p.ChangedFiles}
+	out := PR{Number: p.Number, State: p.State, HeadSHA: p.Head.SHA, Base: p.Base.Ref}
 	// GitHub の一覧は merged を返さないので、マージの時刻があればマージ済みと読む
 	if p.Merged || p.MergedAt != nil {
 		out.State, out.MergedAt = "merged", p.MergedAt
@@ -327,7 +347,9 @@ const scanAttempts = 3
 //     違えば誤り (Link が落ちて途中の空のページを末尾と読む応答)
 //   - 更新の時刻で打ち切る: 一覧の残りは読まないので、総件数とは照らせない (打ち切りは更新の時刻の並びに頼り、samePages で確かめる)
 //
-// ページの間で総件数が違えば、読む間に一覧が動いたと扱う (dup と同じく読み直す)。dup は同じ番号が 2 度出たか。
+// どの終わり方でも、ページの続きの情報 (rel=next・rel=last) と食い違えば誤り (pagingClues.observe)、続きのあるページの件数が
+// 1 ページ目と違えば誤り (pagingClues.pageLen)。同じ番号が 2 度出たら (dup)、読む間に一覧が動いたと扱って読み直す。
+// ページの間で総件数が違うときも同じく読み直す。
 func scanPulls(ctx context.Context, page pageFunc, from time.Time) (pages []pullPage, dup bool, err error) {
 	seen := map[int]bool{}
 	clues := pagingClues{}
@@ -339,6 +361,9 @@ func scanPulls(ctx context.Context, page pageFunc, from time.Time) (pages []pull
 		}
 		list := pg.list
 		if err := clues.observe("PR の一覧", n, len(list) == 0, pg.next, pg.last); err != nil {
+			return nil, false, err
+		}
+		if err := clues.pageLen("PR の一覧", n, len(list)); err != nil {
 			return nil, false, err
 		}
 		if pg.total >= 0 {
@@ -383,6 +408,9 @@ func samePages(ctx context.Context, page pageFunc, pages []pullPage) (bool, erro
 		}
 		got, want := pg.list, wantPage.list
 		if err := clues.observe("PR の一覧", i+1, len(got) == 0, pg.next, pg.last); err != nil {
+			return false, err
+		}
+		if err := clues.pageLen("PR の一覧", i+1, len(got)); err != nil {
 			return false, err
 		}
 		if pg.total != wantPage.total {
@@ -451,25 +479,30 @@ func (g *Gitea) PullFiles(ctx context.Context, repo string, number int) ([]strin
 	if err != nil {
 		return nil, err
 	}
-	out, total := res.files, res.total
-	// Gitea はページの件数を MAX_RESPONSE_ITEMS まで縮めて返し、どのページにも総件数 (X-Total-Count) を付ける。
-	// 総件数と取れた数が合うときだけ全件とする
-	if total < 0 {
+	// Gitea はどのページにも総件数 (X-Total-Count) を付ける。forge が明示した件数はこれ
+	if res.total < 0 {
 		return nil, fmt.Errorf("PR #%d の変更ファイルの総件数 (X-Total-Count) が無く、全件取れたか確かめられない", number)
 	}
-	if total != len(out) {
-		return nil, fmt.Errorf("PR #%d の変更ファイルが %d 件のうち %d 件しか取れなかった", number, total, len(out))
+	if err := fileCountError(number, res.files, res.total, ""); err != nil {
+		return nil, err
 	}
-	return out, nil
+	return res.files, nil
 }
 
-// filesRead は変更ファイルの一覧を読んだ結果と、「全部取れたか」の手がかり。total は総件数 (X-Total-Count。無ければ -1)、
-// endedEmpty は空のページで終わったか (埋まったページの後の空のページは、ちょうどページの倍数の件数とも、Link が落ちて
-// 途中の空のページを末尾と読んだ応答とも取れる)。
+// fileCountError は変更ファイルの取得の不変条件: 取れた (重複の無い) パスの数が、forge が明示した件数 want と等しいこと。
+// どの終わり方 (空のページ・埋まっていないページ・上限) で読み終えても必ず照らす。ページの続きの情報 (Link) との照合は、
+// 食い違いを早く見つけるためのもので、取れたかを決めるのはこの照合。違えば誤り (取れていないファイルを取れたと記録しない)。
+func fileCountError(number int, files []string, want int, note string) error {
+	if len(files) != want {
+		return fmt.Errorf("PR #%d の変更ファイルが %d 件のうち %d 件しか取れなかった%s", number, want, len(files), note)
+	}
+	return nil
+}
+
+// filesRead は変更ファイルの一覧を読んだ結果 (パスは重複しない) と、総件数 (X-Total-Count。無ければ -1)。
 type filesRead struct {
-	files      []string
-	total      int
-	endedEmpty bool
+	files []string
+	total int
 }
 
 // pullFiles は PR の変更ファイルの一覧をページを進めて読む。続きのページは Link の rel="next" で決める (forge がページの件数を
@@ -478,6 +511,7 @@ type filesRead struct {
 // 総件数と読んだ数の照合は forge ごとの口が行う (Gitea は総件数、GitHub は changed_files)。
 func pullFiles(ctx context.Context, h httpDo, path, sizeKey string, size, number int) (filesRead, error) {
 	out := []string{}
+	seen := map[string]bool{}
 	clues := pagingClues{}
 	total := -1
 	for n := 1; n <= maxPages; n++ {
@@ -493,6 +527,11 @@ func pullFiles(ctx context.Context, h httpDo, path, sizeKey string, size, number
 			if f.Filename == "" {
 				return filesRead{}, fmt.Errorf("forge の API の応答の形が違う (%s 第 %d ページ): ファイルの名前が無い", path, n)
 			}
+			// 同じパスが 2 度出たら、件数が合っていても別のファイルが欠けている (保存は同じパスを 1 行にまとめる)
+			if seen[f.Filename] {
+				return filesRead{}, fmt.Errorf("forge の API の応答の形が違う (%s 第 %d ページ): ファイル %q が 2 度出た", path, n, f.Filename)
+			}
+			seen[f.Filename] = true
 			out = append(out, f.Filename)
 		}
 		next, last := pageLinks(header)
@@ -511,7 +550,7 @@ func pullFiles(ctx context.Context, h httpDo, path, sizeKey string, size, number
 			total = pageTotal
 		}
 		if len(list) == 0 {
-			return filesRead{files: out, total: total, endedEmpty: true}, nil
+			return filesRead{files: out, total: total}, nil
 		}
 		if !next && len(list) < size {
 			if err := clues.shortEnd(path, n); err != nil {
@@ -603,20 +642,37 @@ func (g *GitHub) PullFiles(ctx context.Context, repo string, number int) ([]stri
 	if err != nil {
 		return nil, err
 	}
-	out := res.files
-	// GitHub の変更ファイルの一覧は先頭の githubFileCap 件で切れ、切れたことを知らせない。上限に届いたら PR の changed_files と照らす。
-	// GitHub は総件数を返さないので、空のページで終わったとき (Link が落ちて途中の空のページを末尾と読む応答と、ちょうどページの
-	// 倍数の件数 (0 を含む) とを区別できない) も changed_files と照らす (その数の PR だけ 1 回多く読む)
-	if len(out) >= githubFileCap || res.endedEmpty {
-		pr, err := g.Pull(ctx, repo, number)
-		if err != nil {
-			return nil, fmt.Errorf("PR #%d の変更ファイルの数: %w", number, err)
-		}
-		if pr.ChangedFiles != len(out) {
-			return nil, fmt.Errorf("PR #%d の変更ファイルが %d 件のうち %d 件しか取れなかった (GitHub の一覧の上限)", number, pr.ChangedFiles, len(out))
-		}
+	// GitHub は変更ファイルの一覧に総件数を付けないので、forge が明示した件数は PR の詳細の changed_files (PR ごとに 1 回多く読む)。
+	// 一覧は先頭の githubFileCap 件で切れ、切れたことを知らせないので、それより多い PR もこの照合で誤りになる
+	want, err := g.changedFiles(ctx, owner, name, number)
+	if err != nil {
+		return nil, err
 	}
-	return out, nil
+	note := ""
+	if len(res.files) >= githubFileCap {
+		note = " (GitHub の一覧の上限)"
+	}
+	if err := fileCountError(number, res.files, want, note); err != nil {
+		return nil, err
+	}
+	return res.files, nil
+}
+
+// changedFiles は PR の詳細の changed_files を読む。明示された 0 以上の整数のときだけ返す (無い・null を 0 と読むと、
+// 0 件の一覧を取れたと扱う)。
+func (g *GitHub) changedFiles(ctx context.Context, owner, name string, number int) (int, error) {
+	path := fmt.Sprintf("/repos/%s/%s/pulls/%d", owner, name, number)
+	var p pullJSON
+	if _, err := g.h.get(ctx, path, nil, '{', &p); err != nil {
+		return 0, fmt.Errorf("PR #%d の変更ファイルの数: %w", number, err)
+	}
+	if p.Number != number {
+		return 0, fmt.Errorf("forge の API の応答の形が違う (%s): #%d を求めて #%d が返った", path, number, p.Number)
+	}
+	if p.ChangedFiles == nil || *p.ChangedFiles < 0 {
+		return 0, fmt.Errorf("forge の API の応答の形が違う (%s): 変更ファイルの数 (changed_files) が無いか負", path)
+	}
+	return *p.ChangedFiles, nil
 }
 
 // githubFileCap は GitHub の PR の変更ファイルの一覧が返す件数の上限 (REST の List pull requests files)。
