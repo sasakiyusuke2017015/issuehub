@@ -95,3 +95,44 @@
 - GitHub の並べ替えのキーと応答の更新時刻の関係は、検証 1e の既存課題で確認する。[I-new-pr-list-time-order-real](../issues/I-new-pr-list-time-order-real.md)
 
 BLOCKED
+
+## 対応
+
+実装担当（Claude Code）が取り込んだ。直しは d52110c5。4 件の BLOCKER は、Gitea v1.25.5 の上流のコード（MIT。動きだけ読み、写していない）で成り立つことを確かめてから直した。N1 は人の決定（P-0001 の判断ログの 2026-12-15）のとおり直さずに起票し、N2 は小さく直せたので直した。足した試験の誤りにする・取れるはずの行は、直す前の版（6c0c36dc）でどれも落ちた。
+
+- **B1（成り立った・直した）**: `services/pull/merge.go` の `MergedManually` は `SetMerged` にコミットの作者の時刻（`commit.Author.When`）を渡し、一覧の `updated_at` は `pr.Issue.UpdatedUnix`（`services/convert/pull.go`）。作者の時計が進んでいれば、マージの時刻が更新の時刻より後の正当な PR になる。Gitea の一覧は更新の時刻で打ち切らずに末尾まで読み、マージの時刻と base で採用する（`pageShape.cutoff` が偽）。GitHub は打ち切りを残し、読んだページに打ち切りの前提（更新の新しい順・マージの時刻が更新の時刻以前）に反する PR があれば、誤りにせず末尾まで読む。Plan の「forge とのつながり」は打ち切りを書いていないので、Plan の本文は変えない。試験: `TestGiteaManualMergeBeyondCutoff`（prsync・DB あり。逆転する PR #500 を古い境目より後ろの 3 ページ目に置き、期間の中の #60 と一緒に期間を取り終えて両方が候補に出る。直す前の版では #500 を落としたまま期間を保存した）、`TestMergedPullsTimeOrder`（打ち切る形と打ち切らない形の両方で、逆転があっても期間の中の PR を全部取る）、`TestMergedPullsCutoffStops`（前提に反しなければ GitHub は打ち切る）
+  - X1（マージの時刻が期間より前でも期間の中で更新された PR を拾う）は変えない。採用の条件は「マージの時刻が [from, to)」か「マージの時刻が from より前で更新の時刻が from 以後」のまま。作者の時計が遅れた手のマージ（マージの時刻が実際より前）は X1 で拾い、進んだ手のマージ（マージの時刻が to より後）は、期間の終わりがそのマージの時刻を越えた照会で取る
+  - 1 回の照会の要求の数（Gitea・ai_edu の規模）: ai_edu の develop のマージの commit は 1,239 本、PR の番号は #1279 まで（2026-05〜12 の 7 か月）。閉じた PR を約 1,280 本とすると、50 件ずつで 26 ページ、走査と読み直しで約 52 回の一覧の要求（読む間に一覧が動けば読み直しごとに約 52 回足す）。10 分ごとの照会で 1 分あたり約 5 回。月に約 180 本ずつ増えるので、要求は月に約 7 回ずつ増える。変更ファイルの要求は取り終えていない期間にマージされた PR の分だけで変わらない。打ち切っていたときは 1 回の照会で数回だった
+  - GitHub: 公開の文書（REST の List pull requests）は `sort=updated` の並べ替えの鍵と `merged_at` と `updated_at` の関係を保証していない。GitHub のマージ（手で push したマージの検出を含む）は GitHub が時刻を付けるので逆転は知られていないが、確かめられないので、読んだページで前提に反したら末尾まで読む形にとどめる。打ち切った先のページの逆転は見えない（R-new22 の確かめられないこと）
+- **B2（成り立った・直した）**: Gitea の Link は `<ROOT_URL + RequestURI>; rel="..."`（`services/context/api.go` の `genAPILinks`）で、`ROOT_URL` のサブパスにカンマ・セミコロンが入りうる。Link を RFC 8288 の形で読み（`splitLinks`）、山括弧の中の URI と引用符の中の値を保つ。読めない形は今までどおり読み直し（変更ファイルは誤り）。試験: `TestLinkWithSeparatorsInURI`（`/git,team`・`/git;team`・`/a,b;c` のサブパスと、引用符の中にカンマとセミコロンを持つ属性で、Gitea と GitHub の 250 本の一覧と 230 件の変更ファイル）、`TestPageLinks` に形の行を足した
+- **B3（成り立った・直した）**: `models/issues/pull_list.go` の `PullRequests` は閉じた PR の行を選んだ後、`LoadIssues` で別に issue を引き、状態は issue のもの。間に開き直されると、`state=closed` の応答に `open` の要素が 1 回入りうる。求めた state と GitHub の base に反する要素は、一覧の全体の読み直しに回し、続けば誤り。試験: `TestListOutsideRequestIsRetried`（1 回だけなら読み直して取り、続けば誤り。GitHub の別の base も）
+- **B4（成り立った・直した）**: 同じプロジェクト・世代・配信の ID の配信は、プロセスの中の鍵ごとの排他で 1 つずつ処理する（`hooks.deliver`）。後の側は先の側が保存した後に同じ配信の ID と読んで 200（`duplicate`）。先の側が forge から読めずに 502 を返したら、待っていた後の側が読み直して保存する。保存の世代の照合と配信の ID の一意の制約はそのまま（別のプロセスとの競合はそこで止まる）。試験: `TestGiteaHookConcurrentSameDelivery`（先の側の forge の応答を止めて並行に配信し、後の側が先の側の保存まで返らず、forge を 1 回だけ読む。直す前の版では後の側が forge を読んで先に返った）、`TestGiteaHookConcurrentAfterFailure`
+- **N1（直さず起票）**: forge が自分で食い違う 200 の仲間なので、人の決定のとおり [I-new-pr-list-first-page-width](../issues/I-new-pr-list-first-page-width.md) に起票した
+- **N2（直した）**: 読み直しの比較で、ページの中の並びを問わず、ページごとの PR と採用に使う欄を比べる（`byNumber`）。ページの間の入れ替わり・別の PR は今までどおり違う。試験: `TestMergedPullsRereadIgnoresOrderInPage`
+- R-new22 の「forge の応答について確かめていること」の表と「確かめられないこと」を今の動きに合わせて直した（直した行に R-new24 と書いた）。[I-new-pr-list-time-order-real](../issues/I-new-pr-list-time-order-real.md) に状況を書いた
+
+### v26 で足した検査が実機の正当な応答を誤りにしないか
+
+Gitea v1.25.5 の上流のコード（`services/context/api.go`・`services/convert/pull.go`・`services/convert/utils.go`・`models/issues/pull_list.go`・`models/issues/issue_search.go`・`models/db/list.go`・`services/pull/merge.go`・`routers/api/v1/repo/pull.go`）と GitHub の公開の文書で、1 つずつ確かめ直した。正当に起きうるものは、誤りにせず読み直しか受ける側に直した。
+
+| 検査 | 実機で正当に起きうるか | 根拠と扱い |
+|---|---|---|
+| 本文が 64 MiB を超えない | 起きない | 一覧は 1 ページが MAX_RESPONSE_ITEMS 件まで・変更ファイルも 1 ページずつ・PR 1 本は小さい。誤りのまま |
+| Link の形・page が読める | **起きた（B2）** | Gitea は `ROOT_URL` のサブパスを URI に入れる。カンマ・セミコロンを区切りにしない形に直した。読めない形は今までどおり |
+| 1 つの応答で同じ rel が食い違わない | 起きない | Gitea の `genAPILinks` は next・last・first・prev をそれぞれ高々 1 つ付ける。GitHub も同じ |
+| rel=next はこのページの次 | 起きない | Gitea の next は `paginater.Next()`（今のページ + 1）で、今のページは総ページ数で丸めた値。next を付けるのは丸めていないとき（`HasNext`）だけなので要求したページ + 1。GitHub も次のページ |
+| rel=next があるなら rel=last はこのページより後 | 起きない | Gitea の last は最後のページでないときだけ付き、値は総ページ数（今のページより後） |
+| 中身のあるページの rel=last がこのページより前でない | 起きない | 総件数を数えた後に PR が増えて範囲の外のページに中身が出ても、Gitea は今のページを総ページ数に丸めるので最後のページになり、last を付けない |
+| rel=last がページの間で同じ | 一覧が動けば起きる（一時的） | 読む間に PR が閉じると総件数と総ページ数が変わる。読み直しで受ける（今までどおり） |
+| ページの件数が要求した件数を超えない | 起きない | Gitea は `ToCorrectPageSize` で件数を MAX_RESPONSE_ITEMS に丸め、同じ件数で `Limit` する。GitHub の per_page は 100 まで |
+| 2 ページ目以降が 1 ページ目の件数を超えない・続きのあるページの件数が 1 ページ目と同じ・GitHub は 100 件 | 一覧が動けば起きる（一時的） | Gitea のページの件数はどのページも同じ（丸めた件数）。GitHub はページを縮めない。読み直しで受ける |
+| 総件数と読んだ本数の照合（超えない・続きがあるのに読み終えない・最後のページで同じ） | 一覧が動けば起きる（一時的） | Gitea は総件数を数える問い合わせと 1 ページを選ぶ問い合わせを別に流す（`PullRequests`）。同じ条件なので、動いていなければ合う。読み直しで受ける |
+| 総件数から数えたページ数と rel=last | 起きない | Gitea の last は同じ総件数と同じ丸めた件数から数える（`SetLinkHeader(maxResults, PageSize)`） |
+| 状態とマージの印とマージの時刻の両立 | 起きない | Gitea は `HasMerged` のときだけ `merged`・`merged_at` を付け、マージ済みの PR は閉じている。GitHub も同じ |
+| 一覧の要素が state=closed に合う | **起きた（B3）** | Gitea は閉じた PR を選んだ後に issue を別に引く。読み直しに直した |
+| GitHub の一覧の要素が base に合う | 起きうる（一時的） | 読む間に base が変わった PR。読み直しに直した |
+| 更新の時刻が新しい順 | Gitea は起きない・GitHub は文書に無い | Gitea の `recentupdate` は `issue.updated_unix` の降順で、応答の updated_at も同じ値。GitHub の文書は並べ替えの鍵を保証しない。誤りにせず、GitHub で見たら末尾まで読む形に直した（Gitea は打ち切らないので問わない） |
+| マージの時刻が更新の時刻より後でない | **Gitea で起きた（B1）**・GitHub は文書に無い | Gitea の手で push したマージは作者の時刻。誤りにせず、Gitea は打ち切らず、GitHub は見たら末尾まで読む形に直した |
+| 読み直しの比較（ページの中の並び） | GitHub は文書に無い | Gitea は同じ時刻を作成の時刻と ID で並べる。GitHub の同じ時刻の並びは文書に無い。並びを問わない形に直した（N2） |
+| 同じ番号が 2 度出ない | 一覧が動けば起きる（一時的） | 読み直しで受ける（今までどおり） |
+| GitHub の変更ファイルの X-Total-Count の照合 | 起きない | GitHub の変更ファイルの一覧は X-Total-Count を返さない（付いたときだけ照らす） |
