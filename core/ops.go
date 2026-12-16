@@ -274,6 +274,28 @@ func tableHeaders(lines []string, fenced map[int]bool) map[int]bool {
 	return out
 }
 
+// quoteContent は行頭の引用の印 (字下げ 3 桁までの > と、その後の任意の空白 1 桁) をすべて外した中身。
+// > の後のタブは桁に開いてから 1 桁を引く (quoteParagraph と同じ)。
+func quoteContent(line string) string {
+	col := 0
+	for {
+		mark := quoteStartRe.FindString(line)
+		if mark == "" {
+			return line
+		}
+		col += len(mark)
+		line = line[len(mark):]
+		switch {
+		case strings.HasPrefix(line, "\t"):
+			line = strings.Repeat(" ", 4-col%4-1) + line[1:]
+			col++
+		case strings.HasPrefix(line, " "):
+			line = line[1:]
+			col++
+		}
+	}
+}
+
 // tableStart は lines[i] が表の見出しで、次の行が列の数の同じ区切りの行か。見出しの行は | で始まらなくてよい
 // (GFM は見出しの両端の縦棒を省ける。| で始まらない行は台帳の行にならないので、表を開く側に倒しても本文の行を 404 にしない)。
 // 区切りの行は、フェンスの外・字下げ 3 桁まで・箇条書きの項目に読めない・引用の中か外かが inQuote と同じもの。
@@ -283,7 +305,7 @@ func tableStart(lines []string, fenced map[int]bool, i int, inQuote bool) bool {
 	}
 	next := lines[i+1]
 	// 箇条書きの項目にも読める区切りの行 (- | - …) は、GFM では箇条書きの項目が先に決まり表にならない
-	if listItemRe.MatchString(quoteMarkRe.ReplaceAllString(next, "")) || quoteStartRe.MatchString(next) != inQuote {
+	if listItemRe.MatchString(quoteContent(next)) || quoteStartRe.MatchString(next) != inQuote {
 		return false
 	}
 	n := gfmDelimiterCells(next)
