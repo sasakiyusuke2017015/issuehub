@@ -202,6 +202,9 @@ func tableHeaders(lines []string, fenced map[int]bool) map[int]bool {
 	var htmlEnd *regexp.Regexp // 空行で閉じない HTML のブロックの中なら、その終わりの印
 	inItem := false            // 箇条書きの項目か定義の中身が続きうるか (空行の後の字下げした行を中身の続きとみる)
 	para := false              // 文書の直下の段落の途中か (段落の続きの行は字下げ 4 桁以上でも字下げのコードにならない)
+	// quoteNoPara は、引用の中に段落でないもの (入れ子の引用・箇条書き・HTML・フェンス・表など) が始まった後か。
+	// その後の引用の段落の文字の行は、中のものの続きか中身かを見分けないので、引用の外の空行・見出し・区切りの線まで見出しとみない
+	quoteNoPara := false
 	for i := 0; i < len(lines); i++ {
 		line := lines[i]
 		prevPara := para
@@ -226,10 +229,14 @@ func tableHeaders(lines []string, fenced map[int]bool) map[int]bool {
 		switch {
 		case fenced[i] || blankLineRe.MatchString(line) || atxHeadingRe.MatchString(line) || thematicRe.MatchString(line):
 			ctx = ctxNone
+			quoteNoPara = false
 			continue
 		case quoteStartRe.MatchString(line):
+			if !quoteParagraph(line) {
+				quoteNoPara = true
+			}
 			ctx = ctxNoHeader
-			if quoteParagraph(line) {
+			if !quoteNoPara {
 				ctx = ctxQuotePara
 			}
 			continue
