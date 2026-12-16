@@ -251,6 +251,10 @@
 | レビュー | R-new11-extract-issueflow-code-review | 生成 |
 | レビュー | R-new12-extract-issueflow-code-review | 生成 |
 | レビュー | R-new13-extract-issueflow-code-review | 生成 |
+| レビュー | R-new14-extract-issueflow-code-review | 生成 |
+| レビュー | R-new15-extract-issueflow-code-review | 生成 |
+| レビュー | R-new16-extract-issueflow-code-review | 生成 |
+| レビュー | R-new17-extract-issueflow-code-review | 生成 |
 | レビュー | R-new2-extract-issueflow-code-review | 生成 |
 | レビュー | R-new3-extract-issueflow-code-review | 生成 |
 | レビュー | R-new4-extract-issueflow-code-review | 生成 |
@@ -1380,6 +1384,8 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 2026-12-16 | 同じ修正の Claude Code の途中のコードレビュー 7 回目（R-new11-extract-issueflow-code-review）の NICE-TO-HAVE のうち、見出しを書き換えられる形（引用の中の区切り・垂直タブと改ページ・字下げしたコードの行で閉じた表の後）と 404 の代わりに 422 になる形（縦棒の無いコロンの区切り）も見送らずに直した | 表の見出しを書き換える仲間はこの修正で閉じ切る |
 | 2026-12-16 | 同じ修正の Claude Code の途中のコードレビュー 8 回目（R-new12-extract-issueflow-code-review）の NICE-TO-HAVE（縦棒だけの行で途切れた表の後の見出しを書き換えられる）も見送らずに直した | 表の見出しを書き換える仲間はこの修正で閉じ切る |
 | 2026-12-16 | 人の決定（2026-12-16）: 台帳の行の操作（row・skip・due）で別の表の見出しの行を見分ける検出は、Codex のコードレビュー 4 回目（R-new10）までに挙がった形と、その対応で洗い出した形（R-new10 の対応の一覧）までで打ち止めにする。この先の同じ仲間（見出しや区切りの行の別の書き方で見分けられない形）は BLOCKER にせず、起票 I-new-ledger-header-row-read で扱う。正常な台帳の行を 404 にする指摘と、ほかの種類の BLOCKER は今までどおり差し戻す | Markdown の表の読み方を手で再現しているので、形を足し続けても閉じ切れない。Claude Code のレビューでも回ごとに新しい形が挙がった。正常な台帳では起きない形で、実データの 11 行は外れ 0 |
+| 2026-12-16 | 同じ修正の Codex のコードレビュー 5 回目（R-new14-extract-issueflow-code-review）の BLOCKER（開いた表の中の先頭の縦棒を省いた本文の行で表を閉じ、後ろの正常な台帳の行を 404 にする）を直した。表が開いているかの判定を GFM に合わせ、空行・ブロックの始まり・字下げのコードの行・セルの無い行でだけ閉じる。迷う形は見出しとみない側に倒し、前に 404 の側に倒した形（タブの字下げ・NBSP だけの行で早く閉じる形）も書ける側に直した。NICE-TO-HAVE の 1 件目（字下げのコードの表の例の後の見出し）はこの直しで直り、2・3 件目は起票済み | 正常な台帳の行の 404 は人の決定（2026-12-16）でも差し戻しの範囲。見出しとみない側に倒して残る形は I-new-ledger-header-row-read で扱う |
+| 2026-12-16 | 同じ修正の Claude Code の途中のコードレビュー 10 回目（R-new15-extract-issueflow-code-review）と 11 回目（R-new16-extract-issueflow-code-review）の NICE-TO-HAVE（段落でない引用・HTML のブロック・脚注と参照の定義の後の行、空行で閉じない HTML のブロック・箇条書きと定義の空行の後の続き・引用の印の後のタブの行で、正常な台帳の行を 404 にする）を見送らずに直した。12 回目（R-new17-extract-issueflow-code-review）は指摘なしの APPROVE | 正常な台帳の行を 404 にする形は NICE-TO-HAVE でも直す |
 
 ## 進捗
 
