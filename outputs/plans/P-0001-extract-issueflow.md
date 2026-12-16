@@ -249,6 +249,7 @@
 | レビュー | R-new-extract-issueflow-code-review | 生成 |
 | レビュー | R-new10-extract-issueflow-code-review | 生成 |
 | レビュー | R-new11-extract-issueflow-code-review | 生成 |
+| レビュー | R-new12-extract-issueflow-code-review | 生成 |
 | レビュー | R-new2-extract-issueflow-code-review | 生成 |
 | レビュー | R-new3-extract-issueflow-code-review | 生成 |
 | レビュー | R-new4-extract-issueflow-code-review | 生成 |
@@ -1376,6 +1377,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 2026-12-16 | 同じ修正の Claude Code の途中のコードレビュー 6 回目（R-new9-extract-issueflow-code-review）の NICE-TO-HAVE 2 件（字下げした表の見出しの行・行の操作の試験の不足）は、I-new-ledger-header-row-read に書き足して見送った | 正常な台帳の行を誤らず、字下げした表は今の表の読み方とも一貫している。表の読み方の件として読む側とまとめて扱う |
 | 2026-12-16 | 同じ修正の Codex のコードレビュー 4 回目（R-new10-extract-issueflow-code-review）の BLOCKER（字下げした表・区切りの行の先頭の縦棒を省いた表の見出しを、行の操作が書き換える）を直した。R-new9 で見送った字下げの件と試験の不足も、この直しで行の操作の側を直した。GFM の表の見出しと区切りの行として読める形を洗い出して試験にし、この仲間を閉じた。I-new-ledger-header-row-read には読む側の食い違いだけが残る | 字下げした表は Markdown として受ける本文で、行の操作が別の表を壊す。見送りは誤りだった |
 | 2026-12-16 | 同じ修正の Claude Code の途中のコードレビュー 7 回目（R-new11-extract-issueflow-code-review）の NICE-TO-HAVE のうち、見出しを書き換えられる形（引用の中の区切り・垂直タブと改ページ・字下げしたコードの行で閉じた表の後）と 404 の代わりに 422 になる形（縦棒の無いコロンの区切り）も見送らずに直した | 表の見出しを書き換える仲間はこの修正で閉じ切る |
+| 2026-12-16 | 同じ修正の Claude Code の途中のコードレビュー 8 回目（R-new12-extract-issueflow-code-review）の NICE-TO-HAVE（縦棒だけの行で途切れた表の後の見出しを書き換えられる）も見送らずに直した | 表の見出しを書き換える仲間はこの修正で閉じ切る |
 
 ## 進捗
 
