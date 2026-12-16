@@ -256,7 +256,13 @@
 | レビュー | R-new16-extract-issueflow-code-review | 生成 |
 | レビュー | R-new17-extract-issueflow-code-review | 生成 |
 | レビュー | R-new18-extract-issueflow-code-review | 生成 |
+| レビュー | R-new19-extract-issueflow-code-review | 生成 |
 | レビュー | R-new2-extract-issueflow-code-review | 生成 |
+| レビュー | R-new20-extract-issueflow-code-review | 生成 |
+| レビュー | R-new21-extract-issueflow-code-review | 生成 |
+| レビュー | R-new22-extract-issueflow-code-review | 生成 |
+| レビュー | R-new23-extract-issueflow-code-review | 生成 |
+| レビュー | R-new24-extract-issueflow-code-review | 生成 |
 | レビュー | R-new3-extract-issueflow-code-review | 生成 |
 | レビュー | R-new4-extract-issueflow-code-review | 生成 |
 | レビュー | R-new5-extract-issueflow-code-review | 生成 |
@@ -1388,6 +1394,12 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 2026-12-16 | 同じ修正の Codex のコードレビュー 5 回目（R-new14-extract-issueflow-code-review）の BLOCKER（開いた表の中の先頭の縦棒を省いた本文の行で表を閉じ、後ろの正常な台帳の行を 404 にする）を直した。表が開いているかの判定を GFM に合わせ、空行・ブロックの始まり・字下げのコードの行・セルの無い行でだけ閉じる。迷う形は見出しとみない側に倒し、前に 404 の側に倒した形（タブの字下げ・NBSP だけの行で早く閉じる形）も書ける側に直した。NICE-TO-HAVE の 1 件目（字下げのコードの表の例の後の見出し）はこの直しで直り、2・3 件目は起票済み | 正常な台帳の行の 404 は人の決定（2026-12-16）でも差し戻しの範囲。見出しとみない側に倒して残る形は I-new-ledger-header-row-read で扱う |
 | 2026-12-16 | 同じ修正の Claude Code の途中のコードレビュー 10 回目（R-new15-extract-issueflow-code-review）と 11 回目（R-new16-extract-issueflow-code-review）の NICE-TO-HAVE（段落でない引用・HTML のブロック・脚注と参照の定義の後の行、空行で閉じない HTML のブロック・箇条書きと定義の空行の後の続き・引用の印の後のタブの行で、正常な台帳の行を 404 にする）を見送らずに直した。12 回目（R-new17-extract-issueflow-code-review）は指摘なしの APPROVE | 正常な台帳の行を 404 にする形は NICE-TO-HAVE でも直す |
 | 2026-12-16 | 同じ修正の Codex のコードレビュー 6 回目（R-new18-extract-issueflow-code-review）の BLOCKER（見出しの先頭の縦棒を省いた表の開始を見落とし、本文の台帳の行を見出しと誤って 404 にする）を直した。表を開く側で、`|` で始まらない行も見出しの候補にし、段落の続きで字下げした見出しでも表を開く（その行は見出しとみない）。表を開き損ねる仲間（両端・末尾の縦棒を省く・字下げ）も洗い出して試験にした。NICE-TO-HAVE 2 件は起票済み（I-new-write-result-op-id・I-new-cli-result-id-shape・I-new-cli-proxy-503-unknown-note） | 正常な台帳の行の 404 は人の決定（2026-12-16）でも差し戻しの範囲。`|` で始まらない行は台帳の行にならないので、表を開く側に倒しても見出しとみる行は減る側にしか動かない |
+| 2026-12-16 | 同じ修正の Claude Code の途中のコードレビュー 13 回目（R-new19-extract-issueflow-code-review）の BLOCKER（箇条書きにも読める区切りの行で表を開き、箇条書きの続きの正常な台帳の行を 404 にする）を直した。区切りの行が箇条書きの項目に読めるなら表を開かない | GFM では箇条書きの項目が表より先に決まる。正常な台帳の行の 404 は差し戻しの範囲 |
+| 2026-12-16 | 同じ修正の Claude Code の途中のコードレビュー 14 回目（R-new20-extract-issueflow-code-review）の BLOCKER（引用の中で字下げした箇条書きの区切りの行で表を開き、正常な台帳の行を 404 にする）を直した。引用の印を CommonMark のとおり外してから箇条書きかを見る | 13 回目の直しが引用の中まで届いていなかった |
+| 2026-12-16 | 同じ修正の Claude Code の途中のコードレビュー 15 回目（R-new21-extract-issueflow-code-review）の BLOCKER 2 件（引用の中身の字下げのタブを桁に開かない・引用の中で 4 桁以上字下げした区切りの行で表を開く。どちらも正常な台帳の行を 404 にする）を直した。引用の中身の字下げを行の中の桁のとおりに数え、区切りの行の判定と引用の段落の判定の両方で使う | 引用の中身の字下げを形ごとに直すと取りこぼすので、数え方を 1 つの関数にまとめた |
+| 2026-12-16 | 同じ修正の Claude Code の途中のコードレビュー 16 回目（R-new22-extract-issueflow-code-review）の BLOCKER（引用の段落の続きの後の入れ子の引用の区切りの行で表を開き、正常な台帳の行を 404 にする）を直し、NICE-TO-HAVE（引用の段落の判定の変更を固定する試験）も足した | 正常な台帳の行を 404 にする形は差し戻しの範囲 |
+| 2026-12-16 | 同じ修正の Claude Code の途中のコードレビュー 17 回目（R-new23-extract-issueflow-code-review）の BLOCKER（引用の中の入れ子の引用・箇条書き・HTML・フェンスの続きの行を引用の段落とみなし、正常な台帳の行を 404 にする）を直した。引用の中に段落でないものが始まったら、引用の外の空行まで後の引用の行を見出しの候補にしない（書ける側に倒す） | 引用の中の入れ物の続きを形ごとに見分けると取りこぼしが続くので、引用の中は書ける側に広く倒した。GFM の見出しなのに書ける形は人の決定の範囲 |
+| 2026-12-16 | 同じ修正の Claude Code の途中のコードレビュー 18 回目（R-new24-extract-issueflow-code-review）は APPROVE。NICE-TO-HAVE（引用の中の段落でないものの後で見出しの見分けが戻ることを固定する試験が無い）は I-new-ledger-quote-reset-test に起票して見送った | 戻し忘れても書ける側に倒れるだけで、正常な台帳の行を 404 にしない |
 
 ## 進捗
 

@@ -117,3 +117,4 @@ NEEDS WORK
 - [NICE-TO-HAVE] 1 件目（必須の ID と世代を共有する別の操作の応答・応答の欠け・作成の ID の形）: 人の決定（2026-12-16）の範囲。起票済みの I-new-write-result-op-id と I-new-cli-result-id-shape で扱う
 - [NICE-TO-HAVE] 2 件目（コミットの後に代理の 503 だけで全試行が終わると結果不明の案内が付かない）: 起票済みの I-new-cli-proxy-503-unknown-note で扱う
 - 記録整理の FOLLOW-UP: この Review の系譜の生成行は、取り込みの commit で `pnpm issueflow sync` を流して足した
+- B1 の直しの後、Claude Code の途中のコードレビューを観点 1 つ（origin/main で書けていた正常な台帳の行が 404 / 422 になる形）で 6 回回した。13〜17 回目（R-new19〜R-new23-extract-issueflow-code-review）はどれも NEEDS WORK で、箇条書きにも読める区切りの行（2d09bdb0）・引用の中の字下げした箇条書きの区切りの行（df331270）・引用の中身の字下げの桁の数え方と引用の中の字下げのコードの区切りの行（ea194b3c）・入れ子の引用の区切りの行（a2fe04e0）・引用の中の段落でないものの続きの行（ea97d814）を直した。どれも表を開く側で、正常な台帳の行を 404 にする形。18 回目（R-new24-extract-issueflow-code-review）は APPROVE で、NICE-TO-HAVE 1 件は I-new-ledger-quote-reset-test に起票した
