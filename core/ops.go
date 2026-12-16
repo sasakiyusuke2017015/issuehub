@@ -171,12 +171,7 @@ func rawHTMLEnd(line string) *regexp.Regexp {
 // quoteParagraph は引用の行の中身 (最初の > と任意の空白 1 桁の後。タブは桁に開いてから 1 桁を引く) が段落の文字で始まるか。
 // 段落でなければ、引用の印の無い次の行は段落の続きにならない。
 func quoteParagraph(line string) bool {
-	mark := quoteStartRe.FindString(line)
-	c := line[len(mark):]
-	if strings.HasPrefix(c, "\t") {
-		c = strings.Repeat(" ", 4-len(mark)%4) + c[1:]
-	}
-	c = strings.TrimPrefix(c, " ")
+	c := quoteContent(line, 1)
 	return !blankLineRe.MatchString(c) && !atxHeadingRe.MatchString(c) && !thematicRe.MatchString(c) && !quoteStartRe.MatchString(c) &&
 		!listItemRe.MatchString(c) && !htmlStartRe.MatchString(c) && !fenceStartRe.MatchString(c) && !refDefRe.MatchString(c) &&
 		!indentedCode(c) && !startsWithPipe(c)
@@ -274,26 +269,38 @@ func tableHeaders(lines []string, fenced map[int]bool) map[int]bool {
 	return out
 }
 
-// quoteContent は行頭の引用の印 (字下げ 3 桁までの > と、その後の任意の空白 1 桁) をすべて外した中身。
-// > の後のタブは桁に開いてから 1 桁を引く (quoteParagraph と同じ)。
-func quoteContent(line string) string {
+// quoteContent は行頭の引用の印 (字下げ 3 桁までの > と、その後の任意の空白 1 桁) を levels 個まで (負ならすべて) 外した中身。
+// 中身の行頭の空白とタブは、行の中の桁のとおりに空白へ開いてから (タブは 4 桁ごとの位置まで) 空白 1 桁を引くので、
+// 返した中身の字下げは CommonMark の引用の中の字下げと同じ桁になる。
+func quoteContent(line string, levels int) string {
 	col := 0
-	for {
+	line = expandIndent(line, col)
+	for n := 0; levels < 0 || n < levels; n++ {
 		mark := quoteStartRe.FindString(line)
 		if mark == "" {
-			return line
+			break
 		}
 		col += len(mark)
-		line = line[len(mark):]
-		switch {
-		case strings.HasPrefix(line, "\t"):
-			line = strings.Repeat(" ", 4-col%4-1) + line[1:]
-			col++
-		case strings.HasPrefix(line, " "):
+		line = expandIndent(line[len(mark):], col)
+		if strings.HasPrefix(line, " ") {
 			line = line[1:]
 			col++
 		}
 	}
+	return line
+}
+
+// expandIndent は桁 col から始まる s の行頭の空白とタブを、同じ桁の数の空白に開く。
+func expandIndent(s string, col int) string {
+	c, k := col, 0
+	for ; k < len(s) && (s[k] == ' ' || s[k] == '\t'); k++ {
+		if s[k] == '\t' {
+			c += 4 - c%4
+		} else {
+			c++
+		}
+	}
+	return strings.Repeat(" ", c-col) + s[k:]
 }
 
 // tableStart は lines[i] が表の見出しで、次の行が列の数の同じ区切りの行か。見出しの行は | で始まらなくてよい
@@ -304,8 +311,8 @@ func tableStart(lines []string, fenced map[int]bool, i int, inQuote bool) bool {
 		return false
 	}
 	next := lines[i+1]
-	// 箇条書きの項目にも読める区切りの行 (- | - …) は、GFM では箇条書きの項目が先に決まり表にならない
-	if listItemRe.MatchString(quoteContent(next)) || quoteStartRe.MatchString(next) != inQuote {
+	// 箇条書きの項目にも読める区切りの行 (- | - …) は、GFM では箇条書きの項目が先に決まり表にならない。引用の中で 4 桁以上字下げした区切りの行も表を開かない
+	if c := quoteContent(next, -1); listItemRe.MatchString(c) || indentedCode(c) || quoteStartRe.MatchString(next) != inQuote {
 		return false
 	}
 	n := gfmDelimiterCells(next)
