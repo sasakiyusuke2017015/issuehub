@@ -276,13 +276,14 @@ func tableHeaders(lines []string, fenced map[int]bool) map[int]bool {
 
 // tableStart は lines[i] が表の見出しで、次の行が列の数の同じ区切りの行か。見出しの行は | で始まらなくてよい
 // (GFM は見出しの両端の縦棒を省ける。| で始まらない行は台帳の行にならないので、表を開く側に倒しても本文の行を 404 にしない)。
-// 区切りの行は、フェンスの外・字下げ 3 桁まで・引用の中か外かが inQuote と同じもの。
+// 区切りの行は、フェンスの外・字下げ 3 桁まで・箇条書きの項目に読めない・引用の中か外かが inQuote と同じもの。
 func tableStart(lines []string, fenced map[int]bool, i int, inQuote bool) bool {
 	if i+1 >= len(lines) || fenced[i+1] || indentedCode(lines[i+1]) {
 		return false
 	}
 	next := lines[i+1]
-	if quoteStartRe.MatchString(next) != inQuote {
+	// 箇条書きの項目にも読める区切りの行 (- | - …) は、GFM では箇条書きの項目が先に決まり表にならない
+	if listItemRe.MatchString(quoteMarkRe.ReplaceAllString(next, "")) || quoteStartRe.MatchString(next) != inQuote {
 		return false
 	}
 	n := gfmDelimiterCells(next)
