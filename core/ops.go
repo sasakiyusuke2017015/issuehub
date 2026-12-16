@@ -311,8 +311,9 @@ func tableStart(lines []string, fenced map[int]bool, i int, inQuote bool) bool {
 		return false
 	}
 	next := lines[i+1]
-	// 箇条書きの項目にも読める区切りの行 (- | - …) は、GFM では箇条書きの項目が先に決まり表にならない。引用の中で 4 桁以上字下げした区切りの行も表を開かない
-	if c := quoteContent(next, -1); listItemRe.MatchString(c) || indentedCode(c) || quoteStartRe.MatchString(next) != inQuote {
+	// 箇条書きの項目にも読める区切りの行 (- | - …) は、GFM では箇条書きの項目が先に決まり表にならない。引用の中で 4 桁以上字下げした区切りの行と、もう 1 段深い引用の区切りの行 (入れ子の引用を始める) も表を開かない。
+	// 引用の段落の続き (inQuote) は 1 段目の引用の段落だけなので、印は 1 つだけ外して見る
+	if c := quoteContent(next, 1); listItemRe.MatchString(c) || indentedCode(c) || quoteStartRe.MatchString(c) || quoteStartRe.MatchString(next) != inQuote {
 		return false
 	}
 	n := gfmDelimiterCells(next)
