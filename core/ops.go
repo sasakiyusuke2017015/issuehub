@@ -134,18 +134,34 @@ var (
 	thematicRe   = regexp.MustCompile(`^ {0,3}((\*[ \t]*){3,}|(-[ \t]*){3,}|(_[ \t]*){3,})$`)
 	quoteStartRe = regexp.MustCompile(`^ {0,3}>`)
 	listItemRe   = regexp.MustCompile(`^ {0,3}([-+*]|[0-9]{1,9}[.)])([ \t]|$)`)
+	htmlStartRe  = regexp.MustCompile(`^ {0,3}<`)
+	fenceStartRe = regexp.MustCompile("^ {0,3}(```|~~~)")
 	blankLineRe  = regexp.MustCompile(`^[ \t]*$`)
+	// refDefRe はリンクの参照の定義と脚注の定義の始まり。続く行が段落の続きか表かを見分けないので、見出しとみない。
+	refDefRe = regexp.MustCompile(`^ {0,3}\[[^\]]*\]:`)
 )
+
+// quoteParagraph は引用の行の中身 (最初の > と空白 1 個の後) が段落の文字で始まるか。段落でなければ、引用の印の無い次の行は
+// 段落の続きにならない。
+func quoteParagraph(line string) bool {
+	c := quoteStartRe.ReplaceAllString(line, "")
+	if strings.HasPrefix(c, " ") || strings.HasPrefix(c, "\t") {
+		c = c[1:]
+	}
+	return !blankLineRe.MatchString(c) && !atxHeadingRe.MatchString(c) && !thematicRe.MatchString(c) && !quoteStartRe.MatchString(c) &&
+		!listItemRe.MatchString(c) && !htmlStartRe.MatchString(c) && !fenceStartRe.MatchString(c) && !refDefRe.MatchString(c) &&
+		!indentedCode(c) && !startsWithPipe(c)
+}
 
 // 表の見出しを探すときの、行の前の文脈。
 const (
 	ctxNone      = iota // 文書の直下 (段落の途中を含む。GFM は段落の最後の行を表の見出しにする)
 	ctxTable            // 開いた表の中 (行は本文の続き)
 	ctxQuotePara        // 引用の段落の続き (引用の印の無い行は段落の続きで、引用の中の区切りの行でだけ表になる)
-	ctxListPara         // 箇条書きの項目の続き (項目の中か段落の続きかを見分けないので、見出しとみない)
+	ctxNoHeader         // 箇条書き・HTML のブロック・段落でない引用・参照の定義の続き (中か段落の続きかを見分けないので、見出しとみない)
 )
 
-// tableHeaders は GFM の表の見出しの行の添字。見出しの行は、開いた表の本文の続きでも箇条書きの続きでもない、フェンスの外の
+// tableHeaders は GFM の表の見出しの行の添字。見出しの行は、開いた表の本文の続きでも ctxNoHeader の続きでもない、フェンスの外の
 // 字下げ 3 桁までの | の行で、次の行 (フェンスの外・字下げ 3 桁まで) が列の数の同じ区切りの行のもの。引用の段落の続きの行は、
 // 区切りの行も引用の中にあるときだけ、文書の直下の行は区切りの行が引用の中に無いときだけ見出しになる。
 // 開いた表は、GFM のとおり空行・ブロックの始まり・字下げのコードの行・セルの無い行 (| だけ) で閉じ、ほかの行 (| で始まらない行も)
@@ -160,10 +176,13 @@ func tableHeaders(lines []string, fenced map[int]bool) map[int]bool {
 			ctx = ctxNone
 			continue
 		case quoteStartRe.MatchString(line):
-			ctx = ctxQuotePara
+			ctx = ctxNoHeader
+			if quoteParagraph(line) {
+				ctx = ctxQuotePara
+			}
 			continue
-		case listItemRe.MatchString(line):
-			ctx = ctxListPara
+		case listItemRe.MatchString(line) || htmlStartRe.MatchString(line):
+			ctx = ctxNoHeader
 			continue
 		case indentedCode(line):
 			if ctx == ctxTable {
@@ -176,8 +195,11 @@ func tableHeaders(lines []string, fenced map[int]bool) map[int]bool {
 			}
 			ctx = ctxNone
 			continue
+		case refDefRe.MatchString(line):
+			ctx = ctxNoHeader
+			continue
 		}
-		if ctx == ctxListPara || !startsWithPipe(line) || i+1 >= len(lines) || fenced[i+1] || indentedCode(lines[i+1]) {
+		if ctx == ctxNoHeader || !startsWithPipe(line) || i+1 >= len(lines) || fenced[i+1] || indentedCode(lines[i+1]) {
 			continue
 		}
 		next := lines[i+1]
