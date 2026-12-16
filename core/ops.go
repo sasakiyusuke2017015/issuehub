@@ -139,6 +139,8 @@ var (
 	blankLineRe  = regexp.MustCompile(`^[ \t]*$`)
 	// refDefRe はリンクの参照の定義と脚注の定義の始まり。続く行が段落の続きか表かを見分けないので、見出しとみない。
 	refDefRe = regexp.MustCompile(`^ {0,3}\[[^\]]*\]:`)
+	// setextUnderlineRe は段落の後なら見出しの下線になる行 (段落を閉じる)。
+	setextUnderlineRe = regexp.MustCompile(`^ {0,3}(=+|-+)[ \t]*$`)
 )
 
 // rawHTMLStarts は空行で閉じない HTML のブロック (CommonMark の種類 1〜5) の始まりと終わりの印。終わりの印のある行まで続く。
@@ -194,17 +196,21 @@ func listItemOrDef(line string) bool {
 }
 
 // tableHeaders は GFM の表の見出しの行の添字。見出しの行は、開いた表の本文の続きでも ctxNoHeader の続きでもない、フェンスの外の
-// 字下げ 3 桁までの | の行で、次の行 (フェンスの外・字下げ 3 桁まで) が列の数の同じ区切りの行のもの。引用の段落の続きの行は、
-// 区切りの行も引用の中にあるときだけ、文書の直下の行は区切りの行が引用の中に無いときだけ見出しになる。
-// 開いた表は、GFM のとおり空行・ブロックの始まり・字下げのコードの行・セルの無い行 (| だけ) で閉じ、ほかの行 (| で始まらない行も)
-// は本文の続きにする。見分けに迷う形は、見出しとみない (台帳の行として書ける) 側に倒す。
+// 字下げ 3 桁までの行 (| で始まらなくてよい。段落の続きの字下げ 4 桁以上の行は表を開くが見出しにしない) で、次の行 (フェンスの外・字下げ 3 桁まで) が
+// 列の数の同じ区切りの行のもの。引用の段落の続きの行は、区切りの行も引用の中にあるときだけ、文書の直下の行は区切りの行が
+// 引用の中に無いときだけ見出しになる。開いた表は、GFM のとおり空行・ブロックの始まり・字下げのコードの行・セルの無い行 (| だけ)
+// で閉じ、ほかの行 (| で始まらない行も) は本文の続きにする。| の行を見出しにするかに迷う形は、見出しとみない (台帳の行として書ける)
+// 側に倒す。表を開き損ねると後の本文の行を見出しと取り違えるので、| で始まらない行は表を開く側に倒す。
 func tableHeaders(lines []string, fenced map[int]bool) map[int]bool {
 	out := map[int]bool{}
 	ctx := ctxNone
 	var htmlEnd *regexp.Regexp // 空行で閉じない HTML のブロックの中なら、その終わりの印
 	inItem := false            // 箇条書きの項目か定義の中身が続きうるか (空行の後の字下げした行を中身の続きとみる)
+	para := false              // 文書の直下の段落の途中か (段落の続きの行は字下げ 4 桁以上でも字下げのコードにならない)
 	for i := 0; i < len(lines); i++ {
 		line := lines[i]
+		prevPara := para
+		para = false
 		if htmlEnd != nil {
 			if htmlEnd.MatchString(line) {
 				htmlEnd = nil
@@ -236,7 +242,7 @@ func tableHeaders(lines []string, fenced map[int]bool) map[int]bool {
 			htmlEnd = rawHTMLEnd(line)
 			ctx = ctxNoHeader
 			continue
-		case indentedCode(line):
+		case indentedCode(line) && !prevPara:
 			if ctx == ctxTable {
 				ctx = ctxNone
 			}
@@ -251,20 +257,36 @@ func tableHeaders(lines []string, fenced map[int]bool) map[int]bool {
 			ctx = ctxNoHeader
 			continue
 		}
-		if ctx == ctxNoHeader || !startsWithPipe(line) || i+1 >= len(lines) || fenced[i+1] || indentedCode(lines[i+1]) {
+		if ctx == ctxNoHeader || prevPara && setextUnderlineRe.MatchString(line) {
 			continue
 		}
-		next := lines[i+1]
-		if quoteStartRe.MatchString(next) != (ctx == ctxQuotePara) {
-			continue
-		}
-		if n := gfmDelimiterCells(next); n > 0 && n == len(splitTableRow(line)) {
-			out[i] = true
+		if tableStart(lines, fenced, i, ctx == ctxQuotePara) {
+			// 段落の続きの字下げ 4 桁以上の行は、見出しのセルの数え方 (行頭の空白を最初のセルとみるか) に迷うので、表は開くが見出しとみない
+			if !indentedCode(line) {
+				out[i] = true
+			}
 			ctx = ctxTable
 			i++
+			continue
 		}
+		para = ctx == ctxNone
 	}
 	return out
+}
+
+// tableStart は lines[i] が表の見出しで、次の行が列の数の同じ区切りの行か。見出しの行は | で始まらなくてよい
+// (GFM は見出しの両端の縦棒を省ける。| で始まらない行は台帳の行にならないので、表を開く側に倒しても本文の行を 404 にしない)。
+// 区切りの行は、フェンスの外・字下げ 3 桁まで・引用の中か外かが inQuote と同じもの。
+func tableStart(lines []string, fenced map[int]bool, i int, inQuote bool) bool {
+	if i+1 >= len(lines) || fenced[i+1] || indentedCode(lines[i+1]) {
+		return false
+	}
+	next := lines[i+1]
+	if quoteStartRe.MatchString(next) != inQuote {
+		return false
+	}
+	n := gfmDelimiterCells(next)
+	return n > 0 && n == len(splitTableRow(lines[i]))
 }
 
 // ledgerCell は ledgerRow で確かめた行の 1 セルを書く。
