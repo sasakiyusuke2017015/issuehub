@@ -66,21 +66,18 @@ func progressRow(text, rowID string) *ProgressRow {
 	return nil
 }
 
-// ledgerRow は台帳の行 rowID の位置 (無ければ NotFoundError)。行は V-NNN の ID を、フェンスの外の表のデータの行の
-// ID の列で探し、表の見出しの行 (| の行の塊の先頭で、次が区切りの行) は ID の形でも行にしない。書くのはここで確かめた行だけ。
+// ledgerRow は台帳の行 rowID の位置 (無ければ NotFoundError)。行は V-NNN の ID を、フェンスの外の | の行の ID の列で探し、
+// 表の見出しの行 (tableHeaders) は ID の形でも行にしない。書くのはここで確かめた行だけ。
 func ledgerRow(text, rowID string) (*lineDoc, int, error) {
 	if !ledgerIDCellRe.MatchString(rowID) {
 		return nil, 0, &NotFoundError{What: "台帳の行 " + rowID}
 	}
 	d := newLineDoc(text)
 	fenced := fencedLineIndexes(d.lines)
-	pipe := func(i int) bool { return i >= 0 && i < len(d.lines) && !fenced[i] && startsWithPipe(d.lines[i]) }
+	headers := tableHeaders(d.lines, fenced)
 	found := -1
 	for i, line := range d.lines {
-		if !pipe(i) || isSeparatorRow(line) || cellAt(splitTableRow(line), 0) != rowID {
-			continue
-		}
-		if !pipe(i-1) && pipe(i+1) && isSeparatorRow(d.lines[i+1]) {
+		if fenced[i] || headers[i] || !startsWithPipe(line) || cellAt(splitTableRow(line), 0) != rowID {
 			continue
 		}
 		if found >= 0 {
@@ -92,6 +89,43 @@ func ledgerRow(text, rowID string) (*lineDoc, int, error) {
 		return nil, 0, &NotFoundError{What: "台帳の行 " + rowID}
 	}
 	return d, found, nil
+}
+
+// gfmDelimiterRe は GFM の表の区切りの行 (外側の縦棒は省いてよく、整列のコロンと 1 個以上のハイフンのセル)。
+var gfmDelimiterRe = regexp.MustCompile(`^\|?[ \t]*:?-+:?[ \t]*(\|[ \t]*:?-+:?[ \t]*)*\|?$`)
+
+// gfmDelimiterCells は line が GFM の表の区切りの行ならセルの数、でなければ 0。字下げと行末の空白は見ない
+// (startsWithPipe が字下げした | の行も行として拾うので、見出しの見分けも同じ前提に立つ)。縦棒の無い行は区切りの行にしない。
+func gfmDelimiterCells(line string) int {
+	t := jsTrim(line)
+	if !strings.Contains(t, "|") || !gfmDelimiterRe.MatchString(t) {
+		return 0
+	}
+	t = strings.TrimSuffix(strings.TrimPrefix(t, "|"), "|")
+	return strings.Count(t, "|") + 1
+}
+
+// tableHeaders は GFM の表の見出しの行の添字。見出しの行は、開いた表の本文の続きでないフェンスの外の | の行で、
+// 次の行 (フェンスの外) が区切りの行で列の数が同じもの (列の数が違えば GFM では表にならない)。表は見出しから始まり、
+// 空行・フェンス・| で始まらない行で閉じる (GFM より早く閉じるので、本文の続きを見出しと読む側に倒れる)。
+func tableHeaders(lines []string, fenced map[int]bool) map[int]bool {
+	out := map[int]bool{}
+	open := false
+	for i := 0; i < len(lines); i++ {
+		if fenced[i] || !startsWithPipe(lines[i]) {
+			open = false
+			continue
+		}
+		if open {
+			continue
+		}
+		if i+1 < len(lines) && !fenced[i+1] && gfmDelimiterCells(lines[i+1]) == len(splitTableRow(lines[i])) {
+			out[i] = true
+			open = true
+			i++
+		}
+	}
+	return out
 }
 
 // ledgerCell は ledgerRow で確かめた行の 1 セルを書く。

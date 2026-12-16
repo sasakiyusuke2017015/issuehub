@@ -503,3 +503,66 @@ func TestLedgerRowOpsWriteDataRows(t *testing.T) {
 		}
 	}
 }
+
+// 台帳の行の操作は、GFM の表の見出しの行として読める行 (次の行が区切りの行で列の数が同じ・開いた表の本文の続きでない)
+// を行にせず 404 で本文を返さない。表にならない形 (見出しと区切りの間の空行・区切りの行が無い・列の数が違う・
+// 表の本文の続き) の V-NNN の行は台帳の行として書ける。字下げは startsWithPipe と同じく見ない。
+func TestLedgerRowOpsTableHeaderForms(t *testing.T) {
+	const head = "| V-998 | 参考情報 | b | 2027-01-01 | 未 | 補足 |"
+	const sep = "|---|---|---|---|---|---|"
+	const next = "| 見出しが ID の形の表 | a | b | c | d | e |"
+	for _, c := range []struct {
+		name   string
+		block  string
+		header bool
+	}{
+		{"字下げなし", head + "\n" + sep + "\n" + next, true},
+		{"見出しと区切りを空白 1 個で字下げ", " " + head + "\n " + sep + "\n " + next, true},
+		{"空白 3 個で字下げ", "   " + head + "\n   " + sep, true},
+		{"区切りだけを空白 2 個で字下げ", head + "\n  " + sep, true},
+		{"タブで字下げ", "\t" + head + "\n\t" + sep, true},
+		{"区切りの先頭の縦棒を省く", head + "\n---|---|---|---|---|---|", true},
+		{"区切りの末尾の縦棒を省く", head + "\n|---|---|---|---|---|---", true},
+		{"区切りの両端の縦棒を省く", head + "\n--- | --- | --- | --- | --- | ---", true},
+		{"整列のコロン", head + "\n|:---|---:|:---:|---|:-|-:|", true},
+		{"ハイフンが 1 個", head + "\n|-|-|-|-|-|-|", true},
+		{"セルの前後の空白", head + "\n|  ---  | --- |   ---   | --- | --- | --- |", true},
+		{"行末の空白", head + "   \n" + sep + "  ", true},
+		{"見出しの末尾の縦棒を省く", "| V-998 | 参考情報 | b | 2027-01-01 | 未 | 補足\n" + sep, true},
+		{"表でない | の行の後", "| ただの | 行 |\n" + head + "\n" + sep, true},
+		{"見出しと区切りの間に空行", head + "\n\n" + sep, false},
+		{"区切りの行が無い (末尾が見出し)", head, false},
+		{"区切りの列の数が違う", head + "\n|---|---|", false},
+		{"表の本文の続き", "| ID | 内容 | 担当 | 期限 | 状態 | 記録 |\n" + sep + "\n| x | a | b | c | d | e |\n" + head + "\n" + sep, false},
+	} {
+		for _, eol := range []string{"\n", "\r\n"} {
+			ledger := ("# 検証台帳\n\n| ID | 内容 | 担当 | 期限 / トリガー | 状態 | 実施記録 |\n|---|---|---|---|---|---|\n| V-001 | 共有の検証 | sasaki | 2026-12-31 | 未 | |\n\n## 参考\n\n" + c.block + "\n")
+			ledger = strings.ReplaceAll(ledger, "\n", eol)
+			got, err := SetDue(KindLedger, ledger, "V-998", "2027-01-31")
+			switch {
+			case c.header && (!errors.As(err, new(*NotFoundError)) || got != ""):
+				t.Errorf("%s (%q): 見出しの行を書いた: %v\n%s", c.name, eol, err, got)
+			case !c.header && (err != nil || !strings.Contains(got, "| V-998 | 参考情報 | b | 2027-01-31 | 未 | 補足 |"+eol)):
+				t.Errorf("%s (%q): 台帳の行を書けない: %v\n%s", c.name, eol, err, got)
+			}
+		}
+	}
+}
+
+// 同じ ID の本文の行が 2 つあれば 422 で、同じ値を書いても本文を変えない。
+func TestLedgerRowOpsDuplicateAndSameValue(t *testing.T) {
+	ledger := "# 検証台帳\n\n| ID | 内容 | 担当 | 期限 / トリガー | 状態 | 実施記録 |\n|---|---|---|---|---|---|\n| V-001 | 共有の検証 | sasaki | 2026-12-31 | 未 | |\n| V-002 | 別の検証 | sasaki | 2026-12-31 | 未 | |\n\n## Archive\n\n| ID | 内容 | 担当 | 期限 / トリガー | 状態 | 実施記録 |\n|---|---|---|---|---|---|\n| V-002 | 重なった行 | sasaki | 2026-12-31 | 未 | |\n"
+	if got, err := SetDue(KindLedger, ledger, "V-002", "2027-01-31"); !errors.As(err, new(*OpError)) || got != "" {
+		t.Errorf("同じ ID の 2 行: %v\n%s", err, got)
+	}
+	ref := ""
+	for name, run := range map[string]func() (string, error){
+		"row":    func() (string, error) { return SetRow(KindLedger, ledger, "V-001", "未", &ref) },
+		"due":    func() (string, error) { return SetDue(KindLedger, ledger, "V-001", "2026-12-31") },
+		"row のみ": func() (string, error) { return SetRow(KindLedger, ledger, "V-001", "未", nil) },
+	} {
+		if got, err := run(); err != nil || got != ledger {
+			t.Errorf("%s の同じ値: %v\n%s", name, err, got)
+		}
+	}
+}

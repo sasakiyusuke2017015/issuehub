@@ -2480,18 +2480,23 @@ func TestWriteRetriesWhenSuccessBodyIsCut(t *testing.T) {
 	}
 }
 
-// 台帳の行の操作のコマンドは、台帳の行でない ID (見出し行の ID・無い行・別の表の見出しの行の ID) を 404 で終え、台帳を変えない。
+// 台帳の行の操作のコマンドは、台帳の行でない ID (見出し行の ID・無い行・別の表の見出しの行の ID。字下げした表と区切りの先頭の
+// 縦棒を省いた表も) を 404 で終え、台帳を変えない。
 func TestLedgerOpCommandsRefuseNonRowIDs(t *testing.T) {
 	client, _, _ := clientFixtureEdited(t, func(src string) {
 		p := filepath.Join(src, "outputs", "verification-ledger.md")
-		writeFile(t, p, strings.Replace(readFile(t, p), "## 手順", "## 参考\n\n| V-998 | 参考情報 | b | 2027-01-01 | 未 | 補足 |\n|---|---|---|---|---|---|\n| 見出しが ID の形の表 | a | b | c | d | e |\n\n## 手順", 1))
+		writeFile(t, p, strings.Replace(readFile(t, p), "## 手順", "## 参考\n\n| V-998 | 参考情報 | b | 2027-01-01 | 未 | 補足 |\n|---|---|---|---|---|---|\n| 見出しが ID の形の表 | a | b | c | d | e |\n\n"+
+			" | V-997 | 字下げした表 | b | 2027-01-01 | 未 | 補足 |\n |---|---|---|---|---|---|\n\n"+
+			"| V-996 | 区切りの先頭の縦棒を省いた表 | b | 2027-01-01 | 未 | 補足 |\n---|---|---|---|---|---|\n\n## 手順", 1))
 	})
 	before := mustRun(t, client, "records", "get", "sample", "V").stdout
-	if !strings.Contains(before, "| V-998 | 参考情報 |") {
-		t.Fatalf("台帳に参考の表が無い:\n%s", before)
+	for _, head := range []string{"| V-998 | 参考情報 |", " | V-997 | 字下げした表 |", "| V-996 | 区切りの先頭の縦棒を省いた表 |"} {
+		if !strings.Contains(before, head) {
+			t.Fatalf("台帳に参考の表 %q が無い:\n%s", head, before)
+		}
 	}
 	v := projectVersion(t, client)
-	for _, id := range []string{"ID", "V-999", "V-998"} {
+	for _, id := range []string{"ID", "V-999", "V-998", "V-997", "V-996"} {
 		for _, args := range [][]string{
 			{"records", "row", "sample", "V", id, "--state", "済み", "--ref", "2026-12-08 test"},
 			{"records", "skip", "sample", "V", id, "要らない"},
