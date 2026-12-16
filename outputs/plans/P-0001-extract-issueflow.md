@@ -255,6 +255,7 @@
 | レビュー | R-new15-extract-issueflow-code-review | 生成 |
 | レビュー | R-new16-extract-issueflow-code-review | 生成 |
 | レビュー | R-new17-extract-issueflow-code-review | 生成 |
+| レビュー | R-new18-extract-issueflow-code-review | 生成 |
 | レビュー | R-new2-extract-issueflow-code-review | 生成 |
 | レビュー | R-new3-extract-issueflow-code-review | 生成 |
 | レビュー | R-new4-extract-issueflow-code-review | 生成 |
@@ -1386,6 +1387,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 2026-12-16 | 人の決定（2026-12-16）: 台帳の行の操作（row・skip・due）で別の表の見出しの行を見分ける検出は、Codex のコードレビュー 4 回目（R-new10）までに挙がった形と、その対応で洗い出した形（R-new10 の対応の一覧）までで打ち止めにする。この先の同じ仲間（見出しや区切りの行の別の書き方で見分けられない形）は BLOCKER にせず、起票 I-new-ledger-header-row-read で扱う。正常な台帳の行を 404 にする指摘と、ほかの種類の BLOCKER は今までどおり差し戻す | Markdown の表の読み方を手で再現しているので、形を足し続けても閉じ切れない。Claude Code のレビューでも回ごとに新しい形が挙がった。正常な台帳では起きない形で、実データの 11 行は外れ 0 |
 | 2026-12-16 | 同じ修正の Codex のコードレビュー 5 回目（R-new14-extract-issueflow-code-review）の BLOCKER（開いた表の中の先頭の縦棒を省いた本文の行で表を閉じ、後ろの正常な台帳の行を 404 にする）を直した。表が開いているかの判定を GFM に合わせ、空行・ブロックの始まり・字下げのコードの行・セルの無い行でだけ閉じる。迷う形は見出しとみない側に倒し、前に 404 の側に倒した形（タブの字下げ・NBSP だけの行で早く閉じる形）も書ける側に直した。NICE-TO-HAVE の 1 件目（字下げのコードの表の例の後の見出し）はこの直しで直り、2・3 件目は起票済み | 正常な台帳の行の 404 は人の決定（2026-12-16）でも差し戻しの範囲。見出しとみない側に倒して残る形は I-new-ledger-header-row-read で扱う |
 | 2026-12-16 | 同じ修正の Claude Code の途中のコードレビュー 10 回目（R-new15-extract-issueflow-code-review）と 11 回目（R-new16-extract-issueflow-code-review）の NICE-TO-HAVE（段落でない引用・HTML のブロック・脚注と参照の定義の後の行、空行で閉じない HTML のブロック・箇条書きと定義の空行の後の続き・引用の印の後のタブの行で、正常な台帳の行を 404 にする）を見送らずに直した。12 回目（R-new17-extract-issueflow-code-review）は指摘なしの APPROVE | 正常な台帳の行を 404 にする形は NICE-TO-HAVE でも直す |
+| 2026-12-16 | 同じ修正の Codex のコードレビュー 6 回目（R-new18-extract-issueflow-code-review）の BLOCKER（見出しの先頭の縦棒を省いた表の開始を見落とし、本文の台帳の行を見出しと誤って 404 にする）を直した。表を開く側で、`|` で始まらない行も見出しの候補にし、段落の続きで字下げした見出しでも表を開く（その行は見出しとみない）。表を開き損ねる仲間（両端・末尾の縦棒を省く・字下げ）も洗い出して試験にした。NICE-TO-HAVE 2 件は起票済み（I-new-write-result-op-id・I-new-cli-result-id-shape・I-new-cli-proxy-503-unknown-note） | 正常な台帳の行の 404 は人の決定（2026-12-16）でも差し戻しの範囲。`|` で始まらない行は台帳の行にならないので、表を開く側に倒しても見出しとみる行は減る側にしか動かない |
 
 ## 進捗
 
