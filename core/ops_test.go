@@ -534,6 +534,8 @@ func TestLedgerRowOpsTableHeaderForms(t *testing.T) {
 		{"区切りのセルの中の垂直タブと改ページ", head + "\n|---\v|\f---|---|---|---|---|", true},
 		{"字下げしたコードの行で閉じた表の後", "| A | B |\n|---|---|\n| x | y |\n    | code |\n" + head + "\n" + sep, true},
 		{"1 列の見出しと縦棒の無いコロンの区切り", "| V-998 |\n:-:", true},
+		{"縦棒だけの行で途切れた表の後", "| A | B |\n|---|---|\n|\n" + head + "\n" + sep, true},
+		{"縦棒と空白だけの行で途切れた表の後", "| A | B |\n|---|---|\n|   \n" + head + "\n" + sep, true},
 		{"見出しと区切りの間に空行", head + "\n\n" + sep, false},
 		{"区切りの行が無い (末尾が見出し)", head, false},
 		{"区切りの列の数が違う", head + "\n|---|---|", false},

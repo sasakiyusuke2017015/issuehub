@@ -129,9 +129,18 @@ func indentedCode(line string) bool {
 	return false
 }
 
+// lineAt は lines の i 行目 (無ければ空)。
+func lineAt(lines []string, i int) string {
+	if i < len(lines) {
+		return lines[i]
+	}
+	return ""
+}
+
 // tableHeaders は GFM の表の見出しの行の添字。見出しの行は、開いた表の本文の続きでないフェンスの外の | の行で、
 // 次の行 (フェンスの外) が区切りの行で列の数が同じもの (列の数が違えば GFM では表にならない)。表は見出しから始まり、
-// 空行・フェンス・| で始まらない行・字下げしたコードの行で閉じる (GFM より早く閉じるので、本文の続きを見出しと読む側に倒れる)。
+// 空行・フェンス・| で始まらない行・字下げしたコードの行・セルの無い行 (| だけ) で閉じる (GFM より早く閉じるので、本文の続きを
+// 見出しと読む側に倒れる)。
 func tableHeaders(lines []string, fenced map[int]bool) map[int]bool {
 	out := map[int]bool{}
 	open := false
@@ -140,11 +149,11 @@ func tableHeaders(lines []string, fenced map[int]bool) map[int]bool {
 			open = false
 			continue
 		}
-		if open && !indentedCode(lines[i]) {
+		if open && !indentedCode(lines[i]) && len(splitTableRow(lines[i])) > 0 {
 			continue
 		}
 		open = false
-		if i+1 < len(lines) && !fenced[i+1] && gfmDelimiterCells(lines[i+1]) == len(splitTableRow(lines[i])) {
+		if n := gfmDelimiterCells(lineAt(lines, i+1)); n > 0 && !fenced[i+1] && n == len(splitTableRow(lines[i])) {
 			out[i] = true
 			open = true
 			i++
