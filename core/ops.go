@@ -98,9 +98,8 @@ var gfmDelimiterRe = regexp.MustCompile(`^\|?[ \t\v\f]*:?-+:?[ \t\v\f]*(\|[ \t\v
 // quoteMarkRe は行頭の引用の印 (字下げと > の並び)。
 var quoteMarkRe = regexp.MustCompile(`^([ \t]*>)+`)
 
-// gfmDelimiterCells は line が GFM の表の区切りの行ならセルの数、でなければ 0。字下げ・行頭の引用の印・行末の空白は見ない
-// (startsWithPipe が字下げした | の行も行として拾うので、見出しの見分けも同じ前提に立つ。引用の段落に続けた | の行は、
-// 次の引用の中の区切りの行で表の見出しになる)。縦棒もコロンも無い行 (--- だけ) は見出しの下線か区切りの線で、区切りの行にしない。
+// gfmDelimiterCells は line が GFM の表の区切りの行ならセルの数、でなければ 0。行頭の引用の印・字下げ・行末の空白は見ない
+// (引用の印の要否と字下げの深さは tableHeaders が見る)。縦棒もコロンも無い行 (--- だけ) は見出しの下線か区切りの線で、区切りの行にしない。
 func gfmDelimiterCells(line string) int {
 	t := jsTrim(quoteMarkRe.ReplaceAllString(line, ""))
 	if !strings.ContainsAny(t, "|:") || !gfmDelimiterRe.MatchString(t) {
@@ -110,7 +109,7 @@ func gfmDelimiterCells(line string) int {
 	return strings.Count(t, "|") + 1
 }
 
-// indentedCode は行が 4 桁以上の字下げ (タブは 4 桁ごとの位置まで) で始まるか。GFM では表の本文の続きにならない。
+// indentedCode は行が 4 桁以上の字下げ (タブは 4 桁ごとの位置まで) で始まるか。
 func indentedCode(line string) bool {
 	col := 0
 	for _, r := range line {
@@ -129,33 +128,65 @@ func indentedCode(line string) bool {
 	return false
 }
 
-// lineAt は lines の i 行目 (無ければ空)。
-func lineAt(lines []string, i int) string {
-	if i < len(lines) {
-		return lines[i]
-	}
-	return ""
-}
+// CommonMark のブロックの始まり (字下げ 3 桁まで)。表を閉じるのは、これらと空行と字下げのコードの行とセルの無い行だけ。
+var (
+	atxHeadingRe = regexp.MustCompile(`^ {0,3}#{1,6}([ \t]|$)`)
+	thematicRe   = regexp.MustCompile(`^ {0,3}((\*[ \t]*){3,}|(-[ \t]*){3,}|(_[ \t]*){3,})$`)
+	quoteStartRe = regexp.MustCompile(`^ {0,3}>`)
+	listItemRe   = regexp.MustCompile(`^ {0,3}([-+*]|[0-9]{1,9}[.)])([ \t]|$)`)
+	blankLineRe  = regexp.MustCompile(`^[ \t]*$`)
+)
 
-// tableHeaders は GFM の表の見出しの行の添字。見出しの行は、開いた表の本文の続きでないフェンスの外の | の行で、
-// 次の行 (フェンスの外) が区切りの行で列の数が同じもの (列の数が違えば GFM では表にならない)。表は見出しから始まり、
-// 空行・フェンス・| で始まらない行・字下げしたコードの行・セルの無い行 (| だけ) で閉じる (GFM より早く閉じるので、本文の続きを
-// 見出しと読む側に倒れる)。
+// 表の見出しを探すときの、行の前の文脈。
+const (
+	ctxNone      = iota // 文書の直下 (段落の途中を含む。GFM は段落の最後の行を表の見出しにする)
+	ctxTable            // 開いた表の中 (行は本文の続き)
+	ctxQuotePara        // 引用の段落の続き (引用の印の無い行は段落の続きで、引用の中の区切りの行でだけ表になる)
+	ctxListPara         // 箇条書きの項目の続き (項目の中か段落の続きかを見分けないので、見出しとみない)
+)
+
+// tableHeaders は GFM の表の見出しの行の添字。見出しの行は、開いた表の本文の続きでも箇条書きの続きでもない、フェンスの外の
+// 字下げ 3 桁までの | の行で、次の行 (フェンスの外・字下げ 3 桁まで) が列の数の同じ区切りの行のもの。引用の段落の続きの行は、
+// 区切りの行も引用の中にあるときだけ、文書の直下の行は区切りの行が引用の中に無いときだけ見出しになる。
+// 開いた表は、GFM のとおり空行・ブロックの始まり・字下げのコードの行・セルの無い行 (| だけ) で閉じ、ほかの行 (| で始まらない行も)
+// は本文の続きにする。見分けに迷う形は、見出しとみない (台帳の行として書ける) 側に倒す。
 func tableHeaders(lines []string, fenced map[int]bool) map[int]bool {
 	out := map[int]bool{}
-	open := false
+	ctx := ctxNone
 	for i := 0; i < len(lines); i++ {
-		if fenced[i] || !startsWithPipe(lines[i]) {
-			open = false
+		line := lines[i]
+		switch {
+		case fenced[i] || blankLineRe.MatchString(line) || atxHeadingRe.MatchString(line) || thematicRe.MatchString(line):
+			ctx = ctxNone
+			continue
+		case quoteStartRe.MatchString(line):
+			ctx = ctxQuotePara
+			continue
+		case listItemRe.MatchString(line):
+			ctx = ctxListPara
+			continue
+		case indentedCode(line):
+			if ctx == ctxTable {
+				ctx = ctxNone
+			}
+			continue
+		case ctx == ctxTable:
+			if !startsWithPipe(line) || len(splitTableRow(line)) > 0 {
+				continue
+			}
+			ctx = ctxNone
 			continue
 		}
-		if open && !indentedCode(lines[i]) && len(splitTableRow(lines[i])) > 0 {
+		if ctx == ctxListPara || !startsWithPipe(line) || i+1 >= len(lines) || fenced[i+1] || indentedCode(lines[i+1]) {
 			continue
 		}
-		open = false
-		if n := gfmDelimiterCells(lineAt(lines, i+1)); n > 0 && !fenced[i+1] && n == len(splitTableRow(lines[i])) {
+		next := lines[i+1]
+		if quoteStartRe.MatchString(next) != (ctx == ctxQuotePara) {
+			continue
+		}
+		if n := gfmDelimiterCells(next); n > 0 && n == len(splitTableRow(line)) {
 			out[i] = true
-			open = true
+			ctx = ctxTable
 			i++
 		}
 	}

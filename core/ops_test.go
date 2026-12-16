@@ -511,6 +511,8 @@ func TestLedgerRowOpsTableHeaderForms(t *testing.T) {
 	const head = "| V-998 | 参考情報 | b | 2027-01-01 | 未 | 補足 |"
 	const sep = "|---|---|---|---|---|---|"
 	const next = "| 見出しが ID の形の表 | a | b | c | d | e |"
+	const open = "| ID | 内容 | 担当 | 期限 | 状態 | 記録 |\n" + sep + "\n| x | a | b | c | d | e |\n"
+	const dashes = "| --- | --- | --- | --- | --- | --- |"
 	for _, c := range []struct {
 		name   string
 		block  string
@@ -520,7 +522,6 @@ func TestLedgerRowOpsTableHeaderForms(t *testing.T) {
 		{"見出しと区切りを空白 1 個で字下げ", " " + head + "\n " + sep + "\n " + next, true},
 		{"空白 3 個で字下げ", "   " + head + "\n   " + sep, true},
 		{"区切りだけを空白 2 個で字下げ", head + "\n  " + sep, true},
-		{"タブで字下げ", "\t" + head + "\n\t" + sep, true},
 		{"区切りの先頭の縦棒を省く", head + "\n---|---|---|---|---|---|", true},
 		{"区切りの末尾の縦棒を省く", head + "\n|---|---|---|---|---|---", true},
 		{"区切りの両端の縦棒を省く", head + "\n--- | --- | --- | --- | --- | ---", true},
@@ -536,7 +537,25 @@ func TestLedgerRowOpsTableHeaderForms(t *testing.T) {
 		{"1 列の見出しと縦棒の無いコロンの区切り", "| V-998 |\n:-:", true},
 		{"縦棒だけの行で途切れた表の後", "| A | B |\n|---|---|\n|\n" + head + "\n" + sep, true},
 		{"縦棒と空白だけの行で途切れた表の後", "| A | B |\n|---|---|\n|   \n" + head + "\n" + sep, true},
+		{"字下げしたコードの表の例の後", "    | A | B |\n    |---|---|\n" + head + "\n" + sep, true},
+		{"見出し (#) で閉じた表の後", open + "### 小見出し\n" + head + "\n" + sep, true},
+		{"区切りの線 (***) で閉じた表の後", open + "***\n" + head + "\n" + sep, true},
+		{"開いた表の後の引用の段落と引用の中の区切り", open + "> 参考\n" + head + "\n> " + sep, true},
 		{"見出しと区切りの間に空行", head + "\n\n" + sep, false},
+		{"タブで字下げ (字下げのコード)", "\t" + head + "\n\t" + sep, false},
+		{"見出しを空白 4 個で字下げ", "    " + head + "\n" + sep, false},
+		{"区切りを空白 4 個で字下げ", head + "\n    " + sep, false},
+		{"開いた表の中の | で始まらない本文の行の後", open + "区分 | 共有 | --- | --- | --- | ---\n" + head + "\n" + dashes, false},
+		{"開いた表の中の文の行の後", open + "表の途中の文\n" + head + "\n" + dashes, false},
+		{"開いた表の中の NBSP だけの行の後", open + "\u00a0\n" + head + "\n" + dashes, false},
+		{"開いた表の中の垂直タブだけの行の後", open + "\v\n" + head + "\n" + dashes, false},
+		{"開いた表の中の空のセルの行の後", open + "|  |  |  |  |  |  |\n" + head + "\n" + dashes, false},
+		{"開いた表の中の || の行の後", open + "||\n" + head + "\n" + dashes, false},
+		{"開いた表の中の --- だけのセルの行の後", open + dashes + "\n" + head + "\n" + dashes, false},
+		{"引用の段落の続きで区切りが引用の外", "> 注意\n" + head + "\n" + sep, false},
+		{"区切りだけが引用の中", head + "\n> " + sep, false},
+		{"箇条書きの続き", "- 注意\n" + head + "\n" + sep, false},
+		{"開いた表の中の箇条書きの後", open + "1. 注意\n" + head + "\n" + sep, false},
 		{"区切りの行が無い (末尾が見出し)", head, false},
 		{"区切りの列の数が違う", head + "\n|---|---|", false},
 		{"表の本文の続き", "| ID | 内容 | 担当 | 期限 | 状態 | 記録 |\n" + sep + "\n| x | a | b | c | d | e |\n" + head + "\n" + sep, false},
@@ -569,6 +588,42 @@ func TestLedgerRowOpsDuplicateAndSameValue(t *testing.T) {
 	} {
 		if got, err := run(); err != nil || got != ledger {
 			t.Errorf("%s の同じ値: %v\n%s", name, err, got)
+		}
+	}
+}
+
+// origin/main と同じ書き方 (setTableCell) で書けていた台帳のデータの行は、見出しでない限り同じ結果で書ける。
+func TestLedgerRowOpsMatchTableCellWrites(t *testing.T) {
+	const top = "# 検証台帳\n\n| ID | 内容 | 担当 | 期限 / トリガー | 状態 | 実施記録 |\n|---|---|---|---|---|---|\n"
+	for _, c := range []struct {
+		name string
+		body string
+		ids  []string
+	}{
+		{"| で始まらない本文の行と --- のセルの行", "区分 | 共有 | --- | --- | --- | --- |\n| V-001 | 共有の検証 | sasaki | 2026-12-31 | 未 | |\n| --- | --- | --- | --- | --- | --- |\n| V-002 | 別の検証 | sasaki | 2026-12-31 | 未 | |\n", []string{"V-001", "V-002"}},
+		{"縦棒を省いた本文の行", "V-000 | 縦棒を省いた行 | a | 2026-12-31 | 未 | |\n| V-001 | 共有の検証 | sasaki | 2026-12-31 | 未 | |\n|---|---|---|---|---|---|\n| V-002 | 別の検証 | sasaki | 2026-12-31 | 未 | |\n", []string{"V-001", "V-002"}},
+		{"--- だけのセルの行", "| V-001 | 共有の検証 | sasaki | 2026-12-31 | 未 | |\n|---|---|---|---|---|---|\n| V-002 | 別の検証 | sasaki | 2026-12-31 | 未 | |\n| :-: | :-: | :-: | :-: | :-: | :-: |\n| V-003 | 三つ目 | sasaki | 2026-12-31 | 未 | |\n", []string{"V-001", "V-002", "V-003"}},
+		{"空のセルの行", "|  |  |  |  |  |  |\n| V-001 | 共有の検証 | sasaki | 2026-12-31 | 未 | |\n||\n| V-002 | 別の検証 | sasaki | 2026-12-31 | 未 | |\n|---|---|---|---|---|---|\n", []string{"V-001", "V-002"}},
+		{"表の途中の文の行", "| V-001 | 共有の検証 | sasaki | 2026-12-31 | 未 | |\n途中の文\n| V-002 | 別の検証 | sasaki | 2026-12-31 | 未 | |\n--- | --- | --- | --- | --- | ---\n\u00a0\n| V-003 | 三つ目 | sasaki | 2026-12-31 | 未 | |\n|---|---|---|---|---|---|\n", []string{"V-001", "V-002", "V-003"}},
+		{"箇条書きと引用の続き", "- 注意\n| V-001 | 共有の検証 | sasaki | 2026-12-31 | 未 | |\n|---|---|---|---|---|---|\n\n> 注意\n| V-002 | 別の検証 | sasaki | 2026-12-31 | 未 | |\n|---|---|---|---|---|---|\n", []string{"V-001", "V-002"}},
+	} {
+		for _, eol := range []string{"\n", "\r\n"} {
+			ledger := strings.ReplaceAll(top+c.body, "\n", eol)
+			for _, id := range c.ids {
+				want, err := setTableCell(ledger, "", 0, id, ledgerDueCol, "2027-01-31")
+				if err != nil {
+					t.Fatalf("%s (%q) %s: 元の書き方で書けない: %v", c.name, eol, id, err)
+				}
+				if got, err := SetDue(KindLedger, ledger, id, "2027-01-31"); err != nil || got != want {
+					t.Errorf("%s (%q) %s の期限: %v\n%s", c.name, eol, id, err, got)
+				}
+				want, _ = setTableCell(ledger, "", 0, id, ledgerStateCol, "済み")
+				want, _ = setTableCell(want, "", 0, id, ledgerRecCol, "記録")
+				rec := "記録"
+				if got, err := SetRow(KindLedger, ledger, id, "済み", &rec); err != nil || got != want {
+					t.Errorf("%s (%q) %s の状態: %v\n%s", c.name, eol, id, err, got)
+				}
+			}
 		}
 	}
 }
