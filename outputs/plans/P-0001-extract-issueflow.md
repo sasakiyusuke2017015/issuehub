@@ -247,6 +247,7 @@
 | レビュー | R-0204 | 生成 |
 | レビュー | R-0205 | 生成 |
 | レビュー | R-new-extract-issueflow-code-review | 生成 |
+| レビュー | R-new10-extract-issueflow-code-review | 生成 |
 | レビュー | R-new2-extract-issueflow-code-review | 生成 |
 | レビュー | R-new3-extract-issueflow-code-review | 生成 |
 | レビュー | R-new4-extract-issueflow-code-review | 生成 |
@@ -1372,6 +1373,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 2026-12-16 | 人の決定（2026-12-16）: コマンドの書き込みの送り直しで、この要求のものでない成功の応答を見分ける検出は、要求から照らせる範囲（WriteResult の必須の欄・dryRun と状態・対象と作成の ID が records にあること・作成の ID の形・baseGeneration と世代）までを Codex のコードレビュー 2 回目（R-new4-extract-issueflow-code-review）までの直しで打ち止めにする。この先の同じ仲間（応答の取り違え・欠け）は BLOCKER にせず、起票 I-new-write-result-op-id（応答に opId を返す）で扱う。ほかの種類の BLOCKER は今までどおり差し戻す | 同じ仲間の差し戻しが Codex の 1 回目・2 回目と続いた。要求から照らせない残り（同じ対象・同じ種類の別の操作の応答）を見分けるには、応答に opId を返す API の変更が要り、計画の確認が要る |
 | 2026-12-16 | 同じ修正の Codex のコードレビュー 3 回目（R-new8-extract-issueflow-code-review）の BLOCKER（台帳の行の操作が別の表の見出しの行を書き換える）は、行の操作の経路だけで直した。読む側（parseLedger）が見出しの行も台帳の行として数える食い違いは、I-new-ledger-header-row-read に起票して見送った | 読む側を変えると、導出・render・parity の結果が変わりうる。I-0111（フェンスの中の行）と同じく、読む側の直しは別に扱う |
 | 2026-12-16 | 同じ修正の Claude Code の途中のコードレビュー 6 回目（R-new9-extract-issueflow-code-review）の NICE-TO-HAVE 2 件（字下げした表の見出しの行・行の操作の試験の不足）は、I-new-ledger-header-row-read に書き足して見送った | 正常な台帳の行を誤らず、字下げした表は今の表の読み方とも一貫している。表の読み方の件として読む側とまとめて扱う |
+| 2026-12-16 | 同じ修正の Codex のコードレビュー 4 回目（R-new10-extract-issueflow-code-review）の BLOCKER（字下げした表・区切りの行の先頭の縦棒を省いた表の見出しを、行の操作が書き換える）を直した。R-new9 で見送った字下げの件と試験の不足も、この直しで行の操作の側を直した。GFM の表の見出しと区切りの行として読める形を洗い出して試験にし、この仲間を閉じた。I-new-ledger-header-row-read には読む側の食い違いだけが残る | 字下げした表は Markdown として受ける本文で、行の操作が別の表を壊す。見送りは誤りだった |
 
 ## 進捗
 
