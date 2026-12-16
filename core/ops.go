@@ -141,13 +141,40 @@ var (
 	refDefRe = regexp.MustCompile(`^ {0,3}\[[^\]]*\]:`)
 )
 
-// quoteParagraph は引用の行の中身 (最初の > と空白 1 個の後) が段落の文字で始まるか。段落でなければ、引用の印の無い次の行は
-// 段落の続きにならない。
-func quoteParagraph(line string) bool {
-	c := quoteStartRe.ReplaceAllString(line, "")
-	if strings.HasPrefix(c, " ") || strings.HasPrefix(c, "\t") {
-		c = c[1:]
+// rawHTMLStarts は空行で閉じない HTML のブロック (CommonMark の種類 1〜5) の始まりと終わりの印。終わりの印のある行まで続く。
+var rawHTMLStarts = []struct {
+	start *regexp.Regexp
+	end   *regexp.Regexp
+}{
+	{regexp.MustCompile(`(?i)^ {0,3}<(script|pre|style|textarea)([ \t>]|$)`), regexp.MustCompile(`(?i)</(script|pre|style|textarea)>`)},
+	{regexp.MustCompile(`^ {0,3}<!--`), regexp.MustCompile(`-->`)},
+	{regexp.MustCompile(`^ {0,3}<\?`), regexp.MustCompile(`\?>`)},
+	{regexp.MustCompile(`^ {0,3}<!\[CDATA\[`), regexp.MustCompile(`\]\]>`)},
+	{regexp.MustCompile(`^ {0,3}<![A-Za-z]`), regexp.MustCompile(`>`)},
+}
+
+// rawHTMLEnd は line が空行で閉じない HTML のブロックを始め、同じ行で終わらないなら、その終わりの印。
+func rawHTMLEnd(line string) *regexp.Regexp {
+	for _, h := range rawHTMLStarts {
+		if loc := h.start.FindStringIndex(line); loc != nil {
+			if h.end.MatchString(line[loc[1]:]) {
+				return nil
+			}
+			return h.end
+		}
 	}
+	return nil
+}
+
+// quoteParagraph は引用の行の中身 (最初の > と任意の空白 1 桁の後。タブは桁に開いてから 1 桁を引く) が段落の文字で始まるか。
+// 段落でなければ、引用の印の無い次の行は段落の続きにならない。
+func quoteParagraph(line string) bool {
+	mark := quoteStartRe.FindString(line)
+	c := line[len(mark):]
+	if strings.HasPrefix(c, "\t") {
+		c = strings.Repeat(" ", 4-len(mark)%4) + c[1:]
+	}
+	c = strings.TrimPrefix(c, " ")
 	return !blankLineRe.MatchString(c) && !atxHeadingRe.MatchString(c) && !thematicRe.MatchString(c) && !quoteStartRe.MatchString(c) &&
 		!listItemRe.MatchString(c) && !htmlStartRe.MatchString(c) && !fenceStartRe.MatchString(c) && !refDefRe.MatchString(c) &&
 		!indentedCode(c) && !startsWithPipe(c)
@@ -161,6 +188,11 @@ const (
 	ctxNoHeader         // 箇条書き・HTML のブロック・段落でない引用・参照の定義の続き (中か段落の続きかを見分けないので、見出しとみない)
 )
 
+// listItemOrDef は箇条書きの項目か脚注・参照の定義の行か。空行の後でも、字下げした行はその中身の続きになりうる。
+func listItemOrDef(line string) bool {
+	return listItemRe.MatchString(line) || refDefRe.MatchString(line)
+}
+
 // tableHeaders は GFM の表の見出しの行の添字。見出しの行は、開いた表の本文の続きでも ctxNoHeader の続きでもない、フェンスの外の
 // 字下げ 3 桁までの | の行で、次の行 (フェンスの外・字下げ 3 桁まで) が列の数の同じ区切りの行のもの。引用の段落の続きの行は、
 // 区切りの行も引用の中にあるときだけ、文書の直下の行は区切りの行が引用の中に無いときだけ見出しになる。
@@ -169,8 +201,27 @@ const (
 func tableHeaders(lines []string, fenced map[int]bool) map[int]bool {
 	out := map[int]bool{}
 	ctx := ctxNone
+	var htmlEnd *regexp.Regexp // 空行で閉じない HTML のブロックの中なら、その終わりの印
+	inItem := false            // 箇条書きの項目か定義の中身が続きうるか (空行の後の字下げした行を中身の続きとみる)
 	for i := 0; i < len(lines); i++ {
 		line := lines[i]
+		if htmlEnd != nil {
+			if htmlEnd.MatchString(line) {
+				htmlEnd = nil
+			}
+			ctx = ctxNoHeader
+			continue
+		}
+		if listItemOrDef(line) {
+			inItem = true
+		} else if ctx == ctxNone && !blankLineRe.MatchString(line) && !fenced[i] {
+			if indent := len(line) - len(strings.TrimLeft(line, " \t")); inItem && indent > 0 {
+				ctx = ctxNoHeader
+				continue
+			} else if indent == 0 {
+				inItem = false
+			}
+		}
 		switch {
 		case fenced[i] || blankLineRe.MatchString(line) || atxHeadingRe.MatchString(line) || thematicRe.MatchString(line):
 			ctx = ctxNone
@@ -182,6 +233,7 @@ func tableHeaders(lines []string, fenced map[int]bool) map[int]bool {
 			}
 			continue
 		case listItemRe.MatchString(line) || htmlStartRe.MatchString(line):
+			htmlEnd = rawHTMLEnd(line)
 			ctx = ctxNoHeader
 			continue
 		case indentedCode(line):
