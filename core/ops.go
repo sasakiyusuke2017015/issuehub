@@ -91,23 +91,47 @@ func ledgerRow(text, rowID string) (*lineDoc, int, error) {
 	return d, found, nil
 }
 
-// gfmDelimiterRe は GFM の表の区切りの行 (外側の縦棒は省いてよく、整列のコロンと 1 個以上のハイフンのセル)。
-var gfmDelimiterRe = regexp.MustCompile(`^\|?[ \t]*:?-+:?[ \t]*(\|[ \t]*:?-+:?[ \t]*)*\|?$`)
+// gfmDelimiterRe は GFM の表の区切りの行 (外側の縦棒は省いてよく、整列のコロンと 1 個以上のハイフンのセル。
+// セルの前後の空白は cmark-gfm と同じく空白・タブ・垂直タブ・改ページ)。
+var gfmDelimiterRe = regexp.MustCompile(`^\|?[ \t\v\f]*:?-+:?[ \t\v\f]*(\|[ \t\v\f]*:?-+:?[ \t\v\f]*)*\|?$`)
 
-// gfmDelimiterCells は line が GFM の表の区切りの行ならセルの数、でなければ 0。字下げと行末の空白は見ない
-// (startsWithPipe が字下げした | の行も行として拾うので、見出しの見分けも同じ前提に立つ)。縦棒の無い行は区切りの行にしない。
+// quoteMarkRe は行頭の引用の印 (字下げと > の並び)。
+var quoteMarkRe = regexp.MustCompile(`^([ \t]*>)+`)
+
+// gfmDelimiterCells は line が GFM の表の区切りの行ならセルの数、でなければ 0。字下げ・行頭の引用の印・行末の空白は見ない
+// (startsWithPipe が字下げした | の行も行として拾うので、見出しの見分けも同じ前提に立つ。引用の段落に続けた | の行は、
+// 次の引用の中の区切りの行で表の見出しになる)。縦棒もコロンも無い行 (--- だけ) は見出しの下線か区切りの線で、区切りの行にしない。
 func gfmDelimiterCells(line string) int {
-	t := jsTrim(line)
-	if !strings.Contains(t, "|") || !gfmDelimiterRe.MatchString(t) {
+	t := jsTrim(quoteMarkRe.ReplaceAllString(line, ""))
+	if !strings.ContainsAny(t, "|:") || !gfmDelimiterRe.MatchString(t) {
 		return 0
 	}
 	t = strings.TrimSuffix(strings.TrimPrefix(t, "|"), "|")
 	return strings.Count(t, "|") + 1
 }
 
+// indentedCode は行が 4 桁以上の字下げ (タブは 4 桁ごとの位置まで) で始まるか。GFM では表の本文の続きにならない。
+func indentedCode(line string) bool {
+	col := 0
+	for _, r := range line {
+		switch r {
+		case ' ':
+			col++
+		case '\t':
+			col += 4 - col%4
+		default:
+			return col >= 4
+		}
+		if col >= 4 {
+			return true
+		}
+	}
+	return false
+}
+
 // tableHeaders は GFM の表の見出しの行の添字。見出しの行は、開いた表の本文の続きでないフェンスの外の | の行で、
 // 次の行 (フェンスの外) が区切りの行で列の数が同じもの (列の数が違えば GFM では表にならない)。表は見出しから始まり、
-// 空行・フェンス・| で始まらない行で閉じる (GFM より早く閉じるので、本文の続きを見出しと読む側に倒れる)。
+// 空行・フェンス・| で始まらない行・字下げしたコードの行で閉じる (GFM より早く閉じるので、本文の続きを見出しと読む側に倒れる)。
 func tableHeaders(lines []string, fenced map[int]bool) map[int]bool {
 	out := map[int]bool{}
 	open := false
@@ -116,9 +140,10 @@ func tableHeaders(lines []string, fenced map[int]bool) map[int]bool {
 			open = false
 			continue
 		}
-		if open {
+		if open && !indentedCode(lines[i]) {
 			continue
 		}
+		open = false
 		if i+1 < len(lines) && !fenced[i+1] && gfmDelimiterCells(lines[i+1]) == len(splitTableRow(lines[i])) {
 			out[i] = true
 			open = true
