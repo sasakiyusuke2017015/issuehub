@@ -54,6 +54,7 @@ DB の migration（`migrations/0001_records.sql`）・`issuehub migrate`・取�
 - 検査: `go test ./...`。DB を使うテストは `ISSUEHUB_TEST_DATABASE_URL` が要る（無ければ飛ばす。CI は Postgres 16 の service）。手元では `docker run -d --name issuehub-test-pg -e POSTGRES_PASSWORD=test -p 127.0.0.1:55432:5432 postgres:16` を立て、`ISSUEHUB_TEST_DATABASE_URL=postgres://postgres:test@127.0.0.1:55432/postgres`
 - `issuehub migrate` の接続の指定に書けるパスワードは URL の userinfo だけ（ほかは `PGPASSWORD` か `.pgpass`）。pg_dump の接続先は、migration のセッションが実際に繋いだサーバ（相手のアドレス）と、そのセッションの DB・利用者を指定の末尾に足して固定する（足した後の指定を pgx で読み直し、効かなければ止める）
 - 取り込みの確かめ: `ISSUEHUB_DATABASE_URL`・`ISSUEHUB_BACKUP_DIR` を入れて `issuehub migrate` → `issuehub projects import ai-edu-copy ../ai_edu 243759e436bc24d33ae9e8c77b81473a525732f9 --forge gitea --repo sasaki_yusuke/ai_edu` → `issuehub projects parity ai-edu-copy ../ai_edu 243759e4…`（違い 0 件）
+- 検査だけを流す: `issuehub projects check <project>`。プロジェクトの今の改訂を、書き込みと同じ入力（今の改訂の生成物を差し込んだ本文・既定の check と同じ厳しさ・プロジェクトの設定）で検査し、誤りを 1 行ずつと件数を出す。何も書かない。誤りがあれば終了コード 1。誤りのあるプロジェクトは書き込みがすべて 422 になるので、`serve` の起動のログ（検査に落ちるプロジェクトの件数）で気づいたらこれで中身を見る
 
 ### 5. PR 1（マージ済み）
 
