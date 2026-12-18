@@ -14,10 +14,12 @@
 | 関係 | 相手 | 備考 |
 |---|---|---|
 | 回収 | I-0002 | I-0002 の最初の段（Library・配布・Claude Code 連携）に、2026-12-18 の人の依頼（カードの棚・プラグインの配布・主体 ID）を足した。残りの段は I-new-ai-hub-later-stages に切り出した |
+| 派生先 | I-new-catalog-review4-nice | 生成 |
 | 派生先 | I-new-catalog-snapshot | 生成 |
 | レビュー | R-new-agent-catalog-plan-review | 生成 |
 | レビュー | R-new2-agent-catalog-plan-review | 生成 |
 | レビュー | R-new3-agent-catalog-plan-review | 生成 |
+| レビュー | R-new4-agent-catalog-plan-review | 生成 |
 
 ## 目的
 
@@ -378,12 +380,13 @@ ai_edu の作業ツリー（ai_edu の worktree と規約で。P-0002 の PR 7 �
 | 2026-12-18 | Claude Code の計画レビュー 1 回目（R-new-agent-catalog-plan-review・NEEDS WORK・BLOCKER 5・NICE-TO-HAVE 12）を取り込んだ。B1: 「人の門」の節を足し、判定を口ごとでなく書き込みの検査の中で前後の文書を比べて行い、`採用` の本文は改訂の候補を採る操作でしか変えない。人・エージェント・素の token の 3 通りの主体を決めた。B2: 構成に入れられる道具の状態（`候補` は `--candidates` のときだけ書き出す）と、1 つの構成の中のパスと登録の重なりの検査を決めた。B3: 「設定への登録」の節（自分の項目だけを控えで持つ・引き取り・外し方）と種類 `lib`・`agents-md` を足し、`.mcp.json` を登録で触る形にした。B4: P-0002 の PR 7 が変える道具は、パックによらず PR 7 の後まで `候補`（issuehub だけ `試用`）にした。B5: 検証 1〜4 の期待を 1 つに決めた（数は `git ls-tree` で照らす・issuehub の取り込みは ai_edu の値と比べる・書き出しの止まる所と通る所を分けた）。NICE-TO-HAVE は、写しの件（I-new-catalog-snapshot に起票）と I-0002 の残り（I-new-ai-hub-later-stages に足した）のほかを本文で直した | 対応の中身は Review の「対応」の節 |
 | 2026-12-18 | Claude Code の計画レビュー 2 回目（R-new2-agent-catalog-plan-review・NEEDS WORK・BLOCKER 6・NICE-TO-HAVE 9）を取り込んだ。B1: 人の門を作成と削除にも広げ、token は人の主体にしない（人の端末の token をエージェントが受け継ぐため）。門の操作はブラウザとコンテナの中の管理のコマンド（`--as`）だけにした。B2: `範囲` の意味（`採用` の道具を入れられる構成）を決めた。B3: `試用` の 1 構成の制限をやめ、版の遅れを最新の改訂との差にした。B4: `--take-over`（未 commit の変更があれば止まる）と、外した道具の今のファイルを `git rm` で消す手順を検証 2 に足した。B5: 改訂の候補を固定した改訂に差分を当てて作り（変わらない行の変数を保つ）、検査に落ちても作って `proposal-update` で直す・古い候補は 409・構成を渡さない取り込みは既にあるパスで何もしない、とした。検証 1 の wanonwan の構成に入れる道具を決めた。B6: `## 登録` をイベント・matcher・項目の JSON 1 行にし、`settings.json` の `hooks` から取り込む形にした。NICE-TO-HAVE は、P-0002 の PR 7 の対象を置き場で決めて `AGENTS.md` を足す・`--from` の書き漏れ・`採用` の前の改訂への固定を 422・取り込んだ道具のパックは空で `採用` に要る・古い候補・構成が入れている道具の削除を 422・構成の値のリスク・`--yes` は人の確認でない・プロジェクトと画面の名前を `tools` にそろえる、をすべて本文で直した | 対応の中身は Review の「対応」の節 |
 | 2026-12-18 | Claude Code の計画レビュー 3 回目（R-new3-agent-catalog-plan-review・NEEDS WORK・BLOCKER 2・NICE-TO-HAVE 8）を取り込んだ。B1: 候補は最新の改訂に 3 方向で合わせて当て、同じ行に触れたときだけ 409（`proposal_conflict`）にし、`proposal-rebase` で作り直す（`proposal_stale` をやめた。構成の遅れやヘッダだけの改訂で採れなくなるため）。B2: 既に入っている道具の `kit-add` を 409 にし、検証 3 の前に wanonwan の構成から `refactor-cleaner` を外して数の期待を 2 → 3 にした。NICE-TO-HAVE は、候補の版と採る操作の照合・候補が持ち込む部分・`廃止` の道具の固定・開発 PC のコンテナのリスク・`## 依存` を書く手順・改訂を上げるときの手直し・取り込みでの登録の比較・検証 2 の 4 つの候補の扱い・`パック` を変える候補の口を、すべて本文で直した | 対応の中身は Review の「対応」の節 |
+| 2026-12-18 | Claude Code の計画レビュー 4 回目（R-new4-agent-catalog-plan-review）が APPROVE（BLOCKER 0・NICE-TO-HAVE 8）。NICE-TO-HAVE 8 件は本文を直さずに I-new-catalog-review4-nice に起票し、各 PR に着手する前に決める | APPROVE の後に本文を変えると計画レビューを取り直すため。次は Codex の計画レビュー |
 
 ## 進捗
 
 | 種類 | ID | 内容 | 状態 | 参照 |
 |---|---|---|---|---|
-| 計画 | 計画 | 計画レビュー | 作成中 | Claude Code 1 NEEDS WORK（R-new-agent-catalog-plan-review）→ 直した · Claude Code 2 NEEDS WORK（R-new2-agent-catalog-plan-review）→ 直した · Claude Code 3 NEEDS WORK（R-new3-agent-catalog-plan-review）→ 直した |
+| 計画 | 計画 | 計画レビュー | 作成中 | Claude Code 1 NEEDS WORK（R-new-agent-catalog-plan-review）→ 直した · Claude Code 2 NEEDS WORK（R-new2-agent-catalog-plan-review）→ 直した · Claude Code 3 NEEDS WORK（R-new3-agent-catalog-plan-review）→ 直した · Claude Code 4 APPROVE（R-new4-agent-catalog-plan-review）· Codex 待ち |
 | PR | PR 1 | 道具と構成の記録・検査・人の門・導出・migration・主体・操作の口・コマンド（issuehub のリポジトリ） | 未着手 | — · 人の確認: DB の migration と、P-0001 の token と版の表に列を足す |
 | PR | PR 2 | 取り込みと改訂の候補（issuehub のリポジトリ） | 未着手 | — · 人の確認: DB の migration |
 | PR | PR 3 | 書き出し・控え・依存の検査・設定への登録・手直し・配布の形（issuehub のリポジトリ） | 未着手 | — · 人の確認: DB の migration と配布の形（論点 2） |
