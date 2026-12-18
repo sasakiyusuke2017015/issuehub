@@ -347,7 +347,8 @@ func TestWriteCommands(t *testing.T) {
 }
 
 // 送り直しが失敗で終わったとき (使い切った・断られて止めた)、先の試行に入ったか分からない失敗 (応答の前に切れた・
-// 503 でない 5xx) があれば、最後の誤りに「入っているかもしれないので確かめる」を足す。どれも 503 (入れる前に断った) なら足さない。
+// issuehub が入れる前に断ったと言える 503 (shutting_down・deadlock) でない 5xx) があれば、最後の誤りに「入っているかもしれない
+// ので確かめる」を足す。どれも issuehub の断った 503 なら足さない。途中の代理の 503 は、サーバが入れた後に返しうるので足す。
 func TestWriteRetryExhaustedTellsUnknown(t *testing.T) {
 	prev := postRetryWait
 	postRetryWait = 0
@@ -368,10 +369,18 @@ func TestWriteRetryExhaustedTellsUnknown(t *testing.T) {
 		{"切れずに 409", 0, 409, `{"error":"版が違う","code":"conflict"}`, 1, "conflict", false},
 		{"どれも 502", 0, 502, `{"error":"代理が受けられない","code":"bad_gateway"}`, 3, "bad_gateway", true},
 		{"どれも 500", 0, 500, `{"error":"内部の誤り","code":"internal"}`, 3, "internal", true},
+		{"どれも deadlock の 503", 0, 503, `{"error":"デッドロック (送り直してよい)","code":"deadlock"}`, 3, "deadlock", false},
+		{"どれも代理の 503 (JSON でない)", 0, 503, "<html>503 Service Temporarily Unavailable</html>", 3, "503", true},
+		{"どれも issuehub の符号でない 503", 0, 503, `{"error":"代理が受けられない","code":"unavailable"}`, 3, "unavailable", true},
+		{"どれも code の無い 503", 0, 503, `{"error":"代理が受けられない"}`, 3, "代理が受けられない", true},
 	} {
 		calls := 0
+		opIDs := map[string]bool{}
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			calls++
+			var in struct{ OpID string }
+			json.NewDecoder(req.Body).Decode(&in)
+			opIDs[in.OpID] = true
 			if calls <= c.cutFrom {
 				conn, _, _ := w.(http.Hijacker).Hijack()
 				conn.Close()
@@ -387,6 +396,9 @@ func TestWriteRetryExhaustedTellsUnknown(t *testing.T) {
 		}
 		if got := strings.Contains(r.stderr, "入っているかもしれない"); got != c.unknown {
 			t.Errorf("%s: 入ったか分からない案内 = %v: %s", c.name, got, r.stderr)
+		}
+		if len(opIDs) != 1 || opIDs[""] {
+			t.Errorf("%s: 送り直しの opId がそろっていない: %v", c.name, opIDs)
 		}
 	}
 }

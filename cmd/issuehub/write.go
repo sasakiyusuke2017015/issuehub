@@ -27,7 +27,7 @@ import (
 
 // postJSON は書き込みの口へ JSON を送り、応答の WriteResult を返す。要求に opId が無ければ 1 つ作って付け、
 // 応答の前に接続が切れたとき・成功の応答の本文が途中で切れたとき・成功の応答がこの要求の結果の形でないとき・
-// 503 でない 5xx と、503 (deadlock・shutting_down) のときは同じ opId で送り直す (同じ書き込みを二重に入れない)。
+// 5xx のときは同じ opId で送り直す (同じ書き込みを二重に入れない)。
 func postJSON(e env, endpoint string, in any) (store.WriteResult, error) {
 	var res store.WriteResult
 	token, err := required(e, "ISSUEHUB_TOKEN")
@@ -67,18 +67,22 @@ func unknownNote(err error, unknown bool) error {
 	if !unknown {
 		return err
 	}
-	return fmt.Errorf("%w (先の送信は入ったか分からないまま終わった (応答の前に切れた・5xx) ので、入っているかもしれない。流し直す前に changesets list か記録の一覧で確かめる)", err)
+	return fmt.Errorf("%w (先の送信は入ったか分からないまま終わった (応答の前に切れた・issuehub が断ったと言えない 5xx) ので、入っているかもしれない。流し直す前に changesets list か記録の一覧で確かめる)", err)
 }
 
 const postAttempts = 3
+
+// refusedCodes は、issuehub が書き込みを入れる前に断ったと言える 503 の code (サーバが止まるところ・デッドロックで巻き戻した)。
+// ほかの 503 (途中の代理が返したもの・code の無いもの) は、入ったか分からない側に数える。
+var refusedCodes = map[string]bool{"shutting_down": true, "deadlock": true}
 
 // postOutcome は 1 回の送信の失敗の種類。
 type postOutcome int
 
 const (
 	postFinal   postOutcome = iota // 送り直さない (成功・断られた)
-	postRefused                    // 入れる前に断られた (503)。同じ opId で送り直す
-	postUnknown                    // 入ったか分からない (応答の前に切れた・成功の本文が途中で切れた・503 でない 5xx)。同じ opId で送り直す
+	postRefused                    // 入れる前に断られた (接続を張る前の失敗・refusedCodes の 503)。同じ opId で送り直す
+	postUnknown                    // 入ったか分からない (応答の前に切れた・成功の本文が途中で切れた・ほかの 5xx)。同じ opId で送り直す
 )
 
 var postRetryWait = time.Second
@@ -319,19 +323,20 @@ func postOnce(url, token string, body []byte, want resultWant) (store.WriteResul
 	}
 	defer r.Body.Close()
 	if r.StatusCode != 200 && r.StatusCode != 201 {
-		outcome := postFinal
-		switch {
-		case r.StatusCode == 503:
-			outcome = postRefused
-		case r.StatusCode >= 500:
-			// サーバや途中の代理は、書き込みを入れた後に 500・502・504 を返しうる
-			outcome = postUnknown
-		}
 		var e struct {
 			Error, Code string
 			Details     any
 		}
-		if json.NewDecoder(r.Body).Decode(&e) == nil && e.Error != "" {
+		decoded := json.NewDecoder(r.Body).Decode(&e) == nil && e.Error != ""
+		outcome := postFinal
+		switch {
+		case r.StatusCode == 503 && decoded && refusedCodes[e.Code]:
+			outcome = postRefused
+		case r.StatusCode >= 500:
+			// サーバや途中の代理は、書き込みを入れた後に 5xx を返しうる (代理は成功の応答を 503 に置き換えうる)
+			outcome = postUnknown
+		}
+		if decoded {
 			// サーバは詳細の無い誤りにも空のオブジェクトを返すので、中身のある詳細だけを足す
 			if hasDetails(e.Details) {
 				d, _ := json.Marshal(e.Details)
