@@ -276,6 +276,7 @@
 | レビュー | R-new34-extract-issueflow-plan-review | 生成 |
 | レビュー | R-new35-extract-issueflow-plan-review | 生成 |
 | レビュー | R-new36-extract-issueflow-plan-review | 生成 |
+| レビュー | R-new37-extract-issueflow-plan-review | 生成 |
 | レビュー | R-new4-extract-issueflow-code-review | 生成 |
 | レビュー | R-new5-extract-issueflow-code-review | 生成 |
 | レビュー | R-new6-extract-issueflow-code-review | 生成 |
@@ -605,12 +606,12 @@ PostgreSQL がデッドロックとして書き込みを落としたときは、
     1. 新しい版のバイナリで、すべてのプロジェクトに `projects check` を流す（前の版のサーバを止めずに、コマンドだけを新しい版で流せる）
     2. 誤りのあるプロジェクトは、取り込み元のリポジトリの台帳を直して commit する（表の外の行を台帳の見出しの行の下へ移す・参照されているか手順の見出しがあるフェンスの中の行をフェンスの外の台帳の表へ移す。もともと台帳の見出しの行が無い本文なら、フェンスの外に出すだけで見出しの無い本文の規則で読まれる。移す先にだけ台帳の見出しの行を足すと、ほかの行（V-001 など）が台帳の表の外になりうるので、見出しの行を足すときは本文の全部の `V-NNN` の行の位置を確かめる）。ai_edu の台帳は ai_edu の作業の手順（ai_edu の worktree・ai_edu の規約）で直す
     3. 前の版のサーバを止め、新しい版のバイナリで、すべてのプロジェクトを `projects drop` して git から取り込み直す（直したプロジェクトは直した commit から、ほかは前と同じ commit から。取り込みは新しい版の検査を通るので、表の外の行は入らず、導出の表も新しい読みで作り直される。誤りが 0 件のプロジェクトも、前の版で導いた `ledger_rows` を作り直すために取り込み直す）。
-       `drop` は token・メモ・プロジェクトの設定も消すので、サーバを止める前に、プロジェクトごとの元の設定を控える: 表示名・`forge`・`repo`・凍結の有無（`GET /api/v1/projects` の `name`・`forge`・`repo`・`frozen`。一覧は 1 ページ 50 件までなので、`nextCursor` があれば `?cursor=` で続きを読む）と token の名前・scope・期限（`tokens list --project <id> --json`）。
+       `drop` は token・メモ・プロジェクトの設定も消すので、サーバを止める前に、プロジェクトごとの元の設定を控える: 表示名・`forge`・`repo`・凍結の有無（`GET /api/v1/projects` の `name`・`forge`・`repo`・`frozen`。一覧は既定で 1 ページ 50 件なので、`nextCursor` があれば `?cursor=` で続きを読む）と token の名前・scope・期限（`tokens list --project <id> --json`）。
        プロジェクトごとに次を流す:
        - 凍結しているプロジェクトは `drop` が 423 で断るので、先に `issuehub projects unfreeze <id>` で解く（写しは作り直すので、もとの凍結は戻さない）
        - `issuehub projects drop <id> --confirm <id>`
        - `issuehub projects import <id> <clone> <commit> --name <控えた表示名>`。控えに `forge` と `repo` があれば `--forge <控えた forge> --repo <控えた repo>` も付ける（`--name` を省くと表示名がプロジェクト ID になり、`--forge`・`--repo` を省くと PR の照合先が無くなる）
-       - 控えた token ごとに `issuehub tokens create --project <id> --scope <控えた scope> --name <控えた名前>`。`tokens list` は期限の切れた token も出すので、`expiresAt` が今より前の token は作り直さない。`expiresAt` のある token は、今から `expiresAt` までの日数を切り上げて `--expires <日数>` に渡す（`--expires` を省くか 0 にすると期限なしになる）。値は標準出力に 1 回だけ出るので、その token を使っていた MCP と CLI の設定（`ISSUEHUB_TOKEN` など、控えた名前の持ち主の設定）の値を差し替える（値を記録や出力に残さない）
+       - 控えた token ごとに `issuehub tokens create --project <id> --scope <控えた scope> --name <控えた名前>`。`tokens list` は期限の切れた token も出すので、`expiresAt` が今より前の token は作り直さない。`expiresAt` のある token は、今から `expiresAt` までの日数を切り上げて `--expires <日数>` に渡す（`--expires` を省くか 0 にすると期限なしになる。期限は作り直した時刻から日数 × 24 時間なので、もとの `expiresAt` より最大 1 日遅い側にずれる）。値は標準出力に 1 回だけ出るので、その token を使っていた MCP と CLI の設定（`ISSUEHUB_TOKEN` など、控えた名前の持ち主の設定）の値を差し替える（値を記録や出力に残さない）
        取り込みが検査で断られたら 2 に戻り、直した commit から取り込みと token の作り直しだけを流し直す（プロジェクトはもう消えていて、サーバも止まっている）
     4. 新しい版のサーバを起こす
   - **入れた後に見つかったとき**（入れてよい条件に当たる環境で、手順を飛ばしたとき）: そのプロジェクトのほかの書き込みは 422 のまま（誤りの文が台帳の行と直し方を出す）。上の 2 と 3 と同じく、取り込み元の台帳を直して取り込み直す
@@ -1519,6 +1520,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 2026-12-18 | 計画 v32 の Claude Code の計画レビュー（R-new34-extract-issueflow-plan-review）は APPROVE。NICE-TO-HAVE の 1 件（取り込み直しの前に凍結を解く・`drop` が token とメモと設定も消すので同じ設定で取り込んで token を作り直す・2 に戻ったときは取り込みだけを流し直す）を入れる手順の 3 に取り込んだ（見送りなし）。入れてよい条件に、git に無いメモと token を残さなくてよいことも足した | 手順の 3 を書いたとおりに流せるようにするため |
 | 2026-12-18 | 計画 v32 の Codex の計画レビュー 4 回目（R-new35-extract-issueflow-plan-review・NEEDS WORK）を取り込んだ。B1: 入れてよい条件と申し送り I-new-restore-ledger-rederive に、改訂の履歴を持つデータの DB で新しい版を起こしてよいのは、データが新しい読みで作られたと確かめたときか、P-0004 が決めた手順を実施し・すべてのプロジェクトの `projects check` が 0 件で・導出の表を新しい読みに更新したと確かめたときだけ、と書き、P-0004 のデプロイと復元の手順に起動前の確かめを置くことを申し送った（方法は P-0004 で決める。D64 b の範囲は変えない）。N1: 入れる手順の 3 に、止める前の元の設定の控え（表示名・forge・repo・凍結・token）・`drop --confirm`・`import` の `--name`・`--forge`・`--repo`・token の作り直しと MCP と CLI の設定の差し替えを書いた。N2: 試験 (10) に、参照も手順の見出しも無いフェンスの中の V-004 を前の版の `ledger_rows` に含め、取り込み直した後に消えることを確かめる形を足した（見送りなし） | 履歴を持つ環境で、申し送りを決めただけで新しい版が起きるのを止めるため。手順の 3 を辿れるようにし、検査 0 件でも取り込み直す理由を試験で固定するため |
 | 2026-12-18 | 計画 v32 の Claude Code の計画レビュー（R-new36-extract-issueflow-plan-review）は APPROVE。NICE-TO-HAVE の 1 件（期限の切れた token を作り直さない・期限のある token は残りの日数を切り上げて `--expires` に渡す）を入れる手順の 3 に取り込み、`GET /api/v1/projects` の頁送りも書いた（見送りなし）。APPROVE の後に変えたので、Claude Code の計画レビューを取り直す | 控えた期限切れの token が期限なしで生き返るのを防ぐため |
+| 2026-12-18 | 計画 v32 の Claude Code の計画レビュー（R-new37-extract-issueflow-plan-review）は APPROVE。NICE-TO-HAVE の 1 件（一覧は「既定で」1 ページ 50 件・作り直した token の期限は最大 1 日遅い側にずれる）を入れる手順の 3 の言い回しに取り込んだ（見送りなし）。言い回しだけなので Claude Code の計画レビューは取り直さず、Codex の計画レビュー 5 回目の対象版に含める | 手順の 3 の記述をコードの挙動と一致させるため |
 
 ## 進捗
 
@@ -1528,7 +1530,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 計画 | 計画 v13 | 計画レビュー（DB だけを正本にし、ai_edu の記録を移す版） | 承認 | v13 APPROVE |
 | 計画 | 計画 v30 | 計画レビュー（v25 に、別の端末で決めた Go の採用・forge なしのプロジェクト・AI を内包しない・名詞 → 動詞のコマンドを足した版。v26〜v29 の指摘を反映） | 承認 | v30 APPROVE · #1 |
 | 計画 | 計画 v31 | 計画レビュー（検証 1a の URL の形と、書き出しとの比較で期待する結果を、PR 2 の実装に合わせた版） | 承認 | v48 APPROVE |
-| 計画 | 計画 v32 | 計画レビュー（検証台帳の行を、台帳の表の見出しの列の名前で見分ける版） | レビュー待ち | Claude Code APPROVE（R-new26） · Codex NEEDS WORK（R-new27） · Claude Code APPROVE（R-new28） · Codex NEEDS WORK（R-new29） · Claude Code NEEDS WORK（R-new30） · Claude Code NEEDS WORK（R-new31） · Claude Code APPROVE（R-new32） · Codex NEEDS WORK（R-new33） · Claude Code APPROVE（R-new34） · Codex NEEDS WORK（R-new35） · Claude Code APPROVE（R-new36） |
+| 計画 | 計画 v32 | 計画レビュー（検証台帳の行を、台帳の表の見出しの列の名前で見分ける版） | レビュー待ち | Claude Code APPROVE（R-new26） · Codex NEEDS WORK（R-new27） · Claude Code APPROVE（R-new28） · Codex NEEDS WORK（R-new29） · Claude Code NEEDS WORK（R-new30） · Claude Code NEEDS WORK（R-new31） · Claude Code APPROVE（R-new32） · Codex NEEDS WORK（R-new33） · Claude Code APPROVE（R-new34） · Codex NEEDS WORK（R-new35） · Claude Code APPROVE（R-new36） · Claude Code APPROVE（R-new37） |
 | PR | PR 1 | 記録の中核（issueflow を仕様にして Go で書き直す）・照合のテスト・一致の検査（issuehub のリポジトリ） | マージ済み | v7 APPROVE · #2 · #3 |
 | PR | PR 2 | DB の migration・取り込み・書き出し・読む API・コマンドの読む口（issuehub のリポジトリ） | マージ済み | v11 APPROVE · #4 · 人の確認: DB の migration（issuehub 専用の DB） |
 | PR | PR 3 | 書き込み・番号・検査・人が書く状態・版・操作の口・token・メモ・Review の対象版・review-kit・backlog（issuehub のリポジトリ） | マージ済み | Claude Code 39 APPROVE · v8 NEEDS WORK（R-new47） · 40 NEEDS WORK（R-new48） · 41 APPROVE（R-new49） · v9 NEEDS WORK（R-new50） · 42 NEEDS WORK（R-new51） · 43 NEEDS WORK（R-new52） · 44 NEEDS WORK（R-new53） · 45 NEEDS WORK（R-new54） · 46 NEEDS WORK（R-new55） · 47 NEEDS WORK（R-new56） · 48 APPROVE（R-new57） · 49 APPROVE（R-new58） · v10 NEEDS WORK（R-new59） · 50 NEEDS WORK（R-new60） · 51 NEEDS WORK（R-new61） · 52 APPROVE（R-new62） · 53 APPROVE（R-new63） · v11 NEEDS WORK（R-new64） · 54 APPROVE（R-new65） · 55 NEEDS WORK（R-new66） · 56 APPROVE（R-new67） · 57 APPROVE（R-new68） · 58 APPROVE（R-new69） · v12 NEEDS WORK（R-new70） · 59 NEEDS WORK（R-new71） · 60 NEEDS WORK（R-new72） · 61 NEEDS WORK（R-new73） · 62 NEEDS WORK（R-new74） · 63 APPROVE（R-new75） · 64 APPROVE（R-new76） · v13 NEEDS WORK（R-new77） · 65 APPROVE（R-new78） · 66 NEEDS WORK（R-new79） · 67 NEEDS WORK（R-new80） · 68 NEEDS WORK（R-new81） · 69 APPROVE（R-new82） · 70 NEEDS WORK（R-new83） · 71 APPROVE（R-new84） · 72 APPROVE（R-new85） · v14 NEEDS WORK（R-new86） · 73 NEEDS WORK（R-new87） · 74 NEEDS WORK（R-new88） · 75 APPROVE（R-new89） · 76 APPROVE（R-new90） · v15 NEEDS WORK（R-new91） · 77・78 APPROVE（R-new92・R-new93） · v16 APPROVE（R-new94） · v17 APPROVE（R-0177） · #6 · 人の確認: 認証と書き込みの口 |
