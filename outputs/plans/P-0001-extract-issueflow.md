@@ -273,6 +273,7 @@
 | レビュー | R-new31-extract-issueflow-plan-review | 生成 |
 | レビュー | R-new32-extract-issueflow-plan-review | 生成 |
 | レビュー | R-new33-extract-issueflow-plan-review | 生成 |
+| レビュー | R-new34-extract-issueflow-plan-review | 生成 |
 | レビュー | R-new4-extract-issueflow-code-review | 生成 |
 | レビュー | R-new5-extract-issueflow-code-review | 生成 |
 | レビュー | R-new6-extract-issueflow-code-review | 生成 |
@@ -591,7 +592,7 @@ PostgreSQL がデッドロックとして書き込みを落としたときは、
 - **前の版で保存した台帳**（論点 21 = a。2026-12-18 の人の決定で、入れてよいデータを絞った）: 前の版（origin/main の読み）で取り込み・保存した台帳は、台帳の表の外の `V-NNN` の行（見出しの行を置かずに Archive に移した行など）を持ちうる。そのプロジェクトでは、この規則の版を入れた後、書き込みの検査（プロジェクト全体の集まりで流す）が台帳の誤りで落ち、台帳と関係の無い記録の書き込みまで 422（`check_failed`）になる。
   前の版はフェンスの中の `V-NNN` の行も読んでいたので、フェンスの中にしか無い ID を Plan の検証行・フローの実施の対応・`保留` のトリガーが参照しているか、フェンスの外の `## 手順` にその ID の見出し（`### V-003`）があれば、新しい版ではその ID が台帳に無い ID の誤りになり、同じくそのプロジェクトの書き込みがすべて 422 になる。
   また、本文の変わらない記録は書き込みで導出の表を入れ替えないので、前の版で導いた `ledger_rows`（フェンスの中の行・台帳の表の外の行を含む）が残りうる（`ledger_rows` を読む口は今は無く、parity は本文と `derived` だけを比べるので、このずれは parity に出ない）。
-  - **入れてよい条件**: この版は、issuehub のデータがすべて git から取り込み直せるとき（どのプロジェクトも、git のある commit から取り込んだ写しで、その後に issuehub へ書いた改訂を残さなくてよいとき）だけ入れる。今 issuehub のデータを持つ環境は開発 PC で ai_edu の記録を git から取り込んだ写しだけで（stg と prod は [P-0004](P-0004-issuehub-deploy-backup.md) と [P-0002](P-0002-issuehub-cutover.md) でまだ立てておらず、バックアップと復元も P-0004）、この条件に当たる。
+  - **入れてよい条件**: この版は、issuehub のデータがすべて git から取り込み直せるとき（どのプロジェクトも、git のある commit から取り込んだ写しで、その後に issuehub へ書いた改訂と、git に無いメモ・token を残さなくてよいとき）だけ入れる。今 issuehub のデータを持つ環境は開発 PC で ai_edu の記録を git から取り込んだ写しだけで（stg と prod は [P-0004](P-0004-issuehub-deploy-backup.md) と [P-0002](P-0002-issuehub-cutover.md) でまだ立てておらず、バックアップと復元も P-0004）、この条件に当たる。
     改訂の履歴を持つデータ（復元したバックアップ・これから立てる stg と prod）がある環境には、この版を入れない。そうしたデータへの当て方（凍結の控えと戻し・導出の表の作り直し・変更のまとまりの上限の 5MiB を超える台帳の直し方・復元のとき）は P-0004 で決める（申し送りは [I-new-restore-ledger-rederive](../issues/I-new-restore-ledger-rederive.md)）。P-0004 がこの版より先に stg か prod にデータを置くときは、そのデータにこの版を入れる前に P-0004 でその当て方を決める
   - **足すもの**: 読むだけのコマンド `issuehub projects check <project>`。プロジェクトの設定と今の改訂を 1 つの読み取りのスナップショット（今の読む口と同じ読み取りのトランザクション）で取り、書き込みと同じ入力で検査を流して、誤りの規則・記録・行を出す。終了コードは誤りがあれば 1。
     「書き込みと同じ入力」は、記録の本文を書き込みで変えない記録と同じく今の改訂の `derived` の本文（生成物を差し込んだもの。`writer.render` が変えない記録に渡すもの）にし、`Strict`・プロジェクトの設定（書き出しの置き場の名前・Review の対象版の規則の日付）・画像の参照を照らすファイルの集まりを、書き込みの検査（`writer.render`）と同じ作り方にすること。画像は今の改訂の画像の対応（`revision_images`。PR 4 の前は対応が無いので、画像を参照する本文は検査に落ちる。書き込みと同じ）から作り、`Warm` の `allFiles`（すべてあるとみなす）や parity の `loadStored`（画像を持たない）をそのまま使わない。
@@ -599,7 +600,9 @@ PostgreSQL がデッドロックとして書き込みを落としたときは、
   - **入れる手順**（入れてよい条件に当たる環境で）:
     1. 新しい版のバイナリで、すべてのプロジェクトに `projects check` を流す（前の版のサーバを止めずに、コマンドだけを新しい版で流せる）
     2. 誤りのあるプロジェクトは、取り込み元のリポジトリの台帳を直して commit する（表の外の行を台帳の見出しの行の下へ移す・参照されているか手順の見出しがあるフェンスの中の行をフェンスの外の台帳の表へ移す。もともと台帳の見出しの行が無い本文なら、フェンスの外に出すだけで見出しの無い本文の規則で読まれる。移す先にだけ台帳の見出しの行を足すと、ほかの行（V-001 など）が台帳の表の外になりうるので、見出しの行を足すときは本文の全部の `V-NNN` の行の位置を確かめる）。ai_edu の台帳は ai_edu の作業の手順（ai_edu の worktree・ai_edu の規約）で直す
-    3. 前の版のサーバを止め、新しい版のバイナリで、すべてのプロジェクトを `projects drop` して git から取り込み直す（直したプロジェクトは直した commit から、ほかは前と同じ commit から。取り込みは新しい版の検査を通るので、表の外の行は入らず、導出の表も新しい読みで作り直される）。取り込みが検査で断られたら、2 に戻る
+    3. 前の版のサーバを止め、新しい版のバイナリで、すべてのプロジェクトを `projects drop` して git から取り込み直す（直したプロジェクトは直した commit から、ほかは前と同じ commit から。取り込みは新しい版の検査を通るので、表の外の行は入らず、導出の表も新しい読みで作り直される）。
+       凍結しているプロジェクトは `drop` が 423 で断るので、先に `projects unfreeze` で解く（写しは作り直すので、もとの凍結は戻さない）。`drop` は token・メモ・プロジェクトの設定も消すので、取り込みは前と同じ `--forge`・`--repo` で流し、要る token は `tokens create` で作り直す。
+       取り込みが検査で断られたら 2 に戻り、直した commit から取り込みだけを流し直す（プロジェクトはもう消えていて、サーバも止まっている）
     4. 新しい版のサーバを起こす
   - **入れた後に見つかったとき**（入れてよい条件に当たる環境で、手順を飛ばしたとき）: そのプロジェクトのほかの書き込みは 422 のまま（誤りの文が台帳の行と直し方を出す）。上の 2 と 3 と同じく、取り込み元の台帳を直して取り込み直す
   - b. 自動で直す（採らない）: 起動か取り込みが、表の外の行を台帳の見出しの行の下へ移す改訂を作る。人の書いた本文を機械が動かし、どの台帳の表（本体か Archive か）へ移すかを決められない
@@ -1504,6 +1507,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 2026-12-18 | 計画 v32 の Claude Code の計画レビュー（R-new32-extract-issueflow-plan-review）は APPROVE。NICE-TO-HAVE の 2 件（`projects check` と `rederive` の入力の本文の食い違いで 4 だけが止まる場合を 5 の原因と 3 の直し方に足す・試験 (10c) で `derived` の行の `status` も書き換えて戻ることを確かめる）を取り込んだ（見送りなし） | どちらも手順と試験の文の足りない所で、Codex の計画レビューの前に直せる |
 | 2026-12-18 | 人の決定（2026-12-18）: 検証台帳の行の作り替えの版を入れてよいのは、git から取り込み直せるデータ（今は開発 PC の写しだけ）だけとする。改訂の履歴を持つデータ（復元したバックアップ・これからの stg と prod）への当て方（凍結の控えと戻し・導出の表の作り直し・上限を超える台帳の直し方・復元のとき）は P-0004 で決める申し送りにする（I-new-restore-ledger-rederive に書き足した）。`projects check` は残し、表の外の行が見つかれば取り込み元の台帳を直して取り込み直す。`projects rederive` と凍結の適用の手順は作らない | Codex の計画レビュー 3 回目（R-new33）の B1・B2 は、改訂の履歴を持つデータに当てるときだけの穴で、そのデータは今どこにも無い。当て方は配置とバックアップを決める P-0004 で、実際のデータの形を見て決めるほうが確か |
 | 2026-12-18 | 計画 v32 の Codex の計画レビュー 3 回目（R-new33-extract-issueflow-plan-review・NEEDS WORK）を取り込んだ。B1（複数プロジェクトで凍結の控えへの戻し漏れ）・B2（5MiB を超える旧台帳を全文更新で直せない）は、上の人の決定で範囲の外にし、I-new-restore-ledger-rederive で P-0004 へ申し送った。N1（復元の後に起動前の検査だけが落ちたときの行き先）も同じ起票に書いた。N2（フェンスの中と台帳の表の中に同じ ID があるときの参照の当たり先）は置き場所の表の注と試験 (7) に取り込んだ。前の版で保存した台帳の節・論点 21・試験 (10) を、入れてよい条件・`projects check`・取り込み直しに書き直した | 範囲を絞った後に残る手順は、検査して取り込み元を直し、取り込み直すだけになる |
+| 2026-12-18 | 計画 v32 の Claude Code の計画レビュー（R-new34-extract-issueflow-plan-review）は APPROVE。NICE-TO-HAVE の 1 件（取り込み直しの前に凍結を解く・`drop` が token とメモと設定も消すので同じ設定で取り込んで token を作り直す・2 に戻ったときは取り込みだけを流し直す）を入れる手順の 3 に取り込んだ（見送りなし）。入れてよい条件に、git に無いメモと token を残さなくてよいことも足した | 手順の 3 を書いたとおりに流せるようにするため |
 
 ## 進捗
 
@@ -1513,7 +1517,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 計画 | 計画 v13 | 計画レビュー（DB だけを正本にし、ai_edu の記録を移す版） | 承認 | v13 APPROVE |
 | 計画 | 計画 v30 | 計画レビュー（v25 に、別の端末で決めた Go の採用・forge なしのプロジェクト・AI を内包しない・名詞 → 動詞のコマンドを足した版。v26〜v29 の指摘を反映） | 承認 | v30 APPROVE · #1 |
 | 計画 | 計画 v31 | 計画レビュー（検証 1a の URL の形と、書き出しとの比較で期待する結果を、PR 2 の実装に合わせた版） | 承認 | v48 APPROVE |
-| 計画 | 計画 v32 | 計画レビュー（検証台帳の行を、台帳の表の見出しの列の名前で見分ける版） | レビュー待ち | Claude Code APPROVE（R-new26） · Codex NEEDS WORK（R-new27） · Claude Code APPROVE（R-new28） · Codex NEEDS WORK（R-new29） · Claude Code NEEDS WORK（R-new30） · Claude Code NEEDS WORK（R-new31） · Claude Code APPROVE（R-new32） · Codex NEEDS WORK（R-new33） |
+| 計画 | 計画 v32 | 計画レビュー（検証台帳の行を、台帳の表の見出しの列の名前で見分ける版） | レビュー待ち | Claude Code APPROVE（R-new26） · Codex NEEDS WORK（R-new27） · Claude Code APPROVE（R-new28） · Codex NEEDS WORK（R-new29） · Claude Code NEEDS WORK（R-new30） · Claude Code NEEDS WORK（R-new31） · Claude Code APPROVE（R-new32） · Codex NEEDS WORK（R-new33） · Claude Code APPROVE（R-new34） |
 | PR | PR 1 | 記録の中核（issueflow を仕様にして Go で書き直す）・照合のテスト・一致の検査（issuehub のリポジトリ） | マージ済み | v7 APPROVE · #2 · #3 |
 | PR | PR 2 | DB の migration・取り込み・書き出し・読む API・コマンドの読む口（issuehub のリポジトリ） | マージ済み | v11 APPROVE · #4 · 人の確認: DB の migration（issuehub 専用の DB） |
 | PR | PR 3 | 書き込み・番号・検査・人が書く状態・版・操作の口・token・メモ・Review の対象版・review-kit・backlog（issuehub のリポジトリ） | マージ済み | Claude Code 39 APPROVE · v8 NEEDS WORK（R-new47） · 40 NEEDS WORK（R-new48） · 41 APPROVE（R-new49） · v9 NEEDS WORK（R-new50） · 42 NEEDS WORK（R-new51） · 43 NEEDS WORK（R-new52） · 44 NEEDS WORK（R-new53） · 45 NEEDS WORK（R-new54） · 46 NEEDS WORK（R-new55） · 47 NEEDS WORK（R-new56） · 48 APPROVE（R-new57） · 49 APPROVE（R-new58） · v10 NEEDS WORK（R-new59） · 50 NEEDS WORK（R-new60） · 51 NEEDS WORK（R-new61） · 52 APPROVE（R-new62） · 53 APPROVE（R-new63） · v11 NEEDS WORK（R-new64） · 54 APPROVE（R-new65） · 55 NEEDS WORK（R-new66） · 56 APPROVE（R-new67） · 57 APPROVE（R-new68） · 58 APPROVE（R-new69） · v12 NEEDS WORK（R-new70） · 59 NEEDS WORK（R-new71） · 60 NEEDS WORK（R-new72） · 61 NEEDS WORK（R-new73） · 62 NEEDS WORK（R-new74） · 63 APPROVE（R-new75） · 64 APPROVE（R-new76） · v13 NEEDS WORK（R-new77） · 65 APPROVE（R-new78） · 66 NEEDS WORK（R-new79） · 67 NEEDS WORK（R-new80） · 68 NEEDS WORK（R-new81） · 69 APPROVE（R-new82） · 70 NEEDS WORK（R-new83） · 71 APPROVE（R-new84） · 72 APPROVE（R-new85） · v14 NEEDS WORK（R-new86） · 73 NEEDS WORK（R-new87） · 74 NEEDS WORK（R-new88） · 75 APPROVE（R-new89） · 76 APPROVE（R-new90） · v15 NEEDS WORK（R-new91） · 77・78 APPROVE（R-new92・R-new93） · v16 APPROVE（R-new94） · v17 APPROVE（R-0177） · #6 · 人の確認: 認証と書き込みの口 |
