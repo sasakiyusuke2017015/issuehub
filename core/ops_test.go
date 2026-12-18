@@ -488,6 +488,9 @@ func TestLedgerRowOpsWriteDataRows(t *testing.T) {
 		"| V-002 | 列の多い行 | sasaki | 2026-12-31 | 未 | | 追記 |\n\n" +
 		"## Archive\n\n| ID | 内容 | 担当 | 期限 / トリガー | 状態 | 実施記録 |\n|---|---|---|---|---|---|\n| V-003 | 閉じた検証 | sasaki | 2026-11-30 | 済み | 2026-11-30 sasaki |\n\n" +
 		"## 参考\n\n| V-004 | 参考情報 | b | 2027-01-01 | 未 | 補足 |\n|---|---|---|---|---|---|\n| V-004 | 本文の行 | sasaki | 2026-12-31 | 未 | |\n"
+	if read, wrote := readIDs(ledger), writableIDs(ledger); !slices.Equal(read, wrote) {
+		t.Errorf("読む %v と書ける %v が違う", read, wrote)
+	}
 	ref := "2026-12-16 sasaki"
 	for _, c := range []struct {
 		name, id, want string
@@ -703,6 +706,9 @@ func TestLedgerRowOpsMatchTableCellWrites(t *testing.T) {
 	} {
 		for _, eol := range []string{"\n", "\r\n"} {
 			ledger := strings.ReplaceAll(top+c.body, "\n", eol)
+			if read, wrote := readIDs(ledger), writableIDs(ledger); !slices.Equal(read, wrote) {
+				t.Errorf("%s (%q): 読む %v と書ける %v が違う", c.name, eol, read, wrote)
+			}
 			for _, id := range c.ids {
 				if slices.Contains(c.outside, id) {
 					got, err := SetDue(KindLedger, ledger, id, "2027-01-31")

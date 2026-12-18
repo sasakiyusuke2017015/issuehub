@@ -147,6 +147,14 @@ func TestOldLedgerCheckAndReimport(t *testing.T) {
 	if after := derivedSnapshot(t, fresh, "sample"); after != before {
 		t.Errorf("projects check が書いた")
 	}
+	// serve の起動の Warm も同じ入力で検査し、誤りの数を渡す (何も書かない)
+	warmed := map[string]int{}
+	if err := fresh.Warm(ctx, func(project string, n int) { warmed[project] = n }); err != nil || warmed["sample"] != 2 {
+		t.Errorf("Warm の誤りの数: %v %v", warmed, err)
+	}
+	if after := derivedSnapshot(t, fresh, "sample"); after != before {
+		t.Errorf("Warm が書いた")
+	}
 
 	who, _ := writerOf(t, fresh, "sample")
 	if _, err := fresh.Op(ctx, "sample", "I-0001", "priority", meta(who), OpInput{Priority: str("P1")}); storeError(t, err).Code != "check_failed" {

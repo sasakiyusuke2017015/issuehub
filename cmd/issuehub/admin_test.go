@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"strings"
 	"testing"
 
@@ -94,6 +96,11 @@ func TestProjectsCheckCommand(t *testing.T) {
 	if r.code != 1 || !strings.Contains(r.stdout, "検証台帳 V-002: 台帳の表（見出し | ID | 内容 | 担当 | 期限 / トリガー | 状態 | 実施記録 |）の外の行は台帳の行として読まない（Archive に移した行は、台帳の見出しの行の下に置く）\n") ||
 		!strings.HasSuffix(r.stdout, "検査の誤り 1 件\n") {
 		t.Fatalf("誤りあり = %+v", r)
+	}
+	// serve の起動で温めるときも、誤りのあるプロジェクトをログに出す
+	var logs bytes.Buffer
+	if err := serveWarm(context.Background(), st, slog.New(slog.NewTextHandler(&logs, nil))); err != nil || !strings.Contains(logs.String(), "project=sample errors=1") {
+		t.Fatalf("serveWarm のログ: %v\n%s", err, logs.String())
 	}
 	var after string
 	if err := st.Pool.QueryRow(context.Background(), "SELECT version::text || body FROM derived WHERE project = 'sample' AND record_id = 'V'").Scan(&after); err != nil || after != before {
