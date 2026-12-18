@@ -277,6 +277,7 @@
 | レビュー | R-new35-extract-issueflow-plan-review | 生成 |
 | レビュー | R-new36-extract-issueflow-plan-review | 生成 |
 | レビュー | R-new37-extract-issueflow-plan-review | 生成 |
+| レビュー | R-new38-extract-issueflow-plan-review | 生成 |
 | レビュー | R-new4-extract-issueflow-code-review | 生成 |
 | レビュー | R-new5-extract-issueflow-code-review | 生成 |
 | レビュー | R-new6-extract-issueflow-code-review | 生成 |
@@ -1521,6 +1522,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 2026-12-18 | 計画 v32 の Codex の計画レビュー 4 回目（R-new35-extract-issueflow-plan-review・NEEDS WORK）を取り込んだ。B1: 入れてよい条件と申し送り I-new-restore-ledger-rederive に、改訂の履歴を持つデータの DB で新しい版を起こしてよいのは、データが新しい読みで作られたと確かめたときか、P-0004 が決めた手順を実施し・すべてのプロジェクトの `projects check` が 0 件で・導出の表を新しい読みに更新したと確かめたときだけ、と書き、P-0004 のデプロイと復元の手順に起動前の確かめを置くことを申し送った（方法は P-0004 で決める。D64 b の範囲は変えない）。N1: 入れる手順の 3 に、止める前の元の設定の控え（表示名・forge・repo・凍結・token）・`drop --confirm`・`import` の `--name`・`--forge`・`--repo`・token の作り直しと MCP と CLI の設定の差し替えを書いた。N2: 試験 (10) に、参照も手順の見出しも無いフェンスの中の V-004 を前の版の `ledger_rows` に含め、取り込み直した後に消えることを確かめる形を足した（見送りなし） | 履歴を持つ環境で、申し送りを決めただけで新しい版が起きるのを止めるため。手順の 3 を辿れるようにし、検査 0 件でも取り込み直す理由を試験で固定するため |
 | 2026-12-18 | 計画 v32 の Claude Code の計画レビュー（R-new36-extract-issueflow-plan-review）は APPROVE。NICE-TO-HAVE の 1 件（期限の切れた token を作り直さない・期限のある token は残りの日数を切り上げて `--expires` に渡す）を入れる手順の 3 に取り込み、`GET /api/v1/projects` の頁送りも書いた（見送りなし）。APPROVE の後に変えたので、Claude Code の計画レビューを取り直す | 控えた期限切れの token が期限なしで生き返るのを防ぐため |
 | 2026-12-18 | 計画 v32 の Claude Code の計画レビュー（R-new37-extract-issueflow-plan-review）は APPROVE。NICE-TO-HAVE の 1 件（一覧は「既定で」1 ページ 50 件・作り直した token の期限は最大 1 日遅い側にずれる）を入れる手順の 3 の言い回しに取り込んだ（見送りなし）。言い回しだけなので Claude Code の計画レビューは取り直さず、Codex の計画レビュー 5 回目の対象版に含める | 手順の 3 の記述をコードの挙動と一致させるため |
+| 2026-12-18 | 計画 v32 の Codex の計画レビュー 5 回目（R-new38-extract-issueflow-plan-review）は APPROVE。計画 v32 を承認にした。NICE-TO-HAVE の N1（token の期限を発行の直前の時刻で判定する）と N2（初めから検査 0 件のプロジェクトの取り込み直しの試験）は実装と試験で取り込む。N3（「番号」の `drop` の説明から入れる手順を参照する）は Plan の本文の変更なので見送り、I-new-drop-doc-ledger-reimport-ref に起票した | APPROVE の後に Plan の本文を変えず、計画レビューを取り直さないため |
 
 ## 進捗
 
@@ -1530,7 +1532,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 計画 | 計画 v13 | 計画レビュー（DB だけを正本にし、ai_edu の記録を移す版） | 承認 | v13 APPROVE |
 | 計画 | 計画 v30 | 計画レビュー（v25 に、別の端末で決めた Go の採用・forge なしのプロジェクト・AI を内包しない・名詞 → 動詞のコマンドを足した版。v26〜v29 の指摘を反映） | 承認 | v30 APPROVE · #1 |
 | 計画 | 計画 v31 | 計画レビュー（検証 1a の URL の形と、書き出しとの比較で期待する結果を、PR 2 の実装に合わせた版） | 承認 | v48 APPROVE |
-| 計画 | 計画 v32 | 計画レビュー（検証台帳の行を、台帳の表の見出しの列の名前で見分ける版） | レビュー待ち | Claude Code APPROVE（R-new26） · Codex NEEDS WORK（R-new27） · Claude Code APPROVE（R-new28） · Codex NEEDS WORK（R-new29） · Claude Code NEEDS WORK（R-new30） · Claude Code NEEDS WORK（R-new31） · Claude Code APPROVE（R-new32） · Codex NEEDS WORK（R-new33） · Claude Code APPROVE（R-new34） · Codex NEEDS WORK（R-new35） · Claude Code APPROVE（R-new36） · Claude Code APPROVE（R-new37） |
+| 計画 | 計画 v32 | 計画レビュー（検証台帳の行を、台帳の表の見出しの列の名前で見分ける版） | 承認 | Claude Code APPROVE（R-new26） · Codex NEEDS WORK（R-new27） · Claude Code APPROVE（R-new28） · Codex NEEDS WORK（R-new29） · Claude Code NEEDS WORK（R-new30） · Claude Code NEEDS WORK（R-new31） · Claude Code APPROVE（R-new32） · Codex NEEDS WORK（R-new33） · Claude Code APPROVE（R-new34） · Codex NEEDS WORK（R-new35） · Claude Code APPROVE（R-new36） · Claude Code APPROVE（R-new37） · Codex APPROVE（R-new38） |
 | PR | PR 1 | 記録の中核（issueflow を仕様にして Go で書き直す）・照合のテスト・一致の検査（issuehub のリポジトリ） | マージ済み | v7 APPROVE · #2 · #3 |
 | PR | PR 2 | DB の migration・取り込み・書き出し・読む API・コマンドの読む口（issuehub のリポジトリ） | マージ済み | v11 APPROVE · #4 · 人の確認: DB の migration（issuehub 専用の DB） |
 | PR | PR 3 | 書き込み・番号・検査・人が書く状態・版・操作の口・token・メモ・Review の対象版・review-kit・backlog（issuehub のリポジトリ） | マージ済み | Claude Code 39 APPROVE · v8 NEEDS WORK（R-new47） · 40 NEEDS WORK（R-new48） · 41 APPROVE（R-new49） · v9 NEEDS WORK（R-new50） · 42 NEEDS WORK（R-new51） · 43 NEEDS WORK（R-new52） · 44 NEEDS WORK（R-new53） · 45 NEEDS WORK（R-new54） · 46 NEEDS WORK（R-new55） · 47 NEEDS WORK（R-new56） · 48 APPROVE（R-new57） · 49 APPROVE（R-new58） · v10 NEEDS WORK（R-new59） · 50 NEEDS WORK（R-new60） · 51 NEEDS WORK（R-new61） · 52 APPROVE（R-new62） · 53 APPROVE（R-new63） · v11 NEEDS WORK（R-new64） · 54 APPROVE（R-new65） · 55 NEEDS WORK（R-new66） · 56 APPROVE（R-new67） · 57 APPROVE（R-new68） · 58 APPROVE（R-new69） · v12 NEEDS WORK（R-new70） · 59 NEEDS WORK（R-new71） · 60 NEEDS WORK（R-new72） · 61 NEEDS WORK（R-new73） · 62 NEEDS WORK（R-new74） · 63 APPROVE（R-new75） · 64 APPROVE（R-new76） · v13 NEEDS WORK（R-new77） · 65 APPROVE（R-new78） · 66 NEEDS WORK（R-new79） · 67 NEEDS WORK（R-new80） · 68 NEEDS WORK（R-new81） · 69 APPROVE（R-new82） · 70 NEEDS WORK（R-new83） · 71 APPROVE（R-new84） · 72 APPROVE（R-new85） · v14 NEEDS WORK（R-new86） · 73 NEEDS WORK（R-new87） · 74 NEEDS WORK（R-new88） · 75 APPROVE（R-new89） · 76 APPROVE（R-new90） · v15 NEEDS WORK（R-new91） · 77・78 APPROVE（R-new92・R-new93） · v16 APPROVE（R-new94） · v17 APPROVE（R-0177） · #6 · 人の確認: 認証と書き込みの口 |
