@@ -128,6 +128,31 @@ func planOf(r Record, text string) *Plan {
 	return p
 }
 
+// ledgerPromotion は台帳の昇格を書き込み先の本文 t に当てる関数。t が元の本文 orig なら先に求めた promoted を返す。
+// 別の本文なら、昇格するか・実施記録・位置をすべて t から読み直して決める (orig の状態や手順で t の行を書かない)。
+func ledgerPromotion(orig, promoted string) func(string) string {
+	return func(t string) string {
+		if t == orig {
+			return promoted
+		}
+		return promoteLedgerSteps(t, sharedLedger(t), sharedStepSections(t, "## 手順"))
+	}
+}
+
+// planPromotion は Plan の昇格を書き込み先の本文 t に当てる関数 (ledgerPromotion と同じく、別の本文なら t から読み直す)。
+func planPromotion(r Record, promoted string) func(string) string {
+	return func(t string) string {
+		if t == r.Text {
+			return promoted
+		}
+		p := planOf(r, t)
+		if isClosedPlan(p) {
+			return t
+		}
+		return promotePlanSteps(t, p, sharedStepSections(t, "## 検証"))
+	}
+}
+
 // flowOf は記録 1 本のフロー。ID は記録の ID。
 func flowOf(r Record) *Flow {
 	c := ParseFlow(r.Text, r.Name)
@@ -188,12 +213,7 @@ func build(in Input) (res Result, err error) {
 		errs = append(errs, validateStepFence(ledgerRec.Text, "## 手順", "検証台帳 ## 手順")...)
 		errs = append(errs, validateLedgerAssets(ledgerRec.Text, in.OutputsName, files)...)
 		promoted := promoteLedgerSteps(ledgerRec.Text, loaded, sections)
-		out.put(KindLedger, "ledger", ledgerRec.Text, "手順のある検証行の昇格", func(t string) string {
-			if t == ledgerRec.Text {
-				return promoted
-			}
-			return promoteLedgerSteps(t, loaded, sections)
-		})
+		out.put(KindLedger, "ledger", ledgerRec.Text, "手順のある検証行の昇格", ledgerPromotion(ledgerRec.Text, promoted))
 		cp := *loaded
 		ledger = &cp
 		if promoted != ledgerRec.Text {
@@ -235,14 +255,7 @@ func build(in Input) (res Result, err error) {
 		}
 		// p と sections は記録の ID・名前・本文だけで決まるので、昇格した本文もそれごとに覚える
 		promoted := promoteMemo.get(memoKeyOf(r.ID, r.Name), r.Text, func() string { return promotePlanSteps(r.Text, p, sections) })
-		orig := r.Text
-		pp := p
-		out.put(KindPlan, p.ID, orig, "手順のある検証行の昇格", func(t string) string {
-			if t == orig {
-				return promoted
-			}
-			return promotePlanSteps(t, pp, sections)
-		})
+		out.put(KindPlan, p.ID, r.Text, "手順のある検証行の昇格", planPromotion(r, promoted))
 		if promoted != r.Text {
 			p = planOf(r, promoted)
 		}
