@@ -1,4 +1,4 @@
-# I-new-restore-ledger-rederive: バックアップからの復元の手順で、projects check と projects rederive を流す
+# I-new-restore-ledger-rederive: バックアップからの復元の手順で、projects check を流し、前の版のバックアップの戻し方を決める
 
 | 項目 | 値 |
 |---|---|
@@ -20,8 +20,8 @@
 
 ## 直し方の方向
 
-- P-0004 の復元の手順に、サーバを起こす前の `projects check`（誤りがあれば直してから）と `projects rederive` を足す
-- 前提: バックアップは PR 6（P-0004）で入る。前の版（台帳の読みを変える前）のバックアップがあるのは、P-0004 が P-0001 の作り替えより先に入ったときだけ。そうでなければ、この起票は復元の手順に `projects check` と `projects rederive` を足すだけで済む
+- P-0004 の復元の手順に、サーバを起こす前の `projects check` を足す（`backups restore` は導出の表と `derived` を作り直すので、`projects rederive` は要らない）
+- 前提: バックアップは PR 6（P-0004）で入る。前の版（台帳の読みを変える前）のバックアップがあるのは、P-0004 が P-0001 の作り替えより先に入ったときだけ。そうでなければ、この起票は復元の手順に `projects check` を足すだけで済む
 - `backups restore` はサーバを止めたまま導出の表を作り直して dump の `derived` と照らす。前の版のバックアップを新しい版で戻すと、`derived` が前の版の読みと違えば止まり、`restore-failed` の印が残ってサーバを起こせない（照らすのは `derived` だけなので通ることもあり、通ったら P-0001 の「入れた後に見つかったとき」の経路で直す）。台帳を直す書き込みはサーバが要るので、この状態からは直せない（Codex の計画レビュー R-new29-extract-issueflow-plan-review の B1）
 - P-0004 で決めること:
   - バックアップに、作った issuehub の版を書く（`manifest.json`）。戻すときは、その版と台帳の読みが同じ版のバイナリで戻す
