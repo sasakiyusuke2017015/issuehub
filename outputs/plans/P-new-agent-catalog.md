@@ -297,36 +297,38 @@ migration は PR ごとに 1 本: PR 1 が `number_counters` の種類・導出�
 - [ ] マーケットプレイスをリポジトリの中のディレクトリに置き、プロジェクトの `.claude/settings.json` で有効にする → clone しただけの別の作業ツリーで、手で入れる操作なしにプラグインの道具が使える
 - [ ] プラグインのフックの登録とスクリプトのパスを確かめる → プラグインの中のスクリプトをフックから呼べる
 - [ ] ネットワークの無い Codex が、同じリポジトリの `.agents/skills` を今と同じに読める → 書き出しの形を変えても Codex の手順が変わらない
-- [ ] clone しただけの clean な作業ツリー（プラグインの形で書き出して commit したもの）で、Codex が `.agents/skills` のスキルから、スキルが指す `.claude/commands/` の正本まで読める → 読めなければ、コマンドの正本はプラグインに入れず今の場所にファイルで書き出す（判断ログに書く）
+- [ ] 手で作ったプラグイン（コマンドを 1 つ持つ）を commit した後に clone しただけの clean な作業ツリーで、Codex が `.agents/skills` のスキルから、スキルが指す `.claude/commands/` の正本まで読める → 読めなければ、コマンドの正本はプラグインに入れず今の場所にファイルで書き出す（判断ログに書く）
 
 ### 検証 1
 
 開発 PC の issuehub（P-0004 の compose か `issuehub serve`）で行う。`tools` のプロジェクトを作り、エージェントの主体を付けた token（`--for <自分> --agent claude-code`）を使う。門の操作（状態・範囲・採る）は、コンテナの中の管理のコマンドに `--as <自分>` を付けて行う。
-ai_edu の commit は、取り込む時点の `origin/develop` の先頭を 40 桁で決めて判断ログに書く（下では `$AI` と書く）。wanonwan は人が手元に置いた clone の commit を使う（`$WW`）。
+始める前に、取り込む commit を 3 つとも 40 桁で決めて判断ログに書く: ai_edu の `origin/develop` の先頭（`$AI`）・issuehub の `origin/main` の先頭（`$IH`）・人が手元に置いた wanonwan の clone の commit（`$WW`）。期待は棚卸しの数や名前ではなく、この 3 つの commit の中身から作る（棚卸しは前の時点の値で、取り込む時点の中身と違いうる）。
 
-- [ ] ai_edu の clone の `$AI` を `tools import --from ai-edu` で取り込む → 作った道具の数が種類ごとに、`$AI` の `.claude/agents`・`.claude/commands`・`.claude/rules` のファイルの数、`.claude/skills`・`.agents/skills` のディレクトリの数、`.claude/hooks` の直下のファイルの数、`.claude/hooks/lib` のファイルの数、`AGENTS.md` の 1、`.mcp.json` の `mcpServers` の項目の数と同じ（ファイルとディレクトリの数は `git ls-tree` で数える）で、版の「書いた人」が `claude-code for <自分の主体>`。`settings.json` の `hooks` で道具に当たらなかった項目の一覧を判断ログに書く
+- [ ] ai_edu の clone の `$AI` を `tools import --from ai-edu` で取り込む → 作った道具の数が種類ごとに、`$AI` の `.claude/agents`・`.claude/commands`・`.claude/rules` のファイルの数、`.claude/skills`・`.agents/skills` のディレクトリの数、`.claude/hooks` の直下のファイルの数、`.claude/hooks/lib` のファイルの数、`AGENTS.md` の 1、`.mcp.json` の `mcpServers` の項目の数（ファイルが無ければ 0）と同じ（ファイルとディレクトリの数は `git ls-tree` で数える）で、版の「書いた人」が `claude-code for <自分の主体>`。`settings.json` の `hooks` で道具に当たらなかった項目の一覧を判断ログに書く
 - [ ] P-0002 の「変えるもの（PR 7）」の表の置き場に当たる道具と `AGENTS.md` を一覧にして判断ログに書き、`試用` にする → 一覧の道具は PR 7 の後まで `採用` にしない（「P-0001・P-0002 との関係」）
 - [ ] 道具を 3 つのパックに分け、棚卸しの値の表の値を変数にし、本文が名前で指す scripts（`pnpm <名前>`・`node scripts/...`）・フックとルールとコマンドのファイル・ほかの道具を `## 依存` に書き（取り込みは `## 依存` を書かない。相対リンクだけは書き出しが自分で調べる）、ai_edu の構成（値は ai_edu の値）に全部の道具を入れて、`kits render --candidates --allow-missing --yes` を空のディレクトリに流す → 書き出したファイル（`issuehub.lock.json`・`.claude/settings.json`・`.mcp.json` を除く）が、`$AI` の同じパスのファイルと、改行を LF にそろえたバイト列で同じ
-- [ ] issuehub の main の commit を、ai_edu の構成を渡して `tools import --from issuehub --kit <ai_edu の構成>` で取り込む → 改訂の候補ができるのが cleanup・e2e・verify・agent-orchestration の 4 つだけ（棚卸しで origin/develop と中身が違うとした道具。issuehub の道具の本文は ai_edu の値のままなので、ai_edu の値と比べる）
-- [ ] wanonwan の構成（値は棚卸しの wanonwan の値）を作り、ai_edu から取り込んだ道具のうち `$WW` に同じパスのファイルかディレクトリがあるものを入れて（`候補`・`試用` なので範囲によらず入る）、`$WW` を `tools import --from wanonwan --kit <wanonwan の構成>` で取り込む → 棚卸しで 3 つとも同じとした道具（build-error-resolver・refactor-cleaner・build-fix・test-coverage・refactor-clean・learn・verification-loop）は候補が出ず、作った道具・改訂の候補・同じだった道具の数の和が、`$WW` の取り込む置き場のファイルとディレクトリと項目の数と同じで、作った道具はどれも `プロジェクト限定: wanonwan`
+- [ ] 期待の一覧を作る: 3 行目で書き出したディレクトリ（`$AI` と同じ中身）と `$IH` の、道具の置き場の同じパスのファイルを改行を LF にそろえて比べ、違うファイルを持つ道具の一覧（期待 A）と、`$IH` にだけあるパスの一覧（期待 B）を判断ログに書く。`$IH` にファイルの無い道具（`$IH` は `.claude/hooks/` を持たないのでフックの道具など）は比べない
+- [ ] `$IH` を、ai_edu の構成を渡して `tools import <issuehub の clone> $IH --from issuehub --kit <ai_edu の構成>` で取り込む → 改訂の候補が出た道具の一覧が期待 A と同じで、作った道具のパスの一覧が期待 B と同じ（issuehub の道具の本文は ai_edu の値のままなので、ai_edu の構成の値で比べて足りる）
+- [ ] wanonwan の構成（値は `$WW` の中身から人が決め、判断ログに書く）を作り、ai_edu から取り込んだ道具のうち `$WW` に同じパスのファイルかディレクトリがあるものを入れる（`候補`・`試用` なので範囲によらず入る）。その構成を空のディレクトリに `kits render --candidates --allow-missing --yes` で書き出し、`$WW` の同じパスのファイルと LF にそろえて比べて違うファイルを持つ道具と、書き出した `.claude/settings.json` の登録の項目が `$WW` の同じイベント・matcher・`command`・`args` の項目と違う道具の一覧（期待 C）を判断ログに書く（登録の項目が `$WW` に無い道具の扱いは、PR 2 の前に I-new-catalog-review4-nice の 5 で決めたとおりに数える）
+- [ ] `$WW` を `tools import <wanonwan の clone> $WW --from wanonwan --kit <wanonwan の構成>` で取り込む → 改訂の候補が出た道具の一覧が期待 C と同じで、作った道具・改訂の候補・同じだった道具の数の和が `$WW` の取り込む置き場のファイルとディレクトリと項目の数と同じで、作った道具はどれも `プロジェクト限定: wanonwan`
 
 ### 検証 2
 
-開発 PC の issuehub と、issuehub のリポジトリの作業ツリー（このリポジトリの worktree）で行う。
+開発 PC の issuehub と、issuehub のリポジトリの `$IH` から切った作業ツリー（このリポジトリの worktree）で行う。
 
 issuehub の構成の値は main・GitHub・`go test ./...` など。入れる道具は検証 1 で取り込んだもので、`試用` か `候補`（範囲によらず入る）。issueflow の記録の形の道具は、P-0002 の PR 7 の前の改訂を `試用` のまま入れる（「P-0001・P-0002 との関係」）。worktree には ai_edu から写した控えに無い `.claude/` のファイルがあり中身の違うものもあるので、書き出しは `--take-over` で行う（論点 7 = a。worktree を commit した後に流す）。
-検証 1 の 4 行目でできた 4 つの候補（cleanup・e2e・verify・agent-orchestration）は、前に人が読み、issuehub の値の行を変数に戻して（`proposal-update`）採るか、断るかを決めて判断ログに書く。断った道具の issuehub の今のファイルは、`--take-over` で構成の改訂の中身に置き換わる（意図した置き換えで、上書きの一覧に出る）。
+検証 1 で期待 A と照らした改訂の候補の全件は、前に人が読み、issuehub の値の行を変数に戻して（`proposal-update`）採るか、断るかを決めて判断ログに書く。断った道具の issuehub の今のファイルは、`--take-over` で構成の改訂の中身に置き換わる（意図した置き換えで、上書きの一覧に出る）。
 
-- [ ] issuehub の構成に、issuehub の main が今持つ道具をすべて入れ、worktree に `kits render --candidates --take-over` を流す → 依存の欠けの一覧（検証 1 で書いた `## 依存` の scripts・hooks・rules・コマンドと、相対リンク）が出て、何も書かずに止まる
+- [ ] issuehub の構成に、`$IH` にファイルがある道具（検証 1 で ai_edu から取り込んだ道具のうち `$IH` に同じパスがあるものと、期待 B で作った道具）をすべて入れ、worktree に `kits render --candidates --take-over` を流す → 依存の欠けの一覧（検証 1 で書いた `## 依存` の scripts・hooks・rules・コマンドと、相対リンク）が出て、何も書かずに止まる
 - [ ] 一覧に出た道具を構成から外し（外した道具を判断ログに書く）、もう一度 `kits render --candidates --take-over` を流す → 依存の欠けが 0 件で書き出し、上書きしたファイルの一覧が出て、`issuehub.lock.json` ができる
 - [ ] 外した道具の今のファイル（控えに無いので書き出しは消さない）を `git rm` で消し、`kits status` を流す → 手直しも控えに無いファイルも 0 件（消したパスを判断ログに書く）
 - [ ] 書き出したものを commit した worktree で Claude Code を起動し、依存の整理の後も構成に残ったコマンド 1 つとエージェント 1 つ（どれにしたかを判断ログに書く。`code-reviewer` は issuehub に無い `scripts/test-history-audit.mjs` を指すので外れうる）を呼ぶ → どちらも書き出した `.claude/` の定義で動く
-- [ ] 書き出したルール `coding-style`（issuehub と ai_edu の両方の構成に入れたもの）を 1 行直して `kits propose` を流し、管理のコマンドで `tools accept --as <自分>` する → その道具の改訂が 1 進み、ai_edu の構成の `kits get` にその道具の版の遅れ 1 が出る
+- [ ] 依存の整理の後も issuehub と ai_edu の両方の構成に残った `試用` のルールのうち、検証 1 で候補が出なかったものを 1 つ選んで判断ログに書く（名前で決めない。`coding-style` は issuehub に無い `scripts/__tests__/file-max-lines.test.mjs` を相対リンクで指すので外れうる）。worktree にそのルールが書き出されていることと、2 つの構成が同じ改訂を固定していることを `kits get` で確かめてから、書き出したファイルを 1 行直して `kits propose` を流し、管理のコマンドで `tools accept --as <自分>` する → その道具の改訂が 1 進み、ai_edu の構成の `kits get` にその道具の版の遅れ 1 が出る
 
 ### 検証 3
 
 開発 PC のブラウザで、P-0001 の PR 5 の棚の画面の上で行う。ログインは開発 PC の Gitea か GitHub の OAuth（P-0001 の検証 1c と同じ前提）で、`tools` に `grant` した人。
-前に、汎用のパックの道具 `refactor-cleaner` を管理のコマンド（`--as <自分>`）で `範囲 = 共通`・`採用` にし、検証 2 で書き出した issuehub の worktree で `refactor-cleaner` のファイルを 1 行変えて `kits propose` を流し、できた候補の ID と元の改訂（issuehub の構成が固定した改訂）を控えておく。`refactor-cleaner` は検証 1 の 5 行目で wanonwan の構成に入っているので、`kit-remove` で外しておく（入れている構成の数は ai_edu と issuehub の 2）。
+前に、汎用のパックの道具 `refactor-cleaner` が、検証 2 の依存の整理の後も issuehub と ai_edu の構成に残り、issuehub の worktree に書き出されていることを `kits get` と `kits status` で確かめる（外れていたら、両方に残った汎用のパックのエージェントを 1 つ選び直して判断ログに書き、下の `refactor-cleaner` をその名前に読み替える）。そのうえで管理のコマンド（`--as <自分>`）で `範囲 = 共通` にしてから `採用` にし、検証 2 で書き出した issuehub の worktree で `refactor-cleaner` のファイルを 1 行変えて `kits propose` を流し、できた候補の ID と元の改訂（issuehub の構成が固定した改訂）を控えておく。wanonwan の構成に入っていれば（検証 1 で `$WW` に同じパスがあったとき）`kit-remove` で外しておく（入れている構成の数は ai_edu と issuehub の 2）。
 
 - [ ] `/tools/` を開き、`refactor-cleaner` のカードを wanonwan の構成へドラッグする → 構成に最新の改訂で入り、カードの「入れている構成の数」が 2 から 3 になり、履歴に自分のユーザー名で「入れた」が出る
 - [ ] ログアウトしてドラッグする → 入らず、ログインを促す
@@ -335,9 +337,9 @@ issuehub の構成の値は main・GitHub・`go test ./...` など。入れる�
 ### 検証 4
 
 ai_edu の作業ツリー（ai_edu の worktree と規約で。P-0002 の PR 7 の後）で、ai_edu の構成を書き出して PR にする。
-前に、PR 7 が入った後の develop の commit を `tools import --kit <ai_edu の構成>` で取り込み直し、出た改訂の候補を採り、検証 1 で `試用` にした道具を人が `採用` にして、ai_edu の構成をその改訂に上げておく。期待は a の形で書いた。検証 0 の後に、実装計画の冒頭のとおり書き直す。
+前に、PR 7 が入った後の develop の commit（40 桁で判断ログに書く。`$AI7`）を `tools import --from ai-edu --kit <ai_edu の構成>` で取り込み直し、出た改訂の候補を採り、検証 1 で `試用` にした道具を人が `採用` にして、ai_edu の構成をその改訂に上げておく。`$AI7` にファイルが無くなった道具は構成から外し、`$AI7` で新しくできた道具（取り込みが作った `候補`）は構成に入れて人が状態を決める（どちらも判断ログに書く）。期待は a の形で書いた。検証 0 の後に、実装計画の冒頭のとおり書き直す。
 
-- [ ] ai_edu の worktree（develop の先頭）に `kits render --yes` を流す → `git status` の差分が `issuehub.lock.json` の追加だけ（ほかのファイルと `settings.json` の登録は引き取られて変わらない）
+- [ ] ai_edu の worktree（`$AI7`）に `kits render --candidates --yes` を流す（依存の欠けで止まったら、`$AI7` 自身の欠けなので一覧を判断ログに書いて `--allow-missing` で流し直す） → `git status` の差分が `issuehub.lock.json` の追加だけ（ほかのファイルと `settings.json` の登録は引き取られて変わらない）
 
 ## リスク
 
@@ -393,12 +395,13 @@ ai_edu の作業ツリー（ai_edu の worktree と規約で。P-0002 の PR 7 �
 | 2026-12-18 | 論点 1〜7 を人が推奨のとおり決定（D68）。論点 2 は検証 0 の結果で見直す | 人の決定 |
 | 2026-12-18 | Codex の計画レビュー 1 回目（R-new5-agent-catalog-plan-review・NEEDS WORK・BLOCKER 6・NICE-TO-HAVE 1）を取り込んだ。人の決定（論点 1〜7）は変えずに直した。B1: `共通` の道具の削除と、前後どちらかが `共通` の範囲の変更を門に入れた。B2: `users grant|revoke` が main に無ければ PR 1 で P-0001 の決めた形のまま作り、管理のコマンドに `tools new|delete` の `--as` を足した。人の成功の試験は PR 1 が管理のコマンド、PR 4 がブラウザ。B3: `kits propose` の比較元を控えの構成の版と固定改訂から作り直した書き出しの時点の中身にし、作り直せなければ止める。B4: 検証 0 の後・PR 3 の前に検証 1・2・4 の形と比べる相手を決めて計画レビューを取り直す。検証 0 に Codex がスキルからコマンドの正本まで読めるかを足した。B5: 検証 2 で起動する道具を依存の整理の後に決め、検証 3 の候補を `refactor-cleaner` の手直しから作る。B6: 写しから戻した構成の固定改訂の欠けを本文とリスク表に書き、I-new-catalog-snapshot に足した。N1: リスク表を `試用` に揃えた | 対応の中身は Review の「対応」の節 |
 | 2026-12-18 | Claude Code の計画レビュー（R-new6-agent-catalog-plan-review）が APPROVE（BLOCKER 0・NICE-TO-HAVE 5）。NICE-TO-HAVE 5 件は本文を直さずに I-new-catalog-review6-nice に起票し、各 PR に着手する前に決める | APPROVE の後に本文を変えると計画レビューを取り直すため。次は Codex の計画レビュー 2 回目 |
+| 2026-12-19 | Codex の計画レビュー 2 回目（R-new7-agent-catalog-plan-review・NEEDS WORK・BLOCKER 2）を取り込んだ。人の決定（論点 1〜7）は変えずに直した。B1: 検証 1 の期待を棚卸しの名前と数から、取り込む 3 つの commit（`$AI`・`$IH`・`$WW`。始める前に 40 桁で固定）の中身を比べて作る一覧（期待 A・B・C）に変え、検証 2 は期待 A と照らした候補の全件を採否の対象にした。B2: 検証 2 で手直しする道具を名前で決めず、依存の整理の後も両方の構成に残った `試用` のルールから選ぶ。同じ種類（検証の前提が実在のファイル・版と合っているか）を総ざらいし、検証 2 の worktree を `$IH` から切る・検証 2 の 1 行目の入れる道具を `$IH` にあるものにする・検証 3 の `refactor-cleaner` が構成に残り書き出されていることを確かめる（外れていたら選び直す）・`共通` にしてから `採用` にする順・wanonwan の構成に入っていれば外す・検証 4 の取り込み直す commit を固定し無くなった道具と新しい道具を扱う・`--candidates` を付ける・検証 0 の Codex の行を手で作ったプラグインにする（I-new-catalog-review6-nice の 4）・`.mcp.json` が無ければ 0 を直した | 対応の中身は Review の「対応」の節 |
 
 ## 進捗
 
 | 種類 | ID | 内容 | 状態 | 参照 |
 |---|---|---|---|---|
-| 計画 | 計画 | 計画レビュー | 差し戻し | Claude Code 1 NEEDS WORK（R-new-agent-catalog-plan-review）→ 直した · Claude Code 2 NEEDS WORK（R-new2-agent-catalog-plan-review）→ 直した · Claude Code 3 NEEDS WORK（R-new3-agent-catalog-plan-review）→ 直した · Claude Code 4 APPROVE（R-new4-agent-catalog-plan-review）· Codex 1 NEEDS WORK（R-new5-agent-catalog-plan-review）→ 直した · Claude Code 5 APPROVE（R-new6-agent-catalog-plan-review）· Codex 2 NEEDS WORK（R-new7-agent-catalog-plan-review） |
+| 計画 | 計画 | 計画レビュー | 差し戻し | Claude Code 1 NEEDS WORK（R-new-agent-catalog-plan-review）→ 直した · Claude Code 2 NEEDS WORK（R-new2-agent-catalog-plan-review）→ 直した · Claude Code 3 NEEDS WORK（R-new3-agent-catalog-plan-review）→ 直した · Claude Code 4 APPROVE（R-new4-agent-catalog-plan-review）· Codex 1 NEEDS WORK（R-new5-agent-catalog-plan-review）→ 直した · Claude Code 5 APPROVE（R-new6-agent-catalog-plan-review）· Codex 2 NEEDS WORK（R-new7-agent-catalog-plan-review）→ 直した |
 | PR | PR 1 | 道具と構成の記録・検査・人の門・導出・migration・主体・操作の口・コマンド（issuehub のリポジトリ） | 未着手 | — · 人の確認: DB の migration と、P-0001 の token と版の表に列を足す |
 | PR | PR 2 | 取り込みと改訂の候補（issuehub のリポジトリ） | 未着手 | — · 人の確認: DB の migration |
 | PR | PR 3 | 書き出し・控え・依存の検査・設定への登録・手直し・配布の形（issuehub のリポジトリ） | 未着手 | — · 人の確認: DB の migration と配布の形（論点 2） |
