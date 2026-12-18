@@ -19,3 +19,7 @@ P-new-agent-catalog の対象外にしたもの:
 - Insights の全体（同種の障害の再発・解決までの時間・再利用の率などの分析）と、使われ方の計測（フックで使ったコマンド・スキルを issuehub に送る。P-new-agent-catalog の論点 5）
 - 組織が強制する道具（プロジェクトで外せない道具）と、組織・プロジェクトの間の読み取りの分離（I-0002 の「次の Plan で決めること」の 2 行目）
 - Claude Code 以外の AI エージェントへの配布のアダプター（Codex の `.agents/skills` は P-new-agent-catalog でファイルとして書き出す）
+- 道具を `採用` にする条件に、別の製品のレビューや試用の結果を足すか（P-new-agent-catalog の論点 6）
+- I-0002 の Library のうち Knowledge・Workflows・Templates の種類と、P-new-agent-catalog が取り込まない置き場（wanonwan の `.claude/contexts` など）
+- I-0002 の Projects の機能（メンバーと権限・資産の継承・複製とアーカイブ）と、課題から知見を抜き出して資産の改善を提案する流れ
+- I-0002 の「次の Plan で決めること」のうち、埋め込みの外部のプロバイダーを許すか（P-0001 の論点 5 は自前だけ）と、Studio の画面の部品の選び方
