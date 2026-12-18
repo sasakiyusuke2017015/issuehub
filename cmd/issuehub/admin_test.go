@@ -1,10 +1,12 @@
 package main
 
 import (
+	"context"
 	"strings"
 	"testing"
 
 	"issuehub/internal/dbtest"
+	"issuehub/internal/store"
 )
 
 func TestAdminCommands(t *testing.T) {
@@ -61,5 +63,40 @@ func TestAdminCommands(t *testing.T) {
 	}
 	if r := runWith(vars, "projects", "freeze", "p"); r.code != 2 || !strings.Contains(r.stderr, "プロジェクトが無い") {
 		t.Fatalf("drop の後の freeze = %+v", r)
+	}
+}
+
+// projects check は今の改訂を書き込みと同じ入力で検査し、誤りが無ければ終了コード 0、あれば誤りを 1 行ずつ出して終了コード 1。
+// 何も書かない。無いプロジェクトは誤り。
+func TestProjectsCheckCommand(t *testing.T) {
+	_, vars, _ := clientFixture(t)
+	if r := runWith(vars, "projects", "check", "sample"); r.code != 0 || !strings.HasSuffix(r.stdout, "検査の誤り 0 件\n") {
+		t.Fatalf("誤りなし = %+v", r)
+	}
+	if r := runWith(vars, "projects", "check", "nothing"); r.code == 0 {
+		t.Fatalf("無いプロジェクト = %+v", r)
+	}
+	st, err := store.Open(context.Background(), vars["ISSUEHUB_DATABASE_URL"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	// 前の版で保存した台帳 (Archive に見出しの行を置かずに移した行) を、検査を通さずに入れる
+	if _, err := st.Pool.Exec(context.Background(), "UPDATE derived SET body = body || $1 WHERE project = 'sample' AND record_id = 'V'",
+		"\n## Archive\n\n| V-002 | 閉じた検証 | sasaki | 2026-11-30 | 済み | 2026-11-30 sasaki |\n"); err != nil {
+		t.Fatal(err)
+	}
+	var before string
+	if err := st.Pool.QueryRow(context.Background(), "SELECT version::text || body FROM derived WHERE project = 'sample' AND record_id = 'V'").Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	r := runWith(vars, "projects", "check", "sample")
+	if r.code != 1 || !strings.Contains(r.stdout, "検証台帳 V-002: 台帳の表（見出し | ID | 内容 | 担当 | 期限 / トリガー | 状態 | 実施記録 |）の外の行は台帳の行として読まない（Archive に移した行は、台帳の見出しの行の下に置く）\n") ||
+		!strings.HasSuffix(r.stdout, "検査の誤り 1 件\n") {
+		t.Fatalf("誤りあり = %+v", r)
+	}
+	var after string
+	if err := st.Pool.QueryRow(context.Background(), "SELECT version::text || body FROM derived WHERE project = 'sample' AND record_id = 'V'").Scan(&after); err != nil || after != before {
+		t.Fatalf("書いた: %v", err)
 	}
 }

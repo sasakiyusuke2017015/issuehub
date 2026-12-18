@@ -545,7 +545,9 @@ func promotePlanSteps(text string, plan *Plan, sections []*StepSection) string {
 	return out
 }
 
-// promoteLedgerSteps は検証台帳の、全手順 `[x]` の `未` の行を `済み` に上げた本文。
+// promoteLedgerSteps は検証台帳の、全手順 `[x]` の `未` の行を `済み` に上げた本文。書く行は text を読み直した
+// ledgerLines の台帳の行の位置で決め (ID で本文を探し直さない。フェンスの中と台帳の表の外の同じ ID の行は書かない)、
+// 1 つの lineDoc に全部を書いてから 1 度だけ文字列にする。text に無い ID・text で重なる ID の行は書かない。
 func promoteLedgerSteps(text string, ledger *Ledger, sections []*StepSection) string {
 	dup := map[string]bool{}
 	for _, id := range ledger.DuplicateIDs {
@@ -555,7 +557,9 @@ func promoteLedgerSteps(text string, ledger *Ledger, sections []*StepSection) st
 	for id := range ledger.Rows {
 		ids[id] = true
 	}
-	out := text
+	var d *lineDoc
+	var at map[string]int
+	changed := false
 	for _, section := range sectionsInOrder(sections, sectionMap(sections, ids)) {
 		if dup[section.ID] {
 			continue
@@ -564,8 +568,44 @@ func promoteLedgerSteps(text string, ledger *Ledger, sections []*StepSection) st
 		if record == "" {
 			continue
 		}
-		out = mustSet(out, "", 0, section.ID, 4, "済み")
-		out = mustSet(out, "", 0, section.ID, 5, record)
+		if d == nil {
+			d = newLineDoc(text)
+			at = ledgerRowIndex(d.lines)
+		}
+		i, ok := at[section.ID]
+		if !ok {
+			continue
+		}
+		for _, c := range []struct {
+			column int
+			value  string
+		}{{4, "済み"}, {5, record}} {
+			if err := setRowCell(d, i, section.ID, c.column, c.value); err != nil {
+				panic(err) // 列の足りない行は mustSet と同じく書けない
+			}
+		}
+		changed = true
 	}
-	return out
+	if !changed {
+		return text
+	}
+	return d.String()
+}
+
+// ledgerRowIndex は台帳の行の ID → 行の添字 (同じ ID が 2 つ以上ある ID は入れない)。
+func ledgerRowIndex(lines []string) map[string]int {
+	rows, _ := ledgerLines(lines)
+	at := map[string]int{}
+	twice := map[string]bool{}
+	for _, i := range rows {
+		id := cellAt(splitTableRow(lines[i]), 0)
+		if _, ok := at[id]; ok {
+			twice[id] = true
+		}
+		at[id] = i
+	}
+	for id := range twice {
+		delete(at, id)
+	}
+	return at
 }

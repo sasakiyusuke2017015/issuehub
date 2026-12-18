@@ -74,6 +74,7 @@ const usage = `使い方:
     issuehub projects import <project> <git のディレクトリ> <sha> [--forge gitea|github --repo <owner>/<name>]
     issuehub projects export <project> <ディレクトリ> [--legacy]
     issuehub projects parity <project> <clone> <sha>
+    issuehub projects check <project>  今の改訂を書き込みと同じ入力で検査し、誤りを出す (何も書かない。誤りがあれば終了コード 1)
     issuehub projects freeze <id>      書き込みを止める (コミットした時点の版を出す)
     issuehub projects unfreeze <id>
     issuehub projects drop <id> --confirm <id>
@@ -134,6 +135,7 @@ var commands = map[string]command{
 	"projects import":   cmdProjectsImport,
 	"projects export":   cmdProjectsExport,
 	"projects parity":   cmdProjectsParity,
+	"projects check":    cmdProjectsCheck,
 	"projects freeze":   cmdProjectsFreeze,
 	"projects unfreeze": cmdProjectsUnfreeze,
 	"projects drop":     cmdProjectsDrop,

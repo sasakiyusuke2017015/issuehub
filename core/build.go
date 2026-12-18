@@ -200,6 +200,7 @@ func build(in Input) (res Result, err error) {
 			ledger = ParseLedger(promoted)
 		}
 		ledger.DuplicateIDs = loaded.DuplicateIDs
+		ledger.Outside = loaded.Outside
 		ledger.Text, ledger.HasText = promoted, true
 		ids := map[string]bool{}
 		for id := range ledger.Rows {

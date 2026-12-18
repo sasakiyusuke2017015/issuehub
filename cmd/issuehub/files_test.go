@@ -2480,23 +2480,59 @@ func TestWriteRetriesWhenSuccessBodyIsCut(t *testing.T) {
 	}
 }
 
-// 台帳の行の操作のコマンドは、台帳の行でない ID (見出し行の ID・無い行・別の表の見出しの行の ID。字下げした表と区切りの先頭の
-// 縦棒を省いた表も) を 404 で終え、台帳を変えない。
-func TestLedgerOpCommandsRefuseNonRowIDs(t *testing.T) {
-	client, _, _ := clientFixtureEdited(t, func(src string) {
-		p := filepath.Join(src, "outputs", "verification-ledger.md")
-		writeFile(t, p, strings.Replace(readFile(t, p), "## 手順", "## 参考\n\n| V-998 | 参考情報 | b | 2027-01-01 | 未 | 補足 |\n|---|---|---|---|---|---|\n| 見出しが ID の形の表 | a | b | c | d | e |\n\n"+
-			" | V-997 | 字下げした表 | b | 2027-01-01 | 未 | 補足 |\n |---|---|---|---|---|---|\n\n"+
-			"| V-996 | 区切りの先頭の縦棒を省いた表 | b | 2027-01-01 | 未 | 補足 |\n---|---|---|---|---|---|\n\n## 手順", 1))
-	})
-	before := mustRun(t, client, "records", "get", "sample", "V").stdout
-	for _, head := range []string{"| V-998 | 参考情報 |", " | V-997 | 字下げした表 |", "| V-996 | 区切りの先頭の縦棒を省いた表 |"} {
-		if !strings.Contains(before, head) {
-			t.Fatalf("台帳に参考の表 %q が無い:\n%s", head, before)
+// 台帳の見出しの行を持たない `## 参考` の節に V-NNN の行の表を置いた台帳は、台帳の表の外の行の検査に落ちて取り込めない。
+// 誤りの出力に、表の外のどの行も台帳の表の外の行の誤りとして出て、プロジェクトは作られない。
+func TestLedgerOpCommandsRefuseOutsideRowsOnImport(t *testing.T) {
+	src := t.TempDir()
+	if err := os.CopyFS(src, os.DirFS(filepath.Join("..", "..", "internal", "store", "testdata"))); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(src, "outputs", "verification-ledger.md")
+	writeFile(t, p, strings.Replace(readFile(t, p), "## 手順", "## 参考\n\n| V-998 | 参考情報 | b | 2027-01-01 | 未 | 補足 |\n|---|---|---|---|---|---|\n| 見出しが ID の形の表 | a | b | c | d | e |\n\n"+
+		" | V-997 | 字下げした表 | b | 2027-01-01 | 未 | 補足 |\n |---|---|---|---|---|---|\n\n"+
+		"| V-996 | 区切りの先頭の縦棒を省いた表 | b | 2027-01-01 | 未 | 補足 |\n---|---|---|---|---|---|\n\n## 手順", 1))
+	vars := map[string]string{"ISSUEHUB_DATABASE_URL": dbtest.URL(t), "ISSUEHUB_BACKUP_DIR": t.TempDir()}
+	if r := runWith(vars, "migrate"); r.code != 0 {
+		t.Fatalf("migrate = %+v", r)
+	}
+	repo, sha := gitRepo(t, src)
+	r := runWith(vars, "projects", "import", "sample", repo, sha)
+	if r.code == 0 {
+		t.Fatalf("取り込めた: %+v", r)
+	}
+	for _, id := range []string{"V-998", "V-997", "V-996"} {
+		want := "  検証台帳 " + id + ": 台帳の表（見出し | ID | 内容 | 担当 | 期限 / トリガー | 状態 | 実施記録 |）の外の行は台帳の行として読まない（Archive に移した行は、台帳の見出しの行の下に置く）\n"
+		if !strings.Contains(r.stderr, want) {
+			t.Errorf("%s の誤りが無い:\n%s", id, r.stderr)
 		}
 	}
+	st, err := store.Open(context.Background(), vars["ISSUEHUB_DATABASE_URL"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if list, err := st.ListProjects(context.Background(), store.Page{Limit: 10}); err != nil || len(list.Items) != 0 {
+		t.Errorf("プロジェクトが作られた: %+v %v", list, err)
+	}
+	if _, err := st.GetRecord(context.Background(), "sample", "V", 0); !store.IsNotFound(err) {
+		t.Errorf("台帳を引ける: %v", err)
+	}
+}
+
+// 台帳の行の操作のコマンドは、台帳の行でない ID (見出し行の ID・無い行・別の表の ID) を 404 で終え台帳を変えない。台帳の行への
+// 操作は通り、その行だけを書く (別の表のバイト列は変わらない)。
+func TestLedgerOpCommandsRefuseNonRowIDs(t *testing.T) {
+	const ref = "## 参考\n\n| 項目 | 内容 | 担当 | 期限 | 状態 | 記録 |\n|---|---|---|---|---|---|\n| 参考 | a | b | c | d | e |\n\n"
+	client, _, _ := clientFixtureEdited(t, func(src string) {
+		p := filepath.Join(src, "outputs", "verification-ledger.md")
+		writeFile(t, p, strings.Replace(readFile(t, p), "## 手順", ref+"## 手順", 1))
+	})
+	before := mustRun(t, client, "records", "get", "sample", "V").stdout
+	if !strings.Contains(before, ref) {
+		t.Fatalf("台帳に参考の表が無い:\n%s", before)
+	}
 	v := projectVersion(t, client)
-	for _, id := range []string{"ID", "V-999", "V-998", "V-997", "V-996"} {
+	for _, id := range []string{"ID", "V-999", "参考"} {
 		for _, args := range [][]string{
 			{"records", "row", "sample", "V", id, "--state", "済み", "--ref", "2026-12-08 test"},
 			{"records", "skip", "sample", "V", id, "要らない"},
@@ -2509,6 +2545,11 @@ func TestLedgerOpCommandsRefuseNonRowIDs(t *testing.T) {
 	}
 	if got := mustRun(t, client, "records", "get", "sample", "V").stdout; got != before || projectVersion(t, client) != v {
 		t.Fatalf("台帳が変わった:\n%s", got)
+	}
+	mustRun(t, client, "records", "row", "sample", "V", "V-001", "--state", "スキップ", "--ref", "要らない")
+	got := mustRun(t, client, "records", "get", "sample", "V").stdout
+	if !strings.Contains(got, "| V-001 | 共有の検証 | sasaki | 2026-12-31 | スキップ | 要らない |") || !strings.Contains(got, ref) {
+		t.Fatalf("台帳の行を書けない:\n%s", got)
 	}
 }
 

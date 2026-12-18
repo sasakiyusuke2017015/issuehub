@@ -362,13 +362,17 @@ type Ledger struct {
 	Order        []string
 	Rows         map[string]*LedgerRow
 	DuplicateIDs []string
+	// Outside は台帳の表の外の V-NNN の行の ID (台帳の行として読まず、検査が落とす。本文の順)
+	Outside []string
 	// Text は台帳の本文 (手順の昇格と検査に使う。無ければ手順なし)
 	Text    string
 	HasText bool
 	Steps   map[string]*StepSection
 }
 
-func newLedger() *Ledger { return &Ledger{Rows: map[string]*LedgerRow{}, DuplicateIDs: []string{}} }
+func newLedger() *Ledger {
+	return &Ledger{Rows: map[string]*LedgerRow{}, DuplicateIDs: []string{}, Outside: []string{}}
+}
 
 func (l *Ledger) has(id string) bool { _, ok := l.Rows[id]; return ok }
 
@@ -380,6 +384,9 @@ func (l *Ledger) set(row *LedgerRow) {
 }
 
 var ledgerIDCellRe = regexp.MustCompile(`^V-\d{3,}$`)
+
+// ledgerOutsideMessage は台帳の表の外の V-NNN の行の誤りの文 (前に `検証台帳 V-NNN: ` が付く)。
+const ledgerOutsideMessage = "台帳の表（見出し | ID | 内容 | 担当 | 期限 / トリガー | 状態 | 実施記録 |）の外の行は台帳の行として読まない（Archive に移した行は、台帳の見出しの行の下に置く）"
 
 // ParseLedger は検証台帳 (`| ID | 内容 | 担当 | 期限 / トリガー | 状態 | 実施記録 |`) を読む。
 // 読んだ結果は本文ごとに覚え、呼ぶたびに全部を写した値を返す。
@@ -396,20 +403,81 @@ func sharedLedger(text string) *Ledger {
 func parseLedger(text string) *Ledger {
 	lines := splitLineBreaks(text)
 	l := newLedger()
-	for _, line := range lines {
-		if !startsWithPipe(line) || isSeparatorRow(line) {
-			continue
-		}
-		c := splitTableRow(line)
-		if !ledgerIDCellRe.MatchString(cellAt(c, 0)) {
-			continue
-		}
+	rows, outside := ledgerLines(lines)
+	for _, i := range rows {
+		c := splitTableRow(lines[i])
 		if l.has(c[0]) {
 			l.DuplicateIDs = append(l.DuplicateIDs, c[0])
 		}
 		l.set(&LedgerRow{c[0], cellAt(c, 1), cellAt(c, 2), cellAt(c, 3), cellAt(c, 4), cellAt(c, 5)})
 	}
+	for _, i := range outside {
+		l.Outside = append(l.Outside, cellAt(splitTableRow(lines[i]), 0))
+	}
 	return l
+}
+
+// ledgerHeaderCells は台帳の表の見出しの列の名前 (この順で、行の先頭の 6 つのセルがちょうど一致する行が台帳の見出しの行)。
+var ledgerHeaderCells = []string{"ID", "内容", "担当", "期限 / トリガー", "状態", "実施記録"}
+
+// isLedgerHeader は行が台帳の見出しの行か (7 つ目からのセルは問わない。行の頭と末尾の | は省いてよい)。
+func isLedgerHeader(line string) bool {
+	c := splitTableRow(line)
+	if len(c) < len(ledgerHeaderCells) {
+		return false
+	}
+	for i, name := range ledgerHeaderCells {
+		if c[i] != name {
+			return false
+		}
+	}
+	return true
+}
+
+// ledgerIDLine は行が台帳の行の形 (| で始まり、区切りの行でなく、最初のセルが V-NNN) か。表の中かは見ない。
+func ledgerIDLine(line string) bool {
+	return startsWithPipe(line) && !isSeparatorRow(line) && ledgerIDCellRe.MatchString(cellAt(splitTableRow(line), 0))
+}
+
+// ledgerLines は台帳の行 (rows) と、台帳の表の外の V-NNN の行 (outside) の添字を本文の順に返す。読む側 (parseLedger) と
+// 書く側 (ledgerRow・promoteLedgerSteps) が同じこの関数で決める。表の形 (GFM で表がどこで開いて閉じるか) は見ず、
+// 台帳の表を見出しの列の名前で見分ける: 台帳の表は台帳の見出しの行の次の行から、空行 (空白とタブだけの行) か見出しの行の
+// 手前まで。フェンスの中の行は台帳の行にも表の終わりにもならない。台帳の見出しの行が 1 つも無い本文は、フェンスの外の
+// 台帳の行の形の行をすべて台帳の行にする (issueflow の parseLedger の読みからフェンスの中を除いたもの)。
+func ledgerLines(lines []string) (rows, outside []int) {
+	fenced := fencedLineIndexes(lines)
+	headed := false
+	for i, line := range lines {
+		if !fenced[i] && isLedgerHeader(line) {
+			headed = true
+			break
+		}
+	}
+	inTable := false
+	for i, line := range lines {
+		if fenced[i] {
+			continue
+		}
+		if headed {
+			if isLedgerHeader(line) {
+				inTable = true
+				continue
+			}
+			if strings.Trim(line, " \t") == "" || isHeadingLine(line, 1, 6) {
+				inTable = false
+				continue
+			}
+		}
+		if !ledgerIDLine(line) {
+			continue
+		}
+		if !headed || inTable {
+			rows = append(rows, i)
+		} else {
+			outside = append(outside, i)
+		}
+	}
+	return rows, outside
 }
 
 // ── 保留のトリガー ──
@@ -626,6 +694,9 @@ func validateLedger(ledger *Ledger, plans *Plans) []string {
 	errs := []string{}
 	for _, id := range ledger.DuplicateIDs {
 		errs = append(errs, "検証台帳 "+id+": ID が重なっている (Map で後勝ちになり、前の行が黙って消える)")
+	}
+	for _, id := range ledger.Outside {
+		errs = append(errs, "検証台帳 "+id+": "+ledgerOutsideMessage)
 	}
 	for _, id := range ledger.Order {
 		row := ledger.Rows[id]
