@@ -597,12 +597,12 @@ func ledgerRowIndex(lines []string) map[string]int {
 	rows, _ := ledgerLines(lines)
 	at := map[string]int{}
 	twice := map[string]bool{}
-	for _, i := range rows {
-		id := cellAt(splitTableRow(lines[i]), 0)
+	for _, r := range rows {
+		id := r.cells[0]
 		if _, ok := at[id]; ok {
 			twice[id] = true
 		}
-		at[id] = i
+		at[id] = r.at
 	}
 	for id := range twice {
 		delete(at, id)

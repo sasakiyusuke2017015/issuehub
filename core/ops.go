@@ -75,14 +75,14 @@ func ledgerRow(text, rowID string) (*lineDoc, int, error) {
 	d := newLineDoc(text)
 	rows, _ := ledgerLines(d.lines)
 	found := -1
-	for _, i := range rows {
-		if cellAt(splitTableRow(d.lines[i]), 0) != rowID {
+	for _, r := range rows {
+		if r.cells[0] != rowID {
 			continue
 		}
 		if found >= 0 {
 			return nil, 0, &OpError{"同じ ID の行が 2 つある: " + rowID}
 		}
-		found = i
+		found = r.at
 	}
 	if found < 0 {
 		return nil, 0, &NotFoundError{What: "台帳の行 " + rowID}

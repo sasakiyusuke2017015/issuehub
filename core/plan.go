@@ -404,15 +404,15 @@ func parseLedger(text string) *Ledger {
 	lines := splitLineBreaks(text)
 	l := newLedger()
 	rows, outside := ledgerLines(lines)
-	for _, i := range rows {
-		c := splitTableRow(lines[i])
+	for _, r := range rows {
+		c := r.cells
 		if l.has(c[0]) {
 			l.DuplicateIDs = append(l.DuplicateIDs, c[0])
 		}
 		l.set(&LedgerRow{c[0], cellAt(c, 1), cellAt(c, 2), cellAt(c, 3), cellAt(c, 4), cellAt(c, 5)})
 	}
-	for _, i := range outside {
-		l.Outside = append(l.Outside, cellAt(splitTableRow(lines[i]), 0))
+	for _, r := range outside {
+		l.Outside = append(l.Outside, r.cells[0])
 	}
 	return l
 }
@@ -421,8 +421,9 @@ func parseLedger(text string) *Ledger {
 var ledgerHeaderCells = []string{"ID", "内容", "担当", "期限 / トリガー", "状態", "実施記録"}
 
 // isLedgerHeader は行が台帳の見出しの行か (7 つ目からのセルは問わない。行の頭と末尾の | は省いてよい)。
-func isLedgerHeader(line string) bool {
-	c := splitTableRow(line)
+func isLedgerHeader(line string) bool { return isLedgerHeaderCells(splitTableRow(line)) }
+
+func isLedgerHeaderCells(c []string) bool {
 	if len(c) < len(ledgerHeaderCells) {
 		return false
 	}
@@ -434,50 +435,55 @@ func isLedgerHeader(line string) bool {
 	return true
 }
 
-// ledgerIDLine は行が台帳の行の形 (| で始まり、区切りの行でなく、最初のセルが V-NNN) か。表の中かは見ない。
-func ledgerIDLine(line string) bool {
-	return startsWithPipe(line) && !isSeparatorRow(line) && ledgerIDCellRe.MatchString(cellAt(splitTableRow(line), 0))
+// ledgerLine は台帳の行の形の行 (| で始まり、区切りの行でなく、最初のセルが V-NNN) の添字とセル。
+type ledgerLine struct {
+	at    int
+	cells []string
 }
 
-// ledgerLines は台帳の行 (rows) と、台帳の表の外の V-NNN の行 (outside) の添字を本文の順に返す。読む側 (parseLedger) と
+// ledgerLines は台帳の行 (rows) と、台帳の表の外の V-NNN の行 (outside) を本文の順に返す。読む側 (parseLedger) と
 // 書く側 (ledgerRow・promoteLedgerSteps) が同じこの関数で決める。表の形 (GFM で表がどこで開いて閉じるか) は見ず、
 // 台帳の表を見出しの列の名前で見分ける: 台帳の表は台帳の見出しの行の次の行から、空行 (空白とタブだけの行) か見出しの行の
 // 手前まで。フェンスの中の行は台帳の行にも表の終わりにもならない。台帳の見出しの行が 1 つも無い本文は、フェンスの外の
 // 台帳の行の形の行をすべて台帳の行にする (issueflow の parseLedger の読みからフェンスの中を除いたもの)。
-func ledgerLines(lines []string) (rows, outside []int) {
+// 各行のセル分けは 1 回で、最初の台帳の見出しの行より前の候補は、見出しの行が出てきたかで最後に振り分ける。
+func ledgerLines(lines []string) (rows, outside []ledgerLine) {
 	fenced := fencedLineIndexes(lines)
-	headed := false
-	for i, line := range lines {
-		if !fenced[i] && isLedgerHeader(line) {
-			headed = true
-			break
-		}
-	}
-	inTable := false
+	var before []ledgerLine
+	headed, inTable := false, false
 	for i, line := range lines {
 		if fenced[i] {
 			continue
 		}
-		if headed {
-			if isLedgerHeader(line) {
-				inTable = true
-				continue
-			}
-			if strings.Trim(line, " \t") == "" || isHeadingLine(line, 1, 6) {
-				inTable = false
-				continue
-			}
+		var cells []string
+		if strings.Contains(line, "|") {
+			cells = splitTableRow(line)
 		}
-		if !ledgerIDLine(line) {
+		if isLedgerHeaderCells(cells) {
+			headed, inTable = true, true
 			continue
 		}
-		if !headed || inTable {
-			rows = append(rows, i)
-		} else {
-			outside = append(outside, i)
+		if headed && (strings.Trim(line, " \t") == "" || isHeadingLine(line, 1, 6)) {
+			inTable = false
+			continue
+		}
+		if !startsWithPipe(line) || isSeparatorRow(line) || !ledgerIDCellRe.MatchString(cellAt(cells, 0)) {
+			continue
+		}
+		l := ledgerLine{i, cells}
+		switch {
+		case !headed:
+			before = append(before, l)
+		case inTable:
+			rows = append(rows, l)
+		default:
+			outside = append(outside, l)
 		}
 	}
-	return rows, outside
+	if !headed {
+		return before, nil
+	}
+	return rows, append(before, outside...)
 }
 
 // ── 保留のトリガー ──
