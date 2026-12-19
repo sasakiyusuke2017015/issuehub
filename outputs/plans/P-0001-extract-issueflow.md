@@ -1525,6 +1525,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 2026-12-18 | 計画 v32 の Claude Code の計画レビュー（R-new36-extract-issueflow-plan-review）は APPROVE。NICE-TO-HAVE の 1 件（期限の切れた token を作り直さない・期限のある token は残りの日数を切り上げて `--expires` に渡す）を入れる手順の 3 に取り込み、`GET /api/v1/projects` の頁送りも書いた（見送りなし）。APPROVE の後に変えたので、Claude Code の計画レビューを取り直す | 控えた期限切れの token が期限なしで生き返るのを防ぐため |
 | 2026-12-18 | 計画 v32 の Claude Code の計画レビュー（R-new37-extract-issueflow-plan-review）は APPROVE。NICE-TO-HAVE の 1 件（一覧は「既定で」1 ページ 50 件・作り直した token の期限は最大 1 日遅い側にずれる）を入れる手順の 3 の言い回しに取り込んだ（見送りなし）。言い回しだけなので Claude Code の計画レビューは取り直さず、Codex の計画レビュー 5 回目の対象版に含める | 手順の 3 の記述をコードの挙動と一致させるため |
 | 2026-12-18 | 計画 v32 の Codex の計画レビュー 5 回目（R-new38-extract-issueflow-plan-review）は APPROVE。計画 v32 を承認にした。NICE-TO-HAVE の N1（token の期限を発行の直前の時刻で判定する）と N2（初めから検査 0 件のプロジェクトの取り込み直しの試験）は実装と試験で取り込む。N3（「番号」の `drop` の説明から入れる手順を参照する）は Plan の本文の変更なので見送り、I-new-drop-doc-ledger-reimport-ref に起票した | APPROVE の後に Plan の本文を変えず、計画レビューを取り直さないため |
+| 2026-12-19 | 同じ修正の Codex のコードレビュー 8 回目（R-new27-extract-issueflow-code-review）は NEEDS WORK。B1・B2・N1 を直した（見送りなし）。B1: 手順の昇格を元の本文と違う本文に当てるとき（台帳と Plan の両方）、昇格するか・実施記録（参照）・位置・閉じた Plan かを、すべて書き込み先の本文から読み直して決める。B2: コマンドの書き込みは、issuehub が入れる前に断ったと言える 503（`code` が `shutting_down`・`deadlock`）だけを断られた失敗とし、ほかの 503（途中の代理・`code` の無いもの）は入ったか分からない失敗として同じ opId で送り直し、使い切ったら確かめる案内を出す。これで I-new-cli-proxy-503-unknown-note の直し方の方向のとおりになった。N1: 台帳の行の見分けで各行のセル分けを 1 回にした | B1 は検査を通る正常な台帳の実施記録を書き換え、B2 はコマンドの流し直しで二重に登録しうるため。`upload_expired`（PR 4 の 503）は、入れる前に断ったと言える `code` に PR 4 で足す（足すまでは確かめる案内が余分に出るだけで、二重には入らない側） |
 
 ## 進捗
 

@@ -96,6 +96,6 @@ NEEDS WORK
 
 取り込む側（Claude Code）が書く。上の判定と指摘は書き換えない。
 
-- B1: 直す。昇格するか・実施記録・位置を、すべて書き込み先の本文から決める（書き込み先が元の本文と同じなら、既に読んだ台帳と手順を使う）。Plan の進捗表の昇格（`promotePlanSteps`）にも同じ経路が無いかを総ざらいする。直す前の実装で落ちる試験を足す
-- B2: 直す。issuehub の `shutting_down`・`deadlock` の 503 だけを断られた書き込みとし、ほかの 503 は結果不明にする。試行を使い切ったら結果を確かめる案内を出す。同じ仲間（5xx の後に確かめずに再実行できる経路）を総ざらいする。直す前の実装で落ちる試験を足す
-- N1: 直す。行の分類で分けたセルを呼び出し元でも使い、各行のセル分けを 1 回にする
+- B1: 直した。[core/build.go](../../core/build.go) の `ledgerPromotion`・`planPromotion` が、書き込み先の本文が元の本文と違うとき、台帳・手順（Plan は Plan・閉じているか・手順）をその本文から読み直して昇格を決める。Plan の進捗表の昇格にも同じ経路（元の Plan の状態と手順で書き込み先の行を書く）があったので、同じく直した。試験 [core/promotion_target_test.go](../../core/promotion_target_test.go) は、書き込み先に済みの実施記録（参照）がある例・同じ ID の手順が未の例・書き込み先の手順だけで昇格する例・統合先のある Plan の例を、台帳と Plan の両方で持つ。直す前の実装で 7 件とも落ちることを確かめた
+- B2: 直した。[cmd/issuehub/write.go](../../cmd/issuehub/write.go) の `postOnce` は、503 のうち本文が issuehub の誤りの形で `code` が `shutting_down`・`deadlock` のものだけを断られた失敗とし、ほかの 503 は入ったか分からない失敗にする。`TestWriteRetryExhaustedTellsUnknown` に、JSON でない 503・符号の違う 503・`code` の無い 503（案内あり）と `deadlock` の 503（案内なし）を足し、どの例でも送り直しの opId が 1 つにそろうことを確かめる。直す前の実装で、案内ありの 3 件が落ちることを確かめた。同じ仲間（5xx の後に確かめずに流し直せる経路）は、書き込みのコマンドがすべて `postJSON` を通ることと、`records push` の更新は `base` 付きで流し直すと 409 になることを確かめた。[I-new-cli-proxy-503-unknown-note](../issues/I-new-cli-proxy-503-unknown-note.md) の直し方の方向のとおり
+- N1: 直した。[core/plan.go](../../core/plan.go) の `ledgerLines` が行のセルを 1 回だけ分けて返し、`parseLedger`・`ledgerRow`・`ledgerRowIndex` がそのセルを使う。最初の台帳の見出しの行より前の候補は、走査の後に振り分ける
