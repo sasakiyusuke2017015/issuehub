@@ -91,6 +91,37 @@ NEEDS WORK
 取り込む側（Claude Code）が書く。上の判定と指摘は書き換えない。
 
 - 人の決定（2026-12-21）: 今の作り（503 を本文から見分ける）のまま、指摘の条件を足して直す
-- B1: 直す。拒否の証拠の条件を、internal/api の誤りの生成と openapi.json の誤りのスキーマが返す形から引いて 1 つの関数にまとめ、サーバ側の生成を通した試験で固定する。拒否の証拠と、誤りの文を表示する条件を分ける
-- B2: 直す。503 と成功の応答の上限は保ち、ほかの状態では大きな正規の応答でもコード・誤りの文・詳細が出るようにする
-- N1: 取り込む。不正な成功の応答を初回から返す試験にする
+- B1: 直した。拒否の証拠は [internal/api/api.go](../../internal/api/api.go) の `IsRefusal` 1 つにまとめた。サーバの返す 503 は [internal/store/refusals.go](../../internal/store/refusals.go) の `Refusals` が作る 3 つ（書き込みの `shutting_down`・読む口の `shutting_down`・`deadlock`）だけにし、`IsRefusal` は、状態が 503・Content-Type のヘッダが 1 つだけで `application/json; charset=utf-8`（`writeJSON` と同じ定数）・Content-Encoding のヘッダなし・本文が `fail` の書く本文（`encodeJSON(errorBodyOf(e))`。error・code・details の順・details は `{}`・改行で終わる）とバイト列で同じ、のときだけ拒否と認める。必須の欄の欠け・null・型の違い・欄の順・重複・綴りの違い・知らない欄・正しくない UTF-8・BOM・前後の空白と改行・余り・途中で切れた本文・複数の Content-Type は、どれも一字一句同じにならないので入ったか分からない失敗になる。版の違うサーバの文の違う 503 も入ったか分からない側（確かめる案内が余分に出るだけで、二重には入らない側）。誤りの文の表示は `errorText` に分け、拒否の証拠と別の条件（origin/main と同じ、本文の先頭の JSON の値に error があれば出す）にした
+  - サーバ側の生成を通した試験: [internal/api/refusal_test.go](../../internal/api/refusal_test.go) の `TestIsRefusalAcceptsServerRefusals`（`Refusals` の全部を `fail` で書いた HTTP の応答を受けて拒否と認める・Content-Type を 2 つにした応答と Content-Encoding を付けた応答と 1 バイト変えた本文は認めない）、`TestShuttingDownMatchesOpenAPI`（DB あり。`Drain` の後の読む口 7 つと書く口 `POST notes` の実際の 503 を拒否と認める）、`TestServiceUnavailableOnlyFromRefusals`（リポジトリの試験でない Go のファイルで 503 を書くのは `refusals.go` だけで、数が `Refusals` と同じ。503 の経路を足して並べ忘れると落ちる）
+  - コマンドの試験: `TestWriteRetryExhaustedTellsUnknown` の期待をサーバの本文（`Refusals` の文から組む）に合わせ、details の欠けを拒否とする期待を、入ったか分からない側に直した。直す前の実装で 17 件が落ちることを確かめた
+- B2: 直した。[cmd/issuehub/write.go](../../cmd/issuehub/write.go) の `postOnce` を状態で分け、上限（8 MiB）で読むのは成功の応答（200・201）と 503 だけにした。ほかの状態の誤りは上限を掛けずに先頭の JSON の値を読み、文・状態・code・details を出す（origin/main と同じ）。503 も、上限を超えたら入ったか分からない側に数えるが、誤りの文は読み止めた続きも読んで出す。試験 `TestWriteLargeErrorKeepsMessage` は、4.5 MiB のバックスラッシュの本文を details に持つ誤りを JSON にして 9 MiB を超える応答（409 base_conflict・422・500・503）で、文と状態と code・details の id と revision・読み直す案内（文の中）が出ること、409 と 422 は 1 回で止めて案内を出さないことを確かめる。直す前の実装で 409・422・500 が落ちることを確かめた
+- N1: 取り込んだ。`TestWriteRejectsSuccessNotForTheRequest` の偽のサーバは、どの試行も不正な成功の応答だけを返す（先の 502 をやめた）。3 回送ること・送り直しの opId がそろうこと・成功の出力が空・確かめる案内を照らす。不正な成功の応答を断られた失敗に数えるように一時的に変えた実装で、この試験が落ちることを確かめた（前の形では通っていた）
+
+### 総ざらい (1): 503 の拒否の判定に当てた入力
+
+どれも `TestWriteRetryExhaustedTellsUnknown` の例（issuehub の本当の拒否だけが「案内なし」）。
+
+| 切り口 | 試した入力 | 結果 |
+|---|---|---|
+| 本当の拒否 | 書き込みの shutting_down・deadlock（サーバの本文そのもの）・ヘッダの名前が小文字の content-type | 断られた失敗（案内なし）。ヘッダの名前は HTTP で大文字小文字を区別しない |
+| 必須の欄 | details なし・details が null・数・中身あり、error が null・オブジェクト、code が null・数・配列 | 入ったか分からない（今回直した: details なし・null・数・中身あり） |
+| 欄の並び・重複・綴り | 欄の順の違い・code が 2 つ（前後）・error が 2 つ・Code の名前・知らない欄・配列の本文 | 入ったか分からない（今回直した: 欄の順） |
+| UTF-8・BOM・空白 | error の中の不正なバイト・BOM・改行なし・改行 2 つ・前後の空白 | 入ったか分からない（今回直した: 不正な UTF-8・改行の違い・空白） |
+| 余り・途中で切れた | JSON の後ろの HTML・2 つ目の JSON、Content-Length が本文より長い・改行の前まで、JSON の途中で切れた本文 | 入ったか分からない（今回直した: Content-Length が改行の前まで） |
+| Content-Type | text/plain・無し・2 つ（違う値・同じ値）・charset なし・charset=UTF-8・空白なしの ;charset | 入ったか分からない（今回直した: 2 つ・charset の違い） |
+| Content-Encoding | br | 入ったか分からない（今回直した） |
+| 大きすぎる本文 | 8 MiB を超える 503 | 入ったか分からない。文は出す（今回直した） |
+| 文の違い | 同じ code で文の違う 503（版の違うサーバ） | 入ったか分からない（今回から。確かめる案内が余分に出るだけ） |
+| 2xx | 202・204 | 入ったか分からない（前回から） |
+
+### 総ざらい (2): origin/main の版と、状態ごとの出力と挙動の比べ
+
+origin/main と今の版のコマンドを作り、偽のサーバに `notes add` を送って、終了コード・送った回数・案内の有無・誤りの文を比べた。本文は 5 つ（サーバの形で details が空・details に中身・本文なし・HTML・JSON にして 9 MiB を超える base_conflict の形）。
+
+| 状態 | 終了コード | 送った回数 | 確かめる案内 | 誤りの文 |
+|---|---|---|---|---|
+| 400・401・403・404・409・413・422・423・429 | 同じ（2） | 同じ（1） | 同じ（なし） | 5 つの本文すべてで同じ（9 MiB の本文も、文・code・details を全部出す） |
+| 500・502・504 | 同じ（2） | 1 → 3 | なし → あり | 同じ文に案内が付く（I-0073 の直しのとおり） |
+| 503（issuehub の拒否でない形） | 同じ（2） | 同じ（3） | なし → あり | 同じ文に案内が付く（I-new-cli-proxy-503-unknown-note の直しのとおり）。9 MiB の本文も同じ文 |
+
+- 直す前より悪くなった表示や挙動は見つからなかった。比べる途中で、上限を超える 503 の文が状態の行だけになるのを見つけ、続きを読んで出すように直した（上の表は直した後）
