@@ -20,6 +20,7 @@
 | 派生先 | I-new-catalog-review18-nice | 生成 |
 | 派生先 | I-new-catalog-review19-nice | 生成 |
 | 派生先 | I-new-catalog-review20-nice | 生成 |
+| 派生先 | I-new-catalog-review21-nice | 生成 |
 | 派生先 | I-new-catalog-review4-nice | 生成 |
 | 派生先 | I-new-catalog-review6-nice | 生成 |
 | 派生先 | I-new-catalog-snapshot | 生成 |
@@ -36,6 +37,7 @@
 | レビュー | R-new19-agent-catalog-plan-review | 生成 |
 | レビュー | R-new2-agent-catalog-plan-review | 生成 |
 | レビュー | R-new20-agent-catalog-plan-review | 生成 |
+| レビュー | R-new21-agent-catalog-plan-review | 生成 |
 | レビュー | R-new3-agent-catalog-plan-review | 生成 |
 | レビュー | R-new4-agent-catalog-plan-review | 生成 |
 | レビュー | R-new5-agent-catalog-plan-review | 生成 |
@@ -546,12 +548,13 @@ ai_edu の作業ツリー（ai_edu の worktree と規約で。P-0002 の PR 7 �
 | 2026-12-21 | 人の決定 D81 = b: Codex 6 回目の前に R-new19 の NICE-TO-HAVE 1・2・7（I-new-catalog-review19-nice の 1・2・7）を本文で直す | 人の決定（D81） |
 | 2026-12-21 | D81 のとおり本文を直した。人の決定（論点 1〜7・D78・D79）とスコープは変えない。1: 「除かれた」を 1 つに決めた（入れ先が git の作業ツリーの根なら git 自身の判定と同じで、各階層の `.gitignore`・`info/exclude`・`core.excludesFile` を含み、追跡しているファイルは除かれていない。根でなければ除かれたパスは無く、`--take-over` は止まる）。`--take-over` の「未 commit の変更」から入れ子の作業ツリーの中を除いた。2: 一時ファイルの掃除を、今回と控えのファイルのパスと設定のファイルと控えに `.issuehub-tmp` を付けた決まった名前だけにし（ディレクトリをたどらない。`.claude/worktrees/` の下の別のセッションの worktree と除かれたディレクトリの中を触らない）、一時ファイルを「除かれた」の止まりに数えないとした。`git clean` は `-x` と `-ff` を付けないので除かれたファイルと入れ子の作業ツリーを消さないと書いた。7: ファイルであるべき名前（`.claude/settings.json`・`.claude/settings.local.json`・`AGENTS.md`）と重なるパスを 422 にし（`agents-md` の `AGENTS.md` そのものだけを除く）、書き出しのパスの検査に、設定のファイルと控えと一時ファイルのパスが今ディレクトリか symlink なら止まる行を足した。PR 1 と PR 3 の自動テストに足した。I-new-catalog-review19-nice の 3〜6 は起票のまま | 直した中身は I-new-catalog-review19-nice と R-new19 の「対応」の節 |
 | 2026-12-21 | Claude Code の計画レビュー（R-new20-agent-catalog-plan-review・NEEDS WORK・BLOCKER 1・NICE-TO-HAVE 4）を取り込んだ。人の決定（論点 1〜7・D78・D79・D81）とスコープは変えずに直した。B1: パスの検査の表の最後の行を、設定のファイルと控え（親も見る）と、一時ファイルの決まった名前（通常のファイルでないものが今あるときだけ止まり、親は元のパスの行で決まる）に分けた。N1: 「除かれた」の止まりを引き取って控えに載せるパスにも掛け、判定は書き出す前の作業ツリーで行うとした。N4: 入れ子の作業ツリーの中のパスは止まる行を足した。N2・N3（決まった名前の外に残る一時ファイル・予約の名前の大文字小文字）は見送り、I-new-catalog-review20-nice に起票した | 対応の中身は Review の「対応」の節 |
+| 2026-12-21 | Claude Code の計画レビュー（R-new21-agent-catalog-plan-review）が APPROVE（BLOCKER 0・NICE-TO-HAVE 5）。NICE-TO-HAVE 5 件（道具のパスの `.git`・「除かれた」の止まりの残り・一時ファイルの名前を見る時点・名前の長さ・`.claude` が通常のファイルの試験）は本文を直さずに I-new-catalog-review21-nice に起票し、PR 1 と PR 3 に着手する前に決める | APPROVE の後に本文を変えると計画レビューを取り直すため。次は Codex の計画レビュー 6 回目 |
 
 ## 進捗
 
 | 種類 | ID | 内容 | 状態 | 参照 |
 |---|---|---|---|---|
-| 計画 | 計画 | 計画レビュー | レビュー待ち | Claude Code 1 NEEDS WORK（R-new-agent-catalog-plan-review）→ 直した · Claude Code 2 NEEDS WORK（R-new2-agent-catalog-plan-review）→ 直した · Claude Code 3 NEEDS WORK（R-new3-agent-catalog-plan-review）→ 直した · Claude Code 4 APPROVE（R-new4-agent-catalog-plan-review）· Codex 1 NEEDS WORK（R-new5-agent-catalog-plan-review）→ 直した · Claude Code 5 APPROVE（R-new6-agent-catalog-plan-review）· Codex 2 NEEDS WORK（R-new7-agent-catalog-plan-review）→ 直した · Claude Code 6 NEEDS WORK（R-new8-agent-catalog-plan-review）→ 直した · Claude Code 7 NEEDS WORK（R-new9-agent-catalog-plan-review）→ 直した · Claude Code 8 APPROVE（R-new10-agent-catalog-plan-review） · Codex 3 NEEDS WORK（R-new11-agent-catalog-plan-review）→ 直した · Claude Code 9 APPROVE（R-new12-agent-catalog-plan-review） · Codex 4 NEEDS WORK（R-new13-agent-catalog-plan-review）→ 直した · Claude Code 10 APPROVE（R-new14-agent-catalog-plan-review） · Codex 5 NEEDS WORK（R-new15-agent-catalog-plan-review）→ 直した · Claude Code 11 NEEDS WORK（R-new16-agent-catalog-plan-review）→ 直した · Claude Code 12 NEEDS WORK（R-new17-agent-catalog-plan-review）→ 直した · Claude Code 13 NEEDS WORK（R-new18-agent-catalog-plan-review）→ 直した · Claude Code 14 APPROVE（R-new19-agent-catalog-plan-review）→ D81 で NICE-TO-HAVE 1・2・7 を本文で直した · Claude Code 15 NEEDS WORK（R-new20-agent-catalog-plan-review）→ 直した |
+| 計画 | 計画 | 計画レビュー | レビュー待ち | Claude Code 1 NEEDS WORK（R-new-agent-catalog-plan-review）→ 直した · Claude Code 2 NEEDS WORK（R-new2-agent-catalog-plan-review）→ 直した · Claude Code 3 NEEDS WORK（R-new3-agent-catalog-plan-review）→ 直した · Claude Code 4 APPROVE（R-new4-agent-catalog-plan-review）· Codex 1 NEEDS WORK（R-new5-agent-catalog-plan-review）→ 直した · Claude Code 5 APPROVE（R-new6-agent-catalog-plan-review）· Codex 2 NEEDS WORK（R-new7-agent-catalog-plan-review）→ 直した · Claude Code 6 NEEDS WORK（R-new8-agent-catalog-plan-review）→ 直した · Claude Code 7 NEEDS WORK（R-new9-agent-catalog-plan-review）→ 直した · Claude Code 8 APPROVE（R-new10-agent-catalog-plan-review） · Codex 3 NEEDS WORK（R-new11-agent-catalog-plan-review）→ 直した · Claude Code 9 APPROVE（R-new12-agent-catalog-plan-review） · Codex 4 NEEDS WORK（R-new13-agent-catalog-plan-review）→ 直した · Claude Code 10 APPROVE（R-new14-agent-catalog-plan-review） · Codex 5 NEEDS WORK（R-new15-agent-catalog-plan-review）→ 直した · Claude Code 11 NEEDS WORK（R-new16-agent-catalog-plan-review）→ 直した · Claude Code 12 NEEDS WORK（R-new17-agent-catalog-plan-review）→ 直した · Claude Code 13 NEEDS WORK（R-new18-agent-catalog-plan-review）→ 直した · Claude Code 14 APPROVE（R-new19-agent-catalog-plan-review）→ D81 で NICE-TO-HAVE 1・2・7 を本文で直した · Claude Code 15 NEEDS WORK（R-new20-agent-catalog-plan-review）→ 直した · Claude Code 16 APPROVE（R-new21-agent-catalog-plan-review） |
 | PR | PR 1 | 道具と構成の記録・検査・人の門・導出・migration・主体・操作の口・コマンド（issuehub のリポジトリ） | 未着手 | — · 人の確認: DB の migration と、P-0001 の token と版の表に列を足す |
 | PR | PR 2 | 取り込みと改訂の候補（issuehub のリポジトリ） | 未着手 | — · 人の確認: DB の migration |
 | PR | PR 3 | 書き出し・控え・依存の検査・設定への登録・手直し・配布の形（issuehub のリポジトリ） | 未着手 | — · 人の確認: DB の migration と配布の形（論点 2） |
