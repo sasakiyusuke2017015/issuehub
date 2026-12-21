@@ -2,7 +2,7 @@
 
 | 項目 | 値 |
 |---|---|
-| ステータス | 🟠 計画差し戻し |
+| ステータス | 🔵 計画レビュー待ち |
 | 作成日時 | 2026-12-18 14:05 JST |
 | 担当 | Claude Code + 笹木さん |
 | ブランチ | `docs/agent-catalog`（この Plan）・issuehub のリポジトリの作業ブランチ `feature/agent-catalog-pr-<N>`（PR 1〜PR 5） |
@@ -15,12 +15,14 @@
 |---|---|---|
 | 回収 | I-0002 | I-0002 の最初の段（Library・配布・Claude Code 連携）に、2026-12-18 の人の依頼（カードの棚・プラグインの配布・主体 ID）を足した。残りの段は I-new-ai-hub-later-stages に切り出した |
 | 派生先 | I-new-catalog-review10-nice | 生成 |
+| 派生先 | I-new-catalog-review12-nice | 生成 |
 | 派生先 | I-new-catalog-review4-nice | 生成 |
 | 派生先 | I-new-catalog-review6-nice | 生成 |
 | 派生先 | I-new-catalog-snapshot | 生成 |
 | レビュー | R-new-agent-catalog-plan-review | 生成 |
 | レビュー | R-new10-agent-catalog-plan-review | 生成 |
 | レビュー | R-new11-agent-catalog-plan-review | 生成 |
+| レビュー | R-new12-agent-catalog-plan-review | 生成 |
 | レビュー | R-new2-agent-catalog-plan-review | 生成 |
 | レビュー | R-new3-agent-catalog-plan-review | 生成 |
 | レビュー | R-new4-agent-catalog-plan-review | 生成 |
@@ -434,12 +436,13 @@ ai_edu の作業ツリー（ai_edu の worktree と規約で。P-0002 の PR 7 �
 | 2026-12-21 | Claude Code の計画レビュー（R-new9-agent-catalog-plan-review・NEEDS WORK・BLOCKER 2・NICE-TO-HAVE 3）を取り込んだ。人の決定（論点 1〜7）は変えずに、すべて本文で直した。B1: 検証 4 の `採用` を手順 5 に分け、ほかの構成に入っている道具は `範囲 = 共通` にしてから `採用` にする（しないなら `試用` のまま）とし、期待の前提でないと書いた。B2: 検証 4 の書き出しを `--take-over` 付きにし、上書きの一覧が期待 D と同じことを期待に足した。N1: 検証 2 の 5 行目の例を `learn`・`update-docs` に替え、検証 1 の 3 行目で道具を指す依存は `tool`・道具でないファイルは `file` で書くと決めた。N2: `## 登録` に差がある候補は断らない。N3: 固定する先を、採った道具と断った道具で書き分けた。同じ仲間（Plan の決まりのとおりに流すと止まる・前提が実物と合わない）を検証 0〜4 で総ざらいし、取り込みが構成の道具のパスの無い commit で候補を作らず「commit に無い」に出す決まり（検証 1 の 5 行目と検証 4 の手順 4 が頼る）・スキルのディレクトリの片方にだけあるファイルを違いに数える・期待 A と B の今の実物での中身（A は 5 つ・B は 0 件）・`proposal-update` で足した変数の値を ai_edu の構成に足す（検証 4 の手順 1 の `kit-pin` が値の欠けで 422 になる）・検証 3 の前に wanonwan の構成の値を確かめる・検証 4 の「既にある」パスの扱いを足した | 対応の中身は Review の「対応」の節 |
 | 2026-12-21 | Claude Code の計画レビュー（R-new10-agent-catalog-plan-review）が APPROVE（BLOCKER 0・NICE-TO-HAVE 4）。NICE-TO-HAVE 4 件は本文を直さずに I-new-catalog-review10-nice に起票し、検証 1・検証 2・検証 4・PR 3 に着手する前に決める | APPROVE の後に本文を変えると計画レビューを取り直すため。次は Codex の計画レビュー 3 回目 |
 | 2026-12-21 | Codex の計画レビュー 3 回目（R-new11-agent-catalog-plan-review・NEEDS WORK・BLOCKER 2）を取り込んだ。人の決定（論点 1〜7）は変えずに直した。期待を場合ごとに書き足さず、設計に「照合（道具の単位で比べる）」の節を足して、取り込み・書き出し・検証の期待が使う単位（パス・スキルのディレクトリ・`mcp` の名前）・中身（ファイルの集合と登録の集合）・分け方（同じ／違う／左だけ／右だけ・取り込みの結果・書き出しの新規／引き取り／上書き／残すと登録の引き取り／足す／止まる）を 1 か所で決めた。B1: 検証 1 の期待 A・B・C・「commit に無い」・wanonwan の構成に入れる道具をこの節から引いた（登録だけが違う `hook` と `mcp` の名前の追加・同じ名前の定義の違いも 1 つに分かれる）。B2: 検証 4 の期待 D を断った道具の一覧にし、手順 6 で構成の中身と `$AI7` をこの節で分けた上書き・新規・残すの一覧を期待にした（片側にだけあるファイルを持つスキルの候補を断っても決まる）。同じ定義で、検証 1 の 3 行目（登録も同じ）・検証 2 の 2 行目（上書きの一覧）と 3 行目（残すのファイルを消す）・登録に差のある候補を断らない決まり（検証 2 にも）を直し、PR 2 と PR 3 の自動テストに足した | 対応の中身は Review の「対応」の節 |
+| 2026-12-21 | Claude Code の計画レビュー（R-new12-agent-catalog-plan-review）が APPROVE（BLOCKER 0・NICE-TO-HAVE 6）。N1〜N5 は本文を直さずに I-new-catalog-review12-nice に起票し、PR 2・PR 3 に着手する前に決める。N6 は Review の記録の直しで、R-new11 の「対応」で済ませた | APPROVE の後に本文を変えると計画レビューを取り直すため。次は Codex の計画レビュー 4 回目 |
 
 ## 進捗
 
 | 種類 | ID | 内容 | 状態 | 参照 |
 |---|---|---|---|---|
-| 計画 | 計画 | 計画レビュー | 差し戻し | Claude Code 1 NEEDS WORK（R-new-agent-catalog-plan-review）→ 直した · Claude Code 2 NEEDS WORK（R-new2-agent-catalog-plan-review）→ 直した · Claude Code 3 NEEDS WORK（R-new3-agent-catalog-plan-review）→ 直した · Claude Code 4 APPROVE（R-new4-agent-catalog-plan-review）· Codex 1 NEEDS WORK（R-new5-agent-catalog-plan-review）→ 直した · Claude Code 5 APPROVE（R-new6-agent-catalog-plan-review）· Codex 2 NEEDS WORK（R-new7-agent-catalog-plan-review）→ 直した · Claude Code 6 NEEDS WORK（R-new8-agent-catalog-plan-review）→ 直した · Claude Code 7 NEEDS WORK（R-new9-agent-catalog-plan-review）→ 直した · Claude Code 8 APPROVE（R-new10-agent-catalog-plan-review） · Codex 3 NEEDS WORK（R-new11-agent-catalog-plan-review）→ 直した |
+| 計画 | 計画 | 計画レビュー | レビュー待ち | Claude Code 1 NEEDS WORK（R-new-agent-catalog-plan-review）→ 直した · Claude Code 2 NEEDS WORK（R-new2-agent-catalog-plan-review）→ 直した · Claude Code 3 NEEDS WORK（R-new3-agent-catalog-plan-review）→ 直した · Claude Code 4 APPROVE（R-new4-agent-catalog-plan-review）· Codex 1 NEEDS WORK（R-new5-agent-catalog-plan-review）→ 直した · Claude Code 5 APPROVE（R-new6-agent-catalog-plan-review）· Codex 2 NEEDS WORK（R-new7-agent-catalog-plan-review）→ 直した · Claude Code 6 NEEDS WORK（R-new8-agent-catalog-plan-review）→ 直した · Claude Code 7 NEEDS WORK（R-new9-agent-catalog-plan-review）→ 直した · Claude Code 8 APPROVE（R-new10-agent-catalog-plan-review） · Codex 3 NEEDS WORK（R-new11-agent-catalog-plan-review）→ 直した · Claude Code 9 APPROVE（R-new12-agent-catalog-plan-review） |
 | PR | PR 1 | 道具と構成の記録・検査・人の門・導出・migration・主体・操作の口・コマンド（issuehub のリポジトリ） | 未着手 | — · 人の確認: DB の migration と、P-0001 の token と版の表に列を足す |
 | PR | PR 2 | 取り込みと改訂の候補（issuehub のリポジトリ） | 未着手 | — · 人の確認: DB の migration |
 | PR | PR 3 | 書き出し・控え・依存の検査・設定への登録・手直し・配布の形（issuehub のリポジトリ） | 未着手 | — · 人の確認: DB の migration と配布の形（論点 2） |
