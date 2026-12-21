@@ -15,6 +15,7 @@
 | 関係 | 相手 | 備考 |
 |---|---|---|
 | 対象 | P-0001 | 検証台帳の行の作り替え（計画 v32）の実装と、I-0087・I-0073 の直し。Codex 8 回目（R-new27-extract-issueflow-code-review・NEEDS WORK）の B1・B2・N1 を直した版と、PR 全体の最後のコードレビュー |
+| 派生先 | I-new-cli-success-response-strict | 生成 |
 
 ## 依頼
 
@@ -89,5 +90,15 @@ NEEDS WORK
 
 取り込む側（Claude Code）が書く。上の判定と指摘は書き換えない。
 
-- B1: 直す。[cmd/issuehub/write.go](../../cmd/issuehub/write.go) の `postOnce` で、503 を断られた失敗にする前に本文を終わりまで読み、JSON の値 1 つで余りが無いことを確かめる。同じ仲間（コマンドが応答の本文を読んで断られた・入ったを決める所）を総ざらいし、結果をこの節に書く
-- N1: 取り込む。[core/promotion_target_test.go](../../core/promotion_target_test.go) の成功例に、書き込み先だけで対象の行の前に別の行を足した例を足す
+- B1: 直した。[cmd/issuehub/write.go](../../cmd/issuehub/write.go) の `postOnce` は、応答の本文を `readResponse` で上限（`maxResponseBytes` = 8 MiB）まで終わりまで読む。503 を断られた失敗にするのは、Content-Type が `application/json` で、`parseErrorBody` が issuehub の誤りの形と認めたとき（`jsonObject` で本文全体がオブジェクト 1 つ・後ろに空白でない余りなし・同じ欄 2 つなし、欄は `error`・`code`・`details` だけで綴りも同じ、`error` は空でない文字列、`code` は文字列）だけ。読めない・途中で切れた・大きすぎる・形の違う 503 は入ったか分からない失敗にする。試験は `TestWriteRetryExhaustedTellsUnknown` に下の表の (a)〜(e) の例を足し、直す前の実装で 10 件が落ちることを確かめた
+- N1: 取り込んだ。[core/promotion_target_test.go](../../core/promotion_target_test.go) の台帳と Plan に「書き込み先で対象の行の位置が変わる」例（書き込み先だけで対象の行の前に別の行を足し、本文全体をリテラルで照らす）を足した。台帳の昇格が元の本文の行の位置を使うように一時的に変えた実装で、台帳の例が落ちる（V-002 を書き換える）ことを確かめた。Plan の進捗表の昇格は ID で行を探して書くので、位置の取り違えは起きない作り
+- 同じ仲間の総ざらい: コマンドが応答の本文を読んで「断られた」「入った」を決める所は、書き込みの `postOnce` の 2 か所（2xx 以外の応答・200 と 201 の応答）だけ（書き込みのコマンドはすべて `postJSON` を通る）。`getJSON`（[cmd/issuehub/server.go](../../cmd/issuehub/server.go)）は GET で版を読むだけで、書き込みの成否を決めないので対象外。結果:
+
+| 所 | (a) JSON の後ろの余り | (b) 途中で切れた本文 | (c) Content-Type の違い | (d) 大きすぎる本文 | (e) 型違い・重複キー |
+|---|---|---|---|---|---|
+| 2xx 以外の 503（断られたか） | 直した（入ったか分からない） | 直した（JSON の途中で切れたものは前から入ったか分からない。JSON の後ろで切れたものを直した） | 直した（`application/json` 以外・無しは入ったか分からない） | 直した（上限を超えたら入ったか分からない） | 型違いは前から入ったか分からない。重複キー・綴りの違う欄（`Code`）・知らない欄・配列の本文を直した |
+| 2xx 以外のほかの状態 | 本文は誤りの文にだけ使い、成否は状態で決める（5xx は入ったか分からない・4xx は断られた）。サーバの返さない 2xx（202・204 など）が送り直さずに断られた扱いになっていたので、入ったか分からない失敗に直した | 同じ | 同じ | 同じ（誤りの文が状態の行になるだけ） | 同じ |
+| 200・201（入ったか） | 前から入ったか分からない（`json.Unmarshal` が余りを断る。今は `jsonObject`） | 前から入ったか分からない | 見ていない。P-0001 の判断ログの人の決定（2026-12-16・応答の取り違えの検出の打ち止め）の範囲で、I-new-cli-success-response-strict に起票した | 直した（前は読み切って成功にしていた） | 型違いは前から入ったか分からない。最上位の同じ欄（`dryRun` が 2 つなど）・綴りの違う欄（`Version`）を直した。`created` の中の同じ key は (c) と同じ起票 |
+
+- 試験は直す前の実装で、503 の 10 件・成功の応答の 4 件（`dryRun` が 2 つ・`records` が 2 つ・`Version` の名前・大きすぎる）・202 が落ちることを確かめた
+- 起票: I-new-cli-success-response-strict（上の表の (c) と `created` の中の同じ key）。P-0001 の判断ログに書いた
