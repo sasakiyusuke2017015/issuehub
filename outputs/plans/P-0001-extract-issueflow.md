@@ -270,6 +270,7 @@
 | レビュー | R-new27-extract-issueflow-plan-review | 生成 |
 | レビュー | R-new28-extract-issueflow-code-review | 生成 |
 | レビュー | R-new28-extract-issueflow-plan-review | 生成 |
+| レビュー | R-new29-extract-issueflow-code-review | 生成 |
 | レビュー | R-new29-extract-issueflow-plan-review | 生成 |
 | レビュー | R-new3-extract-issueflow-code-review | 生成 |
 | レビュー | R-new30-extract-issueflow-plan-review | 生成 |
