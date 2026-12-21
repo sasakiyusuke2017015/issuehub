@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"net/url"
@@ -71,6 +72,10 @@ func unknownNote(err error, unknown bool) error {
 }
 
 const postAttempts = 3
+
+// maxResponseBytes は書き込みの応答の本文を読む上限。サーバの応答 (WriteResult・誤り) はこれより十分小さいので、
+// 超える本文は issuehub の応答と言えない。
+const maxResponseBytes = 8 << 20
 
 // refusedCodes は、issuehub が書き込みを入れる前に断ったと言える 503 の code (サーバが止まるところ・デッドロックで巻き戻した)。
 // ほかの 503 (途中の代理が返したもの・code の無いもの) は、入ったか分からない側に数える。
@@ -264,8 +269,17 @@ func checkResult(status int, raw []byte, want resultWant) (store.WriteResult, er
 		Records    *[]string          `json:"records"`
 		DryRun     *bool              `json:"dryRun"`
 	}
-	if err := json.Unmarshal(raw, &wire); err != nil {
+	// 欄は決まった綴りでだけ読む (同じ欄が 2 つ・名前の大文字小文字の違う欄を、どれかに決めて読まない)
+	fields, err := jsonObject(raw)
+	if err != nil {
 		return res, fmt.Errorf("書き込みの応答が読めない: %v", err)
+	}
+	for name, dst := range map[string]any{"version": &wire.Version, "generation": &wire.Generation, "created": &wire.Created, "records": &wire.Records, "dryRun": &wire.DryRun} {
+		if v, ok := fields[name]; ok {
+			if err := json.Unmarshal(v, dst); err != nil {
+				return res, fmt.Errorf("書き込みの応答の %s が読めない: %v", name, err)
+			}
+		}
 	}
 	if wire.Version == nil || wire.Generation == nil || wire.Created == nil || *wire.Created == nil || wire.Records == nil || *wire.Records == nil || wire.DryRun == nil {
 		return res, fmt.Errorf("書き込みの応答に version・generation・created・records・dryRun のどれかが無い")
@@ -322,18 +336,20 @@ func postOnce(url, token string, body []byte, want resultWant) (store.WriteResul
 		return res, postUnknown, err
 	}
 	defer r.Body.Close()
+	raw, readErr := readResponse(r.Body)
 	if r.StatusCode != 200 && r.StatusCode != 201 {
-		var e struct {
-			Error, Code string
-			Details     any
+		var e errorBody
+		decoded := false
+		if readErr == nil {
+			e, decoded = parseErrorBody(raw)
 		}
-		decoded := json.NewDecoder(r.Body).Decode(&e) == nil && e.Error != ""
 		outcome := postFinal
 		switch {
-		case r.StatusCode == 503 && decoded && refusedCodes[e.Code]:
+		case r.StatusCode == 503 && decoded && isJSONType(r.Header.Get("Content-Type")) && refusedCodes[e.Code]:
 			outcome = postRefused
-		case r.StatusCode >= 500:
-			// サーバや途中の代理は、書き込みを入れた後に 5xx を返しうる (代理は成功の応答を 503 に置き換えうる)
+		case r.StatusCode >= 500, r.StatusCode/100 == 2:
+			// サーバや途中の代理は、書き込みを入れた後に 5xx を返しうる (代理は成功の応答を 503 に置き換えうる)。
+			// サーバの返さない 2xx (202・204 など) も、入れた後の応答でないと言えない
 			outcome = postUnknown
 		}
 		if decoded {
@@ -346,15 +362,101 @@ func postOnce(url, token string, body []byte, want resultWant) (store.WriteResul
 		}
 		return res, outcome, fmt.Errorf("%s: %s", url, r.Status)
 	}
-	// 成功の状態の後に本文が途中で切れたら、入ったかが分からないので同じ opId で送り直す (保存済みの結果が返る)
-	raw, err := io.ReadAll(r.Body)
-	if err != nil {
-		return res, postUnknown, fmt.Errorf("書き込みの応答が途中で切れた: %v", err)
+	// 成功の状態の後に本文が途中で切れた・大きすぎたら、入ったかが分からないので同じ opId で送り直す (保存済みの結果が返る)
+	if readErr != nil {
+		return res, postUnknown, fmt.Errorf("書き込みの応答が読めない: %v", readErr)
 	}
 	if res, err = checkResult(r.StatusCode, raw, want); err != nil {
 		return res, postUnknown, err
 	}
 	return res, postFinal, nil
+}
+
+// readResponse は応答の本文を終わりまで読む。途中で切れた・maxResponseBytes を超えたら誤りを返す。
+func readResponse(body io.Reader) ([]byte, error) {
+	raw, err := io.ReadAll(io.LimitReader(body, maxResponseBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("本文が途中で切れた: %v", err)
+	}
+	if len(raw) > maxResponseBytes {
+		return nil, fmt.Errorf("本文が %d バイトを超える", maxResponseBytes)
+	}
+	return raw, nil
+}
+
+// isJSONType は Content-Type が application/json か (charset などの引数は問わない)。
+func isJSONType(v string) bool {
+	t, _, err := mime.ParseMediaType(v)
+	return err == nil && t == "application/json"
+}
+
+// jsonObject は本文全体を JSON のオブジェクト 1 つとして読み、欄の名前 → 値を返す。後ろに空白でない余りがある・
+// 同じ名前の欄が 2 つある・オブジェクトでない本文は誤りにする (encoding/json は同じ名前の欄の後ろを黙って採り、
+// 構造体へは名前の大文字小文字を問わず読むので、欄の名前はここで決まった綴りと照らす)。
+func jsonObject(raw []byte) (map[string]json.RawMessage, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return nil, fmt.Errorf("JSON のオブジェクトでない")
+	}
+	fields := map[string]json.RawMessage{}
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+		name, _ := tok.(string)
+		if _, dup := fields[name]; dup {
+			return nil, fmt.Errorf("欄 %q が 2 つある", name)
+		}
+		var v json.RawMessage
+		if err := dec.Decode(&v); err != nil {
+			return nil, err
+		}
+		fields[name] = v
+	}
+	if _, err := dec.Token(); err != nil {
+		return nil, err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, fmt.Errorf("JSON の後ろに余りがある")
+	}
+	return fields, nil
+}
+
+// errorBody は issuehub の誤りの応答の本文 (internal/api の errorBody と同じ欄)。
+type errorBody struct {
+	Error, Code string
+	Details     any
+}
+
+// parseErrorBody は誤りの応答の本文を、issuehub の誤りの形 (オブジェクト 1 つ・欄は error・code・details だけ・
+// error は空でない文字列・code は文字列) のときだけ読む。
+func parseErrorBody(raw []byte) (errorBody, bool) {
+	var e errorBody
+	fields, err := jsonObject(raw)
+	if err != nil {
+		return e, false
+	}
+	for name, v := range fields {
+		var dst any
+		switch name {
+		case "error":
+			dst = &e.Error
+		case "code":
+			dst = &e.Code
+		case "details":
+			dst = &e.Details
+		default:
+			return e, false
+		}
+		if string(v) == "null" && name != "details" {
+			return e, false
+		}
+		if err := json.Unmarshal(v, dst); err != nil {
+			return e, false
+		}
+	}
+	return e, e.Error != ""
 }
 
 // printWrite は書き込みの結果を出す (作った記録の ID を 1 行ずつ・版)。

@@ -349,30 +349,62 @@ func TestWriteCommands(t *testing.T) {
 // 送り直しが失敗で終わったとき (使い切った・断られて止めた)、先の試行に入ったか分からない失敗 (応答の前に切れた・
 // issuehub が入れる前に断ったと言える 503 (shutting_down・deadlock) でない 5xx) があれば、最後の誤りに「入っているかもしれない
 // ので確かめる」を足す。どれも issuehub の断った 503 なら足さない。途中の代理の 503 は、サーバが入れた後に返しうるので足す。
+// issuehub の断った 503 と言えるのは、application/json で、本文全体が JSON のオブジェクト 1 つ (後ろに余りが無い・途中で切れていない・
+// 大きすぎない) で、欄が error・code・details だけ (同じ欄が 2 つ無い・名前の大文字小文字も同じ) で、error と code が文字列のときだけ。
 func TestWriteRetryExhaustedTellsUnknown(t *testing.T) {
 	prev := postRetryWait
 	postRetryWait = 0
 	defer func() { postRetryWait = prev }()
+	const shutting = `{"error":"止めている (少し待って送り直す)","code":"shutting_down","details":{}}`
+	const asJSON = "application/json; charset=utf-8"
+	big := `{"error":"` + strings.Repeat("あ", maxResponseBytes/3+1) + `","code":"shutting_down"}`
 	for _, c := range []struct {
 		name    string
 		cutFrom int    // この回より前の試行は応答の前に接続を切る
 		status  int    // 切らない試行の応答
+		ctype   string // 切らない試行の Content-Type (空なら付けない)
 		body    string // 切らない試行の応答の本文
+		short   bool   // Content-Length を本文より長く言い、本文の途中で切る
 		calls   int
 		code    string
 		unknown bool
 	}{
-		{"1 回目が切れて残りは 503", 1, 503, `{"error":"止めている (少し待って送り直す)","code":"shutting_down"}`, 3, "shutting_down", true},
-		{"どれも 503", 0, 503, `{"error":"止めている (少し待って送り直す)","code":"shutting_down"}`, 3, "shutting_down", false},
-		{"1 回目が切れて 2 回目は 409", 1, 409, `{"error":"版が違う","code":"conflict"}`, 2, "conflict", true},
-		{"1 回目が切れて 2 回目は 422", 1, 422, `{"error":"本文が違う","code":"invalid_body"}`, 2, "invalid_body", true},
-		{"切れずに 409", 0, 409, `{"error":"版が違う","code":"conflict"}`, 1, "conflict", false},
-		{"どれも 502", 0, 502, `{"error":"代理が受けられない","code":"bad_gateway"}`, 3, "bad_gateway", true},
-		{"どれも 500", 0, 500, `{"error":"内部の誤り","code":"internal"}`, 3, "internal", true},
-		{"どれも deadlock の 503", 0, 503, `{"error":"デッドロック (送り直してよい)","code":"deadlock"}`, 3, "deadlock", false},
-		{"どれも代理の 503 (JSON でない)", 0, 503, "<html>503 Service Temporarily Unavailable</html>", 3, "503", true},
-		{"どれも issuehub の符号でない 503", 0, 503, `{"error":"代理が受けられない","code":"unavailable"}`, 3, "unavailable", true},
-		{"どれも code の無い 503", 0, 503, `{"error":"代理が受けられない"}`, 3, "代理が受けられない", true},
+		{"1 回目が切れて残りは 503", 1, 503, asJSON, shutting, false, 3, "shutting_down", true},
+		{"どれも 503", 0, 503, asJSON, shutting, false, 3, "shutting_down", false},
+		{"details の無い 503", 0, 503, "application/json", `{"error":"止めている","code":"shutting_down"}` + "\n", false, 3, "shutting_down", false},
+		{"1 回目が切れて 2 回目は 409", 1, 409, asJSON, `{"error":"版が違う","code":"conflict"}`, false, 2, "conflict", true},
+		{"1 回目が切れて 2 回目は 422", 1, 422, asJSON, `{"error":"本文が違う","code":"invalid_body"}`, false, 2, "invalid_body", true},
+		{"切れずに 409", 0, 409, asJSON, `{"error":"版が違う","code":"conflict"}`, false, 1, "conflict", false},
+		{"どれも 502", 0, 502, asJSON, `{"error":"代理が受けられない","code":"bad_gateway"}`, false, 3, "bad_gateway", true},
+		{"どれも 500", 0, 500, asJSON, `{"error":"内部の誤り","code":"internal"}`, false, 3, "internal", true},
+		{"どれも deadlock の 503", 0, 503, asJSON, `{"error":"デッドロック (送り直してよい)","code":"deadlock","details":{}}`, false, 3, "deadlock", false},
+		{"どれも代理の 503 (JSON でない)", 0, 503, "text/html", "<html>503 Service Temporarily Unavailable</html>", false, 3, "503", true},
+		{"どれも issuehub の符号でない 503", 0, 503, asJSON, `{"error":"代理が受けられない","code":"unavailable"}`, false, 3, "unavailable", true},
+		{"どれも code の無い 503", 0, 503, asJSON, `{"error":"代理が受けられない"}`, false, 3, "代理が受けられない", true},
+		// (a) JSON の後ろの余り
+		{"拒否の JSON の後ろに HTML が続く 503", 0, 503, asJSON, shutting + "<html>unavailable</html>", false, 3, "503", true},
+		{"拒否の JSON の後ろに 2 つ目の JSON が続く 503", 0, 503, asJSON, shutting + `{"error":"x"}`, false, 3, "503", true},
+		// (b) 途中で切れた本文
+		{"拒否の JSON の後ろで切れた 503", 0, 503, asJSON, shutting, true, 3, "503", true},
+		{"拒否の JSON の途中で切れた 503", 0, 503, asJSON, `{"error":"止めている","code":"shutting_down"`, false, 3, "503", true},
+		// (c) Content-Type の違い
+		{"text/plain の拒否の 503", 0, 503, "text/plain; charset=utf-8", shutting, false, 3, "503", true},
+		{"Content-Type の無い拒否の 503", 0, 503, "", shutting, false, 3, "503", true},
+		// (d) 大きすぎる本文
+		{"大きすぎる拒否の 503", 0, 503, asJSON, big, false, 3, "503", true},
+		// (e) 拒否コードの型違い・重複キー・名前の大文字小文字・知らない欄
+		{"code が数の 503", 0, 503, asJSON, `{"error":"止めている","code":1}`, false, 3, "503", true},
+		{"code が配列の 503", 0, 503, asJSON, `{"error":"止めている","code":["shutting_down"]}`, false, 3, "503", true},
+		{"code が 2 つ (後ろが拒否) の 503", 0, 503, asJSON, `{"error":"止めている","code":"unavailable","code":"shutting_down"}`, false, 3, "503", true},
+		{"code が 2 つ (前が拒否) の 503", 0, 503, asJSON, `{"error":"止めている","code":"shutting_down","code":"unavailable"}`, false, 3, "503", true},
+		{"error が 2 つの 503", 0, 503, asJSON, `{"error":"止めている","error":"x","code":"shutting_down"}`, false, 3, "503", true},
+		{"Code の名前の 503", 0, 503, asJSON, `{"error":"止めている","Code":"shutting_down"}`, false, 3, "503", true},
+		{"知らない欄のある 503", 0, 503, asJSON, `{"error":"止めている","code":"shutting_down","from":"proxy"}`, false, 3, "503", true},
+		{"error が文字列でない 503", 0, 503, asJSON, `{"error":{"m":"x"},"code":"shutting_down"}`, false, 3, "503", true},
+		{"本文が配列の 503", 0, 503, asJSON, `[{"error":"止めている","code":"shutting_down"}]`, false, 3, "503", true},
+		// サーバの返さない 2xx
+		{"どれも 202", 0, 202, asJSON, `{}`, false, 3, "202", true},
+		{"どれも 204", 0, 204, "", "", false, 3, "204", true},
 	} {
 		calls := 0
 		opIDs := map[string]bool{}
@@ -385,6 +417,14 @@ func TestWriteRetryExhaustedTellsUnknown(t *testing.T) {
 				conn, _, _ := w.(http.Hijacker).Hijack()
 				conn.Close()
 				return
+			}
+			if c.ctype != "" {
+				w.Header().Set("Content-Type", c.ctype)
+			} else {
+				w.Header()["Content-Type"] = nil // 本文から推し量って付けさせない
+			}
+			if c.short {
+				w.Header().Set("Content-Length", fmt.Sprint(len(c.body)+100))
 			}
 			w.WriteHeader(c.status)
 			io.WriteString(w, c.body)
@@ -440,6 +480,13 @@ func TestWriteRejectsSuccessNotForTheRequest(t *testing.T) {
 		{"操作で作った起票が records に無い", ng, 201, `{"version":3,` + g + `,"records":["P-0001"],"created":{"issue":"I-0003"},"dryRun":false}`},
 		{"世代が要求と違う", []string{"records", "row", "sample", "P-0001", "PR 1", "--state", "実装中", "--base-generation", "00000000-0000-0000-0000-000000000002"},
 			201, `{"version":3,` + g + `,"records":["P-0001"],"created":{},"dryRun":false}`},
+		{"後ろに余りがある", issue, 201, `{` + ok + `,"created":{"issue":"I-0003"},"dryRun":false}<html></html>`},
+		{"dryRun が 2 つ (後ろが要求どおり)", issue, 201, `{` + ok + `,"created":{"issue":"I-0003"},"dryRun":true,"dryRun":false}`},
+		{"records が 2 つ", issue, 201, `{` + ok + `,"created":{"issue":"I-0003"},"dryRun":false,"records":["I-0003"]}`},
+		{"Version の名前", issue, 201, `{"Version":3,` + g + `,"records":["I-0003"],"created":{"issue":"I-0003"},"dryRun":false}`},
+		{"version が文字列", issue, 201, `{"version":"3",` + g + `,"records":["I-0003"],"created":{"issue":"I-0003"},"dryRun":false}`},
+		{"大きすぎる", issue, 201, `{` + ok + `,"created":{"issue":"I-0003"},"dryRun":false}` + strings.Repeat(" ", maxResponseBytes)},
+		{"途中で切れた", issue, 201, `{` + ok + `,"created":{"issue":"I-0003"},"dryRun":false}` + "\x00short"},
 	} {
 		calls := 0
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -448,8 +495,14 @@ func TestWriteRejectsSuccessNotForTheRequest(t *testing.T) {
 				w.WriteHeader(502)
 				return
 			}
+			body := c.body
+			if b, ok := strings.CutSuffix(body, "\x00short"); ok {
+				// 本文の全体を送った後、Content-Length に届く前に切る
+				w.Header().Set("Content-Length", fmt.Sprint(len(b)+100))
+				body = b
+			}
 			w.WriteHeader(c.status)
-			io.WriteString(w, c.body)
+			io.WriteString(w, body)
 		}))
 		r := runWith(map[string]string{"ISSUEHUB_URL": srv.URL, "ISSUEHUB_TOKEN": "ih_test"}, c.args...)
 		srv.Close()
