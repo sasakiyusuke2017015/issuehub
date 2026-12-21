@@ -342,8 +342,9 @@ func postOnce(url, token string, body []byte, want resultWant) (store.WriteResul
 	switch {
 	case r.StatusCode == 200 || r.StatusCode == 201:
 		// 成功の状態の後に本文が途中で切れた・大きすぎた・符号化を解けなかったら、入ったかが分からないので同じ opId で
-		// 送り直す (保存済みの結果が返る)
-		if !exact {
+		// 送り直す (保存済みの結果が返る)。符号化なしを言う identity と空の値は、本文を変えないので成功の読みでは数えない
+		// (中身は checkResult が照らす。拒否の判定は exact のまま厳しく見る)
+		if !exact && !plainAfterDecode(r.Header) {
 			return res, postUnknown, fmt.Errorf("書き込みの応答の Content-Encoding (%s) を解けない", strings.Join(r.Header.Values("Content-Encoding"), ", "))
 		}
 		raw, err := readResponse(dec)
@@ -361,13 +362,13 @@ func postOnce(url, token string, body []byte, want resultWant) (store.WriteResul
 		if !exact || !api.RefusalCandidate(r.StatusCode, h) {
 			return res, postUnknown, errorText(url, r, dec)
 		}
-		raw, refused := readRefusal(r.StatusCode, dec)
+		raw, refused, rest := readRefusal(r.StatusCode, dec)
 		outcome := postUnknown
 		if refused {
 			outcome = postRefused
 		}
 		// 誤りの文は、読み止めた本文の続きも読んで出す (大きな本文でも文と code を消さない)
-		return res, outcome, errorText(url, r, io.MultiReader(bytes.NewReader(raw), dec))
+		return res, outcome, errorText(url, r, io.MultiReader(bytes.NewReader(raw), rest))
 	}
 	// 成否は状態で決める (本文は誤りの文にだけ使う)。サーバや途中の代理は、書き込みを入れた後に 5xx を返しうる。
 	// サーバの返さない 2xx (202・204 など) も、入れた後の応答でないと言えない
@@ -392,6 +393,23 @@ func decodeBody(r *http.Response) (body io.Reader, h http.Header, exact bool) {
 	return &lazyGzip{src: r.Body}, h, len(encodings) == 1
 }
 
+// plainAfterDecode は、decodeBody が解いた後に残る符号化が無いか (Content-Encoding の値を , で分けた項目のうち、identity と
+// 空でないものが、decodeBody が解いた先頭の gzip 1 つだけか、1 つも無い)。
+func plainAfterDecode(h http.Header) bool {
+	left := 0
+	for _, v := range h.Values("Content-Encoding") {
+		for _, item := range strings.Split(v, ",") {
+			if item = strings.TrimSpace(item); item != "" && !strings.EqualFold(item, "identity") {
+				left++
+			}
+		}
+	}
+	if strings.EqualFold(h.Get("Content-Encoding"), "gzip") {
+		left--
+	}
+	return left == 0
+}
+
 // lazyGzip は最初の読み取りで gzip の頭を読む (頭が壊れていれば、読み取りの誤りとして返す)。
 type lazyGzip struct {
 	src io.Reader
@@ -409,9 +427,15 @@ func (z *lazyGzip) Read(p []byte) (int, error) {
 	return z.zr.Read(p)
 }
 
+// refusalGrace は、本文が拒否の本文と同じところまで届いた後に、本文の終わりを待つ時間。サーバの拒否は本文の直後に終わるので、
+// 終わりが来ないのは途中の代理の応答 (入ったか分からない側)。
+var refusalGrace = 2 * time.Second
+
 // readRefusal は 503 の本文を、拒否の本文のどれかの先頭の部分である間だけ読む。拒否の本文と同じところで終われば refused。
 // 拒否の本文から外れた時点で読むのを止めるので、読む量は拒否の本文の長さ + 1 回の読み取りの分まで (本文の終わりを待たない)。
-func readRefusal(status int, body io.Reader) (raw []byte, refused bool) {
+// 拒否の本文と同じところまで届いたら、終わりを refusalGrace だけ待ち、来なければ拒否と認めない。rest は誤りの文に読ませる
+// 続き (終わりを待ち切れなかったときは、待っている読み取りと重ねて読まないよう空)。
+func readRefusal(status int, body io.Reader) (raw []byte, refused bool, rest io.Reader) {
 	buf := make([]byte, 512)
 	for {
 		n, err := body.Read(buf)
@@ -419,12 +443,39 @@ func readRefusal(status int, body io.Reader) (raw []byte, refused bool) {
 		prefix, exact := api.RefusalPrefix(status, raw)
 		switch {
 		case !prefix:
-			return raw, false
+			return raw, false, body
 		case err == io.EOF:
-			return raw, exact
+			return raw, exact, body
 		case err != nil:
-			return raw, false
+			return raw, false, body
+		case exact:
+			return endsWithin(raw, body, refusalGrace)
 		}
+	}
+}
+
+// endsWithin は、raw (拒否の本文と同じ) の後ろで body が wait のうちに終わるかを見る。終われば拒否。
+func endsWithin(raw []byte, body io.Reader, wait time.Duration) ([]byte, bool, io.Reader) {
+	type read struct {
+		b   []byte
+		err error
+	}
+	ch := make(chan read, 1)
+	go func() {
+		b := make([]byte, 1)
+		n, err := io.ReadFull(body, b)
+		ch <- read{b[:n], err}
+	}()
+	t := time.NewTimer(wait)
+	defer t.Stop()
+	select {
+	case r := <-ch:
+		raw = append(raw, r.b...)
+		refused := len(r.b) == 0 && r.err == io.EOF
+		return raw, refused, body
+	case <-t.C:
+		// 読み取りは本文を閉じる (postOnce の defer) まで待つ。続きは読まない
+		return raw, false, strings.NewReader("")
 	}
 }
 
