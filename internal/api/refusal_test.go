@@ -1,14 +1,16 @@
 package api
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -73,11 +75,11 @@ func TestIsRefusalAcceptsServerRefusals(t *testing.T) {
 	}
 }
 
-// 503 を返すのは store.Refusals の作る誤りだけ: リポジトリの試験でない Go のファイルで 503 を書くのは
-// internal/store/refusals.go だけで、その数は Refusals の数と同じ。503 の経路を足して Refusals に並べ忘れると落ちる
+// 503 を返すのは store.Refusals の作る誤りだけ: リポジトリの試験でない Go のファイルのコード (コメントは除く) で、
+// 数の 503 と http.StatusServiceUnavailable を書くのは、internal/store/refusals.go (数は Refusals と同じ) と、応答の状態を
+// 読む側 (コマンドの postOnce・IsRefusal) だけ。503 の経路を書き方を問わず足して Refusals に並べ忘れると落ちる
 // (並べ忘れた 503 はコマンドが入ったか分からない側に倒すので二重には入らないが、確かめる案内が余分に出る)。
 func TestServiceUnavailableOnlyFromRefusals(t *testing.T) {
-	re := regexp.MustCompile(`Status:\s*503\b|StatusServiceUnavailable|WriteHeader\(\s*503\s*\)`)
 	root := filepath.Join("..", "..")
 	found := map[string]int{}
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
@@ -90,11 +92,25 @@ func TestServiceUnavailableOnlyFromRefusals(t *testing.T) {
 		if d.IsDir() || !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
 			return nil
 		}
-		src, err := os.ReadFile(p)
+		f, err := parser.ParseFile(token.NewFileSet(), p, nil, 0)
 		if err != nil {
 			return err
 		}
-		if n := len(re.FindAll(src, -1)); n > 0 {
+		n := 0
+		ast.Inspect(f, func(x ast.Node) bool {
+			switch v := x.(type) {
+			case *ast.BasicLit:
+				if v.Kind == token.INT && v.Value == "503" {
+					n++
+				}
+			case *ast.SelectorExpr:
+				if v.Sel.Name == "StatusServiceUnavailable" {
+					n++
+				}
+			}
+			return true
+		})
+		if n > 0 {
 			rel, _ := filepath.Rel(root, p)
 			found[filepath.ToSlash(rel)] = n
 		}
@@ -103,8 +119,13 @@ func TestServiceUnavailableOnlyFromRefusals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(found) != 1 || found["internal/store/refusals.go"] != len(store.Refusals()) {
-		t.Errorf("503 を書く所 = %v (internal/store/refusals.go だけで %d か所のはず)", found, len(store.Refusals()))
+	want := map[string]int{
+		"internal/store/refusals.go": len(store.Refusals()), // 作る側
+		"internal/api/api.go":        1,                     // IsRefusal が読む
+		"cmd/issuehub/write.go":      1,                     // postOnce が読む
+	}
+	if !maps.Equal(found, want) {
+		t.Errorf("503 を書く所 = %v (want %v)", found, want)
 	}
 }
 

@@ -214,6 +214,8 @@ func encodeJSON(v any) []byte {
 // 書く本文 (encodeJSON(errorBodyOf(e))) とバイト列で同じ、のすべてを満たすときだけ true。途中の代理が作った・書き換えた・
 // 途中で切れた 503 は、書き込みが入った後に返りうるので、少しでも違えば false (コマンドは入ったか分からない側に倒す)。
 // 版の違うサーバの文が違うときも false になる (確かめる案内が余分に出るだけで、二重には入らない側)。
+// 途中の代理が gzip で縮めた応答は、Go の Transport が解いて Content-Encoding を外して渡すので、解いた本文が同じなら true
+// (本文はサーバの書いたものとバイト列で同じ)。解かれずに残った Content-Encoding は、空でも identity でも false。
 func IsRefusal(status int, h http.Header, body []byte) bool {
 	if status != 503 || len(h.Values("Content-Type")) != 1 || h.Get("Content-Type") != jsonContentType || len(h.Values("Content-Encoding")) != 0 {
 		return false

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -574,6 +576,38 @@ func TestWriteRejectsSuccessNotForTheRequest(t *testing.T) {
 	_, err := postJSON(e, srv.URL+"/api/v1/projects/sample/changesets", store.ChangesetInput{Changes: []store.Change{{Op: "create", Kind: "ledger", Key: "v", Body: &body}}})
 	if err == nil || calls != 3 || !strings.Contains(err.Error(), "入っているかもしれない") {
 		t.Errorf("台帳の ID が V でない: %v (%d 回送った)", err, calls)
+	}
+}
+
+// 途中の代理が gzip で縮めた issuehub の拒否の 503 は、Transport が解いた本文がサーバの書いたものと同じなので、
+// 断られた失敗として送り直し、確かめる案内を付けない。
+func TestWriteGzipRefusalIsRefused(t *testing.T) {
+	prev := postRetryWait
+	postRetryWait = 0
+	defer func() { postRetryWait = prev }()
+	var body string
+	for _, e := range store.Refusals() {
+		if e.Code == "deadlock" {
+			m, _ := json.Marshal(e.Message)
+			body = `{"error":` + string(m) + `,"code":"deadlock","details":{}}` + "\n"
+		}
+	}
+	var z bytes.Buffer
+	zw := gzip.NewWriter(&z)
+	io.WriteString(zw, body)
+	zw.Close()
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		calls++
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Content-Encoding", "gzip")
+		w.WriteHeader(503)
+		w.Write(z.Bytes())
+	}))
+	defer srv.Close()
+	r := runWith(map[string]string{"ISSUEHUB_URL": srv.URL, "ISSUEHUB_TOKEN": "ih_test"}, "notes", "add", "sample", "# メモ")
+	if body == "" || r.code != 2 || calls != 3 || !strings.Contains(r.stderr, "(503 deadlock)") || strings.Contains(r.stderr, "入っているかもしれない") {
+		t.Errorf("gzip の拒否の 503: %+v (%d 回送った)", r, calls)
 	}
 }
 
