@@ -106,3 +106,64 @@ NEEDS WORK
 - B1: 直す。人の決定（2026-12-21 の、issuehub が断った 503 を応答から見分ける今の作りのまま条件を足す）は変えない。単一の gzip を 1 段解いて拒否と認める扱いは保ち、書き込みの応答では Transport が展開する前の Content-Encoding の値の数と内容を照らせるようにする。Transport や標準ライブラリが応答を加工してから渡す所を総ざらいし、表にする。単一 gzip と複数の Content-Encoding を HTTP 経由の試験で固定する
 - B2: 直す。台帳の昇格の前に書く列があるかを確かめ、行 ID と足りない列を検査の誤りとして 422 で返し、版も本文も変えないことを試験する。台帳・手順・フローの書き込みの経路で panic しうる所を総ざらいし、正常に検査を通る入力から届くものは 422 にする（I-0112 の残りとの線引きを書く）
 - N1: 直す（見送らない。main より待ちが長くなる退化のため）。ヘッダで拒否の候補から外れる 503 は先読みをせず、誤りの文の表示に本体を渡す
+
+直したこと（コードは aa99b82、試験は 145f3da）:
+
+- B1: 直した。[cmd/issuehub/write.go](../../cmd/issuehub/write.go) の `postOnce` は書き込みの要求に `Accept-Encoding: gzip` を自分で付ける。Go の Transport（HTTP/1.1 と HTTP/2 とも）は Accept-Encoding を呼び手が付けた要求の応答を解かず、Content-Encoding のヘッダをそのまま渡す。解くのは `decodeBody` で、Transport が自分で頼んだときと同じ条件（先頭のヘッダの値が大文字小文字を問わず gzip）で 1 段だけ解く。拒否と成功の判定に使うのは、Content-Encoding のヘッダが無いか、gzip のヘッダが 1 つだけの応答だけ（`exact`）。先頭が gzip で後ろにも符号化を重ねた応答・gzip が 2 行の応答・1 行に `gzip, br` と書いた応答は、503 なら入ったか分からない失敗、200・201 なら「Content-Encoding を解けない」の入ったか分からない失敗（同じ opId で送り直す）。誤りの文は origin/main と同じに、先頭の値が gzip なら解いて出す
+  - `DisableCompression` にせず Accept-Encoding を自分で付けた理由: `DisableCompression` だと gzip を頼まなくなり、途中の代理が縮めない。今の単一 gzip の扱い（代理が縮めた拒否を拒否と認める・縮めた成功を読む）を保つには gzip を頼み続ける必要があり、自分で頼めば Transport が解かずにヘッダの全部が見える。Transport の HTTP/2 の側も同じ条件（Accept-Encoding が空のときだけ自分で頼んで解く）
+  - [internal/api/api.go](../../internal/api/api.go) の `IsRefusal` を `RefusalCandidate`（状態とヘッダだけで決まる条件）と `RefusalPrefix`（本文が拒否の本文の先頭の部分か・全部か）に分けた。`IsRefusal` の条件は変えていない
+- N1: 直した。ヘッダで候補から外れる 503（`RefusalCandidate` が false・符号化が exact でない）は本文を先に読まず、`errorText` に本体を渡す。候補の 503 も `readRefusal` が拒否の本文から外れた時点で読むのを止める（読む量は拒否の本文の長さ + 1 回の読み取りまで。8 MiB の上限は成功の応答だけに残した）。終わりを待つのは、受けた本文がサーバの拒否の本文の先頭とバイト列で同じ間だけ
+- B2: 直した。[core/steps.go](../../core/steps.go) の手順の昇格を、上げる行と位置を決める段（`planStepPromotions`・`ledgerStepPromotions`）と書く段（`writePromotions`）に分け、書く列の無い行（台帳は 6 列目の実施記録・Plan は 5 列目の参照まで）は書かず、`validateLedgerPromotions`・`validatePlanPromotions` が行 ID と足りない列を検査の誤りにする。`mustSet` と `panic` をやめた。書き込みは検査の誤りで 422 check_failed（details に誤りの文）になり、版も本文も変えない
+  - 試験: [core/promotion_columns_test.go](../../core/promotion_columns_test.go)（Build が内部の誤りにせず誤りを返す・書かない・列を足せば上げる）、[internal/api/promotion_columns_test.go](../../internal/api/promotion_columns_test.go)（DB あり。指摘の台帳を変更のまとまりで入れられること＝検査を通ること、REST の step が 422 check_failed で details に行 ID と列・MCP の check_step が同じ code と状態 422 の道具の誤り・版と台帳の本文が変わらない・列を足せば同じ操作で 済み に上がる）、[cmd/issuehub/write_test.go](../../cmd/issuehub/write_test.go) の `TestWriteStepOnShortLedgerRowStopsAt422`（DB あり。records step --ok が 1 回で止まり、422 と行 ID と列を出し、入ったか分からない案内を付けない・版が変わらない）
+- 直す前の実装（31809618）に今の試験を当て、次が落ちることを確かめた: `TestWriteContentEncoding` の 3 件（gzip と br を重ねた拒否・gzip 2 行の拒否・gzip と br を重ねた成功）、`TestWrite503DoesNotWaitForBodyEnd` の 2 件（どれも 1 回 60 秒の期限まで待ち、3 分かかった）、core の 4 件（どれも「生成物を書けない」の内部の誤り）、REST と MCP（500 internal）、CLI（500 を 3 回送り、入ったか分からない案内）
+
+### 総ざらい (1): コマンドが見る応答と、サーバの書いた応答が違いうる所
+
+| 所 | Go の動き | 今の扱い | 拒否と認めない側に倒れるか |
+|---|---|---|---|
+| Content-Encoding の自動展開 | Transport は自分で gzip を頼んだときだけ、先頭の値が gzip なら解いてヘッダの Content-Encoding と Content-Length を消し、Uncompressed を立てる | Accept-Encoding を自分で付けるので Transport は解かない。`decodeBody` が解き、ヘッダの数を見る | 倒れる。重ねた符号化・2 行・1 行の列挙・identity・空の値は exact でない（試験 `TestWriteContentEncoding`） |
+| gzip の壊れ | gzip の頭や検査の値（CRC・長さ）が壊れていれば読み取りの誤り | 読み取りの誤りは拒否でない | 倒れる（試験の「頭が壊れた」「検査の値が違う」） |
+| gzip の複数のメンバ | gzip.Reader は続けて書かれたメンバを続けて解く（Transport も同じ） | 解いた本文が拒否の本文から外れた時点で拒否でない | 倒れる |
+| Content-Length と Transfer-Encoding | Content-Length より短い本文は読み取りの誤り、長い本文は Content-Length で切る。chunked を解く。chunked 以外の Transfer-Encoding は Transport が誤りにする | 読み取りの誤り・本文の違いは拒否でない。Transport の誤りは入ったか分からない | 倒れる（既存の試験の「Content-Length が改行の前まで」「JSON の後ろで切れた」） |
+| トレーラ | トレーラはヘッダに入らず `Trailer` に入る | 見ない | 見ないので、ヘッダと本文がサーバのものと同じときだけ拒否。トレーラは本文を変えない |
+| ヘッダの名前の正規化・重複 | 名前は正規化され、同じ名前の行は `Values` に並ぶ。前後の空白は取られる | Content-Type と Content-Encoding は行の数も見る | 倒れる（既存の試験の「Content-Type が 2 つ」「ヘッダの名前が小文字」） |
+| HTTP/2 | TLS では HTTP/2 になりうる。HTTP/2 の Transport も Accept-Encoding が空のときだけ自分で頼んで解く | HTTP/1.1 と同じ | 倒れる（Go 1.27 の httpcommon.IsRequestGzip で確かめた。HTTP/2 の試験は無い） |
+| 転送 | `CheckRedirect` が `ErrUseLastResponse` なので 3xx をそのまま返す | 503 でないので拒否でない（origin/main と同じ扱い） | 倒れる |
+| 1xx | Transport は 1xx を読み飛ばし、最後の応答を返す | 最後の応答だけを見る | サーバの書いた最後の応答で判定する |
+| 状態の行 | 状態の番号だけを読み、理由の文は見ない | `StatusCode` だけ | 番号が 503 で、ヘッダと本文が同じときだけ拒否 |
+
+### 総ざらい (2): 書き込みの経路の panic と、検査を通る入力から届くか
+
+core の書き込みの経路（Build の中の生成物の書き出しと操作の口）で、誤りを `panic` にする所と、セルや行の添字を確かめずに読む所を洗った。
+
+| 所 | 起きる入力 | 検査を通る入力から届くか | 今の扱い |
+|---|---|---|---|
+| 台帳の手順の昇格（`promoteLedgerSteps`） | 実施記録の列の無い `未` の行で、手順がすべて OK | 届く（B2） | 書かずに検査の誤り（422） |
+| Plan の手順の昇格（`promotePlanSteps` の `mustSet`） | 参照の列の無い `未` の検証行で、手順がすべて OK | 参照の無い `未` の検証行は「期限か台帳 ID が無い」で検査に落ちるので、検査を通る入力からは届かない。ただし落ちる入力でも 500 になっていた | 書かずに検査の誤り（422） |
+| 同（`mustSet` の「同じ ID の行が 2 つある」） | `## 進捗` の節の進捗表の後ろに、2 列目が同じ ID の別の表がある | 届く（検査は最初の表だけを読む） | 書く行を読む側と同じ最初の表で探す（`progressRowIndex`）。別の表は変えない |
+| `統合` 行の参照（`writeMergeRefs`） | 参照の列の無い `統合` 行（参照は sync が書くので人は列ごと省きうる） | 届く | 書かずに検査の誤り（422）。行は最初の表で探す |
+| フローの `状態`（`writeFlowStates`）・起票の `状態`（`issueStateWrites`）の `setHeaderField` | ヘッダ表の無いフロー・起票 | 届かない。状態はヘッダ表からしか読めないので、ヘッダ表が無ければ状態が空で「状態が不正」の検査の誤りになり、書き出しは検査の誤りが 0 件のときだけ走る | 変えていない |
+| 操作の口（row・skip・due・decide・priority など） | 列の足りない行・無い行 | 届くが、`tableCell`・`ledgerCell`・`setHeaderField` の誤りを OpError・NotFoundError で返し、422・404 になる | 変えていない |
+| 生成物の取り除き（`blankMergedRef`） | 書けない 統合 行 | 誤りなら何もしない | 変えていない |
+| 添字の読み（`r.cells[0]`・`lines[t.start+1]` など） | — | 台帳の行は ID のセルで見分けた行だけ・表は 2 行以上の塊だけなので届かない | 変えていない |
+
+- I-0112 との線引き: I-0112 が挙げた `mustSet` の panic（`promotePlanSteps`）はこの直しで無くなった。I-0112 の残りは、検査を通らない入力の内部の誤り全般（この表で「届かない」とした所で、今後の変更で届くようになるもの）を 422 にする作りで、起票のまま残す（コードの `panic` は Build の `recover` が内部の誤りにするので、記録は壊れない）
+
+### 総ざらい (3): origin/main の版と、状態ごとの出力と挙動の比べ
+
+origin/main と今の版のコマンドを作り、偽のサーバに `notes add` を送った。本文は 5 つ（JSON・gzip 1 段・gzip と br の 2 行・HTML・本文なし）。
+
+| 状態 | 終了コード | 送った回数 | 確かめる案内 | 誤りの文 |
+|---|---|---|---|---|
+| 400・409・422 | 同じ（2） | 同じ（1） | 同じ（なし） | 5 つの本文すべてで同じ |
+| 500・502・504 | 同じ（2） | 1 → 3 | なし → あり | 同じ（I-0073 の直しのとおり） |
+| 503（拒否でない形） | 同じ（2） | 同じ（3） | なし → あり | 同じ（前回までの直しのとおり） |
+| 503 の拒否（本文なし・gzip 1 段） | 同じ（2） | 同じ（3） | 同じ（なし） | 同じ |
+| 503 の拒否を gzip と br の 2 行で | 同じ（2） | 同じ（3） | なし → あり | 同じ（B1） |
+| 201 の成功（本文なし・gzip 1 段） | 同じ（0） | 同じ（1） | — | 出力も同じ |
+| 201 の成功を gzip と br の 2 行で | 0 → 2 | 1 → 3 | なし → あり | 「Content-Encoding を解けない」（サーバは書かない形。gzip を 1 段解いただけの本文を成功と読まない） |
+
+- 待ち: origin/main は先頭の JSON を読んで試行を終える。今の版も、拒否の候補でない 503 と本文が拒否から外れた 503 は終わりを待たない（`TestWrite503DoesNotWaitForBodyEnd`）。待つのは、受けた本文がサーバの拒否の本文の先頭と同じ間だけ
+- 直す前より悪くなった表示は見つからなかった
+
+検査（145f3da）: gofmt・`go build ./...`・`go vet ./...`・`go test ./...`（DB なし）が通った。`-race` は cmd/issuehub・internal/api と core の昇格の試験で通った。DB ありはパッケージごとに流し、internal/api・internal/store・internal/prsync・internal/parity・internal/db・cmd/issuehub（単独で 216 秒）が通った
