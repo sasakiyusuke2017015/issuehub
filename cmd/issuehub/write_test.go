@@ -658,6 +658,12 @@ func TestWriteContentEncoding(t *testing.T) {
 		{"gzip の検査の値が違う拒否", 503, []string{"gzip"}, gz(dead)[:len(gz(dead))-8] + "\x00\x00\x00\x00" + gz(dead)[len(gz(dead))-4:], 3, 2, "(503 deadlock)", true},
 		{"gzip 1 段の成功", 201, []string{"gzip"}, gz(ok), 1, 0, "N-0003", false},
 		{"gzip の後ろに br を重ねた成功", 201, []string{"gzip", "br"}, gz(ok), 3, 2, "gzip, br", true},
+		{"identity の成功", 201, []string{"identity"}, ok, 1, 0, "N-0003", false},
+		{"空の Content-Encoding の成功", 201, []string{""}, ok, 1, 0, "N-0003", false},
+		{"IDENTITY と空を 1 行に並べた成功", 201, []string{"IDENTITY, "}, ok, 1, 0, "N-0003", false},
+		{"gzip の後ろに identity を重ねた成功", 201, []string{"gzip", "identity"}, gz(ok), 1, 0, "N-0003", false},
+		{"identity の後ろに gzip を重ねた成功 (先頭が gzip でないので解かない)", 201, []string{"identity", "gzip"}, gz(ok), 3, 2, "identity, gzip", true},
+		{"gzip を 2 行の成功", 201, []string{"gzip", "gzip"}, gz(gz(ok)), 3, 2, "gzip, gzip", true},
 		{"gzip 1 段の 409 の文", 409, []string{"gzip"}, gz(`{"error":"版が違う","code":"conflict","details":{}}`), 1, 2, "版が違う (409 conflict)", false},
 		{"gzip を重ねた 409 の文 (origin/main と同じに先頭の gzip を解いて出す)", 409, []string{"gzip", "br"}, gz(`{"error":"版が違う","code":"conflict","details":{}}`), 1, 2, "版が違う (409 conflict)", false},
 	} {
@@ -689,16 +695,26 @@ func TestWriteContentEncoding(t *testing.T) {
 // ヘッダで拒否の候補から外れる 503 と、本文が拒否から外れた 503 は、本文の終わりを待たずに試行を終える
 // (誤りの文を読んだら次へ進む)。代理が JSON の後ろの送信を止めても、クライアントの期限まで待たない。
 func TestWrite503DoesNotWaitForBodyEnd(t *testing.T) {
-	prev := postRetryWait
-	postRetryWait = 0
-	defer func() { postRetryWait = prev }()
+	prev, prevGrace := postRetryWait, refusalGrace
+	postRetryWait, refusalGrace = 0, 200*time.Millisecond
+	defer func() { postRetryWait, refusalGrace = prev, prevGrace }()
+	var dead string
+	for _, e := range store.Refusals() {
+		if e.Code == "deadlock" {
+			m, _ := json.Marshal(e.Message)
+			dead = `{"error":` + string(m) + `,"code":"deadlock","details":{}}` + "\n"
+		}
+	}
 	for _, c := range []struct {
 		name  string
 		ctype string
 		body  string
+		want  string
 	}{
-		{"Content-Type の違う 503", "text/plain", `{"error":"代理が止めた","code":"unavailable"}`},
-		{"本文が拒否から外れた 503", "application/json; charset=utf-8", `{"error":"代理が止めた","code":"unavailable"}`},
+		{"Content-Type の違う 503", "text/plain", `{"error":"代理が止めた","code":"unavailable"}`, "代理が止めた (503 unavailable)"},
+		{"本文が拒否から外れた 503", "application/json; charset=utf-8", `{"error":"代理が止めた","code":"unavailable"}`, "代理が止めた (503 unavailable)"},
+		// 拒否の本文と同じところまで届いた後は、終わりを refusalGrace だけ待ち、来なければ拒否と認めない
+		{"拒否の本文の後ろで終わらない 503", "application/json; charset=utf-8", dead, "(503 deadlock)"},
 	} {
 		done := make(chan struct{})
 		calls := 0
@@ -718,8 +734,51 @@ func TestWrite503DoesNotWaitForBodyEnd(t *testing.T) {
 		elapsed := time.Since(start)
 		close(done)
 		srv.Close()
-		if elapsed > 10*time.Second || calls != 3 || !strings.Contains(r.stderr, "代理が止めた (503 unavailable)") || !strings.Contains(r.stderr, "入っているかもしれない") {
+		if elapsed > 10*time.Second || calls != 3 || !strings.Contains(r.stderr, c.want) || !strings.Contains(r.stderr, "入っているかもしれない") {
 			t.Errorf("%s: %v かかった・%d 回送った: %+v", c.name, elapsed, calls, r)
+		}
+	}
+}
+
+// HTTP/2 (TLS) でも、Transport は gzip を解かずにヘッダごと渡す: 符号化を重ねた拒否は入ったか分からない側、gzip 1 段の拒否は拒否。
+func TestWriteContentEncodingOverHTTP2(t *testing.T) {
+	prev, prevClient := postRetryWait, httpClient
+	postRetryWait = 0
+	defer func() { postRetryWait, httpClient = prev, prevClient }()
+	var dead string
+	for _, e := range store.Refusals() {
+		if e.Code == "deadlock" {
+			m, _ := json.Marshal(e.Message)
+			dead = `{"error":` + string(m) + `,"code":"deadlock","details":{}}` + "\n"
+		}
+	}
+	var z bytes.Buffer
+	zw := gzip.NewWriter(&z)
+	io.WriteString(zw, dead)
+	zw.Close()
+	for _, c := range []struct {
+		name     string
+		encoding []string
+		unknown  bool
+	}{
+		{"gzip 1 段の拒否", []string{"gzip"}, false},
+		{"gzip の後ろに br を重ねた拒否", []string{"gzip", "br"}, true},
+	} {
+		protos := map[int]bool{}
+		srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			protos[req.ProtoMajor] = true
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.Header()["Content-Encoding"] = c.encoding
+			w.WriteHeader(503)
+			w.Write(z.Bytes())
+		}))
+		srv.EnableHTTP2 = true
+		srv.StartTLS()
+		httpClient = srv.Client()
+		r := runWith(map[string]string{"ISSUEHUB_URL": srv.URL, "ISSUEHUB_TOKEN": "ih_test"}, "notes", "add", "sample", "# メモ")
+		srv.Close()
+		if len(protos) != 1 || !protos[2] || r.code != 2 || !strings.Contains(r.stderr, "(503 deadlock)") || strings.Contains(r.stderr, "入っているかもしれない") != c.unknown {
+			t.Errorf("%s: HTTP/%v %+v", c.name, protos, r)
 		}
 	}
 }
