@@ -275,6 +275,7 @@
 | レビュー | R-new3-extract-issueflow-code-review | 生成 |
 | レビュー | R-new30-extract-issueflow-code-review | 生成 |
 | レビュー | R-new30-extract-issueflow-plan-review | 生成 |
+| レビュー | R-new31-extract-issueflow-code-review | 生成 |
 | レビュー | R-new31-extract-issueflow-plan-review | 生成 |
 | レビュー | R-new32-extract-issueflow-plan-review | 生成 |
 | レビュー | R-new33-extract-issueflow-plan-review | 生成 |
@@ -1530,6 +1531,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 2026-12-18 | 計画 v32 の Codex の計画レビュー 5 回目（R-new38-extract-issueflow-plan-review）は APPROVE。計画 v32 を承認にした。NICE-TO-HAVE の N1（token の期限を発行の直前の時刻で判定する）と N2（初めから検査 0 件のプロジェクトの取り込み直しの試験）は実装と試験で取り込む。N3（「番号」の `drop` の説明から入れる手順を参照する）は Plan の本文の変更なので見送り、I-new-drop-doc-ledger-reimport-ref に起票した | APPROVE の後に Plan の本文を変えず、計画レビューを取り直さないため |
 | 2026-12-19 | 同じ修正の Codex のコードレビュー 8 回目（R-new27-extract-issueflow-code-review）は NEEDS WORK。B1・B2・N1 を直した（見送りなし）。B1: 手順の昇格を元の本文と違う本文に当てるとき（台帳と Plan の両方）、昇格するか・実施記録（参照）・位置・閉じた Plan かを、すべて書き込み先の本文から読み直して決める。B2: コマンドの書き込みは、issuehub が入れる前に断ったと言える 503（`code` が `shutting_down`・`deadlock`）だけを断られた失敗とし、ほかの 503（途中の代理・`code` の無いもの）は入ったか分からない失敗として同じ opId で送り直し、使い切ったら確かめる案内を出す。これで I-new-cli-proxy-503-unknown-note の直し方の方向のとおりになった。N1: 台帳の行の見分けで各行のセル分けを 1 回にした | B1 は検査を通る正常な台帳の実施記録を書き換え、B2 はコマンドの流し直しで二重に登録しうるため。`upload_expired`（PR 4 の 503）は、入れる前に断ったと言える `code` に PR 4 で足す（足すまでは確かめる案内が余分に出るだけで、二重には入らない側） |
 | 2026-12-21 | 同じ修正の Codex のコードレビュー 9 回目（R-new29-extract-issueflow-code-review）は NEEDS WORK。B1 を直し、N1 の試験を足した。B1: コマンドの書き込みは、503 を断られた失敗にする前に本文を上限（8 MiB）まで終わりまで読み、application/json で、本文全体が JSON のオブジェクト 1 つ（余りなし）で、欄が error・code・details だけ（同じ欄 2 つ・綴りの違う欄なし）で、error と code が文字列のときだけ issuehub の誤りの形とみる。同じ仲間の総ざらい（R-new29 の「対応」の表）で、成功の応答の本文も同じ読み方（最上位の同じ欄・綴りの違い・大きすぎる本文を入ったか分からない失敗にする）にし、サーバの返さない 2xx（202・204 など）も入ったか分からない失敗にした。成功の応答の Content-Type と created の中の同じ key は、上の人の決定（2026-12-16・応答の取り違えの検出の打ち止め）の範囲なので直さず、I-new-cli-success-response-strict に起票した。I-new-cli-proxy-503-unknown-note は F-0066 の、I-new-ledger-header-row-read は F-0091 の起票の対応に入れた（どちらもこの PR で直し、PR の行を確かめて閉じる） | B1 は代理などの壊れた 503 で確かめる案内が消え、流し直しで二重に登録しうるため。起票の 2 本は中身がこの PR の直しで片付いたので、同じ PR を待つフローに載せる |
+| 2026-12-21 | 人の決定（2026-12-21）: 同じ修正の Codex のコードレビュー 10 回目（R-new31-extract-issueflow-code-review・NEEDS WORK）の B1（503 の拒否の判定が details の欠け・不正な UTF-8・複数の Content-Type を通す）は、今の作り（issuehub が断った 503 を応答の本文から見分ける）のまま、指摘の条件を足して直し、11 回目に出す | 本文から見分ける作りをやめる（503 をすべて入ったか分からない失敗にする）と、サーバが止まるところ・デッドロックの度に確かめる案内が出る。条件はサーバの誤りの生成と公開のスキーマから引けば決まる |
 
 ## 進捗
 
