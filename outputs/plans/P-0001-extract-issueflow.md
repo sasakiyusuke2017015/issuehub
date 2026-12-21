@@ -283,7 +283,9 @@
 | レビュー | R-new33-extract-issueflow-plan-review | 生成 |
 | レビュー | R-new34-extract-issueflow-code-review | 生成 |
 | レビュー | R-new34-extract-issueflow-plan-review | 生成 |
+| レビュー | R-new35-extract-issueflow-code-review | 生成 |
 | レビュー | R-new35-extract-issueflow-plan-review | 生成 |
+| レビュー | R-new36-extract-issueflow-code-review | 生成 |
 | レビュー | R-new36-extract-issueflow-plan-review | 生成 |
 | レビュー | R-new37-extract-issueflow-plan-review | 生成 |
 | レビュー | R-new38-extract-issueflow-plan-review | 生成 |
@@ -1539,6 +1541,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 2026-12-21 | 同じ修正の Claude Code の途中のコードレビュー（R-new32-extract-issueflow-code-review）は APPROVE。NICE-TO-HAVE の 2 件（503 を書く所の試験を書き方によらず数える・gzip を解いた拒否の 503 の扱いを説明と試験に書く）を取り込んだ（見送りなし） | どちらも試験と説明だけで、挙動は変えない |
 | 2026-12-21 | 同じ修正の Codex のコードレビュー 11 回目（R-new33-extract-issueflow-code-review・NEEDS WORK）の B1・B2・N1 を直した（見送りなし）。B1: 書き込みの要求に Accept-Encoding: gzip を自分で付けて Transport の自動展開を止め、Content-Encoding が無いか gzip が 1 つだけの応答だけを拒否・成功として読む（重ねた符号化は入ったか分からない失敗）。N1: 拒否の候補でない 503 は本文の終わりを待たず、候補の 503 も拒否の本文から外れた時点で読むのを止める。B2: 手順の昇格と 統合 行の参照で、書く列の無い行を書かずに行 ID と列を検査の誤り（422）にし、進捗表の行は読む側と同じ最初の表で探す。総ざらいの表（応答を加工する所・書き込みの経路の panic・origin/main との比べ）は R-new33 の対応 | 人の決定（2026-12-21 の今の作りのまま条件を足す）は変えない。単一の gzip を解いて認める扱いは、gzip を頼み続けて自分で 1 段だけ解くことで保つ。N1 は main より待ちが長くなる退化なので見送らない。I-0112 は、検査を通らない入力の内部の誤り全般として残す |
 | 2026-12-21 | 同じ修正の Claude Code の途中のコードレビュー（R-new34-extract-issueflow-code-review・NEEDS WORK）の B1・N1・N2 を直した（見送りなし）。B1: 成功の応答の identity と空の Content-Encoding を符号化なしとして読む（拒否の判定は厳しいまま）。N1: 拒否の本文と同じところまで届いた 503 は、終わりを 2 秒だけ待ち、来なければ拒否と認めない。N2: HTTP/2 でも Transport が解かずに渡すことを試験で固定した | B1 は直す前の版で入った書き込みを失敗と出し、origin/main より悪くなっていた。N1 は壊れた代理のときだけだが、origin/main より待ちが長い |
+| 2026-12-21 | 同じ修正の Claude Code の途中のコードレビュー 2 本（R-new35-extract-issueflow-code-review・R-new36-extract-issueflow-code-review。対象版 6008501b）はどちらも APPROVE。NICE-TO-HAVE は見送って起票した: I-new-refusal-gzip-stall-wait（gzip の 503 が拒否の本文の後で止まると猶予が効かない）・I-new-refusal-grace-accept-test（猶予の内に終わった 503 を拒否と認める側の試験が無い） | どちらも正常な入力で誤らず、記録も壊さず、origin/main より悪くならない。APPROVE の後にコードを変えないため、次の Codex のレビューに出す版を 6008501b のままにする |
 
 ## 進捗
 
