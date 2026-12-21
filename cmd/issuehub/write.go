@@ -9,7 +9,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"mime"
 	"net"
 	"net/http"
 	"net/url"
@@ -21,6 +20,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"issuehub/internal/api"
 	"issuehub/internal/store"
 )
 
@@ -73,20 +73,17 @@ func unknownNote(err error, unknown bool) error {
 
 const postAttempts = 3
 
-// maxResponseBytes は書き込みの応答の本文を読む上限。サーバの応答 (WriteResult・誤り) はこれより十分小さいので、
-// 超える本文は issuehub の応答と言えない。
+// maxResponseBytes は、成功の応答と 503 の本文を読む上限。サーバの WriteResult と 503 の誤りはこれより十分小さいので、
+// 超える本文は issuehub の応答と言えない (入ったか分からない側)。ほかの状態の誤り (409 の base_conflict は記録の今の本文を
+// details に返す) は大きくなりうるので、この上限を掛けない。
 const maxResponseBytes = 8 << 20
-
-// refusedCodes は、issuehub が書き込みを入れる前に断ったと言える 503 の code (サーバが止まるところ・デッドロックで巻き戻した)。
-// ほかの 503 (途中の代理が返したもの・code の無いもの) は、入ったか分からない側に数える。
-var refusedCodes = map[string]bool{"shutting_down": true, "deadlock": true}
 
 // postOutcome は 1 回の送信の失敗の種類。
 type postOutcome int
 
 const (
 	postFinal   postOutcome = iota // 送り直さない (成功・断られた)
-	postRefused                    // 入れる前に断られた (接続を張る前の失敗・refusedCodes の 503)。同じ opId で送り直す
+	postRefused                    // 入れる前に断られた (接続を張る前の失敗・api.IsRefusal の 503)。同じ opId で送り直す
 	postUnknown                    // 入ったか分からない (応答の前に切れた・成功の本文が途中で切れた・ほかの 5xx)。同じ opId で送り直す
 )
 
@@ -336,58 +333,65 @@ func postOnce(url, token string, body []byte, want resultWant) (store.WriteResul
 		return res, postUnknown, err
 	}
 	defer r.Body.Close()
-	raw, readErr := readResponse(r.Body)
-	if r.StatusCode != 200 && r.StatusCode != 201 {
-		var e errorBody
-		decoded := false
-		if readErr == nil {
-			e, decoded = parseErrorBody(raw)
+	switch {
+	case r.StatusCode == 200 || r.StatusCode == 201:
+		// 成功の状態の後に本文が途中で切れた・大きすぎたら、入ったかが分からないので同じ opId で送り直す (保存済みの結果が返る)
+		raw, err := readResponse(r.Body)
+		if err != nil {
+			return res, postUnknown, fmt.Errorf("書き込みの応答が読めない: %v", err)
 		}
-		outcome := postFinal
-		switch {
-		case r.StatusCode == 503 && decoded && isJSONType(r.Header.Get("Content-Type")) && refusedCodes[e.Code]:
+		if res, err = checkResult(r.StatusCode, raw, want); err != nil {
+			return res, postUnknown, err
+		}
+		return res, postFinal, nil
+	case r.StatusCode == 503:
+		// 入れる前に断られたと言えるのは、issuehub の返す 503 と一字一句同じ応答だけ。途中の代理や、壊れた・切れた・
+		// 大きすぎる本文の 503 は、サーバが書き込みを入れた後に返しうる (代理は成功の応答を 503 に置き換えうる)
+		raw, err := readResponse(r.Body)
+		outcome := postUnknown
+		if err == nil && api.IsRefusal(r.StatusCode, r.Header, raw) {
 			outcome = postRefused
-		case r.StatusCode >= 500, r.StatusCode/100 == 2:
-			// サーバや途中の代理は、書き込みを入れた後に 5xx を返しうる (代理は成功の応答を 503 に置き換えうる)。
-			// サーバの返さない 2xx (202・204 など) も、入れた後の応答でないと言えない
-			outcome = postUnknown
 		}
-		if decoded {
-			// サーバは詳細の無い誤りにも空のオブジェクトを返すので、中身のある詳細だけを足す
-			if hasDetails(e.Details) {
-				d, _ := json.Marshal(e.Details)
-				return res, outcome, fmt.Errorf("%s (%d %s) %s", e.Error, r.StatusCode, e.Code, d)
-			}
-			return res, outcome, fmt.Errorf("%s (%d %s)", e.Error, r.StatusCode, e.Code)
-		}
-		return res, outcome, fmt.Errorf("%s: %s", url, r.Status)
+		// 誤りの文は、上限で読み止めた本文の続きも読んで出す (大きな本文でも文と code を消さない)
+		return res, outcome, errorText(url, r, io.MultiReader(bytes.NewReader(raw), r.Body))
 	}
-	// 成功の状態の後に本文が途中で切れた・大きすぎたら、入ったかが分からないので同じ opId で送り直す (保存済みの結果が返る)
-	if readErr != nil {
-		return res, postUnknown, fmt.Errorf("書き込みの応答が読めない: %v", readErr)
+	// 成否は状態で決める (本文は誤りの文にだけ使う)。サーバや途中の代理は、書き込みを入れた後に 5xx を返しうる。
+	// サーバの返さない 2xx (202・204 など) も、入れた後の応答でないと言えない
+	outcome := postFinal
+	if r.StatusCode >= 500 || r.StatusCode/100 == 2 {
+		outcome = postUnknown
 	}
-	if res, err = checkResult(r.StatusCode, raw, want); err != nil {
-		return res, postUnknown, err
-	}
-	return res, postFinal, nil
+	return res, outcome, errorText(url, r, r.Body)
 }
 
-// readResponse は応答の本文を終わりまで読む。途中で切れた・maxResponseBytes を超えたら誤りを返す。
+// errorText は誤りの応答の文。本文の先頭の JSON の値が誤りの形で error があれば、その文と状態・code と、中身のある details
+// を出す (サーバは詳細の無い誤りにも空のオブジェクトを返す)。読めなければ状態の行だけ。本文は先頭の値の分だけ読み、
+// 大きさの上限を掛けない (base_conflict の 409 は記録の今の本文を details に返し、読み直す案内も文にある)。
+func errorText(url string, r *http.Response, body io.Reader) error {
+	var e struct {
+		Error, Code string
+		Details     any
+	}
+	if json.NewDecoder(body).Decode(&e) == nil && e.Error != "" {
+		if hasDetails(e.Details) {
+			d, _ := json.Marshal(e.Details)
+			return fmt.Errorf("%s (%d %s) %s", e.Error, r.StatusCode, e.Code, d)
+		}
+		return fmt.Errorf("%s (%d %s)", e.Error, r.StatusCode, e.Code)
+	}
+	return fmt.Errorf("%s: %s", url, r.Status)
+}
+
+// readResponse は応答の本文を終わりまで読む。途中で切れた・maxResponseBytes を超えたら、それまでに読んだ分と誤りを返す。
 func readResponse(body io.Reader) ([]byte, error) {
 	raw, err := io.ReadAll(io.LimitReader(body, maxResponseBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("本文が途中で切れた: %v", err)
+		return raw, fmt.Errorf("本文が途中で切れた: %v", err)
 	}
 	if len(raw) > maxResponseBytes {
-		return nil, fmt.Errorf("本文が %d バイトを超える", maxResponseBytes)
+		return raw, fmt.Errorf("本文が %d バイトを超える", maxResponseBytes)
 	}
 	return raw, nil
-}
-
-// isJSONType は Content-Type が application/json か (charset などの引数は問わない)。
-func isJSONType(v string) bool {
-	t, _, err := mime.ParseMediaType(v)
-	return err == nil && t == "application/json"
 }
 
 // jsonObject は本文全体を JSON のオブジェクト 1 つとして読み、欄の名前 → 値を返す。後ろに空白でない余りがある・
@@ -421,42 +425,6 @@ func jsonObject(raw []byte) (map[string]json.RawMessage, error) {
 		return nil, fmt.Errorf("JSON の後ろに余りがある")
 	}
 	return fields, nil
-}
-
-// errorBody は issuehub の誤りの応答の本文 (internal/api の errorBody と同じ欄)。
-type errorBody struct {
-	Error, Code string
-	Details     any
-}
-
-// parseErrorBody は誤りの応答の本文を、issuehub の誤りの形 (オブジェクト 1 つ・欄は error・code・details だけ・
-// error は空でない文字列・code は文字列) のときだけ読む。
-func parseErrorBody(raw []byte) (errorBody, bool) {
-	var e errorBody
-	fields, err := jsonObject(raw)
-	if err != nil {
-		return e, false
-	}
-	for name, v := range fields {
-		var dst any
-		switch name {
-		case "error":
-			dst = &e.Error
-		case "code":
-			dst = &e.Code
-		case "details":
-			dst = &e.Details
-		default:
-			return e, false
-		}
-		if string(v) == "null" && name != "details" {
-			return e, false
-		}
-		if err := json.Unmarshal(v, dst); err != nil {
-			return e, false
-		}
-	}
-	return e, e.Error != ""
 }
 
 // printWrite は書き込みの結果を出す (作った記録の ID を 1 行ずつ・版)。

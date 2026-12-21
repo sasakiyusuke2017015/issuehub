@@ -179,19 +179,51 @@ func (s *server) fail(w http.ResponseWriter, req *http.Request, err error) {
 		s.log.Error("API の内部の誤り", "path", req.URL.Path, "err", err)
 		e = &store.Error{Status: 500, Code: "internal", Message: "サーバの内部の誤り"}
 	}
+	writeJSON(w, e.Status, errorBodyOf(e))
+}
+
+// errorBodyOf は誤りの本文。詳細の無い誤りも details に空のオブジェクトを返す。
+func errorBodyOf(e *store.Error) errorBody {
 	details := e.Details
 	if details == nil {
 		details = map[string]any{}
 	}
-	writeJSON(w, e.Status, errorBody{Error: e.Message, Code: e.Code, Details: details})
+	return errorBody{Error: e.Message, Code: e.Code, Details: details}
 }
 
+// jsonContentType は JSON の応答の Content-Type。
+const jsonContentType = "application/json; charset=utf-8"
+
 func writeJSON(w http.ResponseWriter, status int, v any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Content-Type", jsonContentType)
 	w.WriteHeader(status)
-	enc := json.NewEncoder(w)
+	w.Write(encodeJSON(v))
+}
+
+// encodeJSON は応答の本文 (HTML の文字を逃がさない JSON と改行)。
+func encodeJSON(v any) []byte {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
 	enc.SetEscapeHTML(false)
 	enc.Encode(v)
+	return b.Bytes()
+}
+
+// IsRefusal は、応答がこのサーバの返す 503 の誤り (store.Refusals。どれも記録を書いていない) と一字一句同じかを返す。
+// 状態が 503・Content-Type のヘッダが 1 つだけで jsonContentType と同じ・Content-Encoding のヘッダが無い・本文が fail の
+// 書く本文 (encodeJSON(errorBodyOf(e))) とバイト列で同じ、のすべてを満たすときだけ true。途中の代理が作った・書き換えた・
+// 途中で切れた 503 は、書き込みが入った後に返りうるので、少しでも違えば false (コマンドは入ったか分からない側に倒す)。
+// 版の違うサーバの文が違うときも false になる (確かめる案内が余分に出るだけで、二重には入らない側)。
+func IsRefusal(status int, h http.Header, body []byte) bool {
+	if status != 503 || len(h.Values("Content-Type")) != 1 || h.Get("Content-Type") != jsonContentType || len(h.Values("Content-Encoding")) != 0 {
+		return false
+	}
+	for _, e := range store.Refusals() {
+		if e.Status == status && bytes.Equal(body, encodeJSON(errorBodyOf(e))) {
+			return true
+		}
+	}
+	return false
 }
 
 func badRequest(format string, args ...any) error {
@@ -235,7 +267,7 @@ func (s *server) version(w http.ResponseWriter, _ *http.Request) error {
 }
 
 func (s *server) openapi(w http.ResponseWriter, _ *http.Request) error {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Content-Type", jsonContentType)
 	w.Write(openAPI)
 	return nil
 }

@@ -378,6 +378,7 @@ func newServer(t *testing.T) *httptest.Server {
 }
 
 // サーバが止まり始めた後 (Drain) の、全部の記録から導く読む口と書く口の 503 は定義にあり、本文が定義のスキーマに合う。
+// どれもコマンドが「入れる前に断られた」と見分ける応答 (IsRefusal) になる。
 func TestShuttingDownMatchesOpenAPI(t *testing.T) {
 	srv, st, _ := newServerFull(t)
 	ctx := context.Background()
@@ -409,9 +410,13 @@ func TestShuttingDownMatchesOpenAPI(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var v any
-		json.NewDecoder(res.Body).Decode(&v)
+		raw, _ := io.ReadAll(res.Body)
 		res.Body.Close()
+		var v any
+		json.Unmarshal(raw, &v)
+		if !IsRefusal(res.StatusCode, res.Header, raw) {
+			t.Errorf("%s %s の 503 を断った応答と見分けない: %s %q", c.method, c.path, res.Header, raw)
+		}
 		sc, _ := s.responseSchema(c.pattern, c.method, 503)
 		switch {
 		case res.StatusCode != 503:
@@ -423,6 +428,19 @@ func TestShuttingDownMatchesOpenAPI(t *testing.T) {
 				t.Errorf("%s %s の 503 が定義に合わない:\n%s", c.method, c.pattern, strings.Join(errs, "\n"))
 			}
 		}
+	}
+	// 書く口の 503 (書き込みを受けない) も、コマンドが断った応答と見分ける
+	req, _ := http.NewRequest("POST", srv.URL+"/api/v1/projects/sample/notes", strings.NewReader(`{"body":"# メモ"}`))
+	req.Header.Set("Authorization", "Bearer "+value)
+	req.Header.Set("Content-Type", "application/json")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != 503 || !IsRefusal(res.StatusCode, res.Header, raw) {
+		t.Errorf("書く口の 503 を断った応答と見分けない: %d %s %q", res.StatusCode, res.Header, raw)
 	}
 }
 

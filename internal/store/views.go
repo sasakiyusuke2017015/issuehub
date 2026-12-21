@@ -158,7 +158,7 @@ func (s *Store) takeHeavy(ctx context.Context) (release func(), err error) {
 	slots, stopped := s.heavySlots(), s.gate().stopped
 	select {
 	case <-stopped:
-		return nil, shuttingDown()
+		return nil, readShuttingDown()
 	default:
 	}
 	select {
@@ -167,12 +167,8 @@ func (s *Store) takeHeavy(ctx context.Context) (release func(), err error) {
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case <-stopped:
-		return nil, shuttingDown()
+		return nil, readShuttingDown()
 	}
-}
-
-func shuttingDown() error {
-	return &Error{Status: 503, Code: "shutting_down", Message: "サーバが止まるところなので、全部の記録から導く読み取りを始めない (少し待って送り直す)"}
 }
 
 // heavyRead は重い読む口を流す。順番を待ち (待つ間に要求の context が切れたらやめる)、load を読み取りの
