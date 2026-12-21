@@ -214,18 +214,36 @@ func encodeJSON(v any) []byte {
 // 書く本文 (encodeJSON(errorBodyOf(e))) とバイト列で同じ、のすべてを満たすときだけ true。途中の代理が作った・書き換えた・
 // 途中で切れた 503 は、書き込みが入った後に返りうるので、少しでも違えば false (コマンドは入ったか分からない側に倒す)。
 // 版の違うサーバの文が違うときも false になる (確かめる案内が余分に出るだけで、二重には入らない側)。
-// 途中の代理が gzip で縮めた応答は、Go の Transport が解いて Content-Encoding を外して渡すので、解いた本文が同じなら true
-// (本文はサーバの書いたものとバイト列で同じ)。解かれずに残った Content-Encoding は、空でも identity でも false。
+// h と body は符号化を解いた後のもの: 途中の代理が gzip で 1 段だけ縮めた応答は、読む側がその 1 段を解いて
+// Content-Encoding を外してから渡す (本文はサーバの書いたものとバイト列で同じ)。残った Content-Encoding は、空でも identity でも false。
 func IsRefusal(status int, h http.Header, body []byte) bool {
-	if status != 503 || len(h.Values("Content-Type")) != 1 || h.Get("Content-Type") != jsonContentType || len(h.Values("Content-Encoding")) != 0 {
+	if !RefusalCandidate(status, h) {
 		return false
 	}
+	_, exact := RefusalPrefix(status, body)
+	return exact
+}
+
+// RefusalCandidate は、状態とヘッダだけで IsRefusal の候補か (状態が 503・Content-Type のヘッダが 1 つだけで jsonContentType と同じ・
+// Content-Encoding のヘッダが無い) を返す。候補でない応答は本文を読まずに IsRefusal が false と決まる。
+func RefusalCandidate(status int, h http.Header) bool {
+	return status == 503 && len(h.Values("Content-Type")) == 1 && h.Get("Content-Type") == jsonContentType && len(h.Values("Content-Encoding")) == 0
+}
+
+// RefusalPrefix は、body が状態 status の拒否の本文のどれかの先頭の部分 (prefix) か、どれかとバイト列で同じ (exact) かを返す。
+// 読む側は、prefix でなくなった時点で読むのを止めてよい (拒否の本文は短いので、それより長い本文を読み切るまで待たない)。
+func RefusalPrefix(status int, body []byte) (prefix, exact bool) {
 	for _, e := range store.Refusals() {
-		if e.Status == status && bytes.Equal(body, encodeJSON(errorBodyOf(e))) {
-			return true
+		if e.Status != status {
+			continue
+		}
+		b := encodeJSON(errorBodyOf(e))
+		if bytes.HasPrefix(b, body) {
+			prefix = true
+			exact = exact || len(b) == len(body)
 		}
 	}
-	return false
+	return prefix, exact
 }
 
 func badRequest(format string, args ...any) error {

@@ -210,6 +210,7 @@ func build(in Input) (res Result, err error) {
 		loaded := sharedLedger(ledgerRec.Text)
 		sections := sharedStepSections(ledgerRec.Text, "## 手順")
 		errs = append(errs, validateLedgerSteps(loaded, sections)...)
+		errs = append(errs, validateLedgerPromotions(ledgerRec.Text, loaded, sections)...)
 		errs = append(errs, validateStepFence(ledgerRec.Text, "## 手順", "検証台帳 ## 手順")...)
 		errs = append(errs, validateLedgerAssets(ledgerRec.Text, in.OutputsName, files)...)
 		promoted := promoteLedgerSteps(ledgerRec.Text, loaded, sections)
@@ -243,6 +244,9 @@ func build(in Input) (res Result, err error) {
 			sections = sharedStepSections(r.Text, "## 検証")
 		}
 		for _, e := range validatePlanSteps(p, sections) {
+			errs = append(errs, p.ID+": "+e)
+		}
+		for _, e := range validatePlanPromotions(r.Text, p, sections) {
 			errs = append(errs, p.ID+": "+e)
 		}
 		if !closed {
@@ -288,6 +292,9 @@ func build(in Input) (res Result, err error) {
 		errs = append(errs, validatePlanHeader(p)...)
 		errs = append(errs, validateDecisions(p)...)
 		errs = append(errs, validateDecisionLog(p, pr.rec.Text)...)
+		for _, e := range validateMergeRefs(pr.rec.Text, p, plans) {
+			errs = append(errs, p.ID+": "+e)
+		}
 		r := deriveStatus(p, plans, ledger)
 		for _, e := range r.Errors {
 			errs = append(errs, p.ID+": "+e)

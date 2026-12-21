@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"compress/gzip"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -73,9 +74,9 @@ func unknownNote(err error, unknown bool) error {
 
 const postAttempts = 3
 
-// maxResponseBytes は、成功の応答と 503 の本文を読む上限。サーバの WriteResult と 503 の誤りはこれより十分小さいので、
-// 超える本文は issuehub の応答と言えない (入ったか分からない側)。ほかの状態の誤り (409 の base_conflict は記録の今の本文を
-// details に返す) は大きくなりうるので、この上限を掛けない。
+// maxResponseBytes は成功の応答の本文を読む上限。サーバの WriteResult はこれより十分小さいので、超える本文は issuehub の
+// 応答と言えない (入ったか分からない側)。503 は拒否の本文の長さまでしか読まない (readRefusal)。誤りの文 (409 の
+// base_conflict は記録の今の本文を details に返す) は大きくなりうるので、この上限を掛けない。
 const maxResponseBytes = 8 << 20
 
 // postOutcome は 1 回の送信の失敗の種類。
@@ -322,6 +323,10 @@ func postOnce(url, token string, body []byte, want resultWant) (store.WriteResul
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+token)
+	// gzip を自分で頼む。Transport は自分で頼んだときだけ gzip を解き、そのとき Content-Encoding のヘッダを全部消すので、
+	// 先頭が gzip で後ろにも符号化を重ねた応答を 1 段だけ解いた本文と区別できなくなる。自分で頼むと Transport は解かずに
+	// ヘッダごと渡す (HTTP/1.1 と HTTP/2 とも)。解くのは decodeBody
+	req.Header.Set("Accept-Encoding", "gzip")
 	r, err := httpClient.Do(req)
 	if err != nil {
 		// 接続を張る前の失敗 (dial: 接続を断られた・名前が引けない) は要求を送っていないと言えるので、入ったか分からない
@@ -333,10 +338,15 @@ func postOnce(url, token string, body []byte, want resultWant) (store.WriteResul
 		return res, postUnknown, err
 	}
 	defer r.Body.Close()
+	dec, h, exact := decodeBody(r)
 	switch {
 	case r.StatusCode == 200 || r.StatusCode == 201:
-		// 成功の状態の後に本文が途中で切れた・大きすぎたら、入ったかが分からないので同じ opId で送り直す (保存済みの結果が返る)
-		raw, err := readResponse(r.Body)
+		// 成功の状態の後に本文が途中で切れた・大きすぎた・符号化を解けなかったら、入ったかが分からないので同じ opId で
+		// 送り直す (保存済みの結果が返る)
+		if !exact {
+			return res, postUnknown, fmt.Errorf("書き込みの応答の Content-Encoding (%s) を解けない", strings.Join(r.Header.Values("Content-Encoding"), ", "))
+		}
+		raw, err := readResponse(dec)
 		if err != nil {
 			return res, postUnknown, fmt.Errorf("書き込みの応答が読めない: %v", err)
 		}
@@ -346,14 +356,18 @@ func postOnce(url, token string, body []byte, want resultWant) (store.WriteResul
 		return res, postFinal, nil
 	case r.StatusCode == 503:
 		// 入れる前に断られたと言えるのは、issuehub の返す 503 と一字一句同じ応答だけ。途中の代理や、壊れた・切れた・
-		// 大きすぎる本文の 503 は、サーバが書き込みを入れた後に返しうる (代理は成功の応答を 503 に置き換えうる)
-		raw, err := readResponse(r.Body)
+		// 大きすぎる本文の 503 は、サーバが書き込みを入れた後に返しうる (代理は成功の応答を 503 に置き換えうる)。
+		// ヘッダで候補から外れる応答は本文を先に読まず、誤りの文だけを読む (読み終わりを待たない)
+		if !exact || !api.RefusalCandidate(r.StatusCode, h) {
+			return res, postUnknown, errorText(url, r, dec)
+		}
+		raw, refused := readRefusal(r.StatusCode, dec)
 		outcome := postUnknown
-		if err == nil && api.IsRefusal(r.StatusCode, r.Header, raw) {
+		if refused {
 			outcome = postRefused
 		}
-		// 誤りの文は、上限で読み止めた本文の続きも読んで出す (大きな本文でも文と code を消さない)
-		return res, outcome, errorText(url, r, io.MultiReader(bytes.NewReader(raw), r.Body))
+		// 誤りの文は、読み止めた本文の続きも読んで出す (大きな本文でも文と code を消さない)
+		return res, outcome, errorText(url, r, io.MultiReader(bytes.NewReader(raw), dec))
 	}
 	// 成否は状態で決める (本文は誤りの文にだけ使う)。サーバや途中の代理は、書き込みを入れた後に 5xx を返しうる。
 	// サーバの返さない 2xx (202・204 など) も、入れた後の応答でないと言えない
@@ -361,7 +375,57 @@ func postOnce(url, token string, body []byte, want resultWant) (store.WriteResul
 	if r.StatusCode >= 500 || r.StatusCode/100 == 2 {
 		outcome = postUnknown
 	}
-	return res, outcome, errorText(url, r, r.Body)
+	return res, outcome, errorText(url, r, dec)
+}
+
+// decodeBody は応答の本文を、Transport が自分で gzip を頼んだときと同じに解く: Content-Encoding の先頭のヘッダの値が gzip
+// (大文字小文字を問わない) なら gzip を 1 段解き、ほかは本文のまま。h は解いた後のヘッダ (解いたら Content-Encoding を外す)。
+// exact は、解いた本文がサーバの書いた本文そのものと言えるか (Content-Encoding のヘッダが無い、または gzip のヘッダが 1 つだけ)。
+// 先頭が gzip で後ろにも符号化を重ねた応答は、解いても exact でない。gzip の頭が壊れていれば、本文を読むと誤りになる。
+func decodeBody(r *http.Response) (body io.Reader, h http.Header, exact bool) {
+	encodings := r.Header.Values("Content-Encoding")
+	if !strings.EqualFold(r.Header.Get("Content-Encoding"), "gzip") {
+		return r.Body, r.Header, len(encodings) == 0
+	}
+	h = r.Header.Clone()
+	h.Del("Content-Encoding")
+	return &lazyGzip{src: r.Body}, h, len(encodings) == 1
+}
+
+// lazyGzip は最初の読み取りで gzip の頭を読む (頭が壊れていれば、読み取りの誤りとして返す)。
+type lazyGzip struct {
+	src io.Reader
+	zr  *gzip.Reader
+	err error
+}
+
+func (z *lazyGzip) Read(p []byte) (int, error) {
+	if z.zr == nil && z.err == nil {
+		z.zr, z.err = gzip.NewReader(z.src)
+	}
+	if z.err != nil {
+		return 0, z.err
+	}
+	return z.zr.Read(p)
+}
+
+// readRefusal は 503 の本文を、拒否の本文のどれかの先頭の部分である間だけ読む。拒否の本文と同じところで終われば refused。
+// 拒否の本文から外れた時点で読むのを止めるので、読む量は拒否の本文の長さ + 1 回の読み取りの分まで (本文の終わりを待たない)。
+func readRefusal(status int, body io.Reader) (raw []byte, refused bool) {
+	buf := make([]byte, 512)
+	for {
+		n, err := body.Read(buf)
+		raw = append(raw, buf[:n]...)
+		prefix, exact := api.RefusalPrefix(status, raw)
+		switch {
+		case !prefix:
+			return raw, false
+		case err == io.EOF:
+			return raw, exact
+		case err != nil:
+			return raw, false
+		}
+	}
 }
 
 // errorText は誤りの応答の文。本文の先頭の JSON の値が誤りの形で error があれば、その文と状態・code と、中身のある details
@@ -382,7 +446,7 @@ func errorText(url string, r *http.Response, body io.Reader) error {
 	return fmt.Errorf("%s: %s", url, r.Status)
 }
 
-// readResponse は応答の本文を終わりまで読む。途中で切れた・maxResponseBytes を超えたら、それまでに読んだ分と誤りを返す。
+// readResponse は成功の応答の本文を終わりまで読む。途中で切れた・maxResponseBytes を超えたら、それまでに読んだ分と誤りを返す。
 func readResponse(body io.Reader) ([]byte, error) {
 	raw, err := io.ReadAll(io.LimitReader(body, maxResponseBytes+1))
 	if err != nil {

@@ -1128,9 +1128,16 @@ func deriveStatus(plan *Plan, plans *Plans, ledger *Ledger) StatusResult {
 	return StatusResult{StatusDone, errs, ruleN(10)}
 }
 
-// writeMergeRefs は `統合` 行の参照欄に、その行を切り出した子 Plan の ID を書き出す。
-func writeMergeRefs(text string, plan *Plan, plans *Plans) string {
-	out := text
+// mergeRefWrite は `統合` 行の参照欄に書く子 Plan の ID 1 つ。short は参照の列が無い行 (書かずに検査の誤りにする)。
+type mergeRefWrite struct {
+	id, child string
+	at        int
+	short     bool
+}
+
+// mergeRefWrites は `統合` 行のうち、参照欄が切り出した子 Plan の ID と違う行と、その位置 (進捗表の読む表の行。progressRowIndex)。
+func mergeRefWrites(text string, plan *Plan, plans *Plans) (d *lineDoc, out []mergeRefWrite) {
+	var at map[string]int
 	for _, r := range plan.Progress {
 		if r.State != "統合" {
 			continue
@@ -1139,13 +1146,47 @@ func writeMergeRefs(text string, plan *Plan, plans *Plans) string {
 		if len(children) != 1 || r.Ref == children[0] {
 			continue
 		}
-		if next, err := setTableCell(out, "## 進捗", 1, r.ID, 4, children[0]); err == nil {
-			out = next
-		} else {
-			panic(err)
+		if d == nil {
+			d = newLineDoc(text)
+			at = progressRowIndex(d.lines)
+		}
+		i, ok := at[r.ID]
+		if !ok {
+			continue
+		}
+		out = append(out, mergeRefWrite{r.ID, children[0], i, len(splitTableRow(d.lines[i])) <= planRefCol})
+	}
+	return d, out
+}
+
+// writeMergeRefs は `統合` 行の参照欄に、その行を切り出した子 Plan の ID を書き出す。参照の列が無い行は書かない
+// (validateMergeRefs が誤りにする)。
+func writeMergeRefs(text string, plan *Plan, plans *Plans) string {
+	d, list := mergeRefWrites(text, plan, plans)
+	changed := false
+	for _, w := range list {
+		if w.short {
+			continue
+		}
+		setRowCell(d, w.at, w.id, planRefCol, w.child)
+		changed = true
+	}
+	if !changed {
+		return text
+	}
+	return d.String()
+}
+
+// validateMergeRefs は、`統合` 行の参照欄に子 Plan の ID を書くのに参照の列が無い行の誤り。
+func validateMergeRefs(text string, plan *Plan, plans *Plans) []string {
+	_, list := mergeRefWrites(text, plan, plans)
+	errs := []string{}
+	for _, w := range list {
+		if w.short {
+			errs = append(errs, fmt.Sprintf("進捗表の %s: 統合 の参照に %s を書くが、参照の列 (%d 列目) が無い (行に列を足す)", w.id, w.child, planRefCol+1))
 		}
 	}
-	return out
+	return errs
 }
 
 var validPriorities = []string{"P0", "P1", "P2", "P3"}
