@@ -66,6 +66,23 @@ func TestIsRefusalAcceptsServerRefusals(t *testing.T) {
 			t.Errorf("%d %s を断った 503 と見分けた", e.Status, e.Code)
 		}
 	}
+	// RefusalPrefix: サーバの書いた拒否の本文の先頭の部分はどれも prefix で、全部だけが exact。1 バイト違えば prefix でない
+	for _, e := range refusals {
+		_, raw := get(e, nil)
+		for n := 0; n <= len(raw); n++ {
+			if prefix, exact := RefusalPrefix(503, raw[:n]); !prefix || exact != (n == len(raw)) {
+				t.Errorf("%s の先頭 %d バイト: prefix %v exact %v", e.Code, n, prefix, exact)
+			}
+		}
+		bad := append([]byte{}, raw...)
+		bad[len(bad)/2] ^= 0x01
+		if prefix, _ := RefusalPrefix(503, bad); prefix {
+			t.Errorf("%s: 1 バイト変えた本文を prefix とした", e.Code)
+		}
+		if prefix, _ := RefusalPrefix(500, raw); prefix {
+			t.Errorf("%s: 503 でない状態で prefix とした", e.Code)
+		}
+	}
 	// 本文の 1 バイトでも違えば見分けない (改行の無い・前後の空白・BOM)
 	res, raw := get(refusals[0], nil)
 	for _, b := range []string{strings.TrimSuffix(string(raw), "\n"), string(raw) + "\n", " " + string(raw), "\ufeff" + string(raw)} {

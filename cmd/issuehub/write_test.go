@@ -15,6 +15,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"issuehub/internal/api"
 	"issuehub/internal/dbtest"
@@ -608,6 +609,170 @@ func TestWriteGzipRefusalIsRefused(t *testing.T) {
 	r := runWith(map[string]string{"ISSUEHUB_URL": srv.URL, "ISSUEHUB_TOKEN": "ih_test"}, "notes", "add", "sample", "# メモ")
 	if body == "" || r.code != 2 || calls != 3 || !strings.Contains(r.stderr, "(503 deadlock)") || strings.Contains(r.stderr, "入っているかもしれない") {
 		t.Errorf("gzip の拒否の 503: %+v (%d 回送った)", r, calls)
+	}
+}
+
+// コマンドは gzip を自分で頼み、Content-Encoding を見てから自分で解く (Transport が解くとヘッダが全部消え、重ねた符号化の
+// 宣言が見えなくなる)。拒否と認めるのは、Content-Encoding が無いか gzip のヘッダが 1 つだけの応答だけ。成功の応答も同じ条件で読み、
+// 誤りの文は origin/main と同じに先頭のヘッダの値が gzip なら解いて出す。どれも HTTP の応答を受けて確かめる。
+func TestWriteContentEncoding(t *testing.T) {
+	prev := postRetryWait
+	postRetryWait = 0
+	defer func() { postRetryWait = prev }()
+	var dead string
+	for _, e := range store.Refusals() {
+		if e.Code == "deadlock" {
+			m, _ := json.Marshal(e.Message)
+			dead = `{"error":` + string(m) + `,"code":"deadlock","details":{}}` + "\n"
+		}
+	}
+	if dead == "" {
+		t.Fatal("store.Refusals に deadlock が無い")
+	}
+	gz := func(s string) string {
+		var z bytes.Buffer
+		zw := gzip.NewWriter(&z)
+		io.WriteString(zw, s)
+		zw.Close()
+		return z.String()
+	}
+	const ok = `{"version":3,"generation":"00000000-0000-0000-0000-000000000001","records":["N-0003"],"created":{"note":"N-0003"},"dryRun":false}`
+	for _, c := range []struct {
+		name     string
+		status   int
+		encoding []string // Content-Encoding のヘッダ (1 要素が 1 行)
+		body     string
+		calls    int
+		code     int    // コマンドの終了コード
+		out      string // 標準出力か標準エラーに含む文
+		unknown  bool
+	}{
+		{"gzip 1 段の拒否", 503, []string{"gzip"}, gz(dead), 3, 2, "(503 deadlock)", false},
+		{"名前が大文字の GZIP 1 段の拒否", 503, []string{"GZIP"}, gz(dead), 3, 2, "(503 deadlock)", false},
+		{"gzip の後ろに br を重ねた拒否 (ヘッダ 2 行)", 503, []string{"gzip", "br"}, gz(dead), 3, 2, "(503 deadlock)", true},
+		{"gzip を 2 行の拒否", 503, []string{"gzip", "gzip"}, gz(dead), 3, 2, "(503 deadlock)", true},
+		{"gzip, br を 1 行に書いた拒否", 503, []string{"gzip, br"}, gz(dead), 3, 2, "503", true},
+		{"identity の拒否", 503, []string{"identity"}, dead, 3, 2, "(503 deadlock)", true},
+		{"空の Content-Encoding の拒否", 503, []string{""}, dead, 3, 2, "(503 deadlock)", true},
+		{"gzip の頭が壊れた拒否", 503, []string{"gzip"}, "\x1f\x8b" + dead, 3, 2, "503", true},
+		{"gzip の検査の値が違う拒否", 503, []string{"gzip"}, gz(dead)[:len(gz(dead))-8] + "\x00\x00\x00\x00" + gz(dead)[len(gz(dead))-4:], 3, 2, "(503 deadlock)", true},
+		{"gzip 1 段の成功", 201, []string{"gzip"}, gz(ok), 1, 0, "N-0003", false},
+		{"gzip の後ろに br を重ねた成功", 201, []string{"gzip", "br"}, gz(ok), 3, 2, "gzip, br", true},
+		{"gzip 1 段の 409 の文", 409, []string{"gzip"}, gz(`{"error":"版が違う","code":"conflict","details":{}}`), 1, 2, "版が違う (409 conflict)", false},
+		{"gzip を重ねた 409 の文 (origin/main と同じに先頭の gzip を解いて出す)", 409, []string{"gzip", "br"}, gz(`{"error":"版が違う","code":"conflict","details":{}}`), 1, 2, "版が違う (409 conflict)", false},
+	} {
+		calls := 0
+		accept := map[string]bool{}
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			calls++
+			accept[req.Header.Get("Accept-Encoding")] = true
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.Header()["Content-Encoding"] = c.encoding
+			w.WriteHeader(c.status)
+			io.WriteString(w, c.body)
+		}))
+		r := runWith(map[string]string{"ISSUEHUB_URL": srv.URL, "ISSUEHUB_TOKEN": "ih_test"}, "notes", "add", "sample", "# メモ")
+		srv.Close()
+		if r.code != c.code || calls != c.calls || !strings.Contains(r.stdout+r.stderr, c.out) {
+			t.Errorf("%s: %+v (%d 回送った)", c.name, r, calls)
+			continue
+		}
+		if got := strings.Contains(r.stderr, "入っているかもしれない"); got != c.unknown {
+			t.Errorf("%s: 入ったか分からない案内 = %v: %s", c.name, got, r.stderr)
+		}
+		if len(accept) != 1 || !accept["gzip"] {
+			t.Errorf("%s: Accept-Encoding = %v", c.name, accept)
+		}
+	}
+}
+
+// ヘッダで拒否の候補から外れる 503 と、本文が拒否から外れた 503 は、本文の終わりを待たずに試行を終える
+// (誤りの文を読んだら次へ進む)。代理が JSON の後ろの送信を止めても、クライアントの期限まで待たない。
+func TestWrite503DoesNotWaitForBodyEnd(t *testing.T) {
+	prev := postRetryWait
+	postRetryWait = 0
+	defer func() { postRetryWait = prev }()
+	for _, c := range []struct {
+		name  string
+		ctype string
+		body  string
+	}{
+		{"Content-Type の違う 503", "text/plain", `{"error":"代理が止めた","code":"unavailable"}`},
+		{"本文が拒否から外れた 503", "application/json; charset=utf-8", `{"error":"代理が止めた","code":"unavailable"}`},
+	} {
+		done := make(chan struct{})
+		calls := 0
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			calls++
+			w.Header().Set("Content-Type", c.ctype)
+			w.WriteHeader(503)
+			io.WriteString(w, c.body)
+			w.(http.Flusher).Flush()
+			select {
+			case <-done:
+			case <-req.Context().Done():
+			}
+		}))
+		start := time.Now()
+		r := runWith(map[string]string{"ISSUEHUB_URL": srv.URL, "ISSUEHUB_TOKEN": "ih_test"}, "notes", "add", "sample", "# メモ")
+		elapsed := time.Since(start)
+		close(done)
+		srv.Close()
+		if elapsed > 10*time.Second || calls != 3 || !strings.Contains(r.stderr, "代理が止めた (503 unavailable)") || !strings.Contains(r.stderr, "入っているかもしれない") {
+			t.Errorf("%s: %v かかった・%d 回送った: %+v", c.name, elapsed, calls, r)
+		}
+	}
+}
+
+// 検査を通る台帳 (V-001 の行に実施記録の列が無く、手順が 1 つ残る) で records step --ok を流すと、サーバは昇格が書く列の
+// 無いことを 422 で返す。コマンドは 1 回で止め、行 ID と足りない列を出し、入ったか分からない案内を付けない。版は変わらない。
+func TestWriteStepOnShortLedgerRowStopsAt422(t *testing.T) {
+	vars := map[string]string{"ISSUEHUB_DATABASE_URL": dbtest.URL(t), "ISSUEHUB_BACKUP_DIR": t.TempDir()}
+	if r := runWith(vars, "migrate"); r.code != 0 {
+		t.Fatalf("migrate = %+v", r)
+	}
+	repo, sha := gitRepo(t, filepath.Join("..", "..", "internal", "store", "testdata"))
+	if r := runWith(vars, "projects", "import", "sample", repo, sha); r.code != 0 {
+		t.Fatalf("import = %+v", r)
+	}
+	r := runWith(vars, "tokens", "create", "--project", "sample", "--scope", "write", "--name", "t/cli")
+	if r.code != 0 {
+		t.Fatalf("tokens create (code %d)", r.code)
+	}
+	token := strings.TrimSpace(r.stdout)
+	ctx := context.Background()
+	st, err := store.Open(ctx, vars["ISSUEHUB_DATABASE_URL"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	who, err := st.Authenticate(ctx, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	short := "# 検証台帳\n\n| ID | 内容 | 担当 | 期限 / トリガー | 状態 | 実施記録 |\n|---|---|---|---|---|---|\n| V-001 | 動作確認 | 担当 | 2026-12-31 | 未 |\n\n## 手順\n\n### V-001\n\n- [ ] 開く → 出る\n"
+	if _, err := st.Submit(ctx, "sample", store.WriteMeta{Who: who, Channel: "api", Fingerprint: strings.Repeat("0", 64)},
+		store.ChangesetInput{Changes: []store.Change{{Op: "update", ID: "V", Body: &short}}}); err != nil {
+		t.Fatalf("列の足りない台帳を入れられない: %v", err)
+	}
+	p, err := st.GetProject(ctx, "sample")
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	inner := api.New(st, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		calls++
+		inner.ServeHTTP(w, req)
+	}))
+	defer srv.Close()
+	r = runWith(map[string]string{"ISSUEHUB_URL": srv.URL, "ISSUEHUB_TOKEN": token}, "records", "step", "sample", "V", "V-001", "1", "--ok")
+	want := "検証台帳 V-001: 手順がすべて OK なので 済み に上げるが、実施記録の列 (6 列目) が無い (行に列を足す)"
+	if r.code != 2 || calls != 1 || !strings.Contains(r.stderr, "(422 check_failed)") || !strings.Contains(r.stderr, want) || strings.Contains(r.stderr, "入っているかもしれない") {
+		t.Errorf("step: %+v (%d 回送った)", r, calls)
+	}
+	if q, err := st.GetProject(ctx, "sample"); err != nil || q.Version != p.Version {
+		t.Errorf("版が変わった: %d → %d (%v)", p.Version, q.Version, err)
 	}
 }
 
