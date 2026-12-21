@@ -120,3 +120,12 @@
 - 流していないもの: DB を使う試験（`ISSUEHUB_TEST_DATABASE_URL` を設定していない）、core の全体の `-race`
 
 NEEDS WORK
+
+## 対応
+
+取り込む側（Claude Code）が書く。上の判定と指摘は書き換えない。見送りなし（N1・N2 も直した）。
+
+- B1: 直した（56af8fe・試験 d800386）。成功の応答（200・201）では、`Content-Encoding` の値を `,` で分けた項目のうち identity と空でないものが、`decodeBody` が解いた先頭の gzip 1 つだけか 1 つも無いときを、符号化なしと同じに読む（`plainAfterDecode`）。中身は `checkResult` が照らす。拒否の判定（`exact` と `RefusalCandidate`）は厳しいまま。`TestWriteContentEncoding` に、identity・空の値・`IDENTITY, ` の 1 行・gzip の後ろに identity（どれも 1 回で成功）と、identity の後ろに gzip（先頭が gzip でないので解かず入ったか分からない）・gzip 2 行（入ったか分からない）を足した。直す前の版（aa99b82）で前の 4 件が落ちることを確かめた
+- N1: 直した。`readRefusal` は、本文が拒否の本文とバイト列で同じところまで届いた後、終わりを `refusalGrace`（2 秒）だけ待ち、来なければ拒否と認めない（入ったか分からない側）。待ち切れなかったときは、待っている読み取りと重ねて読まないよう、誤りの文は読んだ本文だけから出す（本文は postOnce の defer で閉じ、読み取りの goroutine はそこで終わる）。`TestWrite503DoesNotWaitForBodyEnd` に「拒否の本文の後ろで終わらない 503」を足した
+- N2: 直した。`TestWriteContentEncodingOverHTTP2` が TLS と HTTP/2 の偽のサーバ（`EnableHTTP2`・`StartTLS`・`req.ProtoMajor == 2` を確かめる）で、gzip 1 段の拒否は拒否・gzip と br を重ねた拒否は入ったか分からない側になることを固定する
+- origin/main との比べ（R-new33 の総ざらい (3) に足す）: 201 の成功を identity・空の値・gzip の後ろに identity で返すと、どれも origin/main と同じ（終了コード 0・1 回）。503 の拒否を identity・空の値・gzip の後ろに identity で返すと、案内が付く（R-new31 からの「Content-Encoding のヘッダが残る拒否は拒否と認めない」のとおり。確かめる案内が余分に出るだけ）。201 の成功を gzip と br の 2 行で返すと「解けない」の入ったか分からない失敗になるのは、R-new33 の B1 の「書き込みの応答では展開前の値の数と内容を照らす」のとおりで、origin/main と違う（gzip を 1 段解いただけの本文を成功と読まない）
