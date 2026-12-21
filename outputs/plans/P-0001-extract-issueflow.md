@@ -277,6 +277,7 @@
 | レビュー | R-new30-extract-issueflow-plan-review | 生成 |
 | レビュー | R-new31-extract-issueflow-code-review | 生成 |
 | レビュー | R-new31-extract-issueflow-plan-review | 生成 |
+| レビュー | R-new32-extract-issueflow-code-review | 生成 |
 | レビュー | R-new32-extract-issueflow-plan-review | 生成 |
 | レビュー | R-new33-extract-issueflow-plan-review | 生成 |
 | レビュー | R-new34-extract-issueflow-plan-review | 生成 |
@@ -1533,6 +1534,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 2026-12-21 | 同じ修正の Codex のコードレビュー 9 回目（R-new29-extract-issueflow-code-review）は NEEDS WORK。B1 を直し、N1 の試験を足した。B1: コマンドの書き込みは、503 を断られた失敗にする前に本文を上限（8 MiB）まで終わりまで読み、application/json で、本文全体が JSON のオブジェクト 1 つ（余りなし）で、欄が error・code・details だけ（同じ欄 2 つ・綴りの違う欄なし）で、error と code が文字列のときだけ issuehub の誤りの形とみる。同じ仲間の総ざらい（R-new29 の「対応」の表）で、成功の応答の本文も同じ読み方（最上位の同じ欄・綴りの違い・大きすぎる本文を入ったか分からない失敗にする）にし、サーバの返さない 2xx（202・204 など）も入ったか分からない失敗にした。成功の応答の Content-Type と created の中の同じ key は、上の人の決定（2026-12-16・応答の取り違えの検出の打ち止め）の範囲なので直さず、I-new-cli-success-response-strict に起票した。I-new-cli-proxy-503-unknown-note は F-0066 の、I-new-ledger-header-row-read は F-0091 の起票の対応に入れた（どちらもこの PR で直し、PR の行を確かめて閉じる） | B1 は代理などの壊れた 503 で確かめる案内が消え、流し直しで二重に登録しうるため。起票の 2 本は中身がこの PR の直しで片付いたので、同じ PR を待つフローに載せる |
 | 2026-12-21 | 人の決定（2026-12-21）: 同じ修正の Codex のコードレビュー 10 回目（R-new31-extract-issueflow-code-review・NEEDS WORK）の B1（503 の拒否の判定が details の欠け・不正な UTF-8・複数の Content-Type を通す）は、今の作り（issuehub が断った 503 を応答の本文から見分ける）のまま、指摘の条件を足して直し、11 回目に出す | 本文から見分ける作りをやめる（503 をすべて入ったか分からない失敗にする）と、サーバが止まるところ・デッドロックの度に確かめる案内が出る。条件はサーバの誤りの生成と公開のスキーマから引けば決まる |
 | 2026-12-21 | 同じ修正の Codex のコードレビュー 10 回目（R-new31-extract-issueflow-code-review）の B1・B2・N1 を直した（見送りなし）。B1: issuehub の返す 503 を `store.Refusals` の 3 つにまとめ、コマンドが断られた失敗とみるのは、その誤りを `internal/api` の `fail` で書いた応答と一字一句同じとき（Content-Type のヘッダが 1 つで同じ値・Content-Encoding なし・本文がバイト列で同じ）だけにした（`api.IsRefusal`）。誤りの文の表示は別の条件（origin/main と同じ）にした。B2: 上限 8 MiB で読むのは成功の応答と 503 だけにし、ほかの状態の誤りは上限を掛けずに文・code・details を出す。N1: 不正な成功の応答だけを返す試験にした。総ざらいと origin/main との状態ごとの比べは R-new31 の「対応」 | B1 はサーバの書く形から引けば条件が 1 つに決まり、サーバ側の試験で厳しすぎる回帰も見つけられる。B2 は大きな記録の base_conflict で読み直す案内が消えるため |
+| 2026-12-21 | 同じ修正の Claude Code の途中のコードレビュー（R-new32-extract-issueflow-code-review）は APPROVE。NICE-TO-HAVE の 2 件（503 を書く所の試験を書き方によらず数える・gzip を解いた拒否の 503 の扱いを説明と試験に書く）を取り込んだ（見送りなし） | どちらも試験と説明だけで、挙動は変えない |
 
 ## 進捗
 
