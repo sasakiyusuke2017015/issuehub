@@ -21,4 +21,4 @@
 | 起票 | 条件 | 理由 | 確認 |
 |---|---|---|---|
 | I-0073 |  | 起票 |  |
-| I-new-cli-proxy-503-unknown-note |  | issuehub の誤りの形の shutting_down・deadlock の 503 だけを断られた失敗にする直し（Codex のコードレビュー 8 回目の B2・9 回目の B1） |  |
+| I-0143 |  | issuehub の誤りの形の shutting_down・deadlock の 503 だけを断られた失敗にする直し（Codex のコードレビュー 8 回目の B2・9 回目の B1） |  |
