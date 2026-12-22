@@ -24,6 +24,7 @@
 | レビュー | R-new15-issuehub-deploy-backup-review | 生成 |
 | レビュー | R-new16-issuehub-deploy-backup-review | 生成 |
 | レビュー | R-new17-issuehub-deploy-backup-review | 生成 |
+| レビュー | R-new18-issuehub-deploy-backup-review | 生成 |
 | レビュー | R-new2-issuehub-deploy-backup-review | 生成 |
 | レビュー | R-new3-issuehub-deploy-backup-review | 生成 |
 | レビュー | R-new4-issuehub-deploy-backup-review | 生成 |
