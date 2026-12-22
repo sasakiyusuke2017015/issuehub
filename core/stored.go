@@ -88,16 +88,25 @@ func blankHeaderValue(text, key string) string {
 	return d.String()
 }
 
-// blankMergedRef は進捗表の `統合` 行の参照を空にする。行が sync の書く形でなければ何もしない (空にして戻すと元に戻る行だけを空にする)。
+// blankMergedRef は進捗表の `統合` 行の参照を空にする。行は書き出す側 (writeMergeRefs) と同じ progressRowIndex で探す
+// (## 進捗 の最初の表で ID が 1 つだけの行。節の中の別の表の同じ ID の行は数えず、触らない)。行が sync の書く形でなければ
+// 何もしない (空にして戻すと元に戻る行だけを空にする)。
 func blankMergedRef(text string, row ProgressRow) string {
-	next, err := setTableCell(text, "## 進捗", 1, row.ID, 4, "")
-	if err != nil {
+	d := newLineDoc(text)
+	at, ok := progressRowIndex(d.lines)[row.ID]
+	if !ok {
 		return text
 	}
-	if back, err := setTableCell(next, "## 進捗", 1, row.ID, 4, row.Ref); err != nil || back != text {
+	original := d.lines[at]
+	if setRowCell(d, at, row.ID, planRefCol, "") != nil {
 		return text
 	}
-	return next
+	blanked := d.lines[at]
+	if setRowCell(d, at, row.ID, planRefCol, row.Ref) != nil || d.lines[at] != original {
+		return text
+	}
+	d.lines[at] = blanked
+	return d.String()
 }
 
 // stripRecord は記録 1 本から生成物を取り除く。plans は集まりの全 Plan を返す (`統合` 行の子を引くときだけ呼ぶ)。

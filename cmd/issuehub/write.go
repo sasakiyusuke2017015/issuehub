@@ -433,8 +433,9 @@ var refusalGrace = 2 * time.Second
 
 // readRefusal は 503 の本文を、拒否の本文のどれかの先頭の部分である間だけ読む。拒否の本文と同じところで終われば refused。
 // 拒否の本文から外れた時点で読むのを止めるので、読む量は拒否の本文の長さ + 1 回の読み取りの分まで (本文の終わりを待たない)。
-// 拒否の本文と同じところまで届いたら、終わりを refusalGrace だけ待ち、来なければ拒否と認めない。rest は誤りの文に読ませる
-// 続き (終わりを待ち切れなかったときは、待っている読み取りと重ねて読まないよう空)。
+// 読んだ分が JSON の値として閉じたら (誤りの文と code はもう読める)、残りの一致と本文の終わりを合わせて refusalGrace だけ待ち、
+// 来なければ拒否と認めない (JSON の後ろの改行や本文の終わりを代理が送らずに止めても、クライアントの期限まで待たない)。
+// rest は誤りの文に読ませる続き (待ち切れなかったときは、待っている読み取りと重ねて読まないよう空)。
 func readRefusal(status int, body io.Reader) (raw []byte, refused bool, rest io.Reader) {
 	buf := make([]byte, 512)
 	for {
@@ -448,31 +449,42 @@ func readRefusal(status int, body io.Reader) (raw []byte, refused bool, rest io.
 			return raw, exact, body
 		case err != nil:
 			return raw, false, body
-		case exact:
-			return endsWithin(raw, body, refusalGrace)
+		case exact || json.Valid(raw):
+			return endsWithin(status, raw, body, refusalGrace)
 		}
 	}
 }
 
-// endsWithin は、raw (拒否の本文と同じ) の後ろで body が wait のうちに終わるかを見る。終われば拒否。
-func endsWithin(raw []byte, body io.Reader, wait time.Duration) ([]byte, bool, io.Reader) {
+// endsWithin は、raw (拒否の本文の先頭の部分) の続きを読み、wait のうちに拒否の本文と同じところで本文が終わるかを見る。
+// 終われば拒否。続きが拒否の本文から外れた・読み取りの誤り・wait を過ぎたら拒否と認めない。
+func endsWithin(status int, raw []byte, body io.Reader, wait time.Duration) ([]byte, bool, io.Reader) {
 	type read struct {
-		b   []byte
-		err error
+		raw     []byte
+		refused bool
 	}
 	ch := make(chan read, 1)
 	go func() {
-		b := make([]byte, 1)
-		n, err := io.ReadFull(body, b)
-		ch <- read{b[:n], err}
+		got := append([]byte(nil), raw...)
+		buf := make([]byte, 512)
+		for {
+			n, err := body.Read(buf)
+			got = append(got, buf[:n]...)
+			prefix, exact := api.RefusalPrefix(status, got)
+			switch {
+			case !prefix || (err != nil && err != io.EOF):
+				ch <- read{got, false}
+				return
+			case err == io.EOF:
+				ch <- read{got, exact}
+				return
+			}
+		}
 	}()
 	t := time.NewTimer(wait)
 	defer t.Stop()
 	select {
 	case r := <-ch:
-		raw = append(raw, r.b...)
-		refused := len(r.b) == 0 && r.err == io.EOF
-		return raw, refused, body
+		return r.raw, r.refused, body
 	case <-t.C:
 		// 読み取りは本文を閉じる (postOnce の defer) まで待つ。続きは読まない
 		return raw, false, strings.NewReader("")
