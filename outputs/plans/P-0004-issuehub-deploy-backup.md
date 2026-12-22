@@ -20,6 +20,7 @@
 | レビュー | R-new11-issuehub-deploy-backup-review | 生成 |
 | レビュー | R-new12-issuehub-deploy-backup-review | 生成 |
 | レビュー | R-new13-issuehub-deploy-backup-review | 生成 |
+| レビュー | R-new14-issuehub-deploy-backup-review | 生成 |
 | レビュー | R-new2-issuehub-deploy-backup-review | 生成 |
 | レビュー | R-new3-issuehub-deploy-backup-review | 生成 |
 | レビュー | R-new4-issuehub-deploy-backup-review | 生成 |
@@ -342,12 +343,13 @@ stg の issuehub を Gitea の OAuth2 のアプリとして登録し（リダイ
 | 2026-12-22 | Claude Code の計画レビュー 8 回目（R-new11-issuehub-deploy-backup-review。対象版 1b462fe6・NEEDS WORK）の B1・B2 と N1〜N3 を取り込んだ（見送りなし）。B1: 5 が終了コード 0 で許しの行が無いときも、止めてから `backups unchanged` で行き先を決め、`.env` を前の版に戻してからやり直す。B2: `restore-snapshot` の条件を「記録を直接入れるコマンドの条件」にして `projects import` にも当てた。N1〜N3: 5 の流し直しの前の確かめ・ロックの名前での出し分け・ロックの順の約束・`restore-snapshot` の「DB の版と違う」の行き先 | B1 は、`.env` を新しい版のまま 1 に戻ると、手順 2 の復元点が許しの条件で必ず失敗するため。B2 は、記録を DB に直接入れる経路が `restore-snapshot` のほかに `projects import` もあるため。仕組みは足さず、今ある条件を当てる範囲を広げた |
 | 2026-12-22 | Claude Code の計画レビュー 9 回目（R-new12-issuehub-deploy-backup-review。対象版 ce323e39・NEEDS WORK）の B1 と N3・N4 を取り込み、N1・N2 は見送って起票した（I-new-p0001-reimport-order-after-permit・I-new-upgrade-step5-no-permit-rerun）。B1: 検証 1d の 5 行目と 2a の 11 行目の期待に「起動の許しを書いた」の行を足した（行の数と番号は変えない）。N3: 2 が起動の許しの違いで失敗したときの行き先。N4: 接頭辞のロックを排他で持つ側はほかのロックを待たない | B1 は、`projects check --all` の最後の行を変えたのに、その行を期待に書いた検証が前のままだったため。N1 は P-0004 の環境で使わない手順で、N2 は今の文が安全側なので、条件を足す箇所を少なくする方針で見送った |
 | 2026-12-22 | Claude Code の計画レビュー 10 回目（R-new13-issuehub-deploy-backup-review。対象版 ae45a763・APPROVE）の N1・N2 を取り込んだ（見送りなし）。N1: 2 が起動の許しの違いで失敗したら、前の回の 2 の復元点で `backups unchanged` を流して行き先を決める。`projects check --all` は自分の知らない適用済みの migration がある DB に許しを書かない。N2: 接頭辞のロックを持つ側が待たないロックを名指しし、キーのロックは除く | N1 は、R-new12 の N3 の取り込みで足した書き直しが `backups unchanged` の確かめを通らず、新しい版の migration だけが当たった DB で前の版が許しを書けたため。N2 は P-0003 の gc がキーのロックを待つ決まりと食い違ったため。APPROVE の後に変えたので計画レビューを取り直す |
+| 2026-12-22 | Claude Code の計画レビュー 11 回目（R-new14-issuehub-deploy-backup-review。対象版 4c02cfd9・APPROVE）の N1・N2 は見送って起票した（I-new-upgrade-step2-permit-mismatch-exits・I-new-check-all-unknown-migration-output）。本文は変えない | どちらも DB を変えず誤った起動も起きない安全側で、PR 6 の README と実装の 7 で決められるため。本文を変えると計画レビューを取り直すことになり、往復が収束しないため |
 
 ## 進捗
 
 | 種類 | ID | 内容 | 状態 | 参照 |
 |---|---|---|---|---|
-| 計画 | 計画 | 計画レビュー（P-0001 から PR 6 を切り出し、置き場の決めごとと I-0149 の当て方を足した版） | レビュー待ち | Claude Code NEEDS WORK（R-new-issuehub-deploy-backup-review） · Claude Code APPROVE（R-new2-issuehub-deploy-backup-review） · Claude Code APPROVE（R-new4-issuehub-deploy-backup-review） · Codex NEEDS WORK（R-new3-issuehub-deploy-backup-review） · Claude Code NEEDS WORK（R-new5-issuehub-deploy-backup-review） · Claude Code APPROVE（R-new6-issuehub-deploy-backup-review） · Codex NEEDS WORK（R-new7-issuehub-deploy-backup-review） · Claude Code NEEDS WORK（R-new8-issuehub-deploy-backup-review） · Claude Code APPROVE（R-new9-issuehub-deploy-backup-review） · Codex NEEDS WORK（R-new10-issuehub-deploy-backup-review） · Claude Code NEEDS WORK（R-new11-issuehub-deploy-backup-review） · Claude Code NEEDS WORK（R-new12-issuehub-deploy-backup-review） · Claude Code APPROVE（R-new13-issuehub-deploy-backup-review） |
+| 計画 | 計画 | 計画レビュー（P-0001 から PR 6 を切り出し、置き場の決めごとと I-0149 の当て方を足した版） | レビュー待ち | Claude Code NEEDS WORK（R-new-issuehub-deploy-backup-review） · Claude Code APPROVE（R-new2-issuehub-deploy-backup-review） · Claude Code APPROVE（R-new4-issuehub-deploy-backup-review） · Codex NEEDS WORK（R-new3-issuehub-deploy-backup-review） · Claude Code NEEDS WORK（R-new5-issuehub-deploy-backup-review） · Claude Code APPROVE（R-new6-issuehub-deploy-backup-review） · Codex NEEDS WORK（R-new7-issuehub-deploy-backup-review） · Claude Code NEEDS WORK（R-new8-issuehub-deploy-backup-review） · Claude Code APPROVE（R-new9-issuehub-deploy-backup-review） · Codex NEEDS WORK（R-new10-issuehub-deploy-backup-review） · Claude Code NEEDS WORK（R-new11-issuehub-deploy-backup-review） · Claude Code NEEDS WORK（R-new12-issuehub-deploy-backup-review） · Claude Code APPROVE（R-new13-issuehub-deploy-backup-review） · Claude Code APPROVE（R-new14-issuehub-deploy-backup-review） |
 | PR | PR 6 | Dockerfile・compose・migrate・README・コマンドのバイナリを配る口・バックアップと復元・版を上げる手順・書き出しの写し・image の push・stg に立てる（issuehub のリポジトリ） | 未着手 | — · 人の確認: migration を含み、stg サーバ（共有環境）に新しい compose を立てる |
 | 検証 | 検証 1d | 開発 PC で、バックアップと復元と、写しだけからの復元を確かめる（検証 1c の後） | 未 | 笹木さん・2026-12-26 |
 | 検証 | 検証 2a | stg サーバで、起動・メモリ・取り込みの予行・速さ・バックアップ・版を上げる手順を確かめる（PR 6 の後） | 未 | 笹木さん・2027-01-08 |
