@@ -2,7 +2,7 @@
 
 | 項目 | 値 |
 |---|---|
-| ステータス | 📝 計画作成中 |
+| ステータス | 🔵 計画レビュー待ち |
 | 作成日時 | 2026-12-08 21:58 JST |
 | 担当 | Claude Code + 笹木さん |
 | ブランチ | 計画は `docs/issuehub-deploy-backup`・PR 6 は `feature/issuehub-deploy-backup-pr-6`（issuehub のリポジトリ） |
@@ -16,6 +16,7 @@
 | 分岐元 | P-0001 / PR 6 | デプロイ・バックアップと復元・書き出しの写しの設計・PR 6・検証 1d・2a・2b を切り出した |
 | 派生先 | I-new-issuehub-own-records-cutover | 生成 |
 | レビュー | R-new-issuehub-deploy-backup-review | 生成 |
+| レビュー | R-new2-issuehub-deploy-backup-review | 生成 |
 | 回収 | I-0149 | 生成 · F-0001 |
 
 ## 目的
@@ -260,13 +261,14 @@ stg の issuehub を Gitea の OAuth2 のアプリとして登録し（リダイ
 | 2026-12-22 | 起票 I-0149 をこの Plan で扱う。I-0149 のフロー F-0151 を F-0001 へ吸収し、F-0001 に完了条件 c5（この Plan の PR 6 と検証 1d・2a）を足した | この Plan は F-0001 の PR 6 の行を切り出した子で、実装の持ち主のフローは F-0001 の 1 本だけにする（規約の「フロー（F）」）。I-0149 の 4 つの穴（凍結の控え・5MiB を超える台帳・前の版のバックアップ・起動の前の検査だけが落ちたとき）は、前の版の読みのデータが stg とバックアップに生まれないこと・同じ版だけの復元・版を上げる手順で塞ぐ（「版を上げる手順と起動の前の確かめ」） |
 | 2026-12-22 | issuehub のリポジトリ自身の記録を issuehub へ移すことは、この Plan の検証に含めず、起票 I-new-issuehub-own-records-cutover で扱う | 取り込みだけでなく、このリポジトリの規約・コマンドの手順・`outputs/` をやめる切り替えが要り、P-0002 の ai_edu の切り替えと同じ大きさになる。この Plan の検証の行に載せると、PR 6 の完了がその切り替えを待つ |
 | 2026-12-22 | Claude Code の途中の計画レビュー（R-new-issuehub-deploy-backup-review・NEEDS WORK）の B1・B2 と N3〜N5・N6 の後半を取り込んだ。B1: `migrate` の導出の作り直しは検査をせず終了コード 0 で終わり（検査は版を上げる手順の 5 だけ）、作り直しと控えの更新は 1 つのトランザクションにし、手順の 4 が失敗したときの行き先を足した。B2: 誤りのあるプロジェクトが凍結中なら書き込みで直せないものとして扱う（版の上げは前の版に戻す。凍結は直すために解かない）。N6 の前半（P-0001 から起票へのリンク）は承認済みの P-0001 の本文を変えるので見送り、I-new-p0001-own-records-link に起票した。N1（F-0001 の I-0149 の行の `確認`）と N2（論点の決定）は人の操作 | B1 は 4 が止まると 5 の分岐に届かず、B2 は P-0002 の戻し方が `ai-edu` を凍結したまま残すので実際に起きる。凍結を解いて直す形は、P-0001 の計画レビューで控えと戻し漏れが何度も差し戻された形なので採らない |
+| 2026-12-22 | Claude Code の途中の計画レビュー 2 回目（R-new2-issuehub-deploy-backup-review。対象版 9a328bf9）は APPROVE。NICE-TO-HAVE の 3 件は見送って起票した: I-new-migrate-lock-before-apply（migration を当てる前にも「動いている」のロックを試す）・I-new-upgrade-fixability-before-start（5 の誤りが直せるかを起こす前に決める）・I-new-frozen-project-reading-change（検査を厳しくする版と凍結中のプロジェクト） | APPROVE の後に Plan の本文を変えず、Codex の計画レビューに出す版の本文を 9a328bf9 のままにするため。どれも PR 6 の実装の前に取り込める |
 | 2026-12-22 | image の版は、ビルドした commit の sha の先頭 8 桁にする | ai_edu の image と同じ形で、`backups restore` が照らす版と Registry のタグが 1 つに決まる。`dev` の版のバイナリは開発 PC の検証でも使わない |
 
 ## 進捗
 
 | 種類 | ID | 内容 | 状態 | 参照 |
 |---|---|---|---|---|
-| 計画 | 計画 | 計画レビュー（P-0001 から PR 6 を切り出し、置き場の決めごとと I-0149 の当て方を足した版） | 作成中 | Claude Code NEEDS WORK（R-new-issuehub-deploy-backup-review） |
+| 計画 | 計画 | 計画レビュー（P-0001 から PR 6 を切り出し、置き場の決めごとと I-0149 の当て方を足した版） | レビュー待ち | Claude Code NEEDS WORK（R-new-issuehub-deploy-backup-review） · Claude Code APPROVE（R-new2-issuehub-deploy-backup-review） |
 | PR | PR 6 | Dockerfile・compose・migrate・README・コマンドのバイナリを配る口・バックアップと復元・版を上げる手順・書き出しの写し・image の push・stg に立てる（issuehub のリポジトリ） | 未着手 | — · 人の確認: migration を含み、stg サーバ（共有環境）に新しい compose を立てる |
 | 検証 | 検証 1d | 開発 PC で、バックアップと復元と、写しだけからの復元を確かめる（検証 1c の後） | 未 | 笹木さん・2026-12-26 |
 | 検証 | 検証 2a | stg サーバで、起動・メモリ・取り込みの予行・速さ・バックアップ・版を上げる手順を確かめる（PR 6 の後） | 未 | 笹木さん・2027-01-08 |
