@@ -17,6 +17,7 @@
 | 派生先 | I-new-issuehub-own-records-cutover | 生成 |
 | レビュー | R-new-issuehub-deploy-backup-review | 生成 |
 | レビュー | R-new2-issuehub-deploy-backup-review | 生成 |
+| レビュー | R-new4-issuehub-deploy-backup-review | 生成 |
 | 回収 | I-0149 | 生成 · F-0001 |
 
 ## 目的
@@ -265,12 +266,13 @@ stg の issuehub を Gitea の OAuth2 のアプリとして登録し（リダイ
 | 2026-12-22 | Claude Code の途中の計画レビュー 2 回目（R-new2-issuehub-deploy-backup-review。対象版 9a328bf9）は APPROVE。NICE-TO-HAVE の 3 件は見送って起票した: I-new-migrate-lock-before-apply（migration を当てる前にも「動いている」のロックを試す）・I-new-upgrade-fixability-before-start（5 の誤りが直せるかを起こす前に決める）・I-new-frozen-project-reading-change（検査を厳しくする版と凍結中のプロジェクト） | APPROVE の後に Plan の本文を変えず、Codex の計画レビューに出す版の本文を 9a328bf9 のままにするため。どれも PR 6 の実装の前に取り込める |
 | 2026-12-22 | image の版は、ビルドした commit の sha の先頭 8 桁にする | ai_edu の image と同じ形で、`backups restore` が照らす版と Registry のタグが 1 つに決まる。`dev` の版のバイナリは開発 PC の検証でも使わない |
 | 2026-12-22 | 人の決定 D99 = a: 論点 1〜5 をすべて推奨の a で決めた（1 接頭辞のロック・2 issuehub の compose に stg 用の nginx・3 `serve` の中の定時の処理・4 読みの版を DB に控えて `migrate` が作り直し、復元は同じ版だけ・`projects check --all` を手順に置く・5 prod には立てず stg の 1 つで運用）。本文を決めた側にそろえた: バックアップの守り方と毎日の実行の担い手（「バックアップと復元」）・入口の前置き `proxy`（`issuehub-proxy`）と stg での `issuehub` のポートを `127.0.0.1` にだけ開くこと（「image と置き場」・実装計画の 9）・実装計画の 5・6・13 と着手の条件・検証 2a の前提と 1・2・8 行目のコンテナに `issuehub-proxy` を足した（行の数と番号は変えない）。証明書の出どころと前置きの本文の上限・時間切れの値は、PR 6 で stg に立てる前に人が決める | 理由は論点の表の各行のとおり（推奨の理由） |
+| 2026-12-22 | Claude Code の計画レビュー 3 回目（R-new4-issuehub-deploy-backup-review。対象版 810e3e89）は APPROVE。NICE-TO-HAVE の 7 件は見送って起票した: I-new-verify-2a-cert-precondition（検証 2a・2b の前提を証明書の決定に合わせる）・I-new-proxy-memory-limit（前置きのメモリの上限の決め方）・I-new-proxy-healthcheck-and-resolve（前置きの health check と名前の引き方）・I-new-issuehub-port-bind-default（ポートを開くアドレスの既定）・I-new-backup-prefix-lock-timing（バックアップの接頭辞のロックの時期と種類）・I-new-p0003-gc-prefix-lock（P-0003 の論点 4 と gc のロック）・I-new-proxy-cert-client-trust（証明書をクライアントが信じられるか） | APPROVE の後に Plan の本文を変えず、Codex の計画レビューに出す版の本文を 810e3e89 のままにするため。どれも PR 6 の実装の前に取り込める（I-new-p0003-gc-prefix-lock は P-0003 の側） |
 
 ## 進捗
 
 | 種類 | ID | 内容 | 状態 | 参照 |
 |---|---|---|---|---|
-| 計画 | 計画 | 計画レビュー（P-0001 から PR 6 を切り出し、置き場の決めごとと I-0149 の当て方を足した版） | レビュー待ち | Claude Code NEEDS WORK（R-new-issuehub-deploy-backup-review） · Claude Code APPROVE（R-new2-issuehub-deploy-backup-review） |
+| 計画 | 計画 | 計画レビュー（P-0001 から PR 6 を切り出し、置き場の決めごとと I-0149 の当て方を足した版） | レビュー待ち | Claude Code NEEDS WORK（R-new-issuehub-deploy-backup-review） · Claude Code APPROVE（R-new2-issuehub-deploy-backup-review） · Claude Code APPROVE（R-new4-issuehub-deploy-backup-review） |
 | PR | PR 6 | Dockerfile・compose・migrate・README・コマンドのバイナリを配る口・バックアップと復元・版を上げる手順・書き出しの写し・image の push・stg に立てる（issuehub のリポジトリ） | 未着手 | — · 人の確認: migration を含み、stg サーバ（共有環境）に新しい compose を立てる |
 | 検証 | 検証 1d | 開発 PC で、バックアップと復元と、写しだけからの復元を確かめる（検証 1c の後） | 未 | 笹木さん・2026-12-26 |
 | 検証 | 検証 2a | stg サーバで、起動・メモリ・取り込みの予行・速さ・バックアップ・版を上げる手順を確かめる（PR 6 の後） | 未 | 笹木さん・2027-01-08 |
