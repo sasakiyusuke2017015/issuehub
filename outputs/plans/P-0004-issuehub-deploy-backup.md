@@ -20,6 +20,7 @@
 | レビュー | R-new3-issuehub-deploy-backup-review | 生成 |
 | レビュー | R-new4-issuehub-deploy-backup-review | 生成 |
 | レビュー | R-new5-issuehub-deploy-backup-review | 生成 |
+| レビュー | R-new6-issuehub-deploy-backup-review | 生成 |
 | 回収 | I-0149 | 生成 · F-0001 |
 
 ## 目的
@@ -310,12 +311,13 @@ stg の issuehub を Gitea の OAuth2 のアプリとして登録し（リダイ
 | 2026-12-22 | Claude Code の計画レビュー 3 回目（R-new4-issuehub-deploy-backup-review。対象版 810e3e89）は APPROVE。NICE-TO-HAVE の 7 件は見送って起票した: I-new-verify-2a-cert-precondition（検証 2a・2b の前提を証明書の決定に合わせる）・I-new-proxy-memory-limit（前置きのメモリの上限の決め方）・I-new-proxy-healthcheck-and-resolve（前置きの health check と名前の引き方）・I-new-issuehub-port-bind-default（ポートを開くアドレスの既定）・I-new-backup-prefix-lock-timing（バックアップの接頭辞のロックの時期と種類）・I-new-p0003-gc-prefix-lock（P-0003 の論点 4 と gc のロック）・I-new-proxy-cert-client-trust（証明書をクライアントが信じられるか） | APPROVE の後に Plan の本文を変えず、Codex の計画レビューに出す版の本文を 810e3e89 のままにするため。どれも PR 6 の実装の前に取り込める（I-new-p0003-gc-prefix-lock は P-0003 の側） |
 | 2026-12-22 | Codex の計画レビュー 1 回目（R-new3-issuehub-deploy-backup-review。対象版 810e3e89・NEEDS WORK）の B1〜B4 と N1〜N4 を取り込んだ（見送りなし）。B1: 版を上げる手順を「止める → 今の版の `backups create --offline` で復元点を取る → 版を変えて pull → migrate → check → 起こす」の順にし、戻すのはこの復元点にした（`migrate` の適用の前の dump は DB だけなので使わない）。B2: `migrate` は変えるものがあれば DB を変える前に「動いている」のロックを排他で取り、migration と作り直しが終わるまで持つ。4・5 が失敗したときの行き先は出力ではなく `backups unchanged`（`schema_migrations` と控えを復元点の manifest と照らす）で決め、確かめられないときと復元点の後に書かれたプロジェクトがあるときは止めたまま人が判断する。控えが定数と違う DB では `serve` が起動しない。B3: 5 が終了コード 1 なら新しい版を起こさず前の版に戻して直し、上げ直す。終了コード 2 は止めたまま検査を流し直す。同じ版の復元の後の所見は、所見のあるプロジェクトに所見を消す書き込みだけが通ること・直す人・通常の運用に戻る条件を書いた。B4: 「dump とキーを写す順」（snapshot の前に接頭辞のロックを共有で取り、後から増えた接頭辞も写す前に取る。写すキーが欠けたら manifest を書かずに失敗）と、gc の消すどの段もロックを試すことを書いた。N1〜N4 は検証 1d・2a・2b の書き方を直した（行の数と番号は変えない）。起票 I-new-backup-prefix-lock-timing・I-new-migrate-lock-before-apply・I-new-upgrade-fixability-before-start は、この取り込みで本文に入ったので役目を終えた（各起票の末尾に書いた） | 論点 1〜5 の決定（D99）は変えず、その中で順序と失敗の行き先を決めた。`backups unchanged` を足したのは、コミットの後・出力の前の切断で、出力から DB の状態を決められないため。新しい版を所見のあるデータで起こさないのは P-0001 の「入れてよい条件」のとおりで、前の版では新しい読みの所見が検査に掛からないので、記録ごとに分けて直せる |
 | 2026-12-22 | Claude Code の計画レビュー 4 回目（R-new5-issuehub-deploy-backup-review。対象版 b722c51e・NEEDS WORK）の B1 と N1〜N5 を取り込んだ（見送りなし）。B1: `restore-snapshot` の 5 で導出を戻す側の読みで作り、`projects check` と同じ検査を流して誤りがあれば入れたものをすべて戻して止まる。止まったら写しを取った版の image で戻してから版を上げる。N1: 5 が終了コード 1 のときの行き先に、止めたまま人が判断する分岐を書いた。N2: 「復元点の後に書かれたプロジェクト」に増えた・消えたプロジェクトを含め、版を進めない操作が戻すと失われることを書いた。N3: `serve` がロックの接続を失ったら止まる。N4: 検証 1d の 10 行目の時刻の比べ方。N5: `pre-migrate-` の dump も毎日の片付けで消える | B1 は、写しから戻したプロジェクトが同じ DB に入ると「同じ版が書いたデータ」の前提が崩れ、検査だけを厳しくした読みは生成物の照らし合わせで拾えないため。戻す入口のどれもが P-0001 の「入れてよい条件」の確かめを通るようにした |
+| 2026-12-22 | Claude Code の計画レビュー 5 回目（R-new6-issuehub-deploy-backup-review。対象版 def2aebb）は APPROVE。NICE-TO-HAVE の 2 件は見送って起票した: I-new-restore-snapshot-version-path（`restore-snapshot` が止まったときに、ほかのプロジェクトを持つサーバへ戻す行き先と写しの版が混ざるときの順）・I-new-verify-1d-pull-time-offset（一覧の時刻を時差つきで返すこと） | APPROVE の後に Plan の本文を変えず、Codex の計画レビュー 2 回目に出す版の本文を def2aebb のままにするため。どちらも PR 6 の実装の前に取り込める |
 
 ## 進捗
 
 | 種類 | ID | 内容 | 状態 | 参照 |
 |---|---|---|---|---|
-| 計画 | 計画 | 計画レビュー（P-0001 から PR 6 を切り出し、置き場の決めごとと I-0149 の当て方を足した版） | レビュー待ち | Claude Code NEEDS WORK（R-new-issuehub-deploy-backup-review） · Claude Code APPROVE（R-new2-issuehub-deploy-backup-review） · Claude Code APPROVE（R-new4-issuehub-deploy-backup-review） · Codex NEEDS WORK（R-new3-issuehub-deploy-backup-review） · Claude Code NEEDS WORK（R-new5-issuehub-deploy-backup-review） |
+| 計画 | 計画 | 計画レビュー（P-0001 から PR 6 を切り出し、置き場の決めごとと I-0149 の当て方を足した版） | レビュー待ち | Claude Code NEEDS WORK（R-new-issuehub-deploy-backup-review） · Claude Code APPROVE（R-new2-issuehub-deploy-backup-review） · Claude Code APPROVE（R-new4-issuehub-deploy-backup-review） · Codex NEEDS WORK（R-new3-issuehub-deploy-backup-review） · Claude Code NEEDS WORK（R-new5-issuehub-deploy-backup-review） · Claude Code APPROVE（R-new6-issuehub-deploy-backup-review） |
 | PR | PR 6 | Dockerfile・compose・migrate・README・コマンドのバイナリを配る口・バックアップと復元・版を上げる手順・書き出しの写し・image の push・stg に立てる（issuehub のリポジトリ） | 未着手 | — · 人の確認: migration を含み、stg サーバ（共有環境）に新しい compose を立てる |
 | 検証 | 検証 1d | 開発 PC で、バックアップと復元と、写しだけからの復元を確かめる（検証 1c の後） | 未 | 笹木さん・2026-12-26 |
 | 検証 | 検証 2a | stg サーバで、起動・メモリ・取り込みの予行・速さ・バックアップ・版を上げる手順を確かめる（PR 6 の後） | 未 | 笹木さん・2027-01-08 |
