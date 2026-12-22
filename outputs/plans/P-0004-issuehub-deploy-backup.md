@@ -21,6 +21,7 @@
 | レビュー | R-new4-issuehub-deploy-backup-review | 生成 |
 | レビュー | R-new5-issuehub-deploy-backup-review | 生成 |
 | レビュー | R-new6-issuehub-deploy-backup-review | 生成 |
+| レビュー | R-new7-issuehub-deploy-backup-review | 生成 |
 | 回収 | I-0149 | 生成 · F-0001 |
 
 ## 目的
