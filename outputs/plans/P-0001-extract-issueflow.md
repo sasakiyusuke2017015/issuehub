@@ -291,6 +291,7 @@
 | レビュー | R-new37-extract-issueflow-plan-review | 生成 |
 | レビュー | R-new38-extract-issueflow-code-review | 生成 |
 | レビュー | R-new38-extract-issueflow-plan-review | 生成 |
+| レビュー | R-new39-extract-issueflow-code-review | 生成 |
 | レビュー | R-new4-extract-issueflow-code-review | 生成 |
 | レビュー | R-new5-extract-issueflow-code-review | 生成 |
 | レビュー | R-new6-extract-issueflow-code-review | 生成 |
@@ -1546,6 +1547,7 @@ P-0394 の検証 1 のうちこの印を確かめる手順は、置き換えず�
 | 2026-12-21 | 同じ修正の Claude Code の途中のコードレビュー 2 本（R-new35-extract-issueflow-code-review・R-new36-extract-issueflow-code-review。対象版 6008501b）はどちらも APPROVE。NICE-TO-HAVE は見送って起票した: I-new-refusal-gzip-stall-wait（gzip の 503 が拒否の本文の後で止まると猶予が効かない）・I-new-refusal-grace-accept-test（猶予の内に終わった 503 を拒否と認める側の試験が無い） | どちらも正常な入力で誤らず、記録も壊さず、origin/main より悪くならない。APPROVE の後にコードを変えないため、次の Codex のレビューに出す版を 6008501b のままにする |
 | 2026-12-22 | 同じ修正の Codex のコードレビュー 12 回目（R-new37-extract-issueflow-code-review・NEEDS WORK）の B1・N1 を直した（見送りなし）。B1: 統合 行の参照の取り除きを、書き出す側と同じ「## 進捗 の最初の表で ID が 1 つだけの行」で探す。同じ仲間の総ざらいで、進捗表の行の操作（row・skip・due）と論点の決定も、読む側と同じ最初の表で行を探す形にした（参考の表に同じ ID があると正規の操作が 422 になっていた）。N1: 拒否の JSON が閉じた時点から、残りの一致と本文の終わりを同じ猶予の中で確かめる。総ざらいの表は R-new37 の対応 | B1 は正規の書式の生成物が改訂に残り、人が書いた所だけを正本にする決まりを満たさなかった。N1 は origin/main より待ちが長くなる退化なので見送らない |
 | 2026-12-22 | 同じ修正の Claude Code の途中のコードレビュー（R-new38-extract-issueflow-code-review。対象版 df1a0a1c）は APPROVE。NICE-TO-HAVE は見送って起票した: I-new-refusal-grace-comment（refusalGrace の説明が猶予の始まりを古い形で書く）・I-new-settablecell-test-only（setTableCell が試験だけから呼ばれる） | どちらも正常な入力で誤らず、記録も壊さず、origin/main より悪くならない。APPROVE の後にコードを変えないため、次の Codex のレビューに出す版を df1a0a1c のままにする |
+| 2026-12-22 | 同じ修正の Codex のコードレビュー 13 回目（R-new39-extract-issueflow-code-review。対象版 df1a0a1c）は APPROVE。これが別の製品による最後のコードレビューの APPROVE。NICE-TO-HAVE の 1 件は見送って起票した: I-new-writejson-stream-encode（writeJSON が応答全体を bytes.Buffer に作ってから送るので、大きな 409 base_conflict でメモリが 1 本分増える） | 正常な入力で誤らず、記録も壊さない。APPROVE の後にコードを変えないため |
 
 ## 進捗
 
