@@ -5,7 +5,7 @@
 | ステータス | 📝 計画作成中 |
 | 作成日時 | 2026-12-08 21:58 JST |
 | 担当 | Claude Code + 笹木さん |
-| ブランチ | issuehub のリポジトリの作業ブランチ（PR 6） |
+| ブランチ | 計画は `docs/issuehub-deploy-backup`・PR 6 は `feature/issuehub-deploy-backup-pr-6`（issuehub のリポジトリ） |
 | 優先度 | P2 |
 | 関連 PR | TBD |
 
@@ -14,20 +14,57 @@
 | 関係 | 相手 | 備考 |
 |---|---|---|
 | 分岐元 | P-0001 / PR 6 | デプロイ・バックアップと復元・書き出しの写しの設計・PR 6・検証 1d・2a・2b を切り出した |
+| 派生先 | I-new-issuehub-own-records-cutover | 生成 |
+| 回収 | I-0149 | 生成 · F-0001 |
 
 ## 目的
 
-P-0001 の PR 6（Dockerfile・compose・migrate・README・コマンドのバイナリを配る口・バックアップと復元・書き出しの写し・image の push・stg に立てる）を、この Plan で計画レビューにかけて実装する。本文は P-0001 から移したもので、決めた中身は変えていない。
+issuehub を Docker の image にして、開発 PC と stg サーバに同じ compose で立てられるようにし、DB か storage を失っても記録を戻せるようにする（P-0001 の PR 6）。
+
+達成の基準:
+
+- 開発 PC で、この Plan の compose と README の手順だけで issuehub が起動し、P-0001 の検証 1a・1b・1c・1e と P-0003 の検証 1h をその上で行える
+- 検証 1d（同じサーバのバックアップからの復元と、写しだけからの復元）・検証 2a（stg での起動・メモリ・取り込みの予行・速さ・バックアップ・版を上げる手順）・検証 2b（stg の入口の TLS とログインと保存）が済む
+- stg と、そこから取ったバックアップのデータで新しい版のサーバを起こす前に、そのデータが新しい版の読みで検査を通り、導出の表が新しい読みにそろっていることを確かめる手順がある（起票 [I-0149](../issues/I-0149-restore-ledger-rederive.md)）
+
+やらないこと（non-goals）:
+
+- 構成（Go の標準の HTTP サーバ・PostgreSQL と pgvector・Garage）を変えない。TLS を終える所を issuehub のバイナリに持たせない（P-0001 の「構成」）
+- ai_edu の compose・env・network・DB・storage を変えない
+- 写しの自動の取得（ai_edu のセッションの開始のフック）は作らない（P-0002 の PR 7）
+- issuehub のリポジトリ自身の記録を issuehub へ移すことは、この Plan の検証に含めない（下の「image と置き場」の最後の行）
 
 ## スコープ
 
-- 対象: 書き出しの API（tar.gz と `manifest.json`）と写しからの復元（`restore-snapshot`）・バックアップと復元（`backups`）・image と置き場（Dockerfile・compose・stg・入口の TLS・README）・PR 6 の成果物と自動テスト・検証 1d・2a・2b・バックアップと stg のリスク
-- 対象外: PR 2 の取り込みと書き出し（`import`・`export`・`--legacy`・`parity`）と、写しからの復元の 3（履歴なしの上限。PR 3 が作る）（どちらも P-0001 の「取り込みと書き出し」）・PR 3 の `drop`・凍結・世代（P-0001 の「記録の持ち方」）・`code` の一覧（P-0001 の「API の決まり」）・storage と `storage gc`（[P-0003](P-0003-issuehub-storage-search.md)）・ai_edu の切り替え（[P-0002](P-0002-issuehub-cutover.md)）・検証 1a・1b・1c・1e（P-0001。この Plan の compose で行う）
+- 対象:
+  - 書き出しの API（tar.gz と `manifest.json`）の目録を足すことと、写しからの復元（`restore-snapshot`）
+  - バックアップと復元（`backups create`・`backups restore`・毎日の実行と 14 日分の保持）
+  - 版を上げる手順と、新しい版のサーバを起こす前の確かめ（`projects check --all`・導出の表を新しい読みにそろえること。I-0149）
+  - image と置き場（多段の Dockerfile・compose・`.env` の例・コマンドのバイナリを配る口・Registry への push・stg に立てる・入口の TLS・README）
+  - PR 6 の migration（`snapshot_pulls` とバックアップの結果）
+  - PR 6 の成果物と自動テスト・検証 1d・2a・2b・バックアップと stg のリスク
+- 対象外:
+  - PR 2 の取り込みと書き出し（`import`・`export`・`--legacy`・`parity`）と、写しからの復元の 3（履歴なしの上限。PR 3 が作った）（どちらも P-0001 の「取り込みと書き出し」）
+  - PR 3 の `drop`・凍結・世代（P-0001 の「記録の持ち方」）・`code` の一覧（P-0001 の「API の決まり」）
+  - storage と `storage gc`・画像の口（[P-0003](P-0003-issuehub-storage-search.md)）。この Plan はそれを使う側（バックアップと写しからの復元が storage の中身を読み書きする）
+  - ai_edu の切り替えと写しの自動の取得（[P-0002](P-0002-issuehub-cutover.md)）
+  - 検証 1a・1b・1c・1e（P-0001。この Plan の compose で行う）・検証 1h（P-0003）
+  - prod サーバに立てること（論点 5）
 
 ## 現状コンテキスト
 
 - 親は [P-0001](P-0001-extract-issueflow.md)。構成・migration・記録の持ち方・書き込み・API の決まり・Review の対象版・コマンドとエージェントの使い方・取り込みと書き出し（PR 2 の分と写しからの復元の 3）・記録の持ち方（この Plan）・論点・検証 1a・1b・1c・1e は P-0001 にあり、storage と検証 1h は [P-0003](P-0003-issuehub-storage-search.md)、ai_edu の切り替えと検証 1f・1g・3a・3b は [P-0002](P-0002-issuehub-cutover.md) にある。この Plan の本文がそれらの節や論点、検証 1a・1b・1c・1e・1f・1g・1h・3a・3b、PR 2〜PR 5・PR 7 を指すときは、それらの記録のものを指す。この Plan の「取り込みと書き出し」は、P-0001 の同じ名前の節の続き（書き出しの API と写しからの復元）
-- 下の「設計」「実装計画」「検証」「リスク」の本文は、P-0001 の同じ名前の節から移した（P-0001 の判断ログの 2026-12-08 の PR 6 の切り出しの行）
+- 下の「設計」の「取り込みと書き出し」「バックアップと復元」「image と置き場」と、「実装計画」の PR 6 の本文・自動テストの先頭の段落、「検証」「リスク」の最初の 3 行は、P-0001 の同じ名前の節から移した（P-0001 の判断ログの 2026-12-08 の PR 6 の切り出しの行）。「版を上げる手順と起動の前の確かめ」はこの Plan で足した（判断ログの 2026-12-22）
+- 行う順（P-0001 の「検証」）: 1a → 1b → 1e → 1c → 1d → 1h → 2a → 2b → 1f → 1g → 3a → 3b。検証 1d は棚の Plan の下書き（検証 1c）を、検証 2a は棚の API（PR 5）と画像（PR 4）を使う
+- **PR 6 は P-0003 の PR 4 と P-0001 の PR 5 の後**: 写しからの復元とバックアップは storage の中身と `storage_keys`・`revision_images`（PR 4）を読み書きし、Dockerfile は画面（PR 5 の `web/`）をビルドして埋め込み、検証 2b は forge の OAuth のログイン（PR 5）を使う
+- 今のコード（main。この Plan の計画の版の時点）:
+  - `issuehub migrate`（[internal/db/migrate.go](../../internal/db/migrate.go)）は、未適用の migration があると先に `pg_dump` を `ISSUEHUB_BACKUP_DIR` の `pre-migrate-<日時>/db.dump` に取り、取れなければ適用しない
+  - 書き出しの API `GET /api/v1/projects/<id>/export`（[internal/api/api.go](../../internal/api/api.go) の `export`）は PR 2 で入っていて、tar.gz に記録の Markdown と `manifest.json`（`project`・`version`・`nextNumbers`・`records`・`files`。[internal/store/export.go](../../internal/store/export.go) の `Manifest`）を入れる。`?client=` と `snapshot_pulls` は無い
+  - `issuehub projects check <project>`（[cmd/issuehub/projects.go](../../cmd/issuehub/projects.go)）は 1 つのプロジェクトを書き込みと同じ入力で検査する。全プロジェクトをまとめて流す口は無い。`serve` の起動の `Warm`（[internal/store/warm.go](../../internal/store/warm.go)）は誤りの数をログに出すだけ
+  - バイナリの版は `internal/version.Version`（[internal/version/version.go](../../internal/version/version.go)。ビルドの `-ldflags` で入れ、既定は `dev`）。`issuehub version` と `GET /api/v1/version` が出す
+  - Dockerfile・compose・`.env` の例・`/download/` は無い。CI（[.github/workflows/go.yml](../../.github/workflows/go.yml)）は Postgres 16 の service で `go build`・`go vet`・`go test` を流す
+  - migration は `0001_records.sql`〜`0003_prs.sql`（[migrations/](../../migrations/)）。PR 4・PR 5 がこの後に足す
+- **検証台帳の行の新しい読みは main に入っている**（P-0001 の「検証台帳の行」。#8）。stg も prod もまだ無く、バックアップもまだ作れないので、改訂の履歴を持つデータで前の版の読みのものは無い。P-0001 はそうしたデータへの当て方を、この Plan に申し送った（[I-0149](../issues/I-0149-restore-ledger-rederive.md)。P-0001 の判断ログの 2026-12-18 の人の決定と R-0240 の B1）
 
 ## 設計
 
@@ -37,18 +74,19 @@ P-0001 の PR 6（Dockerfile・compose・migrate・README・コマンドのバ�
 - **写しからの復元**は、git からの取り込みとは別のコマンド `issuehub projects restore-snapshot <project> <tar.gz>`（コンテナの中）。入力の検査は git の木と旧 issueflow ではなく manifest で行う:
   1. manifest と各ファイルの SHA-256 を照らし、写しの各パスが決まった置き場（記録の置き場・`notes/`・`outputs/shots/<ID>/`・`revisions/`）の中に収まり、画像の名前が「書き込み」の名前の形に合い、大文字小文字だけが違う名前が同じ置き場に無いことを確かめる（外れれば何も入れずに止まる）。同じ ID のプロジェクトが既にあれば（空でも）何も入れずに止まる。プロジェクトは manifest のプロジェクトの設定（名前・forge・リポジトリ・基準ブランチ・記録の置き場の名前・`対象版` を求める Review の作成日の下限）で作り、新しい世代を振る
   2. 記録ごとに、manifest の今の改訂の番号を持つ改訂を入れる（番号は元のまま）。manifest の `revisions/` の一覧にある改訂（依頼中の Review の対象版）も同じ番号で入れる。それ以外の前の改訂は「写しから復元・履歴なし」の印で持たない（依頼中の Review は、写しから戻した後も `review-kit` で対象の本文を取り出して判定を入れられる）。人が書く状態・依頼中の印・slug・種類ごとの次の番号・版の番号も manifest のとおりにする（復元の版は manifest の版 + 1）
-  3. 記録ごとに「履歴なしの上限」を持つ（決まりは P-0001 の「取り込みと書き出し」に残した写しからの復元の 3。PR 3 が作る）
+  3. 記録ごとに「履歴なしの上限」を持つ（決まりは P-0001 の「取り込みと書き出し」に残した写しからの復元の 3。PR 3 が作った）
   4. 記録の画像（`outputs/shots/` と `revisions/shots/`）を storage に置き（キーは SHA-256。manifest の `files` と照らす。置く前の回収の行・接頭辞の advisory lock・最初の PUT の前の照らし直しは [P-0003](P-0003-issuehub-storage-search.md#画像の口) の「置き始めた中身の回収」の決まりを当てる）、`storage_keys` の行と、2 で入れた改訂ごとの画像の対応（manifest の名前ごとのキー）を `revision_images` に入れる。メモの添付は、中身の無い添付として行だけ入れる（配る口は 410 を返す。メモの検査はゆるいので書き込みは止まらない）
   5. 入れた後に、導出した表を作り、manifest の記録ごとの生成物（書き出しに差し込まれていた値）と同じことを確かめる。違えば入れたものを戻す
+- 写しは作った issuehub の版を `manifest.json` の `issuehubVersion` に書く（読む側は使わない。写しを取った PC で、どの版の書き出しかを人が見るため）。`restore-snapshot` は版によらず戻す（入力は Markdown と manifest で、戻した後の検査と導出は戻す側の版で行うので、5 の照らし合わせが違えば止まる）
 
 ### バックアップと復元
 
 守るものは DB と storage の中身（記録・改訂・メモ・添付）。image や CI の成果物はコードから作り直せるので、守る対象にしない。
 
 - **置き場はホストのディレクトリ**（`ISSUEHUB_BACKUP_DIR` を `/backup` に bind mount。既定値を持たない。未設定なら起動しない）。compose の `down -v` で消えない
-- `issuehub backups create` が、DB の dump（`pg_dump` の custom 形式。1 つの snapshot なので、書き込みを止めない）と、dump が参照する storage のキーの中身を `/backup/<日時>/` に書き、最後に `manifest.json`（版の番号・記録の数・dump と各キーの SHA-256）を置く。
-  `manifest.json` の無いディレクトリは途中で止まったものとして扱う。storage のキーは上書きしないので、dump の後に増えたキーは入らなくてよい
-- 1 日 1 回（既定 03:30 JST）自動で流し、14 日分を残す。最後に成功した時刻と失敗の理由を `/api/v1/projects` が返す
+- `issuehub backups create` が、DB の dump（`pg_dump` の custom 形式。1 つの snapshot なので、書き込みを止めない）と、dump が参照する storage のキーの中身を `/backup/<日時>/` に書き、最後に `manifest.json`（作った issuehub の版 `issuehubVersion`・適用済みの migration の最後の番号・導出の読みの版（下の「版を上げる手順と起動の前の確かめ」）・版の番号・記録の数・dump と各キーの SHA-256）を置く。
+  `manifest.json` の無いディレクトリは途中で止まったものとして扱う。storage のキーは上書きしないので、dump の後に増えたキーは入らなくてよい。dump の後・キーを写し終える前の `drop` と `storage gc` からの守り方は論点 1
+- 1 日 1 回（既定 03:30 JST）自動で流し、14 日分を残す。最後に成功した時刻と失敗の理由を `/api/v1/projects` が返す。何が流すかは論点 3
 - **別の場所の写し（論点 12 = c）**: 写しはサーバから送らず、開発 PC が取りに行く。
   `GET /api/v1/projects/<id>/export`（「取り込みと書き出し」）が今の版の書き出しを tar.gz で返し、開発 PC はそれを `%USERPROFILE%\issuehub-snapshots\<project>\<日時>\` に展開して `manifest.json` と照らし、14 日分を残す（展開の前に、各パスが展開先の中に収まることと、大文字小文字だけが違う画像の名前が同じ置き場に無いこと（「書き込み」の同じファイルに解決される名前）を確かめ、外れれば展開しない）。
   取りに来たことは `snapshot_pulls` に残り（`?client=<PC の名前>`）、プロジェクトごとの最後に取られた時刻と取った PC の数を `/api/v1/projects` が返す。
@@ -56,25 +94,60 @@ P-0001 の PR 6（Dockerfile・compose・migrate・README・コマンドのバ�
   **ai_edu の切り替え（検証 3a）は、検証 2a の後に 1 台以上の PC が stg から取れてから行う**
 - 写しから戻せるのは、記録とメモの最新の文書・依頼中の Review が指す改訂の本文・依頼中の印・記録の画像・番号と版の続き（それ以外の改訂の履歴とメモの添付の中身は戻らない。それらを戻すのは同じサーバの中のバックアップ）。写しからの復元は `issuehub projects restore-snapshot`（「取り込みと書き出し」）で、サーバの DB・storage・バックアップが無くても行える（検証 1d の最後の 3 行）
 - **復元**はサーバを起動しない 1 回だけのコマンド: `docker compose down` → DB と storage の volume を作り直す → `docker compose up -d postgres storage` → `docker compose run --rm --no-deps issuehub issuehub backups restore /backup/<日時>`
-  （manifest と中身を照らす → DB に issuehub の表が無くバケットが空であることを確かめる → 「書き戻しを始めた」と出して `pg_restore` を流し、終わったら「DB を戻した（記録 N 件）」と出す → storage の中身を戻し、1 つ戻すごとに「storage を戻している（i / M）」と出す → 導出した表と `derived` を作り直して、dump に入っていた `derived` と同じことを確かめる → 「復元済み」の印を書く）→ `docker compose up -d`。
+  （manifest と中身を照らす → manifest の `issuehubVersion` が自分の版と同じことを確かめる（違えば、何も書かず・`restore-failed` の印も書かずに、使う版（image のタグ）を出して止まる。論点 4）→ DB に issuehub の表が無くバケットが空であることを確かめる → 「書き戻しを始めた」と出して `pg_restore` を流し、終わったら「DB を戻した（記録 N 件）」と出す → storage の中身を戻し、1 つ戻すごとに「storage を戻している（i / M）」と出す → 導出した表と `derived` を作り直して、dump に入っていた `derived` と同じことを確かめる → 「復元済み」の印を書く）→ `docker compose run --rm --no-deps issuehub issuehub projects check --all` が「検査の誤り 0 件」→ `docker compose up -d`。
   `--no-deps` は、`run` が依存先の `migrate` を先に流して空の DB に表を作り、復元が最初の確かめで止まるのを避けるため。Garage の layout・バケット・鍵は、`issuehub serve` と `backups restore` が始めに Garage の admin API で用意する（あれば何もしない。初期化のための別のサービスは置かない）。
   復元は始める前に `/backup/restore-failed` の印を書き、終わったら消す。途中で止まると印が残り、`migrate` とサーバはその印があると理由を出して止まる（`migrate` は途中まで戻した DB に migration を当てない）。
   検証用に `backups restore --pause-after-db` を持つ: 「DB を戻した」の後、storage を戻す前に「続けるには Enter」と出して待つ（途中まで戻った状態を、止める時刻の運に頼らずに作る。検証 1d）
+- 戻した後の `projects check --all` に誤りが出たとき（同じ版で検査を通って書かれたデータなので、出るのは不具合のとき）: 同じ版のサーバを凍結せずに起こし、誤りの出たプロジェクトの記録を、誤りを消す書き込みで直す（書き込みの検査は書いた後の集まりに掛かるので、誤りを消す書き込みは通る。凍結すると直す書き込みも 423 になる）。誤りの無いプロジェクトはそのまま使える。直す全文が変更のまとまりの上限（5MiB）を超えて直せないときは、その版の不具合として起票し、直した版を作ってから「版を上げる手順」で上げる
+
+### 版を上げる手順と起動の前の確かめ
+
+改訂の履歴を持つデータ（stg・そこから取ったバックアップ）で新しい版のサーバを起こす前に、データが新しい版の読みで検査を通り、導出の表（`ledger_rows` を含む）が新しい読みにそろっていることを確かめる（I-0149。P-0001 の「検証台帳の行」の「入れてよい条件」）。`serve` の起動の `Warm` は誤りの数をログに出すだけで起動を止めないので、この確かめの代わりにしない。
+
+- **前の版の読みのデータは生まれない**: 検証台帳の行の新しい読みは PR 6 より前に main に入っていて、stg のデータとバックアップは PR 6 の版（新しい読み）で初めて作られる。開発 PC の今のデータ（`ai-edu-copy` など）は git から取り込み直せる写しで、検証 1a は空の DB から取り込み直す。このため P-0001 が挙げた、前の版の読みのデータに当てるときの穴（凍結の控えと戻し・5MiB を超える台帳を直す経路・前の版のバックアップを新しい版で戻して止まる）は、この Plan の環境では起きない。今後、読みを変える版が出たときに同じ穴を塞ぐのが、下の 2 つの決まり
+- **導出の読みの版**: 記録の中核に、導出（状態・系譜・台帳の行・進捗表の行など、記録から作る表と `derived`）の読みの版を表す定数を持ち、読みを変える変更はこの定数を 1 進める（コードレビューの観点にする）。DB はこの値を控える（PR 6 の migration）。
+  `issuehub migrate` は、控えと自分の定数が違えば、全プロジェクトの導出した表と `derived` を、今の改訂から自分の読みで作り直して控えを進める（版の番号と世代は進めない。記録の本文は変えない）。作り直す間はサーバが動いていてはならないので、`serve` は動いている間ずっと「動いている」の advisory lock（session の共有のロック）を持ち、`migrate` の作り直しは排他のロックを試して取れなければ理由を出して失敗で終わる（論点 4 = a のとき）
+- **版を上げる手順**（stg。README に書く）:
+  1. `.env` の `ISSUEHUB_VERSION` を新しい版にして `docker compose pull`
+  2. `docker compose exec issuehub issuehub backups create`（今の版のバックアップ。上げた後に戻すときは、このバックアップを今の版の image で戻す）
+  3. `docker compose stop issuehub`
+  4. `docker compose run --rm migrate`（新しい版。未適用の migration があれば先に dump を取って当て、導出の読みの版が違えば導出の表を作り直す）
+  5. `docker compose run --rm --no-deps issuehub issuehub projects check --all`（新しい版）が「検査の誤り 0 件」で終了コード 0
+  6. `docker compose up -d`
+  5 で誤りが出たら起こさない。誤りが直せる書き込みで消せるものなら、新しい版のサーバを起こして直してよい（前の節の最後の行と同じ）。直せないもの（直す全文が 5MiB を超えるなど）は、`.env` の版を前に戻し、空の volume に 2 のバックアップを前の版の image で戻す（「復元」の手順）。どちらも、その版の Plan に直し方を書いてから上げ直す
+- **バックアップは作った版でだけ戻す**: `backups restore` は manifest の `issuehubVersion` が自分と同じものだけを戻す（論点 4 = a）。前の版のバックアップを新しい版にするには、前の版の image で戻してから「版を上げる手順」を流す。前の版の image が Registry から消えていると戻せないので、Registry の image は消さない（README に書く）
+- 開発 PC の検証で `dev` の版（`-ldflags` の無いビルド）は使わない。image の版は、ビルドした commit の sha の先頭 8 桁（ai_edu の image と同じ）
 
 ### image と置き場
 
-- issuehub の image は、画面をビルドしてから Go のバイナリ（サーバ用と、配る 3 つの OS 用）を作る多段の Dockerfile で（実行の段は `pg_dump` と shell の道具（`sh`・`rm`）を持つ image にし、distroless にしない。検証と止める経路の手順が `docker compose exec issuehub rm -rf ...` を使う）、開発 PC で焼いて、Gitea の Registry（`sasaki_yusuke/issuehub:<版>`）に push する。stg サーバでは pull して起動する（stg サーバでは build しない）
-- stg サーバでは、ai_edu とは別の compose のプロジェクト（`issuehub`）として立てる。ai_edu の compose・env・network・DB・storage は変えない。コンテナごとにメモリの上限を付ける
+- issuehub の image は、画面をビルドしてから Go のバイナリ（サーバ用と、配る 3 つの OS 用）を作る多段の Dockerfile で（実行の段は `pg_dump` と shell の道具（`sh`・`rm`）を持つ image にし、distroless にしない。検証と止める経路の手順が `docker compose exec issuehub rm -rf ...` を使う）、開発 PC で焼いて、Gitea の Registry（`sasaki_yusuke/issuehub:<版>`）に push する。stg サーバでは pull して起動する（stg サーバでは build しない）。`pg_dump`・`pg_restore` は DB の image（ai_edu の DB の image。`postgres:18`）と同じ主版のものを入れる（P-0001 の判断ログの 2026-12-08）
+- stg サーバでは、ai_edu とは別の compose のプロジェクト（`issuehub`）として立てる。ai_edu の compose・env・network・DB・storage は変えない。コンテナごとにメモリの上限を付ける（値は `.env` で渡す。stg の値は検証 2a の前に判断ログに書く）
+- 開発 PC と stg は同じ `compose.yaml` を使い、違い（バックアップの置き場・取り込む clone の bind mount・メモリの上限・入口の URL）は `.env` で渡す
 - compose の `issuehub` サービスに `stop_grace_period: 35s` を書く。`issuehub serve` は SIGTERM を受けると、走っている書き込みと要求の終わりを 30 秒まで待ってから止まる（新しい書き込みと重い読む口の順番を待つ要求は 503）。compose の既定の 10 秒では、待っている途中で SIGKILL になる（書き込みは 1 つのトランザクションなので半端な版は残らないが、待っていた書き込みが失敗する）
 - **stg サーバでは、はじめは埋め込みのサービスを起動しない**（メモリが 3.5GB）。検証 2a の値を見て、動かすかを人が決める
-- 入口の TLS は、PR 6（stg に立てる）の前に決めて判断ログに書く（ブラウザのログインと token が平文で流れないようにする。決まるまで stg には `trial` だけを置く）。TLS を終える前置きの本文の上限（添付の 20MB を超える値）と時間切れの値も同じ判断ログに書く
-- compose・`.env` の例・起動と停止・バックアップと復元・書き出しの写しの取り方・token と MCP の設定・Gitea の OAuth2 と webhook の登録・GitHub の OAuth App と読むだけの token・`down -v` で消える範囲は、issuehub のリポジトリの README に書く
-- issuehub のリポジトリ自身の記録は、issuehub が動くまでこのリポジトリの `outputs/` で持ち、PR 6 の後に issuehub の `issuehub` プロジェクトへ取り込んで持つ（「記録の持ち方（この Plan）」）
+- 入口の TLS は、PR 6（stg に立てる）の前に決めて判断ログに書く（ブラウザのログインと token が平文で流れないようにする。決まるまで stg には `trial` だけを置く）。TLS を終える前置きの本文の上限（添付の 20MB を超える値）と時間切れの値も同じ判断ログに書く。どこで終えるかは論点 2
+- コマンドのバイナリを配る口: issuehub の入口が `/download/issuehub-<OS>-<arch>`（Windows は `.exe` を付ける）で、image に入れた 3 つの OS のバイナリを配る（P-0001 の「コマンドとエージェントの使い方」）
+- compose・`.env` の例・起動と停止・バックアップと復元・版を上げる手順・書き出しの写しの取り方・token と MCP の設定・Gitea の OAuth2 と webhook の登録・GitHub の OAuth App と読むだけの token・`down -v` で消える範囲・Registry の image を消さないことは、issuehub のリポジトリの README に書く
+- issuehub のリポジトリ自身の記録は、issuehub が動くまでこのリポジトリの `outputs/` で持ち、PR 6 の後に issuehub の `issuehub` プロジェクトへ取り込んで持つ（P-0001 の「記録の持ち方（この Plan）」）。取り込みは、規約・コマンドの手順・`outputs/` の扱いをこのリポジトリで切り替えることと一緒に行うので、この Plan の検証に含めず起票 I-new-issuehub-own-records-cutover で扱う
 
 ## 実装計画
 
-7. **PR 6**: Dockerfile（多段。画面のビルド → Go のビルド）・compose・`.env` の例・README・コマンドのバイナリを配る口（`/download/`）・バックアップと復元・書き出しの API・写しからの復元を作り（PR 2 の書き出しの manifest に、プロジェクトの設定・世代・依頼中の印・`revisions/` の一覧・記録と改訂ごとの画像の名前ごとのキー・メモと添付の名前と SHA-256 を足し、写しに `revisions/shots/` を足す。`project` は ID の文字列のまま残し、設定は別のキーに入れる。最上位のキーは `project`・`settings`・`generation`・`version`・`nextNumbers`・`records`・`revisions`・`notes`・`attachments`・`files` で、書き出しの時刻は持たない。通常の書き出しもメモを `notes/` に置く）、開発 PC で検証 1a〜1e と 1h を行う。image を Registry に push し、stg サーバに立てる（検証 2a・2b）。
-   自動テスト: `backups restore` と `restore-snapshot` の後は、戻したプロジェクトの世代が変わり、前の世代の `base` を付けた書き込みは 409（`generation_mismatch`。保存済みの `opId` の結果より先に照らす。P-0001 の「書き込み」の 2）・同じ ID のプロジェクトが既にある（空でも）と `restore-snapshot` は何も入れずに止まる・`restore-snapshot` で番号と版と人の値が manifest の続きになり、forge・リポジトリ・基準ブランチ・記録の置き場の名前・`対象版` を求める Review の作成日の下限が写しを取る前と同じになり、依頼中の Review の対象版が戻る（実際に写しから戻す通しのテスト）・同じ通しのテストで、画像を付けた起票と、画像を差し替える前の改訂を対象版にした依頼中の Review を写しに取って戻すと、起票の画像が `GET .../images/<key>` で読め、その Review の `review-kit` が差し替える前の画像を出す・`outputs/shots/` の下に `..` を含むパス・置き場の外を指すパス・ASCII でない名前（`café.png`）・予約名（`COM¹.png`・`con.png`）・大文字小文字だけが違う 2 つの名前を入れた写し（manifest の SHA-256 は合わせる）の `restore-snapshot` は、何も入れずに止まる・`backups restore --pause-after-db` が「DB を戻した」の後に待ち、そこでプロセスを止めると `/backup/restore-failed` が残って `migrate` が migration を当てずに止まる
+PR 6 は 1 本の PR（`feature/issuehub-deploy-backup-pr-6`）。着手の前に、P-0003 の PR 4 と P-0001 の PR 5 がマージ済みで、論点 1〜5 が決まっていること。
+
+1. **PR 6 の migration**: `snapshot_pulls`（プロジェクト・PC の名前・取った時刻。`projects` から `ON DELETE CASCADE` で辿る。P-0001 の PR 3 の `drop` の規則）・バックアップの結果（最後に成功した時刻・失敗の理由）・導出の読みの版の控え。番号は PR 4・PR 5 の migration の次
+2. **書き出しの目録を足す**: PR 2 の書き出しの manifest に、プロジェクトの設定・世代・依頼中の印・`revisions/` の一覧・記録と改訂ごとの画像の名前ごとのキー・メモと添付の名前と SHA-256・`issuehubVersion` を足し、写しに `revisions/shots/` を足す。`project` は ID の文字列のまま残し、設定は別のキーに入れる。最上位のキーは `project`・`settings`・`generation`・`version`・`nextNumbers`・`records`・`revisions`・`notes`・`attachments`・`files`・`issuehubVersion` で、書き出しの時刻は持たない。通常の書き出しもメモを `notes/` に置く
+3. **写しを取った記録**: `GET .../export` が `?client=` を受けて `snapshot_pulls` に残し、`/api/v1/projects` がプロジェクトごとの最後に取られた時刻と取った PC の数、バックアップの結果を返す（OpenAPI の文書も足す）
+4. **写しからの復元**: `issuehub projects restore-snapshot <project> <tar.gz>`（「取り込みと書き出し」の 1〜5）
+5. **バックアップと復元**: `issuehub backups create`・`backups restore [--pause-after-db]`・`/backup/restore-failed` の印と、`migrate` とサーバがその印で止まること・Garage の layout・バケット・鍵を `serve` と `backups restore` の始めに用意すること・論点 1 の守り方・版が違うバックアップを戻さないこと（論点 4）
+6. **毎日のバックアップ**: 論点 3 で決めたものが 1 日 1 回（既定 03:30 JST）流し、14 日より古いものと、manifest の無い途中のディレクトリのうち 1 日より古いものを消す
+7. **起動の前の確かめ**: `issuehub projects check --all`（全プロジェクトを 1 つずつ `projects check` と同じ入力で検査し、プロジェクトごとの誤りと合計を出す。1 つでも誤りがあれば終了コード 1）・導出の読みの版の定数と、`migrate` の作り直し・`serve` の「動いている」のロック（論点 4）
+8. **Dockerfile**（多段。画面のビルド → Go のビルド（サーバ用と Windows・Linux・macOS 用。版は `-ldflags` で commit の sha の先頭 8 桁）→ 実行の段（`pg_dump`・`pg_restore` の主版は DB の image と同じ・`sh`・`rm`））と、コマンドのバイナリを配る口 `/download/`
+9. **compose と `.env` の例**: `issuehub`・`migrate`・`postgres`・`storage`・`embeddings`（profile）。`migrate` の正常終了を待って `issuehub` を起こす・`stop_grace_period: 35s`・メモリの上限・`/backup` と `/import`（読み取りだけ）の bind mount・外へのポートは `issuehub` の 1 つだけ
+10. **README**（「image と置き場」の README の行の中身）
+11. **自動テスト**: `backups restore` と `restore-snapshot` の後は、戻したプロジェクトの世代が変わり、前の世代の `base` を付けた書き込みは 409（`generation_mismatch`。保存済みの `opId` の結果より先に照らす。P-0001 の「書き込み」の 2）・同じ ID のプロジェクトが既にある（空でも）と `restore-snapshot` は何も入れずに止まる・`restore-snapshot` で番号と版と人の値が manifest の続きになり、forge・リポジトリ・基準ブランチ・記録の置き場の名前・`対象版` を求める Review の作成日の下限が写しを取る前と同じになり、依頼中の Review の対象版が戻る（実際に写しから戻す通しのテスト）・同じ通しのテストで、画像を付けた起票と、画像を差し替える前の改訂を対象版にした依頼中の Review を写しに取って戻すと、起票の画像が `GET .../images/<key>` で読め、その Review の `review-kit` が差し替える前の画像を出す・`outputs/shots/` の下に `..` を含むパス・置き場の外を指すパス・ASCII でない名前（`café.png`）・予約名（`COM¹.png`・`con.png`）・大文字小文字だけが違う 2 つの名前を入れた写し（manifest の SHA-256 は合わせる）の `restore-snapshot` は、何も入れずに止まる・`backups restore --pause-after-db` が「DB を戻した」の後に待ち、そこでプロセスを止めると `/backup/restore-failed` が残って `migrate` が migration を当てずに止まる。
+    この Plan で足した分: manifest の `issuehubVersion` が自分と違うバックアップの `backups restore` は、DB と storage に何も書かず `restore-failed` の印も書かずに止まり、出力に manifest の版が出る・導出の読みの版の控えを自分と違う値にした DB（前の読みで作った `ledger_rows` と `derived` を直接入れたもの）で `migrate` を流すと、全プロジェクトの導出した表と `derived` が今の読みで作り直されて控えが進み、プロジェクトの版の番号・世代・記録の改訂は変わらない・`serve` が動いている間に同じ DB で `migrate` を流すと、作り直しをせずに理由を出して失敗で終わり、導出した表も控えも変わらない・控えが自分と同じなら `migrate` は導出した表を作り直さない・`projects check --all` が、誤りの無いプロジェクトだけなら終了コード 0 で、1 つでも誤りがあれば終了コード 1 でそのプロジェクトの誤りを出す・毎日のバックアップ（時刻を偽にして流す）が 14 日より古いバックアップを消し、新しいものを消さない
+12. 開発 PC で、compose と README の手順だけで P-0001 の検証 1a・1b・1e・1c、この Plan の検証 1d、P-0003 の検証 1h を行う。1d の後に、3 つのコンテナのメモリの使い方（`docker stats --no-stream`）を見て、stg のメモリの上限と、ai_edu の stg のために残す空きを判断ログに書く
+13. image を Registry に push し、入口の TLS（論点 2）を判断ログに書き、stg サーバに立てる（人の確認。共有環境）。検証 2a・2b を行う
 
 ## 検証
 
@@ -89,9 +162,9 @@ P-0001 の PR 6（Dockerfile・compose・migrate・README・コマンドのバ�
 
 - [ ] `docker compose exec issuehub issuehub tokens revoke --project trial verify/r` を流す → 出力に取り消した名前が出る
 - [ ] `docker compose exec issuehub issuehub projects export trial /tmp/before` の後に `docker compose cp issuehub:/tmp/before C:/issuehub-before` を流す → `C:/issuehub-before/outputs` に `trial` の記録がある
-- [ ] `docker compose exec issuehub issuehub backups create` を流す → 出力に `/backup/<日時>` が出て、`C:/issuehub-backup/<日時>/manifest.json` がある
+- [ ] `docker compose exec issuehub issuehub backups create` を流す → 出力に `/backup/<日時>` が出て、`C:/issuehub-backup/<日時>/manifest.json` があり、その `issuehubVersion` が `docker compose exec issuehub issuehub version` の版と同じ
 - [ ] `curl.exe -s http://localhost:6020/api/v1/projects/trial` と `curl.exe -s http://localhost:6020/api/v1/projects/ai-edu-copy` の出力を控える → 版の番号と種類ごとの次の番号が出ている
-- [ ] `docker compose down -v` の後、`docker compose up -d postgres storage` を流し、`docker compose run --rm --no-deps issuehub issuehub backups restore /backup/<日時>` を流す → 出力の最後の行が「復元済み」
+- [ ] `docker compose down -v` の後、`docker compose up -d postgres storage` を流し、`docker compose run --rm --no-deps issuehub issuehub backups restore /backup/<日時>` を流す → 出力の最後の行が「復元済み」。続けて `docker compose run --rm --no-deps issuehub issuehub projects check --all` を流す → 最後の行が「検査の誤り 0 件」
 - [ ] `docker compose up -d` を流して前提の上限まで待ち、4 行目と同じ 2 つを引いて `generation` を控える → `generation` のほかは 4 行目で控えた出力と同じで、`generation` は 2 つとも 4 行目の値と違う（復元で新しい世代になる）。続けて、`issue.json` に 4 行目で控えた `trial` の版と世代を `"base"` と `"baseGeneration"` として足した本文を、`$W` を付けて `trial` の書き込みの URL へ送る → 最後の行が `409` で、`code` が `generation_mismatch`
 - [ ] 2 行目と同じ書き出しを `C:/issuehub-after` に取り、`git diff --no-index --stat C:/issuehub-before/outputs C:/issuehub-after/outputs` を流す → 何も出ない。続けて `$a = Get-Content -Raw -Encoding UTF8 C:/issuehub-before/manifest.json | ConvertFrom-Json` と `$b = Get-Content -Raw -Encoding UTF8 C:/issuehub-after/manifest.json | ConvertFrom-Json` を読み（BOM の無い UTF-8 を PowerShell 5.1 の既定の ANSI で読まない）、`Compare-Object -CaseSensitive ($a | Select-Object * -ExcludeProperty generation | ConvertTo-Json -Depth 9) ($b | Select-Object * -ExcludeProperty generation | ConvertTo-Json -Depth 9)` を流す → 何も出ず、`$a.generation` と `$b.generation` がどちらも空でなく、違う（記録は同じで、世代だけが変わる）
 - [ ] `issue.json` を `-H "Authorization: Bearer $R"` を付けて `trial` の書き込みの URL へ送る → 最後の行が `401`
@@ -108,7 +181,7 @@ P-0001 の PR 6（Dockerfile・compose・migrate・README・コマンドのバ�
 stg サーバのターミナル（SSH・Linux）で行う。作業場所は issuehub の compose を置いたディレクトリ（README に書いた場所）。ai_edu の compose には操作しない。コンテナの名前は `issuehub`・`issuehub-postgres`・`issuehub-storage`。
 埋め込みのサービスは起動しない。health は 10 秒おきに見て、3 分たっても `healthy` にならなければ不具合にする。
 **3 つのコンテナのメモリの上限と、ai_edu の stg のために残す空き（MB）を判断ログへ書くまで、この検証は始めない。入口の TLS を判断ログへ書くまでも始めない。**
-起動から最後の行までの間に、ai_edu の stg のコンテナの再起動の回数が増えた・health が `healthy` でなくなった・`free -m` の `available` が残す空きを下回った、のどれかが起きたら、その場で `docker compose down` を流して中止し、不具合にする。
+起動から最後の行までの間に、ai_edu の stg のコンテナの再起動の回数が増えた・health が `healthy` でなくなった・`free -m` の `available` が残す空きを下回った、のどれかが起きたら、その場で `docker compose down` を流して中止し、不具合にする（11 行目の手順の 3 で issuehub を止めている間は、issuehub の health を見ない）。
 ai_edu の clone を README の場所に作り、`/import/ai_edu` に読み取りだけで bind mount してある。`S=$(git -C <clone> rev-parse origin/develop)` で sha を変数に入れ、`git -C <clone> checkout --detach "$S"` にしておく。
 token は、コマンドが標準出力に出す値をそのままシェルの変数に入れる。**変数の中身を表示しない・記録やチャットに貼らない**。
 
@@ -122,7 +195,7 @@ token は、コマンドが標準出力に出す値をそのままシェルの�
 - [ ] 取り込みの 10 分後に `docker inspect -f '{{.State.OOMKilled}} {{.RestartCount}}' issuehub issuehub-postgres issuehub-storage` と `free -m` を流す → 3 行とも `false 0` で、`available` の値を判断ログに書けている
 - [ ] 同じときに 1 行目と同じ `docker inspect` を流す → 1 行目で控えた再起動の回数と同じ
 - [ ] `W=$(docker compose exec -T issuehub issuehub tokens create --project ai-edu-rehearsal --scope write --name stg/verify)` を流し、`time` を付けて起票を 1 件作る（`curl -s -w "\n%{http_code}\n" -X POST -H "Authorization: Bearer $W" -H "Content-Type: application/json" -d '{"title":"stg の確認用の起票"}' http://localhost:6020/api/v1/projects/ai-edu-rehearsal/issues`） → 最後の行が `201` で、`real` が 3 秒以内
-- [ ] `docker compose exec issuehub issuehub backups create` を流す → 出力に `/backup/<日時>` が出て、バックアップの置き場に `manifest.json` がある
+- [ ] README の「版を上げる」の手順を、今と同じ版のまま 2〜6 の順に流す（2 の `docker compose exec issuehub issuehub backups create`・3 の `stop`・4 の `run --rm migrate`・5 の `projects check --all`・6 の `up -d`） → 2 の出力に `/backup/<日時>` が出てバックアップの置き場に `manifest.json` があり、4 が終了コード 0 で、5 の最後の行が「検査の誤り 0 件」で終了コード 0、6 の後に前提の上限まで待つと `docker inspect -f '{{.State.Health.Status}}' issuehub` が `healthy`
 - [ ] 開発 PC で `curl.exe -s -o C:/issuehub-pull-stg.tar.gz "<入口の URL>/api/v1/projects/ai-edu-rehearsal/export?client=<自分の PC の名前>"` を流して展開し、`manifest.json` と照らす → すべて合う
 - [ ] `docker compose exec issuehub issuehub tokens revoke --project ai-edu-rehearsal stg/verify` を流し、`docker compose exec issuehub issuehub projects drop ai-edu-rehearsal --confirm ai-edu-rehearsal` を流す → `curl -s http://localhost:6020/api/v1/projects` に `ai-edu-rehearsal` が無い
 - [ ] `docker compose stop issuehub` を流し、README に書いた ai_edu の stg の web と Storybook の入口を `curl -s -o /dev/null -w "%{http_code}\n"` で引く → どちらも `200`。`docker compose start issuehub` を流して前提の上限まで待つ → issuehub が `healthy` で、ai_edu の 2 つも `200` のまま
@@ -150,12 +223,28 @@ stg の issuehub を Gitea の OAuth2 のアプリとして登録し（リダイ
 | DB か storage を失うと、全プロジェクトの記録が消える | High | 1 日 1 回のバックアップ（同じサーバ）と、開発 PC が毎日取る書き出しの写し。写しが取れるまで ai_edu を切り替えない。復元はサーバを動かさずに 1 回だけ流し、導出が戻す前と同じことを確かめる。検証 1d で確かめる |
 | 開発 PC が写しを取らず、写しが古くなる | Medium | 最後に取られた時刻と取った PC の数を `/api/v1/projects` が返し、棚の入口に出す。セッションの開始のフックで自動で取る |
 | stg サーバのメモリ（3.5GB）が足りず、ai_edu の stg のサービスが落ちる | Medium | コンテナに上限を付け、検証 2a で起動の前後を見る。足りなければ issuehub の compose だけを `down` する。埋め込みは、はじめ起動しない |
+| 新しい版の読みで、stg のデータが検査に落ちるか導出の表が古い読みのまま残り、起こした後に書き込みが 422 になる・画面が古い導出を出す（I-0149） | High | 版を上げるときはサーバを止め、`migrate` が導出の読みの版の違いで導出の表を作り直し、`projects check --all` が 0 件のときだけ起こす。落ちたら直す書き込みで消すか、上げる前のバックアップを前の版の image で戻す。`Warm` のログを確かめの代わりにしない |
+| 前の版のバックアップを新しい版で戻して、導出の照らし合わせで止まり `restore-failed` が残る | Medium | `backups restore` は manifest の版が自分と違えば何も書かずに止まり、使う版を出す。前の版の image で戻してから版を上げる。Registry の image を消さない |
+| 導出の読みを変えたのに定数を進め忘れ、`migrate` が作り直さない | Medium | 定数の意味と進める場面をコードのコメントと README に書き、記録の中核の読みを変える PR のコードレビューで見る。進め忘れても `projects check --all` が検査の誤りは拾う（拾えないのは導出の表のずれだけ） |
+| PR 4・PR 5 の前に着手すると、写しからの復元・バックアップの storage・画面の埋め込み・検証 2b が作れない | Medium | 着手の条件を実装計画の先頭に書く（PR 4 と PR 5 がマージ済み） |
 
 ## 論点
 
 | ID | 問い | 選択肢 | 決定 | 理由 |
 |---|---|---|---|---|
 | 論点 1 | バックアップは dump と同じ DB のスナップショットからコピーの対象を確定し、コピーが終わるまで `drop` の後の回収（`storage gc`）から守る必要がある（計画レビュー v45 B1）。守り方 | a. バックアップが接頭辞のロックを持つ b. gc が進行中のバックアップの印を見て飛ばす | | |
+| 論点 2 | stg の入口の TLS をどこで終えるか（証明書の出どころ・前置きの本文の上限と時間切れの値も決定に書く） | a. issuehub の compose に stg でだけ起こす前置き（nginx）を足し、社内の証明書を置く b. stg サーバに既にある前置きに issuehub の入口を足す（ai_edu の compose を変えるので、「ai_edu の compose を変えない」を外す） c. issuehub のバイナリが TLS を持つ（P-0001 の「構成」の「TLS は置き場の側」を変える） | | |
+| 論点 3 | 毎日のバックアップを何が流すか | a. `issuehub serve` の中の定時の処理（時刻と残す日数は `.env`） b. stg のホストの cron か systemd の timer が `docker compose exec issuehub issuehub backups create` を流す | | |
+| 論点 4 | 版を上げるときに導出の表を新しい読みにそろえる方法と、バックアップを戻す版（I-0149） | a. 導出の読みの版を DB に控えて `migrate` が違いを見て作り直す（サーバが動いていれば止まる）・`backups restore` は同じ版のバックアップだけを戻す・版を上げる手順に `projects check --all` を置く b. `projects check --all` と同じ版だけの復元だけを作り、導出の表の作り直しは読みを変える版の Plan がそのときに決める c. どの版のバックアップも今の版で戻し、戻した後に作り直す | | |
+| 論点 5 | issuehub を prod サーバにも立てるか | a. 立てない（stg の 1 つが issuehub の置き場で、P-0002 の切り替えもここを使う。守りはバックアップと写し） b. 立てる（この Plan の範囲を広げ、prod の手順と検証を足す） c. 立てるが別の Plan にする | | |
+
+推奨:
+
+- 論点 1 = a。session の advisory lock は、バックアップのプロセスが落ちても接続が切れれば外れるので、印の掃除が要らない（b は落ちたときに残る印の期限を別に決める要る）。gc は P-0003 の「置き始めたまま残った中身」と同じく接頭辞のロックを `pg_try_advisory_lock` で試し、取れなければ飛ばす
+- 論点 2 = a。ai_edu の compose を変えず（この Plan の決まり）、issuehub のバイナリに TLS を持たせない（P-0001 の構成）。証明書の出どころ（社内 CA か、ai_edu の stg と同じものか）は人が決める
+- 論点 3 = a。結果を `/api/v1/projects` で返すのと同じプロセスで流せ、stg のホストの設定を増やさない（開発 PC でも同じに動く）。`serve` が止まっている日は流れないが、止めるのは版を上げるときと復元のときだけで、版を上げる手順の 2 でバックアップを取る
+- 論点 4 = a。読みを変える版は今後も出る（PR 1〜PR 3 でも検証台帳の読みを変えた）。サーバを止めて作り直す形を 1 度作っておけば、版ごとの Plan で作り直し方を決め直さずに済み、`ledger_rows` のような、検査では見えない導出のずれも残らない。作り直しは `backups restore` の「導出した表と `derived` を作り直す」と同じ処理を使う。P-0001 が `projects rederive` を作らないとしたのは git から取り込み直せるデータのときの決まりで、改訂の履歴を持つデータへの当て方はこの Plan に任されている
+- 論点 5 = a。P-0001 と P-0002 のどこにも prod に立てる手順が無く、P-0002 の切り替えは stg の issuehub を使う。要るとなったら c で起票する
 
 ## 判断ログ
 
@@ -163,13 +252,17 @@ stg の issuehub を Gitea の OAuth2 のアプリとして登録し（リダイ
 |---|---|---|
 | 2026-12-08 | P-0001 の PR 6 を切り出した。2026-12-08 | P-0001 の判断ログ（2026-12-08 の PR 6 の切り出しの行） |
 | 2026-12-10 | 「image と置き場」に compose の `stop_grace_period: 35s` を足した | PR 3 の Claude Code のコードレビュー 24（R-new31 の N64）。serve が止まるときに待つ上限（30 秒）より短い既定の 10 秒では、待っている途中で SIGKILL になる |
+| 2026-12-22 | 人の決定 D95 = a: この Plan を計画レビューに出せる形に書く。テンプレートの節（目的と non-goals・現状とリンク・順に並べた実装手順・リスク・論点）を埋め、移した本文の決まりは変えずに、次を足した: 「版を上げる手順と起動の前の確かめ」の節・バックアップの manifest の版・復元の後の `projects check --all`・検証 1d の 3 行目と 5 行目の期待と、検証 2a の 11 行目を版を上げる手順の予行に広げたこと（行の数と番号は変えない。P-0001 の「巻き取る記録」が行の番号で指す）・自動テストの足した分・論点 2〜5 | 移した本文は P-0001 の計画レビューを通ったもので、足りなかったのは置き場（TLS・毎日の実行の担い手・prod）の決めごとと、P-0001 が申し送った I-0149 の当て方 |
+| 2026-12-22 | 起票 I-0149 をこの Plan で扱う。I-0149 のフロー F-0151 を F-0001 へ吸収し、F-0001 に完了条件 c5（この Plan の PR 6 と検証 1d・2a）を足した | この Plan は F-0001 の PR 6 の行を切り出した子で、実装の持ち主のフローは F-0001 の 1 本だけにする（規約の「フロー（F）」）。I-0149 の 4 つの穴（凍結の控え・5MiB を超える台帳・前の版のバックアップ・起動の前の検査だけが落ちたとき）は、前の版の読みのデータが stg とバックアップに生まれないこと・同じ版だけの復元・版を上げる手順で塞ぐ（「版を上げる手順と起動の前の確かめ」） |
+| 2026-12-22 | issuehub のリポジトリ自身の記録を issuehub へ移すことは、この Plan の検証に含めず、起票 I-new-issuehub-own-records-cutover で扱う | 取り込みだけでなく、このリポジトリの規約・コマンドの手順・`outputs/` をやめる切り替えが要り、P-0002 の ai_edu の切り替えと同じ大きさになる。この Plan の検証の行に載せると、PR 6 の完了がその切り替えを待つ |
+| 2026-12-22 | image の版は、ビルドした commit の sha の先頭 8 桁にする | ai_edu の image と同じ形で、`backups restore` が照らす版と Registry のタグが 1 つに決まる。`dev` の版のバイナリは開発 PC の検証でも使わない |
 
 ## 進捗
 
 | 種類 | ID | 内容 | 状態 | 参照 |
 |---|---|---|---|---|
-| 計画 | 計画 | 計画レビュー（P-0001 から PR 6 を切り出した版） | 作成中 | — |
-| PR | PR 6 | Dockerfile・compose・migrate・README・コマンドのバイナリを配る口・バックアップと復元・書き出しの写し・image の push・stg に立てる（issuehub のリポジトリ） | 未着手 | — · 人の確認: stg サーバ（共有環境）に新しい compose を立てる |
+| 計画 | 計画 | 計画レビュー（P-0001 から PR 6 を切り出し、置き場の決めごとと I-0149 の当て方を足した版） | 作成中 | — |
+| PR | PR 6 | Dockerfile・compose・migrate・README・コマンドのバイナリを配る口・バックアップと復元・版を上げる手順・書き出しの写し・image の push・stg に立てる（issuehub のリポジトリ） | 未着手 | — · 人の確認: migration を含み、stg サーバ（共有環境）に新しい compose を立てる |
 | 検証 | 検証 1d | 開発 PC で、バックアップと復元と、写しだけからの復元を確かめる（検証 1c の後） | 未 | 笹木さん・2026-12-26 |
-| 検証 | 検証 2a | stg サーバで、起動・メモリ・取り込みの予行・速さ・バックアップを確かめる（PR 6 の後） | 未 | 笹木さん・2027-01-08 |
+| 検証 | 検証 2a | stg サーバで、起動・メモリ・取り込みの予行・速さ・バックアップ・版を上げる手順を確かめる（PR 6 の後） | 未 | 笹木さん・2027-01-08 |
 | 検証 | 検証 2b | stg の入口をブラウザで開き、TLS とログインと保存を確かめる（検証 2a の後） | 未 | 笹木さん・2027-01-08 |
