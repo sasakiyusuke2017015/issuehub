@@ -15,6 +15,7 @@
 | 関係 | 相手 | 備考 |
 |---|---|---|
 | 対象 | P-new-agent-catalog | |
+| 派生先 | I-new-catalog-verify2-result | 生成 |
 
 ## 判定
 
