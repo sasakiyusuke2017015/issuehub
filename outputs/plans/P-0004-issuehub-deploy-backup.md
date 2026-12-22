@@ -23,6 +23,7 @@
 | レビュー | R-new6-issuehub-deploy-backup-review | 生成 |
 | レビュー | R-new7-issuehub-deploy-backup-review | 生成 |
 | レビュー | R-new8-issuehub-deploy-backup-review | 生成 |
+| レビュー | R-new9-issuehub-deploy-backup-review | 生成 |
 | 回収 | I-0149 | 生成 · F-0001 |
 
 ## 目的
@@ -327,12 +328,13 @@ stg の issuehub を Gitea の OAuth2 のアプリとして登録し（リダイ
 | 2026-12-22 | Claude Code の計画レビュー 5 回目（R-new6-issuehub-deploy-backup-review。対象版 def2aebb）は APPROVE。NICE-TO-HAVE の 2 件は見送って起票した: I-new-restore-snapshot-version-path（`restore-snapshot` が止まったときに、ほかのプロジェクトを持つサーバへ戻す行き先と写しの版が混ざるときの順）・I-new-verify-1d-pull-time-offset（一覧の時刻を時差つきで返すこと） | APPROVE の後に Plan の本文を変えず、Codex の計画レビュー 2 回目に出す版の本文を def2aebb のままにするため。どちらも PR 6 の実装の前に取り込める |
 | 2026-12-22 | 人の決定 D106 = a: Codex の計画レビュー 2 回目（R-new7-issuehub-deploy-backup-review。対象版 def2aebb・NEEDS WORK）の B1〜B3 と N1・N2 を取り込み、N3 は見送って I-new-verify-2a-env-split に起票した。B1: 写しから戻したメモの添付に「写しから戻した・中身なし」の印を立て、バックアップは印のある添付を写すキーから除く。B2: `backups unchanged` は migration のロックと「動いている」のロックを排他で取れたときだけ照らし、取れなければ「作業が続いている」で終了コード 2。`serve` は自分の知らない migration が適用済みの DB で起動しない。B3: 「起動の許し」（DB が起動を許した版を控え、`projects check --all` が 0 件のときだけ書き、`migrate` が DB を変えたら消す。空の DB は `migrate` が書く）を足し、`serve` は控えが自分の版のときだけ起動する。N1: pull の失敗と 6 の後の起動の失敗の行き先。N2: `restore-snapshot` が止まった理由の見分けと、写しを取った版でも止まるときの行き先 | B1 は、写しの仕様で中身を持たない添付を欠けたキーと同じに扱うと、写しから戻した後のバックアップと版の上げがすべて止まるため。B2 は、`migrate` の終わりを確かめずに照らすと、照らした後にコミットが入りうるため。B3 は、手順の注意書きだけでは `docker compose up -d` の経路で検査を通していない新しい版が起きるため（P-0001 の「入れてよい条件」）。N3 は独立した検証を足すと P-0001 の行う順と進捗表も変わるので、計画の改訂として別に行う |
 | 2026-12-22 | Claude Code の計画レビュー 6 回目（R-new8-issuehub-deploy-backup-review。対象版 f385e0df・NEEDS WORK）の B1 と N1 を取り込み、N2 は gc の候補に出ないことを本文に書いて P-0003 の論点 1 とのつながりを I-new-p0003-contentless-attachment に起票した。B1: `projects check --all` は「動いている」のロックを排他で取れたとき（`serve` が止まっている）だけ起動の許しを書く。N1: 6 の後に前の版へ戻すときは、前の版で `projects check --all` を流して許しを書き直してから起こす。あわせて、`backups unchanged` が取れなかったロックを出し分け、流す前に `migrate` のコンテナがすべて終わったことを確かめる形にした | B1 は、前の版の `serve` が動いたまま新しい版の検査が許しを書くと、その後に前の版が受けた書き込みが検査を通らないまま新しい版が起きうるため（P-0001 の「入れてよい条件」）。重ねて流した `migrate` はロックを待つので、照らした後に走り出しうる |
+| 2026-12-22 | Claude Code の計画レビュー 7 回目（R-new9-issuehub-deploy-backup-review。対象版 1b9d11a5）は APPROVE。NICE-TO-HAVE の 1 件は見送って I-new-upgrade-step6-fallback-check（6 の失敗で前の版へ戻すとき、前の版の検査が 0 件でなかったときの行き先）に起票した | APPROVE の後に Plan の本文を変えず、Codex の計画レビュー 3 回目に出す版の本文を 1b9d11a5 のままにするため。PR 6 の実装の前に取り込める |
 
 ## 進捗
 
 | 種類 | ID | 内容 | 状態 | 参照 |
 |---|---|---|---|---|
-| 計画 | 計画 | 計画レビュー（P-0001 から PR 6 を切り出し、置き場の決めごとと I-0149 の当て方を足した版） | レビュー待ち | Claude Code NEEDS WORK（R-new-issuehub-deploy-backup-review） · Claude Code APPROVE（R-new2-issuehub-deploy-backup-review） · Claude Code APPROVE（R-new4-issuehub-deploy-backup-review） · Codex NEEDS WORK（R-new3-issuehub-deploy-backup-review） · Claude Code NEEDS WORK（R-new5-issuehub-deploy-backup-review） · Claude Code APPROVE（R-new6-issuehub-deploy-backup-review） · Codex NEEDS WORK（R-new7-issuehub-deploy-backup-review） · Claude Code NEEDS WORK（R-new8-issuehub-deploy-backup-review） |
+| 計画 | 計画 | 計画レビュー（P-0001 から PR 6 を切り出し、置き場の決めごとと I-0149 の当て方を足した版） | レビュー待ち | Claude Code NEEDS WORK（R-new-issuehub-deploy-backup-review） · Claude Code APPROVE（R-new2-issuehub-deploy-backup-review） · Claude Code APPROVE（R-new4-issuehub-deploy-backup-review） · Codex NEEDS WORK（R-new3-issuehub-deploy-backup-review） · Claude Code NEEDS WORK（R-new5-issuehub-deploy-backup-review） · Claude Code APPROVE（R-new6-issuehub-deploy-backup-review） · Codex NEEDS WORK（R-new7-issuehub-deploy-backup-review） · Claude Code NEEDS WORK（R-new8-issuehub-deploy-backup-review） · Claude Code APPROVE（R-new9-issuehub-deploy-backup-review） |
 | PR | PR 6 | Dockerfile・compose・migrate・README・コマンドのバイナリを配る口・バックアップと復元・版を上げる手順・書き出しの写し・image の push・stg に立てる（issuehub のリポジトリ） | 未着手 | — · 人の確認: migration を含み、stg サーバ（共有環境）に新しい compose を立てる |
 | 検証 | 検証 1d | 開発 PC で、バックアップと復元と、写しだけからの復元を確かめる（検証 1c の後） | 未 | 笹木さん・2026-12-26 |
 | 検証 | 検証 2a | stg サーバで、起動・メモリ・取り込みの予行・速さ・バックアップ・版を上げる手順を確かめる（PR 6 の後） | 未 | 笹木さん・2027-01-08 |
