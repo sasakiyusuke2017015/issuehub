@@ -70,7 +70,7 @@
 - [x] `git diff 9a0db399 5d5d1423 -- outputs` で直しの差分を読み、R-new29・R-new30 の指摘と「## 対応」、I-new-catalog-review30-nice と照らした
 - [x] 消した規則の語を Plan と起票で grep し、判断ログと役目を終えた起票の項目の外に無いことを確かめた
 - [x] ai_edu の `origin/develop` と issuehub の `origin/main` の `.gitignore` を読み、`.claude/settings.local.json`・`*.log`・`node_modules/` などの無視するパターンがあることを確かめた（B1）
-- [x] 起票 I-new-catalog-review14・19・28・30-nice の生きている項目を読み、蒸し返していないことを確かめた
+- [x] 起票 I-new-catalog-review14-nice・I-new-catalog-review19-nice・I-new-catalog-review28-nice・I-new-catalog-review30-nice の生きている項目を読み、蒸し返していないことを確かめた
 - [ ] 実際の検証の手順（`git rm -r`・`git restore`・`diff --cached --no-renames`）は流していない（git の仕様から判断した）
 
 ## フォローアップ

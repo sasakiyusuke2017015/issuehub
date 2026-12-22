@@ -124,7 +124,7 @@ P-0001 の決定（DB だけを正本・番号はサーバ・検査はサーバ�
 - [x] 読む前に `git rev-parse HEAD` が `827bc4d8a395e42f2aba31e21ff9081a51a96920` であることを確かめた
 - [x] Plan の全文と、`git diff 26fa7dc8 827bc4d8 -- outputs/plans/P-new-agent-catalog.md`（`83623db2` からの語の差分も）を読んだ
 - [x] R-new15 と R-new16 の指摘事項・「## 対応」、Codex の BLOCKER 15 件（R-new5・7・11・13・15）の指摘事項の表を読んだ
-- [x] 起票 I-new-catalog-review4・6・10・12・14-nice と I-new-catalog-snapshot の項目と重なる指摘を外すか、重なると書いた
+- [x] 起票 I-new-catalog-review4-nice・I-new-catalog-review6-nice・I-new-catalog-review10-nice・I-new-catalog-review12-nice・I-new-catalog-review14-nice と I-new-catalog-snapshot の項目と重なる指摘を外すか、重なると書いた
 - [x] 端の場合を 32 件作り、Plan の行に当てた
 - [x] `$AI` の置き場の入れ子・一時ファイルの名前・`.gitignore` を確かめた
 - [ ] wanonwan の実物・`$AI7`・プラグインの動作・検証 0〜4 の実行は確かめていない

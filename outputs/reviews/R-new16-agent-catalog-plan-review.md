@@ -108,7 +108,7 @@ P-0001 の決定（DB だけを正本・番号はサーバ・検査はサーバ�
 
 - [x] 読む前に `git rev-parse HEAD` が `83623db2d51123a0cdd714fca831906fbb2fda6e` であることを確かめた
 - [x] Plan の全文と、`git diff 26fa7dc8 83623db2 -- outputs/plans/P-new-agent-catalog.md` を読んだ
-- [x] R-new15（「## 対応」を含む）と R-new14 の書式を読み、起票 I-new-catalog-review4・6・10・12・14-nice の 29 件と重なる指摘を外すか、重なると書いた
+- [x] R-new15（「## 対応」を含む）と R-new14 の書式を読み、起票 I-new-catalog-review4-nice・I-new-catalog-review6-nice・I-new-catalog-review10-nice・I-new-catalog-review12-nice・I-new-catalog-review14-nice の 29 件と重なる指摘を外すか、重なると書いた
 - [x] 端の場合を 28 件作り、Plan の行に当てた
 - [x] `$AI` の置き場の大文字小文字の重なりと `-----BEGIN` を確かめた
 - [ ] wanonwan の実物・`$AI7`・プラグインの動作・検証 0〜4 の実行は確かめていない

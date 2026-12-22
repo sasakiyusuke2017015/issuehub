@@ -158,7 +158,7 @@ P-0001 の決定（DB だけを正本・番号はサーバ・検査はサーバ�
 ## 検証
 
 - [x] 読む前に `git -C /home/sdt_op/issuehub-agent-catalog rev-parse HEAD` が `680f8b8438407a61fe3c96ad083f41c748374292` であることを確かめた
-- [x] Plan の全文・R-new22（「対応」を含む）・R-new21・`git diff c557ac83 680f8b84 -- outputs/plans` を読んだ。I-new-catalog-review19・20・21-nice と I-new-catalog-snapshot を読んだ
+- [x] Plan の全文・R-new22（「対応」を含む）・R-new21・`git diff c557ac83 680f8b84 -- outputs/plans` を読んだ。I-new-catalog-review19-nice・I-new-catalog-review20-nice・I-new-catalog-review21-nice と I-new-catalog-snapshot を読んだ
 - [x] P-0001 の「世代」（415〜419 行目）と書き込みの 1〜8（468〜477 行目）を読んだ。P-0004 の `restore-snapshot` が改訂の番号を残すことも確かめた
 - [x] R-new22 の B1・B2 と、「対応」の 2 つの表の各行を本文の行に当てた
 - [x] 場合を 36 件作り、Plan の行に当てた

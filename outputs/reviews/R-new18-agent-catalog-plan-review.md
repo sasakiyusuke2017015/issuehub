@@ -119,7 +119,7 @@ P-0001 の決定（DB だけを正本・番号はサーバ・検査はサーバ�
 - [x] 読む前に `git rev-parse HEAD` が `bbd3edc7e368931ed110a3d5b072edb26652ee77` であることを確かめた
 - [x] Plan の全文と、`git diff 827bc4d8 bbd3edc7 -- outputs/plans/P-new-agent-catalog.md` を読んだ（`26fa7dc8` からの差は R-new16・R-new17 の「対応」と判断ログの最後の 3 行で追った）
 - [x] R-new17 の指摘事項と「## 対応」、Codex の BLOCKER 15 件（R-new5・7・11・13・15）と R-new16 の指摘事項の表を読んだ
-- [x] 起票 I-new-catalog-review4・6・10・12・14-nice の項目と重なる指摘を外すか、重なると書いた
+- [x] 起票 I-new-catalog-review4-nice・I-new-catalog-review6-nice・I-new-catalog-review10-nice・I-new-catalog-review12-nice・I-new-catalog-review14-nice の項目と重なる指摘を外すか、重なると書いた
 - [x] 端の場合を 29 件作り、Plan の行に当てた
 - [x] `$IH` 21516d5f と `$AI` 243759e43 の根のファイル・`.gitignore`・Markdown でないファイル・`-----BEGIN` の行を確かめた
 - [ ] wanonwan の実物・`$AI7`・プラグインの動作・検証 0〜4 の実行は確かめていない

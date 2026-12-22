@@ -61,7 +61,7 @@
 - [x] 対象 Plan の設計（書き出しと配布・3 つの組の表・パスの検査と当てる順・設定への登録・照合）・実装計画の PR 1〜5・検証 0〜4・リスク・判断ログ・進捗を読んだ
 - [x] `git show 9a0db399` で直しの差分と I-new-catalog-review14-nice の追記を読み、R-new29 の指摘と「## 対応」の総ざらいの表と照らした
 - [x] 消した規則の語（木ごと・上へ・組ごと・`--take-over`・実効の控え・`git clean`・`reset --hard`）を Plan と起票で grep し、判断ログと役目を終えた起票の項目のほかに無いことを確かめた
-- [x] 起票 I-new-catalog-review10・14・28-nice の生きている項目を読み、蒸し返していないことを確かめた
+- [x] 起票 I-new-catalog-review10-nice・I-new-catalog-review14-nice・I-new-catalog-review28-nice の生きている項目を読み、蒸し返していないことを確かめた
 - [ ] 実際の書き出し・git の差分の出方の動作は確かめていない（`diff.renames` の既定は git の仕様から判断した）
 
 ## フォローアップ

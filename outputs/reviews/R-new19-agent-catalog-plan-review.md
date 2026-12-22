@@ -122,7 +122,7 @@ P-0001 の決定（DB だけを正本・番号はサーバ・検査はサーバ�
 - [x] 読む前に `git rev-parse HEAD` が `94e571af5dc9ce1afcb1817d3ce9c8f57e124a68` であることを確かめた
 - [x] Plan の全文と、`git diff 1e62b99 94e571a -- outputs/plans` を読んだ
 - [x] R-new18 の指摘事項と「## 対応」を読んだ。Codex の R-new13・R-new15 の BLOCKER と「対応」を読んだ。R-new16・R-new17 の「作った端の場合」の表を読み、同じ場合を並べ直していない
-- [x] 起票 I-new-catalog-review4・6・10・12・14・18-nice の項目と重なる指摘を外した
+- [x] 起票 I-new-catalog-review4-nice・I-new-catalog-review6-nice・I-new-catalog-review10-nice・I-new-catalog-review12-nice・I-new-catalog-review14-nice・I-new-catalog-review18-nice の項目と重なる指摘を外した
 - [x] 端の場合を 31 件作り、Plan の行に当てた。今回直した所を、ほかの節と総ざらいした
 - [x] `$AI` 243759e43 と `$IH` 21516d5f の道具の置き場のファイル（UTF-8・NUL・NFC・`-----BEGIN`・大文字小文字の重なり）、数、`.gitignore` を確かめた
 - [ ] wanonwan の実物・`$AI7`・プラグインの動作・検証 0〜4 の実行は確かめていない
