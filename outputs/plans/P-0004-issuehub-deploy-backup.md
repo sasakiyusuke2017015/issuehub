@@ -16,6 +16,7 @@
 | 分岐元 | P-0001 / PR 6 | デプロイ・バックアップと復元・書き出しの写しの設計・PR 6・検証 1d・2a・2b を切り出した |
 | 派生先 | I-new-issuehub-own-records-cutover | 生成 |
 | レビュー | R-new-issuehub-deploy-backup-review | 生成 |
+| レビュー | R-new10-issuehub-deploy-backup-review | 生成 |
 | レビュー | R-new2-issuehub-deploy-backup-review | 生成 |
 | レビュー | R-new3-issuehub-deploy-backup-review | 生成 |
 | レビュー | R-new4-issuehub-deploy-backup-review | 生成 |
