@@ -44,15 +44,50 @@ func cellValue(value, label string) (string, error) {
 // unsafeLineValue は、表のセルでない 1 行 (手順の行) に書けない文字 (cellValue と同じ集まりから | を除いたもの) があるか。
 func unsafeLineValue(v string) bool { return unsafeCellRe.MatchString(strings.ReplaceAll(v, "|", "")) }
 
-func tableCell(text, heading string, idColumn int, id string, column int, value string) (string, error) {
-	next, err := setTableCell(text, heading, idColumn, id, column, value)
-	if err != nil {
-		if strings.HasPrefix(err.Error(), "行が見つからない") || strings.HasPrefix(err.Error(), "見出しが無い") {
-			return "", &NotFoundError{What: "行 " + id}
+// writeRowCells は表の本文 (body〜end の行) で、idColumn の列が id の行の 1 つのセルずつを書く。行を探す範囲は読む側と同じ表に
+// 呼ぶ側が決める (節の中の別の表の同じ ID の行は書かず、数えない)。無ければ NotFoundError、同じ ID が 2 つあれば OpError。
+func writeRowCells(text string, table func(lines []string) (body, end int, ok bool), idColumn int, id string, cells ...cellWrite) (string, error) {
+	d := newLineDoc(text)
+	body, end, ok := table(d.lines)
+	at := -1
+	for i := body; ok && i <= end; i++ {
+		if cellAt(splitTableRow(d.lines[i]), idColumn) != id {
+			continue
 		}
-		return "", &OpError{err.Error()}
+		if at >= 0 {
+			return "", &OpError{"同じ ID の行が 2 つある: " + id}
+		}
+		at = i
 	}
-	return next, nil
+	if at < 0 {
+		return "", &NotFoundError{What: "行 " + id}
+	}
+	for _, c := range cells {
+		if err := setRowCell(d, at, id, c.column, c.value); err != nil {
+			return "", &OpError{err.Error()}
+		}
+	}
+	return d.String(), nil
+}
+
+// cellWrite は書くセル 1 つ (列の添字と値)。
+type cellWrite struct {
+	column int
+	value  string
+}
+
+// progressTableOf は進捗表 (## 進捗 の最初の表。ParsePlan が読み、sync が書く表) の本文の範囲。
+func progressTableOf(lines []string) (body, end int, ok bool) {
+	t := firstSectionTable(lines, "## 進捗")
+	if t == nil {
+		return 0, 0, false
+	}
+	return t.bodyStart, t.end, true
+}
+
+// progressCells は進捗表の行 rowID のセルを書く。
+func progressCells(text, rowID string, cells ...cellWrite) (string, error) {
+	return writeRowCells(text, progressTableOf, 1, rowID, cells...)
 }
 
 // progressRow は進捗表の行 (種類と今の値)。無ければ nil。
@@ -66,6 +101,38 @@ func progressRow(text, rowID string) *ProgressRow {
 	return nil
 }
 
+// ledgerRow は台帳の行 rowID の位置 (無ければ NotFoundError)。どの行が台帳の行かは読む側と同じ ledgerLines で決める
+// (台帳の表の外の行・フェンスの中の行は 404)。書くのはここで確かめた行だけ。
+func ledgerRow(text, rowID string) (*lineDoc, int, error) {
+	if !ledgerIDCellRe.MatchString(rowID) {
+		return nil, 0, &NotFoundError{What: "台帳の行 " + rowID}
+	}
+	d := newLineDoc(text)
+	rows, _ := ledgerLines(d.lines)
+	found := -1
+	for _, r := range rows {
+		if r.cells[0] != rowID {
+			continue
+		}
+		if found >= 0 {
+			return nil, 0, &OpError{"同じ ID の行が 2 つある: " + rowID}
+		}
+		found = r.at
+	}
+	if found < 0 {
+		return nil, 0, &NotFoundError{What: "台帳の行 " + rowID}
+	}
+	return d, found, nil
+}
+
+// ledgerCell は ledgerRow で確かめた行の 1 セルを書く。
+func ledgerCell(d *lineDoc, at int, rowID string, column int, value string) error {
+	if err := setRowCell(d, at, rowID, column, value); err != nil {
+		return &OpError{err.Error()}
+	}
+	return nil
+}
+
 // SetRow は進捗表の行 (Plan) か台帳の行 (ledger) の状態と参照 (台帳は実施記録) を書く。ref が nil なら参照を変えない。
 func SetRow(kind Kind, text, rowID, state string, ref *string) (string, error) {
 	state, err := cellValue(state, "状態")
@@ -73,18 +140,26 @@ func SetRow(kind Kind, text, rowID, state string, ref *string) (string, error) {
 		return "", err
 	}
 	if kind == KindLedger {
-		if !contains(checkStates, state) {
-			return "", &OpError{"台帳の状態は " + strings.Join(checkStates, " / ") + " のどれか: " + state}
-		}
-		next, err := tableCell(text, "", 0, rowID, ledgerStateCol, state)
-		if err != nil || ref == nil {
-			return next, err
-		}
-		v, err := cellValue(*ref, "実施記録")
+		d, at, err := ledgerRow(text, rowID)
 		if err != nil {
 			return "", err
 		}
-		return tableCell(next, "", 0, rowID, ledgerRecCol, v)
+		if !contains(checkStates, state) {
+			return "", &OpError{"台帳の状態は " + strings.Join(checkStates, " / ") + " のどれか: " + state}
+		}
+		if err := ledgerCell(d, at, rowID, ledgerStateCol, state); err != nil {
+			return "", err
+		}
+		if ref != nil {
+			v, err := cellValue(*ref, "実施記録")
+			if err != nil {
+				return "", err
+			}
+			if err := ledgerCell(d, at, rowID, ledgerRecCol, v); err != nil {
+				return "", err
+			}
+		}
+		return d.String(), nil
 	}
 	row := progressRow(text, rowID)
 	if row == nil {
@@ -100,15 +175,15 @@ func SetRow(kind Kind, text, rowID, state string, ref *string) (string, error) {
 	if !contains(allowed, state) {
 		return "", &OpError{row.Kind + " の行の状態は " + strings.Join(allowed, " / ") + " のどれか: " + state}
 	}
-	next, err := tableCell(text, "## 進捗", 1, rowID, planStateCol, state)
-	if err != nil || ref == nil {
-		return next, err
+	writes := []cellWrite{{planStateCol, state}}
+	if ref != nil {
+		v, err := cellValue(*ref, "参照")
+		if err != nil {
+			return "", err
+		}
+		writes = append(writes, cellWrite{planRefCol, v})
 	}
-	v, err := cellValue(*ref, "参照")
-	if err != nil {
-		return "", err
-	}
-	return tableCell(next, "## 進捗", 1, rowID, planRefCol, v)
+	return progressCells(text, rowID, writes...)
 }
 
 // SkipRow は検証の行を `スキップ` にして理由を書く (理由は要る)。
@@ -132,7 +207,14 @@ func SetDue(kind Kind, text, rowID, due string) (string, error) {
 		return "", &OpError{"期限は YYYY-MM-DD: " + due}
 	}
 	if kind == KindLedger {
-		return tableCell(text, "", 0, rowID, ledgerDueCol, due)
+		d, at, err := ledgerRow(text, rowID)
+		if err != nil {
+			return "", err
+		}
+		if err := ledgerCell(d, at, rowID, ledgerDueCol, due); err != nil {
+			return "", err
+		}
+		return d.String(), nil
 	}
 	row := progressRow(text, rowID)
 	if row == nil {
@@ -145,7 +227,7 @@ func SetDue(kind Kind, text, rowID, due string) (string, error) {
 	if !ok || jsTrim(owner) == "" {
 		return "", &OpError{rowID + " の参照に担当が無い (`担当・期限` の形にしてから期限を書く)"}
 	}
-	return tableCell(text, "## 進捗", 1, rowID, planRefCol, jsTrim(owner)+"・"+due)
+	return progressCells(text, rowID, cellWrite{planRefCol, jsTrim(owner) + "・" + due})
 }
 
 // stepAt は検証の節の手順 (no は 1 から) と、その行の添字。
@@ -330,11 +412,9 @@ func Decide(text, issue, choice, reason, date string) (string, error) {
 	if !isDecisionValue(*current, choice) {
 		return "", &OpError{"決定は選択肢の記号か「その他: <1 行>」: " + choice}
 	}
-	next, err := tableCell(text, "## 論点", 0, issue, 3, choice)
+	// 論点の行は読む側 (parseDecisions) と同じ decisionTableOf の表で探す
+	next, err := writeRowCells(text, decisionTableOf, 0, issue, cellWrite{3, choice}, cellWrite{4, reason})
 	if err != nil {
-		return "", err
-	}
-	if next, err = tableCell(next, "## 論点", 0, issue, 4, reason); err != nil {
 		return "", err
 	}
 	return appendDecisionLog(next, "| "+date+" | "+issue+": "+choice+" | "+reason+" |")

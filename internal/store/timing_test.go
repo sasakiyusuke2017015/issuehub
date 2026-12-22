@@ -54,7 +54,7 @@ func timingChild(t *testing.T, url string, warm bool) {
 	defer s.Close()
 	if warm {
 		start := time.Now()
-		if err := s.Warm(ctx); err != nil {
+		if err := s.Warm(ctx, nil); err != nil {
 			t.Fatal(err)
 		}
 		t.Logf("温め: %v", time.Since(start))

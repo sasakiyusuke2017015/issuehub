@@ -18,6 +18,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 
@@ -2371,6 +2373,65 @@ func TestWriteRetriesWithSameOpID(t *testing.T) {
 	}
 }
 
+// 書き込みを入れた後に途中の代理やサーバが 5xx (503 を除く) を返したときは、入ったか分からないので同じ opId で送り直し、
+// 保存済みの結果を受け取る (起票が 2 件にならない)。
+func TestWriteRetriesAfter5xx(t *testing.T) {
+	client, _, _ := clientFixture(t)
+	target, err := url.Parse(client["ISSUEHUB_URL"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	var mu sync.Mutex
+	status := 0
+	ids := []string{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method != "POST" {
+			proxy.ServeHTTP(w, req)
+			return
+		}
+		raw, _ := io.ReadAll(req.Body)
+		var in struct {
+			OpID string `json:"opId"`
+		}
+		json.Unmarshal(raw, &in)
+		mu.Lock()
+		ids = append(ids, in.OpID)
+		first, code := len(ids) == 1, status
+		mu.Unlock()
+		req.Body = io.NopCloser(bytes.NewReader(raw))
+		if first {
+			// 書き込みは入れ、応答の代わりに 5xx を返す
+			proxy.ServeHTTP(httptest.NewRecorder(), req)
+			w.WriteHeader(code)
+			io.WriteString(w, "<html>bad gateway</html>")
+			return
+		}
+		proxy.ServeHTTP(w, req)
+	}))
+	defer srv.Close()
+	prev := postRetryWait
+	postRetryWait = 0
+	defer func() { postRetryWait = prev }()
+	via := map[string]string{"ISSUEHUB_URL": srv.URL, "ISSUEHUB_TOKEN": client["ISSUEHUB_TOKEN"]}
+	for i, code := range []int{500, 502, 504} {
+		mu.Lock()
+		status, ids = code, ids[:0]
+		mu.Unlock()
+		want := fmt.Sprintf("I-%04d\n", 3+i)
+		r := mustRun(t, via, "issues", "new", "sample", fmt.Sprintf("s%d", code), "--title", fmt.Sprintf("%d の後の起票", code))
+		mu.Lock()
+		sent := slices.Clone(ids)
+		mu.Unlock()
+		if r.stdout != want || len(sent) != 2 || sent[0] == "" || sent[0] != sent[1] {
+			t.Fatalf("%d の後の送り直し = %+v (opId %v)", code, r, sent)
+		}
+	}
+	if list := mustRun(t, client, "issues", "list", "sample").stdout; strings.Contains(list, "I-0006") {
+		t.Fatalf("起票が二重にできた:\n%s", list)
+	}
+}
+
 // 成功の状態を受けた後に応答の本文が途中で切れたときも、同じ opId で送り直して保存済みの結果を受け取る。
 func TestWriteRetriesWhenSuccessBodyIsCut(t *testing.T) {
 	client, _, _ := clientFixture(t)
@@ -2416,5 +2477,177 @@ func TestWriteRetriesWhenSuccessBodyIsCut(t *testing.T) {
 	}
 	if list := mustRun(t, client, "issues", "list", "sample").stdout; strings.Contains(list, "I-0004") {
 		t.Fatalf("起票が 2 件できた:\n%s", list)
+	}
+}
+
+// 台帳の見出しの行を持たない `## 参考` の節に V-NNN の行の表を置いた台帳は、台帳の表の外の行の検査に落ちて取り込めない。
+// 誤りの出力に、表の外のどの行も台帳の表の外の行の誤りとして出て、プロジェクトは作られない。
+func TestLedgerOpCommandsRefuseOutsideRowsOnImport(t *testing.T) {
+	src := t.TempDir()
+	if err := os.CopyFS(src, os.DirFS(filepath.Join("..", "..", "internal", "store", "testdata"))); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(src, "outputs", "verification-ledger.md")
+	writeFile(t, p, strings.Replace(readFile(t, p), "## 手順", "## 参考\n\n| V-998 | 参考情報 | b | 2027-01-01 | 未 | 補足 |\n|---|---|---|---|---|---|\n| 見出しが ID の形の表 | a | b | c | d | e |\n\n"+
+		" | V-997 | 字下げした表 | b | 2027-01-01 | 未 | 補足 |\n |---|---|---|---|---|---|\n\n"+
+		"| V-996 | 区切りの先頭の縦棒を省いた表 | b | 2027-01-01 | 未 | 補足 |\n---|---|---|---|---|---|\n\n## 手順", 1))
+	vars := map[string]string{"ISSUEHUB_DATABASE_URL": dbtest.URL(t), "ISSUEHUB_BACKUP_DIR": t.TempDir()}
+	if r := runWith(vars, "migrate"); r.code != 0 {
+		t.Fatalf("migrate = %+v", r)
+	}
+	repo, sha := gitRepo(t, src)
+	r := runWith(vars, "projects", "import", "sample", repo, sha)
+	if r.code == 0 {
+		t.Fatalf("取り込めた: %+v", r)
+	}
+	for _, id := range []string{"V-998", "V-997", "V-996"} {
+		want := "  検証台帳 " + id + ": 台帳の表（見出し | ID | 内容 | 担当 | 期限 / トリガー | 状態 | 実施記録 |）の外の行は台帳の行として読まない（Archive に移した行は、台帳の見出しの行の下に置く）\n"
+		if !strings.Contains(r.stderr, want) {
+			t.Errorf("%s の誤りが無い:\n%s", id, r.stderr)
+		}
+	}
+	st, err := store.Open(context.Background(), vars["ISSUEHUB_DATABASE_URL"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if list, err := st.ListProjects(context.Background(), store.Page{Limit: 10}); err != nil || len(list.Items) != 0 {
+		t.Errorf("プロジェクトが作られた: %+v %v", list, err)
+	}
+	if _, err := st.GetRecord(context.Background(), "sample", "V", 0); !store.IsNotFound(err) {
+		t.Errorf("台帳を引ける: %v", err)
+	}
+}
+
+// 台帳の行の操作のコマンドは、台帳の行でない ID (見出し行の ID・無い行・別の表の ID) を 404 で終え台帳を変えない。台帳の行への
+// 操作は通り、その行だけを書く (別の表のバイト列は変わらない)。
+func TestLedgerOpCommandsRefuseNonRowIDs(t *testing.T) {
+	const ref = "## 参考\n\n| 項目 | 内容 | 担当 | 期限 | 状態 | 記録 |\n|---|---|---|---|---|---|\n| 参考 | a | b | c | d | e |\n\n"
+	client, _, _ := clientFixtureEdited(t, func(src string) {
+		p := filepath.Join(src, "outputs", "verification-ledger.md")
+		writeFile(t, p, strings.Replace(readFile(t, p), "## 手順", ref+"## 手順", 1))
+	})
+	before := mustRun(t, client, "records", "get", "sample", "V").stdout
+	if !strings.Contains(before, ref) {
+		t.Fatalf("台帳に参考の表が無い:\n%s", before)
+	}
+	v := projectVersion(t, client)
+	for _, id := range []string{"ID", "V-999", "参考"} {
+		for _, args := range [][]string{
+			{"records", "row", "sample", "V", id, "--state", "済み", "--ref", "2026-12-08 test"},
+			{"records", "skip", "sample", "V", id, "要らない"},
+			{"records", "due", "sample", "V", id, "2027-01-31"},
+		} {
+			if r := runWith(client, args...); r.code == 0 || !strings.Contains(r.stderr, "404 not_found") {
+				t.Errorf("%v = %+v", args, r)
+			}
+		}
+	}
+	if got := mustRun(t, client, "records", "get", "sample", "V").stdout; got != before || projectVersion(t, client) != v {
+		t.Fatalf("台帳が変わった:\n%s", got)
+	}
+	mustRun(t, client, "records", "row", "sample", "V", "V-001", "--state", "スキップ", "--ref", "要らない")
+	got := mustRun(t, client, "records", "get", "sample", "V").stdout
+	if !strings.Contains(got, "| V-001 | 共有の検証 | sasaki | 2026-12-31 | スキップ | 要らない |") || !strings.Contains(got, ref) {
+		t.Fatalf("台帳の行を書けない:\n%s", got)
+	}
+}
+
+// サーバが返す正常な成功の応答 (記録の作成・メモからの起票・メモの削除・Plan と台帳への操作・本文の変わらない操作・
+// ng-issue の作成と既にある起票の再利用・変更のまとまり・push・dryRun・世代の照合・保存済みの結果の送り直し) は、
+// どれもこの要求の結果として受け、1 回で終える。
+func TestWriteAcceptsEveryServerSuccess(t *testing.T) {
+	client, _, _ := clientFixture(t)
+	target, err := url.Parse(client["ISSUEHUB_URL"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	var posts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method == "POST" {
+			posts.Add(1)
+		}
+		proxy.ServeHTTP(w, req)
+	}))
+	defer srv.Close()
+	via := map[string]string{"ISSUEHUB_URL": srv.URL, "ISSUEHUB_TOKEN": client["ISSUEHUB_TOKEN"]}
+	once := func(want string, args ...string) string {
+		t.Helper()
+		posts.Store(0)
+		r := mustRun(t, via, args...)
+		if n := posts.Load(); n != 1 || want != "" && r.stdout != want {
+			t.Fatalf("%v = %+v (%d 回送った)", args, r, n)
+		}
+		return strings.TrimSpace(r.stdout)
+	}
+	once("I-0003\n", "issues", "new", "sample", "a", "--title", "起票")
+	closed := filepath.Join(t.TempDir(), "plan.md")
+	writeFile(t, closed, "# Plan: 閉じた Plan\n\n| 項目 | 値 |\n|---|---|\n| ステータス | ❌ 撤回 |\n| 優先度 |  |\n| 作成日時 | 2026-12-08 10:00 JST |\n\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n")
+	once("P-0003\n", "plans", "new", "sample", "closed", "--from", closed)
+	once("A-0001\n", "audits", "new", "sample", "a")
+	once("R-0002\n", "reviews", "new", "sample", "--target", "P-0001@1")
+	note := once("", "notes", "add", "sample", "# メモ")
+	once("I-0004\n", "notes", "promote", "sample", note)
+	once("", "records", "row", "sample", "P-0001", "PR 1", "--state", "実装中")
+	once("", "records", "step", "sample", "P-0001", "検証 1", "2", "保存できない", "--ng")
+	issue := once("", "records", "ng-issue", "sample", "P-0001", "検証 1", "2", "--title", "保存できない")
+	once(issue+"\n", "records", "ng-issue", "sample", "P-0001", "検証 1", "2", "--title", "保存できない")
+	once("", "notes", "rm", "sample", note)
+	// 操作は本文が変わらなくても対象を records に返す (期限を今と同じ値に書く)
+	once("", "records", "due", "sample", "P-0001", "検証 1", "2026-12-31")
+	once("", "records", "due", "sample", "P-0001", "検証 1", "2027-01-31")
+	once("", "records", "log-decision", "sample", "P-0001", "試しに決めた", "試し")
+	once("", "records", "withdraw", "sample", "P-0002", "--undo")
+	once("", "records", "issue-update", "sample", "I-0002", "--title", "書き換えた題名")
+	once("", "records", "wontdo", "sample", "I-0002", "試しでやめる")
+	once("", "records", "wontdo", "sample", "I-0002", "--undo")
+	once("", "records", "step", "sample", "V", "V-001", "1", "出ない", "--ng")
+	ledgerIssue := once("", "records", "ng-issue", "sample", "V", "V-001", "1", "--title", "出ない")
+	once(ledgerIssue+"\n", "records", "ng-issue", "sample", "V", "V-001", "1", "--title", "出ない")
+	once("", "records", "due", "sample", "V", "V-001", "2027-01-31")
+	once("", "records", "skip", "sample", "V", "V-001", "試しで省く")
+	once("", "records", "row", "sample", "V", "V-001", "--state", "未")
+	once("", "records", "step", "sample", "V", "V-001", "--all-ok")
+	var project store.ProjectDetail
+	if err := getJSON(projectPath(client["ISSUEHUB_URL"], "sample"), &project); err != nil {
+		t.Fatal(err)
+	}
+	once("", "records", "priority", "sample", "P-0001", "P3", "--base-generation", project.Generation)
+	dir := t.TempDir()
+	mustRun(t, via, "records", "checkout", "sample", "P-0001", "--dir", dir)
+	plan := filepath.Join(dir, "plans", "P-0001-sample.md")
+	writeFile(t, plan, strings.Replace(readFile(t, plan), "試しの Plan。", "試しの Plan。書き足した。", 1))
+	once("", "records", "push", dir, "-m", "書き足す", "--dry-run")
+	once("", "records", "push", dir, "-m", "書き足す")
+	e := env{io.Discard, io.Discard, func(k string) string { return via[k] }}
+	base, err := apiBase(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 変更のまとまり (作成・更新・削除) は、dry-run も入れたときも、対象と作った記録を records に返す
+	kept, gone := once("", "notes", "add", "sample", "# 残すメモ"), once("", "notes", "add", "sample", "# 消すメモ")
+	added, edited := "# まとめて足したメモ", "# 書き換えたメモ"
+	set := store.ChangesetInput{BaseGeneration: project.Generation, Message: "まとめて", Changes: []store.Change{
+		{Op: "create", Kind: "note", Key: "n", Body: &added},
+		{Op: "update", ID: kept, Body: &edited},
+		{Op: "delete", ID: gone},
+	}}
+	for _, u := range []string{projectPath(base, "sample", "changesets") + "?dryRun=1", projectPath(base, "sample", "changesets")} {
+		posts.Store(0)
+		if res, err := postJSON(e, u, set); err != nil || posts.Load() != 1 || len(res.Records) != 3 {
+			t.Fatalf("%s: %+v %v (%d 回送った)", u, res, err, posts.Load())
+		}
+	}
+	// 同じ opId の送り直しには保存済みの結果が返る (201・同じ版)
+	p1 := "P1"
+	in := store.OpInput{OpID: "00000000-0000-4000-8000-000000000001", Priority: &p1}
+	first, err := postJSON(e, projectPath(base, "sample", "records", "P-0001", "ops", "priority"), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := postJSON(e, projectPath(base, "sample", "records", "P-0001", "ops", "priority"), in)
+	if err != nil || again.Version != first.Version {
+		t.Fatalf("保存済みの結果: %+v %+v %v", first, again, err)
 	}
 }

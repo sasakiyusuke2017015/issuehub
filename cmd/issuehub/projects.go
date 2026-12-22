@@ -169,6 +169,28 @@ func cmdProjectsExport(e env, args []string) error {
 	return nil
 }
 
+// cmdProjectsCheck はプロジェクトの今の改訂を書き込みと同じ入力で検査し、誤りを 1 行ずつ出す (何も書かない)。誤りがあれば終了コード 1。
+func cmdProjectsCheck(e env, args []string) error {
+	pos, err := parseArgs(flag.NewFlagSet("projects check", flag.ContinueOnError), args, 1)
+	if err != nil {
+		return err
+	}
+	return withStore(e, func(st *store.Store) error {
+		res, err := st.CheckProject(context.Background(), pos[0])
+		if err != nil {
+			return err
+		}
+		for _, msg := range res.Errors {
+			fmt.Fprintln(e.stdout, msg)
+		}
+		fmt.Fprintf(e.stdout, "%s (版 %d): 検査の誤り %d 件\n", res.Project, res.Version, len(res.Errors))
+		if len(res.Errors) > 0 {
+			return exitError(1)
+		}
+		return nil
+	})
+}
+
 func cmdProjectsParity(e env, args []string) error {
 	pos, err := parseArgs(flag.NewFlagSet("projects parity", flag.ContinueOnError), args, 3)
 	if err != nil {

@@ -179,19 +179,71 @@ func (s *server) fail(w http.ResponseWriter, req *http.Request, err error) {
 		s.log.Error("API の内部の誤り", "path", req.URL.Path, "err", err)
 		e = &store.Error{Status: 500, Code: "internal", Message: "サーバの内部の誤り"}
 	}
+	writeJSON(w, e.Status, errorBodyOf(e))
+}
+
+// errorBodyOf は誤りの本文。詳細の無い誤りも details に空のオブジェクトを返す。
+func errorBodyOf(e *store.Error) errorBody {
 	details := e.Details
 	if details == nil {
 		details = map[string]any{}
 	}
-	writeJSON(w, e.Status, errorBody{Error: e.Message, Code: e.Code, Details: details})
+	return errorBody{Error: e.Message, Code: e.Code, Details: details}
 }
 
+// jsonContentType は JSON の応答の Content-Type。
+const jsonContentType = "application/json; charset=utf-8"
+
 func writeJSON(w http.ResponseWriter, status int, v any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Content-Type", jsonContentType)
 	w.WriteHeader(status)
-	enc := json.NewEncoder(w)
+	w.Write(encodeJSON(v))
+}
+
+// encodeJSON は応答の本文 (HTML の文字を逃がさない JSON と改行)。
+func encodeJSON(v any) []byte {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
 	enc.SetEscapeHTML(false)
 	enc.Encode(v)
+	return b.Bytes()
+}
+
+// IsRefusal は、応答がこのサーバの返す 503 の誤り (store.Refusals。どれも記録を書いていない) と一字一句同じかを返す。
+// 状態が 503・Content-Type のヘッダが 1 つだけで jsonContentType と同じ・Content-Encoding のヘッダが無い・本文が fail の
+// 書く本文 (encodeJSON(errorBodyOf(e))) とバイト列で同じ、のすべてを満たすときだけ true。途中の代理が作った・書き換えた・
+// 途中で切れた 503 は、書き込みが入った後に返りうるので、少しでも違えば false (コマンドは入ったか分からない側に倒す)。
+// 版の違うサーバの文が違うときも false になる (確かめる案内が余分に出るだけで、二重には入らない側)。
+// h と body は符号化を解いた後のもの: 途中の代理が gzip で 1 段だけ縮めた応答は、読む側がその 1 段を解いて
+// Content-Encoding を外してから渡す (本文はサーバの書いたものとバイト列で同じ)。残った Content-Encoding は、空でも identity でも false。
+func IsRefusal(status int, h http.Header, body []byte) bool {
+	if !RefusalCandidate(status, h) {
+		return false
+	}
+	_, exact := RefusalPrefix(status, body)
+	return exact
+}
+
+// RefusalCandidate は、状態とヘッダだけで IsRefusal の候補か (状態が 503・Content-Type のヘッダが 1 つだけで jsonContentType と同じ・
+// Content-Encoding のヘッダが無い) を返す。候補でない応答は本文を読まずに IsRefusal が false と決まる。
+func RefusalCandidate(status int, h http.Header) bool {
+	return status == 503 && len(h.Values("Content-Type")) == 1 && h.Get("Content-Type") == jsonContentType && len(h.Values("Content-Encoding")) == 0
+}
+
+// RefusalPrefix は、body が状態 status の拒否の本文のどれかの先頭の部分 (prefix) か、どれかとバイト列で同じ (exact) かを返す。
+// 読む側は、prefix でなくなった時点で読むのを止めてよい (拒否の本文は短いので、それより長い本文を読み切るまで待たない)。
+func RefusalPrefix(status int, body []byte) (prefix, exact bool) {
+	for _, e := range store.Refusals() {
+		if e.Status != status {
+			continue
+		}
+		b := encodeJSON(errorBodyOf(e))
+		if bytes.HasPrefix(b, body) {
+			prefix = true
+			exact = exact || len(b) == len(body)
+		}
+	}
+	return prefix, exact
 }
 
 func badRequest(format string, args ...any) error {
@@ -235,7 +287,7 @@ func (s *server) version(w http.ResponseWriter, _ *http.Request) error {
 }
 
 func (s *server) openapi(w http.ResponseWriter, _ *http.Request) error {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Content-Type", jsonContentType)
 	w.Write(openAPI)
 	return nil
 }

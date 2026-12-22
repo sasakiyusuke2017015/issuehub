@@ -198,3 +198,39 @@ func TestStripRenderMergedRefOfWithdrawnPlan(t *testing.T) {
 		t.Fatalf("差し込み直すと戻らない:\n%s", got[0].Text)
 	}
 }
+
+// `## 進捗` の最初の表の `統合` 行の参照は、節の中の別の表 (参考の表) に同じ ID の行があっても、書き出す側 (writeMergeRefs) と
+// 同じ最初の表から取り除く。参考の表はバイト単位で保ち、差し込み直すと元に戻る。
+func TestStripMergedRefIgnoresOtherTablesInProgress(t *testing.T) {
+	head := "# Plan: p\n\n| 項目 | 値 |\n|---|---|\n| ステータス | ❌ 撤回 |\n| 作成日時 | 2026-11-02 10:00 JST |\n\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n| 分岐先 | P-0002 | 生成 · PR 1 |\n\n## 進捗\n\n| 種類 | ID | 内容 | 状態 | 参照 |\n|---|---|---|---|---|\n| 計画 | 計画 | x | 承認 | v1 |\n"
+	tail := "| 検証 | 検証 1 | x | スキップ | 撤回 |\n"
+	reference := "\n参考 (前の版の表):\n\n| 種類 | ID | 内容 | 状態 | 参照 |\n|---|---|---|---|---|\n| PR | PR 1 | 前の版 | 統合 | P-0002 |\n"
+	parent := head + "| PR | PR 1 | x | 統合 | P-0002 |\n" + tail + reference
+	in := Input{Records: []Record{{ID: "P-0001", Name: "P-0001-p", Kind: KindPlan, Text: parent}, childOf()}}
+	if res, err := Build(in); err != nil || len(res.Writes) > 0 || len(res.Errors) > 0 {
+		t.Fatalf("入力が sync 済みで検査を通る形でない: %v %+v %v", err, res.Writes, res.Errors)
+	}
+	for name, stripped := range map[string][]Record{"Strip": Strip(in.Records), "StripSome": StripSome(in.Records[:1], in.Records)} {
+		// 系譜の生成行も取り除かれるので、## 進捗 から後ろをバイト単位で比べる
+		_, gotProgress, _ := strings.Cut(stripped[0].Text, "## 進捗")
+		_, want, _ := strings.Cut(head+"| PR | PR 1 | x | 統合 |  |\n"+tail+reference, "## 進捗")
+		if gotProgress != want {
+			t.Fatalf("%s: 最初の表の参照だけを空にしない:\n%s", name, stripped[0].Text)
+		}
+	}
+	back := in
+	back.Records = Strip(in.Records)
+	got, _, err := Render(back)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got[0].Text != parent {
+		t.Fatalf("差し込み直すと戻らない:\n%s", got[0].Text)
+	}
+	// 最初の表に同じ ID の行が 2 つある `統合` 行は、書き出す側が書かないので取り除かない
+	twice := head + "| PR | PR 1 | x | 統合 | P-0002 |\n| PR | PR 1 | y | 統合 | P-0002 |\n" + tail
+	_, twiceProgress, _ := strings.Cut(twice, "## 進捗")
+	if _, got, _ := strings.Cut(strip(t, KindPlan, "P-0001", twice, childOf()), "## 進捗"); got != twiceProgress {
+		t.Fatalf("最初の表で ID が重なる行の参照を変えた:\n%s", got)
+	}
+}

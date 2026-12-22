@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"compress/gzip"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"reflect"
 	"slices"
@@ -19,15 +21,16 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"issuehub/internal/api"
 	"issuehub/internal/store"
 )
 
 // 書き込みのコマンド: 操作の口・起票・記録の作成・メモ。ISSUEHUB_URL のサーバへ ISSUEHUB_TOKEN で送る。
 
 // postJSON は書き込みの口へ JSON を送り、応答の WriteResult を返す。要求に opId が無ければ 1 つ作って付け、
-// 応答の前に接続が切れたとき・成功の応答の本文が途中で切れたときと 503 (deadlock・shutting_down) のときは
-// 同じ opId で送り直す (同じ書き込みを二重に入れない)。
-func postJSON(e env, url string, in any) (store.WriteResult, error) {
+// 応答の前に接続が切れたとき・成功の応答の本文が途中で切れたとき・成功の応答がこの要求の結果の形でないとき・
+// 5xx のときは同じ opId で送り直す (同じ書き込みを二重に入れない)。
+func postJSON(e env, endpoint string, in any) (store.WriteResult, error) {
 	var res store.WriteResult
 	token, err := required(e, "ISSUEHUB_TOKEN")
 	if err != nil {
@@ -37,13 +40,17 @@ func postJSON(e env, url string, in any) (store.WriteResult, error) {
 	if err != nil {
 		return res, err
 	}
+	want, err := expectedResult(endpoint, in)
+	if err != nil {
+		return res, err
+	}
 	var last error
 	unknown := false
 	for attempt := range postAttempts {
 		if attempt > 0 {
 			time.Sleep(postRetryWait * time.Duration(attempt))
 		}
-		res, outcome, err := postOnce(url, token, body)
+		res, outcome, err := postOnce(endpoint, token, body, want)
 		if err == nil {
 			return res, nil
 		}
@@ -62,18 +69,23 @@ func unknownNote(err error, unknown bool) error {
 	if !unknown {
 		return err
 	}
-	return fmt.Errorf("%w (先の送信は応答の前に切れたので、入っているかもしれない。流し直す前に changesets list か記録の一覧で確かめる)", err)
+	return fmt.Errorf("%w (先の送信は入ったか分からないまま終わった (応答の前に切れた・issuehub が断ったと言えない 5xx) ので、入っているかもしれない。流し直す前に changesets list か記録の一覧で確かめる)", err)
 }
 
 const postAttempts = 3
+
+// maxResponseBytes は成功の応答の本文を読む上限。サーバの WriteResult はこれより十分小さいので、超える本文は issuehub の
+// 応答と言えない (入ったか分からない側)。503 は拒否の本文の長さまでしか読まない (readRefusal)。誤りの文 (409 の
+// base_conflict は記録の今の本文を details に返す) は大きくなりうるので、この上限を掛けない。
+const maxResponseBytes = 8 << 20
 
 // postOutcome は 1 回の送信の失敗の種類。
 type postOutcome int
 
 const (
 	postFinal   postOutcome = iota // 送り直さない (成功・断られた)
-	postRefused                    // 入れる前に断られた (503)。同じ opId で送り直す
-	postUnknown                    // 入ったか分からない (応答の前に切れた・成功の本文が途中で切れた)。同じ opId で送り直す
+	postRefused                    // 入れる前に断られた (接続を張る前の失敗・api.IsRefusal の 503)。同じ opId で送り直す
+	postUnknown                    // 入ったか分からない (応答の前に切れた・成功の本文が途中で切れた・ほかの 5xx)。同じ opId で送り直す
 )
 
 var postRetryWait = time.Second
@@ -186,8 +198,124 @@ func hasDetails(d any) bool {
 	return true
 }
 
+// resultWant は、成功の応答がこの要求の結果と言えるための条件。サーバは作った記録・本文を変えた記録・消した記録の
+// ID をすべて records に返し、同じ変更で書き直した生成物 (フローなど) も足す。応答の records は要求に無い ID を含みうる。
+type resultWant struct {
+	dryRun     bool
+	created    map[string]string // 作る記録の key → 種類 (key の集まりは過不足なく一致させる)
+	records    []string          // 応答の records に要る ID (更新・削除・操作の対象)
+	generation string            // 要求の baseGeneration (空なら照らさない)
+	reusable   bool              // ng-issue: 既にある起票を返すときは何も書かず、records は空
+}
+
+// expectedResult は送る要求から resultWant を組む。サーバは作る記録の key だけを created に返す
+// (起票・メモ・記録の作成は種類の名前、ng-issue は issue、変更のまとまりは key を付けた作成)。
+// 世代は、要求に baseGeneration があれば応答と同じになる (サーバは世代の違う要求を、保存済みの結果を返すより先に 409 で断る)。
+func expectedResult(endpoint string, in any) (resultWant, error) {
+	u, err := url.Parse(endpoint)
+	if err != nil {
+		return resultWant{}, err
+	}
+	v := u.Query().Get("dryRun")
+	w := resultWant{dryRun: v == "1" || v == "true", created: map[string]string{}}
+	switch x := in.(type) {
+	case store.IssueInput:
+		w.created["issue"] = "issue"
+	case store.NoteInput:
+		w.created["note"] = "note"
+	case store.RecordInput:
+		w.created[x.Kind] = x.Kind
+	case store.ChangesetInput:
+		w.generation = x.BaseGeneration
+		for _, c := range x.Changes {
+			switch {
+			case c.Op == "create" && c.Key != "":
+				w.created[c.Key] = c.Kind
+			case c.Op == "update" || c.Op == "delete":
+				w.records = append(w.records, c.ID)
+			}
+		}
+	case store.OpInput:
+		w.generation = x.BaseGeneration
+		segs := strings.Split(u.EscapedPath(), "/")
+		n := len(segs)
+		if n < 4 || segs[n-4] != "records" || segs[n-2] != "ops" {
+			return resultWant{}, fmt.Errorf("操作の口でない: %s", endpoint)
+		}
+		id, err := url.PathUnescape(segs[n-3])
+		if err != nil {
+			return resultWant{}, err
+		}
+		w.records = append(w.records, id)
+		if segs[n-1] == "ng-issue" {
+			w.created["issue"], w.reusable = "issue", true
+		}
+	}
+	return w, nil
+}
+
+// checkResult は成功の応答の本文を WriteResult として読み、公開している形 (必須の欄・版は 1 以上・世代がある) と
+// 状態 (入れたら 201・dryRun なら 200)・要求の dryRun・作った記録の key と ID の形・records に対象と作った記録があること・
+// 要求の baseGeneration が、この要求の結果に合うかを確かめる。合わなければ、代理や別の口の応答か、送り直しの間に
+// 入った別の要求の応答を受けたかもしれず、入ったかが分からない。
+func checkResult(status int, raw []byte, want resultWant) (store.WriteResult, error) {
+	var res store.WriteResult
+	var wire struct {
+		Version    *int64             `json:"version"`
+		Generation *string            `json:"generation"`
+		Created    *map[string]string `json:"created"`
+		Records    *[]string          `json:"records"`
+		DryRun     *bool              `json:"dryRun"`
+	}
+	// 欄は決まった綴りでだけ読む (同じ欄が 2 つ・名前の大文字小文字の違う欄を、どれかに決めて読まない)
+	fields, err := jsonObject(raw)
+	if err != nil {
+		return res, fmt.Errorf("書き込みの応答が読めない: %v", err)
+	}
+	for name, dst := range map[string]any{"version": &wire.Version, "generation": &wire.Generation, "created": &wire.Created, "records": &wire.Records, "dryRun": &wire.DryRun} {
+		if v, ok := fields[name]; ok {
+			if err := json.Unmarshal(v, dst); err != nil {
+				return res, fmt.Errorf("書き込みの応答の %s が読めない: %v", name, err)
+			}
+		}
+	}
+	if wire.Version == nil || wire.Generation == nil || wire.Created == nil || *wire.Created == nil || wire.Records == nil || *wire.Records == nil || wire.DryRun == nil {
+		return res, fmt.Errorf("書き込みの応答に version・generation・created・records・dryRun のどれかが無い")
+	}
+	res = store.WriteResult{Version: *wire.Version, Generation: *wire.Generation, Created: *wire.Created, Records: *wire.Records, DryRun: *wire.DryRun}
+	switch {
+	case res.Version < 1 || res.Generation == "":
+		return res, fmt.Errorf("書き込みの応答の版 (%d) か世代 (%q) が無い", res.Version, res.Generation)
+	case want.generation != "" && res.Generation != want.generation:
+		return res, fmt.Errorf("書き込みの応答の世代 (%s) が要求 (%s) と違う", res.Generation, want.generation)
+	case res.DryRun != want.dryRun:
+		return res, fmt.Errorf("書き込みの応答の dryRun (%v) が要求 (%v) と違う", res.DryRun, want.dryRun)
+	case want.dryRun && status != 200 || !want.dryRun && status != 201:
+		return res, fmt.Errorf("書き込みの応答の状態 (%d) が要求 (dryRun %v) と合わない", status, want.dryRun)
+	case len(res.Created) != len(want.created):
+		return res, fmt.Errorf("書き込みの応答の created が要求と合わない: %v", res.Created)
+	}
+	need := slices.Clone(want.records)
+	for k, kind := range want.created {
+		id, ok := res.Created[k]
+		if !ok || !store.IsCreatedID(kind, id) {
+			return res, fmt.Errorf("書き込みの応答の created が要求と合わない: %v", res.Created)
+		}
+		need = append(need, id)
+	}
+	if want.reusable && len(res.Records) == 0 {
+		return res, nil
+	}
+	for _, id := range need {
+		if !slices.Contains(res.Records, id) {
+			return res, fmt.Errorf("書き込みの応答の records (%s) に %s が無い", strings.Join(res.Records, " "), id)
+		}
+	}
+	return res, nil
+}
+
 // postOnce は 1 回送る。失敗の種類で、同じ opId で送り直すかと、入ったか分からないかを返す。
-func postOnce(url, token string, body []byte) (store.WriteResult, postOutcome, error) {
+func postOnce(url, token string, body []byte, want resultWant) (store.WriteResult, postOutcome, error) {
 	var res store.WriteResult
 	req, err := http.NewRequest("POST", url, bytes.NewReader(body))
 	if err != nil {
@@ -195,6 +323,10 @@ func postOnce(url, token string, body []byte) (store.WriteResult, postOutcome, e
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+token)
+	// gzip を自分で頼む。Transport は自分で頼んだときだけ gzip を解き、そのとき Content-Encoding のヘッダを全部消すので、
+	// 先頭が gzip で後ろにも符号化を重ねた応答を 1 段だけ解いた本文と区別できなくなる。自分で頼むと Transport は解かずに
+	// ヘッダごと渡す (HTTP/1.1 と HTTP/2 とも)。解くのは decodeBody
+	req.Header.Set("Accept-Encoding", "gzip")
 	r, err := httpClient.Do(req)
 	if err != nil {
 		// 接続を張る前の失敗 (dial: 接続を断られた・名前が引けない) は要求を送っていないと言えるので、入ったか分からない
@@ -206,34 +338,220 @@ func postOnce(url, token string, body []byte) (store.WriteResult, postOutcome, e
 		return res, postUnknown, err
 	}
 	defer r.Body.Close()
-	if r.StatusCode != 200 && r.StatusCode != 201 {
-		outcome := postFinal
-		if r.StatusCode == 503 {
+	dec, h, exact := decodeBody(r)
+	switch {
+	case r.StatusCode == 200 || r.StatusCode == 201:
+		// 成功の状態の後に本文が途中で切れた・大きすぎた・符号化を解けなかったら、入ったかが分からないので同じ opId で
+		// 送り直す (保存済みの結果が返る)。符号化なしを言う identity と空の値は、本文を変えないので成功の読みでは数えない
+		// (中身は checkResult が照らす。拒否の判定は exact のまま厳しく見る)
+		if !exact && !plainAfterDecode(r.Header) {
+			return res, postUnknown, fmt.Errorf("書き込みの応答の Content-Encoding (%s) を解けない", strings.Join(r.Header.Values("Content-Encoding"), ", "))
+		}
+		raw, err := readResponse(dec)
+		if err != nil {
+			return res, postUnknown, fmt.Errorf("書き込みの応答が読めない: %v", err)
+		}
+		if res, err = checkResult(r.StatusCode, raw, want); err != nil {
+			return res, postUnknown, err
+		}
+		return res, postFinal, nil
+	case r.StatusCode == 503:
+		// 入れる前に断られたと言えるのは、issuehub の返す 503 と一字一句同じ応答だけ。途中の代理や、壊れた・切れた・
+		// 大きすぎる本文の 503 は、サーバが書き込みを入れた後に返しうる (代理は成功の応答を 503 に置き換えうる)。
+		// ヘッダで候補から外れる応答は本文を先に読まず、誤りの文だけを読む (読み終わりを待たない)
+		if !exact || !api.RefusalCandidate(r.StatusCode, h) {
+			return res, postUnknown, errorText(url, r, dec)
+		}
+		raw, refused, rest := readRefusal(r.StatusCode, dec)
+		outcome := postUnknown
+		if refused {
 			outcome = postRefused
 		}
-		var e struct {
-			Error, Code string
-			Details     any
-		}
-		if json.NewDecoder(r.Body).Decode(&e) == nil && e.Error != "" {
-			// サーバは詳細の無い誤りにも空のオブジェクトを返すので、中身のある詳細だけを足す
-			if hasDetails(e.Details) {
-				d, _ := json.Marshal(e.Details)
-				return res, outcome, fmt.Errorf("%s (%d %s) %s", e.Error, r.StatusCode, e.Code, d)
+		// 誤りの文は、読み止めた本文の続きも読んで出す (大きな本文でも文と code を消さない)
+		return res, outcome, errorText(url, r, io.MultiReader(bytes.NewReader(raw), rest))
+	}
+	// 成否は状態で決める (本文は誤りの文にだけ使う)。サーバや途中の代理は、書き込みを入れた後に 5xx を返しうる。
+	// サーバの返さない 2xx (202・204 など) も、入れた後の応答でないと言えない
+	outcome := postFinal
+	if r.StatusCode >= 500 || r.StatusCode/100 == 2 {
+		outcome = postUnknown
+	}
+	return res, outcome, errorText(url, r, dec)
+}
+
+// decodeBody は応答の本文を、Transport が自分で gzip を頼んだときと同じに解く: Content-Encoding の先頭のヘッダの値が gzip
+// (大文字小文字を問わない) なら gzip を 1 段解き、ほかは本文のまま。h は解いた後のヘッダ (解いたら Content-Encoding を外す)。
+// exact は、解いた本文がサーバの書いた本文そのものと言えるか (Content-Encoding のヘッダが無い、または gzip のヘッダが 1 つだけ)。
+// 先頭が gzip で後ろにも符号化を重ねた応答は、解いても exact でない。gzip の頭が壊れていれば、本文を読むと誤りになる。
+func decodeBody(r *http.Response) (body io.Reader, h http.Header, exact bool) {
+	encodings := r.Header.Values("Content-Encoding")
+	if !strings.EqualFold(r.Header.Get("Content-Encoding"), "gzip") {
+		return r.Body, r.Header, len(encodings) == 0
+	}
+	h = r.Header.Clone()
+	h.Del("Content-Encoding")
+	return &lazyGzip{src: r.Body}, h, len(encodings) == 1
+}
+
+// plainAfterDecode は、decodeBody が解いた後に残る符号化が無いか (Content-Encoding の値を , で分けた項目のうち、identity と
+// 空でないものが、decodeBody が解いた先頭の gzip 1 つだけか、1 つも無い)。
+func plainAfterDecode(h http.Header) bool {
+	left := 0
+	for _, v := range h.Values("Content-Encoding") {
+		for _, item := range strings.Split(v, ",") {
+			if item = strings.TrimSpace(item); item != "" && !strings.EqualFold(item, "identity") {
+				left++
 			}
-			return res, outcome, fmt.Errorf("%s (%d %s)", e.Error, r.StatusCode, e.Code)
 		}
-		return res, outcome, fmt.Errorf("%s: %s", url, r.Status)
 	}
-	// 成功の状態の後に本文が途中で切れたら、入ったかが分からないので同じ opId で送り直す (保存済みの結果が返る)
-	raw, err := io.ReadAll(r.Body)
+	if strings.EqualFold(h.Get("Content-Encoding"), "gzip") {
+		left--
+	}
+	return left == 0
+}
+
+// lazyGzip は最初の読み取りで gzip の頭を読む (頭が壊れていれば、読み取りの誤りとして返す)。
+type lazyGzip struct {
+	src io.Reader
+	zr  *gzip.Reader
+	err error
+}
+
+func (z *lazyGzip) Read(p []byte) (int, error) {
+	if z.zr == nil && z.err == nil {
+		z.zr, z.err = gzip.NewReader(z.src)
+	}
+	if z.err != nil {
+		return 0, z.err
+	}
+	return z.zr.Read(p)
+}
+
+// refusalGrace は、本文が拒否の本文と同じところまで届いた後に、本文の終わりを待つ時間。サーバの拒否は本文の直後に終わるので、
+// 終わりが来ないのは途中の代理の応答 (入ったか分からない側)。
+var refusalGrace = 2 * time.Second
+
+// readRefusal は 503 の本文を、拒否の本文のどれかの先頭の部分である間だけ読む。拒否の本文と同じところで終われば refused。
+// 拒否の本文から外れた時点で読むのを止めるので、読む量は拒否の本文の長さ + 1 回の読み取りの分まで (本文の終わりを待たない)。
+// 読んだ分が JSON の値として閉じたら (誤りの文と code はもう読める)、残りの一致と本文の終わりを合わせて refusalGrace だけ待ち、
+// 来なければ拒否と認めない (JSON の後ろの改行や本文の終わりを代理が送らずに止めても、クライアントの期限まで待たない)。
+// rest は誤りの文に読ませる続き (待ち切れなかったときは、待っている読み取りと重ねて読まないよう空)。
+func readRefusal(status int, body io.Reader) (raw []byte, refused bool, rest io.Reader) {
+	buf := make([]byte, 512)
+	for {
+		n, err := body.Read(buf)
+		raw = append(raw, buf[:n]...)
+		prefix, exact := api.RefusalPrefix(status, raw)
+		switch {
+		case !prefix:
+			return raw, false, body
+		case err == io.EOF:
+			return raw, exact, body
+		case err != nil:
+			return raw, false, body
+		case exact || json.Valid(raw):
+			return endsWithin(status, raw, body, refusalGrace)
+		}
+	}
+}
+
+// endsWithin は、raw (拒否の本文の先頭の部分) の続きを読み、wait のうちに拒否の本文と同じところで本文が終わるかを見る。
+// 終われば拒否。続きが拒否の本文から外れた・読み取りの誤り・wait を過ぎたら拒否と認めない。
+func endsWithin(status int, raw []byte, body io.Reader, wait time.Duration) ([]byte, bool, io.Reader) {
+	type read struct {
+		raw     []byte
+		refused bool
+	}
+	ch := make(chan read, 1)
+	go func() {
+		got := append([]byte(nil), raw...)
+		buf := make([]byte, 512)
+		for {
+			n, err := body.Read(buf)
+			got = append(got, buf[:n]...)
+			prefix, exact := api.RefusalPrefix(status, got)
+			switch {
+			case !prefix || (err != nil && err != io.EOF):
+				ch <- read{got, false}
+				return
+			case err == io.EOF:
+				ch <- read{got, exact}
+				return
+			}
+		}
+	}()
+	t := time.NewTimer(wait)
+	defer t.Stop()
+	select {
+	case r := <-ch:
+		return r.raw, r.refused, body
+	case <-t.C:
+		// 読み取りは本文を閉じる (postOnce の defer) まで待つ。続きは読まない
+		return raw, false, strings.NewReader("")
+	}
+}
+
+// errorText は誤りの応答の文。本文の先頭の JSON の値が誤りの形で error があれば、その文と状態・code と、中身のある details
+// を出す (サーバは詳細の無い誤りにも空のオブジェクトを返す)。読めなければ状態の行だけ。本文は先頭の値の分だけ読み、
+// 大きさの上限を掛けない (base_conflict の 409 は記録の今の本文を details に返し、読み直す案内も文にある)。
+func errorText(url string, r *http.Response, body io.Reader) error {
+	var e struct {
+		Error, Code string
+		Details     any
+	}
+	if json.NewDecoder(body).Decode(&e) == nil && e.Error != "" {
+		if hasDetails(e.Details) {
+			d, _ := json.Marshal(e.Details)
+			return fmt.Errorf("%s (%d %s) %s", e.Error, r.StatusCode, e.Code, d)
+		}
+		return fmt.Errorf("%s (%d %s)", e.Error, r.StatusCode, e.Code)
+	}
+	return fmt.Errorf("%s: %s", url, r.Status)
+}
+
+// readResponse は成功の応答の本文を終わりまで読む。途中で切れた・maxResponseBytes を超えたら、それまでに読んだ分と誤りを返す。
+func readResponse(body io.Reader) ([]byte, error) {
+	raw, err := io.ReadAll(io.LimitReader(body, maxResponseBytes+1))
 	if err != nil {
-		return res, postUnknown, fmt.Errorf("書き込みの応答が途中で切れた: %v", err)
+		return raw, fmt.Errorf("本文が途中で切れた: %v", err)
 	}
-	if err := json.Unmarshal(raw, &res); err != nil {
-		return res, postUnknown, fmt.Errorf("書き込みの応答が読めない: %v", err)
+	if len(raw) > maxResponseBytes {
+		return raw, fmt.Errorf("本文が %d バイトを超える", maxResponseBytes)
 	}
-	return res, postFinal, nil
+	return raw, nil
+}
+
+// jsonObject は本文全体を JSON のオブジェクト 1 つとして読み、欄の名前 → 値を返す。後ろに空白でない余りがある・
+// 同じ名前の欄が 2 つある・オブジェクトでない本文は誤りにする (encoding/json は同じ名前の欄の後ろを黙って採り、
+// 構造体へは名前の大文字小文字を問わず読むので、欄の名前はここで決まった綴りと照らす)。
+func jsonObject(raw []byte) (map[string]json.RawMessage, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return nil, fmt.Errorf("JSON のオブジェクトでない")
+	}
+	fields := map[string]json.RawMessage{}
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+		name, _ := tok.(string)
+		if _, dup := fields[name]; dup {
+			return nil, fmt.Errorf("欄 %q が 2 つある", name)
+		}
+		var v json.RawMessage
+		if err := dec.Decode(&v); err != nil {
+			return nil, err
+		}
+		fields[name] = v
+	}
+	if _, err := dec.Token(); err != nil {
+		return nil, err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, fmt.Errorf("JSON の後ろに余りがある")
+	}
+	return fields, nil
 }
 
 // printWrite は書き込みの結果を出す (作った記録の ID を 1 行ずつ・版)。

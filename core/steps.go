@@ -514,22 +514,45 @@ func sectionsInOrder(sections []*StepSection, m map[string]*StepSection) []*Step
 	return out
 }
 
-func mustSet(text, heading string, idColumn int, id string, column int, value string) string {
-	out, err := setTableCell(text, heading, idColumn, id, column, value)
-	if err != nil {
-		panic(err)
-	}
-	return out
+// stepPromotion は手順で 済み に上げる行 1 つ。at は本文 (lineDoc) の行の添字。short は書く列 (状態と参照・実施記録) が
+// 足りない行で、上げずに検査の誤りにする (書く列の無い行は書けない。書けないものを上げたと扱わない)。
+type stepPromotion struct {
+	id, record string
+	at         int
+	short      bool
 }
 
-// promotePlanSteps は全手順 `[x]` の `未` の検証行を `済み` に上げた本文。
-func promotePlanSteps(text string, plan *Plan, sections []*StepSection) string {
+// progressRowIndex は進捗表 (## 進捗 の最初の表。ParsePlan が読む表) の本文の行の ID → 行の添字。同じ ID が 2 つ以上ある ID は
+// 入れない (読む側の表だけを見る。節の中の別の表や、表の外の同じ ID の行は書かない)。
+func progressRowIndex(lines []string) map[string]int {
+	at := map[string]int{}
+	t := firstSectionTable(lines, "## 進捗")
+	if t == nil {
+		return at
+	}
+	twice := map[string]bool{}
+	for i := t.bodyStart; i <= t.end; i++ {
+		id := cellAt(splitTableRow(lines[i]), 1)
+		if _, ok := at[id]; ok {
+			twice[id] = true
+		}
+		at[id] = i
+	}
+	for id := range twice {
+		delete(at, id)
+	}
+	return at
+}
+
+// planStepPromotions は全手順 `[x]` の `未` の検証行 (台帳に任せていない・進捗表で ID が 1 つだけの行) と、その位置。
+// 上げる行が無ければ d は nil (本文を行に分けない)。
+func planStepPromotions(text string, plan *Plan, sections []*StepSection) (d *lineDoc, out []stepPromotion) {
 	rows, ids := verifyRows(plan)
 	counts := map[string]int{}
 	for _, r := range plan.Progress {
 		counts[r.ID]++
 	}
-	out := text
+	var at map[string]int
 	for _, section := range sectionsInOrder(sections, sectionMap(sections, ids)) {
 		row := rows[section.ID]
 		if ledgerRefOf(row) != "" || counts[section.ID] > 1 {
@@ -539,14 +562,58 @@ func promotePlanSteps(text string, plan *Plan, sections []*StepSection) string {
 		if record == "" {
 			continue
 		}
-		out = mustSet(out, "## 進捗", 1, section.ID, 3, "済み")
-		out = mustSet(out, "## 進捗", 1, section.ID, 4, record)
+		if d == nil {
+			d = newLineDoc(text)
+			at = progressRowIndex(d.lines)
+		}
+		i, ok := at[section.ID]
+		if !ok {
+			continue
+		}
+		out = append(out, stepPromotion{section.ID, record, i, len(splitTableRow(d.lines[i])) <= planRefCol})
 	}
-	return out
+	return d, out
 }
 
-// promoteLedgerSteps は検証台帳の、全手順 `[x]` の `未` の行を `済み` に上げた本文。
-func promoteLedgerSteps(text string, ledger *Ledger, sections []*StepSection) string {
+// promotePlanSteps は全手順 `[x]` の `未` の検証行を `済み` に上げた本文。書く列の足りない行は上げない (validatePlanPromotions が誤りにする)。
+func promotePlanSteps(text string, plan *Plan, sections []*StepSection) string {
+	d, list := planStepPromotions(text, plan, sections)
+	return writePromotions(text, d, list, planStateCol, planRefCol)
+}
+
+// validatePlanPromotions は、手順で 済み に上げる検証行のうち、書く列が足りない行の誤り。
+func validatePlanPromotions(text string, plan *Plan, sections []*StepSection) []string {
+	_, list := planStepPromotions(text, plan, sections)
+	errs := []string{}
+	for _, p := range list {
+		if p.short {
+			errs = append(errs, fmt.Sprintf("進捗表の %s: 手順がすべて OK なので 済み に上げるが、状態か参照の列 (%d 列目まで) が無い (行に列を足す)", p.id, planRefCol+1))
+		}
+	}
+	return errs
+}
+
+// writePromotions は list の行のうち書ける行の状態と記録を書いた本文 (書く行が無ければ text のまま)。
+func writePromotions(text string, d *lineDoc, list []stepPromotion, stateCol, recordCol int) string {
+	changed := false
+	for _, p := range list {
+		if p.short {
+			continue
+		}
+		// 列は確かめてあるので、setRowCell は誤りを返さない
+		setRowCell(d, p.at, p.id, stateCol, "済み")
+		setRowCell(d, p.at, p.id, recordCol, p.record)
+		changed = true
+	}
+	if !changed {
+		return text
+	}
+	return d.String()
+}
+
+// ledgerStepPromotions は検証台帳の、全手順 `[x]` の `未` の行と、その位置。位置は text を読み直した ledgerLines の台帳の行で
+// 決める (ID で本文を探し直さない。フェンスの中と台帳の表の外の同じ ID の行は書かない)。text に無い ID・text で重なる ID の行は入れない。
+func ledgerStepPromotions(text string, ledger *Ledger, sections []*StepSection) (d *lineDoc, out []stepPromotion) {
 	dup := map[string]bool{}
 	for _, id := range ledger.DuplicateIDs {
 		dup[id] = true
@@ -555,7 +622,7 @@ func promoteLedgerSteps(text string, ledger *Ledger, sections []*StepSection) st
 	for id := range ledger.Rows {
 		ids[id] = true
 	}
-	out := text
+	var at map[string]int
 	for _, section := range sectionsInOrder(sections, sectionMap(sections, ids)) {
 		if dup[section.ID] {
 			continue
@@ -564,8 +631,52 @@ func promoteLedgerSteps(text string, ledger *Ledger, sections []*StepSection) st
 		if record == "" {
 			continue
 		}
-		out = mustSet(out, "", 0, section.ID, 4, "済み")
-		out = mustSet(out, "", 0, section.ID, 5, record)
+		if d == nil {
+			d = newLineDoc(text)
+			at = ledgerRowIndex(d.lines)
+		}
+		i, ok := at[section.ID]
+		if !ok {
+			continue
+		}
+		out = append(out, stepPromotion{section.ID, record, i, len(splitTableRow(d.lines[i])) <= ledgerRecCol})
 	}
-	return out
+	return d, out
+}
+
+// promoteLedgerSteps は検証台帳の、全手順 `[x]` の `未` の行を `済み` に上げた本文。1 つの lineDoc に全部を書いてから
+// 1 度だけ文字列にする。書く列の足りない行は上げない (validateLedgerPromotions が誤りにする)。
+func promoteLedgerSteps(text string, ledger *Ledger, sections []*StepSection) string {
+	d, list := ledgerStepPromotions(text, ledger, sections)
+	return writePromotions(text, d, list, ledgerStateCol, ledgerRecCol)
+}
+
+// validateLedgerPromotions は、手順で 済み に上げる台帳の行のうち、実施記録の列が無い行の誤り。
+func validateLedgerPromotions(text string, ledger *Ledger, sections []*StepSection) []string {
+	_, list := ledgerStepPromotions(text, ledger, sections)
+	errs := []string{}
+	for _, p := range list {
+		if p.short {
+			errs = append(errs, fmt.Sprintf("検証台帳 %s: 手順がすべて OK なので 済み に上げるが、実施記録の列 (%d 列目) が無い (行に列を足す)", p.id, ledgerRecCol+1))
+		}
+	}
+	return errs
+}
+
+// ledgerRowIndex は台帳の行の ID → 行の添字 (同じ ID が 2 つ以上ある ID は入れない)。
+func ledgerRowIndex(lines []string) map[string]int {
+	rows, _ := ledgerLines(lines)
+	at := map[string]int{}
+	twice := map[string]bool{}
+	for _, r := range rows {
+		id := r.cells[0]
+		if _, ok := at[id]; ok {
+			twice[id] = true
+		}
+		at[id] = r.at
+	}
+	for id := range twice {
+		delete(at, id)
+	}
+	return at
 }

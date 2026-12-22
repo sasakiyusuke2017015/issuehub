@@ -590,3 +590,42 @@ func TestMCPOriginsEmptyRejectsAllOrigins(t *testing.T) {
 		t.Errorf("Origin なしは Origin の検査を通って認証で止まるはず: %d %s", rec.Code, rec.Body)
 	}
 }
+
+// 台帳の行の操作は、REST と MCP のどちらから送っても、台帳の行でない ID (見出し行の ID・無い行) を 404 にして版と本文を変えない。
+func TestLedgerOpsRefuseNonRowIDs(t *testing.T) {
+	e := newRoutes(t, store.ProjectSpec{ID: "sample"})
+	w := e.token(t, "sample", "write")
+	ctx := context.Background()
+	before, err := e.st.GetRecord(ctx, "sample", "V", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := e.version(t, "sample")
+	for _, id := range []string{"ID", "V-999"} {
+		for op, body := range map[string]map[string]any{
+			"row":  {"row": id, "state": "済み", "ref": "2026-12-08 test"},
+			"skip": {"row": id, "reason": "要らない"},
+			"due":  {"row": id, "due": "2027-01-31"},
+		} {
+			b, _ := json.Marshal(body)
+			req, _ := http.NewRequest("POST", e.srv.URL+"/api/v1/projects/sample/records/V/ops/"+op, bytes.NewReader(b))
+			req.Header.Set("Authorization", "Bearer "+w)
+			res, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, _ := io.ReadAll(res.Body)
+			res.Body.Close()
+			if res.StatusCode != 404 || !strings.Contains(string(raw), `"not_found"`) {
+				t.Errorf("REST %s %q: %d %s", op, id, res.StatusCode, raw)
+			}
+		}
+		if r := e.call(t, w, "update_row", map[string]any{"project": "sample", "id": "V", "row": id, "state": "済み"}); toolCode(r) != "not_found" {
+			t.Errorf("MCP update_row %q: %s", id, r.raw)
+		}
+	}
+	after, err := e.st.GetRecord(ctx, "sample", "V", 0)
+	if err != nil || after.Body != before.Body || e.version(t, "sample") != v {
+		t.Fatalf("台帳が変わった: %v 版 %d → %d\n%s", err, v, e.version(t, "sample"), after.Body)
+	}
+}

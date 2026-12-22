@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/exec"
@@ -34,7 +35,7 @@ func TestServeSigtermChild(t *testing.T) {
 	}
 	if os.Getenv("ISSUEHUB_SIGTERM_WARM") == "block" {
 		// 温めるのが長くかかる起動: 止める指示 (context が切れる) まで温め続ける
-		serveWarm = func(ctx context.Context, _ *store.Store) error {
+		serveWarm = func(ctx context.Context, _ *store.Store, _ *slog.Logger) error {
 			fmt.Fprintln(os.Stderr, "温めている")
 			<-ctx.Done()
 			return ctx.Err()

@@ -232,7 +232,7 @@ func (dryRunResult) Error() string { return "dryRun" }
 func (s *Store) write(ctx context.Context, project string, op writeOp) (WriteResult, error) {
 	g := s.gate()
 	if !g.enter() {
-		return WriteResult{}, &Error{Status: 503, Code: "shutting_down", Message: "サーバが止まるところなので書き込みを受けない (少し待って送り直す)"}
+		return WriteResult{}, writeShuttingDown()
 	}
 	defer g.running.Done()
 	if err := op.meta.Who.Allows(project); err != nil {
@@ -274,7 +274,7 @@ func (s *Store) write(ctx context.Context, project string, op writeOp) (WriteRes
 		if errors.As(err, &pgErr) {
 			switch pgErr.Code {
 			case "40P01":
-				return WriteResult{}, &Error{Status: 503, Code: "deadlock", Message: "書き込みがデッドロックで落ちた (送り直してよい)"}
+				return WriteResult{}, deadlocked()
 			case "23505":
 				return WriteResult{}, &Error{Status: 409, Code: "duplicate_id", Message: "番号が重なった: " + pgErr.Detail}
 			}
@@ -435,6 +435,15 @@ func baseConflict(ctx context.Context, tx pgx.Tx, project string, base int64, id
 // ── 変更を当てる ──
 
 var kindPrefix = map[string]string{"plan": "P", "review": "R", "issue": "I", "audit": "A", "flow": "F", "note": "N"}
+
+// IsCreatedID は id が、kind の記録を作ったときに振る ID の形か (台帳は V、ほかは種類の接頭辞と番号)。
+func IsCreatedID(kind, id string) bool {
+	if kind == "ledger" {
+		return id == ledgerID
+	}
+	prefix := kindPrefix[kind]
+	return prefix != "" && strings.HasPrefix(id, prefix+"-")
+}
 
 type writer struct {
 	ctx     context.Context

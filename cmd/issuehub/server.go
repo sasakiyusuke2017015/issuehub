@@ -28,8 +28,14 @@ import (
 // shutdownWait は止まるときに、走っている要求の終わりを待つ上限。
 const shutdownWait = 30 * time.Second
 
-// serveWarm は試験の継ぎ目: serve が受け付ける前にメモリのモデルを温める。
-var serveWarm = func(ctx context.Context, st *store.Store) error { return st.Warm(ctx) }
+// serveWarm は試験の継ぎ目: serve が受け付ける前にメモリのモデルを温め、検査の誤りのあるプロジェクトをログに出す。
+var serveWarm = func(ctx context.Context, st *store.Store, log *slog.Logger) error {
+	return st.Warm(ctx, func(project string, errors int) {
+		if errors > 0 {
+			log.Warn("記録の検査に落ちるプロジェクトがある (書き込みはすべて 422 になる。issuehub projects check で誤りを見る)", "project", project, "errors", errors)
+		}
+	})
+}
 
 func cmdServe(e env, args []string) error {
 	if _, err := parseArgs(flag.NewFlagSet("serve", flag.ContinueOnError), args, 0); err != nil {
@@ -70,7 +76,7 @@ func cmdServe(e env, args []string) error {
 	// 起動の直後の 1 件目の書き込みに、モデルの読み込みと初めての導出が乗らないように、受け付ける前に温める
 	// (失敗しても起動は続ける。書き込みが自分で読む)
 	warmStart := time.Now()
-	err = serveWarm(ctx, st)
+	err = serveWarm(ctx, st, log)
 	if ctx.Err() != nil {
 		// 温める間に止める指示が来た: 受け付けを始めずに止める
 		log.Info("起動の途中で止める指示を受けたので、受け付けを始めずに止める")
