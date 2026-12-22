@@ -695,9 +695,10 @@ func TestWriteContentEncoding(t *testing.T) {
 // ヘッダで拒否の候補から外れる 503 と、本文が拒否から外れた 503 は、本文の終わりを待たずに試行を終える
 // (誤りの文を読んだら次へ進む)。代理が JSON の後ろの送信を止めても、クライアントの期限まで待たない。
 func TestWrite503DoesNotWaitForBodyEnd(t *testing.T) {
-	prev, prevGrace := postRetryWait, refusalGrace
-	postRetryWait, refusalGrace = 0, 200*time.Millisecond
-	defer func() { postRetryWait, refusalGrace = prev, prevGrace }()
+	prev, prevGrace, prevTimeout := postRetryWait, refusalGrace, httpClient.Timeout
+	// クライアントの期限を 4 秒にする: 期限まで待つと 3 回で 12 秒かかり、下の 10 秒の上限で捕まる
+	postRetryWait, refusalGrace, httpClient.Timeout = 0, 200*time.Millisecond, 4*time.Second
+	defer func() { postRetryWait, refusalGrace, httpClient.Timeout = prev, prevGrace, prevTimeout }()
 	var dead string
 	for _, e := range store.Refusals() {
 		if e.Code == "deadlock" {
@@ -715,6 +716,8 @@ func TestWrite503DoesNotWaitForBodyEnd(t *testing.T) {
 		{"本文が拒否から外れた 503", "application/json; charset=utf-8", `{"error":"代理が止めた","code":"unavailable"}`, "代理が止めた (503 unavailable)"},
 		// 拒否の本文と同じところまで届いた後は、終わりを refusalGrace だけ待ち、来なければ拒否と認めない
 		{"拒否の本文の後ろで終わらない 503", "application/json; charset=utf-8", dead, "(503 deadlock)"},
+		// JSON の閉じ括弧まで届き、最後の改行と本文の終わりが届かない 503 も、JSON が閉じた時点から同じ猶予で打ち切る
+		{"拒否の JSON の後ろの改行が届かない 503", "application/json; charset=utf-8", strings.TrimSuffix(dead, "\n"), "(503 deadlock)"},
 	} {
 		done := make(chan struct{})
 		calls := 0
@@ -1038,6 +1041,45 @@ func TestOpBaseFlags(t *testing.T) {
 		}
 		if r := runWith(vars, args...); r.code != 2 || len(sent) != 0 {
 			t.Errorf("%s: %+v (%d 件送った)", name, r, len(sent))
+		}
+	}
+}
+
+// 拒否の JSON が閉じた後の残り (最後の改行と本文の終わり) は、猶予のうちに届けば拒否と認め、拒否の本文から外れれば認めない。
+func TestReadRefusalFinishesAfterJSONWithinGrace(t *testing.T) {
+	prevGrace := refusalGrace
+	refusalGrace = 2 * time.Second
+	defer func() { refusalGrace = prevGrace }()
+	var dead string
+	for _, e := range store.Refusals() {
+		if e.Code == "deadlock" {
+			m, _ := json.Marshal(e.Message)
+			dead = `{"error":` + string(m) + `,"code":"deadlock","details":{}}` + "\n"
+		}
+	}
+	if dead == "" {
+		t.Fatal("store.Refusals に deadlock が無い")
+	}
+	for _, c := range []struct {
+		name    string
+		late    string // JSON の後に遅れて送る分
+		refused bool
+	}{
+		{"遅れて届いた最後の改行で終わる", "\n", true},
+		{"最後の改行の後ろに続きがある", "\nx", false},
+		{"改行でない続き", "x", false},
+	} {
+		pr, pw := io.Pipe()
+		go func() {
+			io.WriteString(pw, strings.TrimSuffix(dead, "\n"))
+			time.Sleep(50 * time.Millisecond)
+			io.WriteString(pw, c.late)
+			pw.Close()
+		}()
+		raw, refused, rest := readRefusal(503, pr)
+		tail, _ := io.ReadAll(rest)
+		if refused != c.refused || string(raw)+string(tail) != strings.TrimSuffix(dead, "\n")+c.late {
+			t.Errorf("%s: refused = %v・読んだ本文 %q", c.name, refused, string(raw)+string(tail))
 		}
 	}
 }

@@ -759,3 +759,43 @@ func TestLedgerRowOpsHeaderWithoutLeadingPipe(t *testing.T) {
 		}
 	}
 }
+
+// 進捗表と論点の行の操作は、読む側 (ParsePlan) と同じ節の最初の表の行だけを書く。節の中の別の表 (参考の表) に同じ ID の行が
+// あっても数えず、書き換えない。最初の表に同じ ID の行が 2 つあれば書かずに 422 (OpError)。
+func TestRowOpsWriteOnlyFirstTableOfSection(t *testing.T) {
+	progressRef := "\n参考 (前の版の表):\n\n| 種類 | ID | 内容 | 状態 | 参照 |\n|---|---|---|---|---|\n| PR | PR 1 | 前の版 | 未着手 | — |\n| 検証 | 検証 1 | 前の版 | 未 | tanaka・2026-01-01 |\n"
+	decisionRef := "参考 (前の版の表):\n\n| ID | 問い | 選択肢 | 決定 | 理由 |\n|---|---|---|---|---|\n| 論点 1 | 前の問い | a. 上 b. 下 |  |  |\n\n"
+	text := opsPlan + progressRef
+	text = strings.Replace(text, "| 論点 1 | どうする | a. 右 b. 左 |  |  |\n\n", "| 論点 1 | どうする | a. 右 b. 左 |  |  |\n\n"+decisionRef, 1)
+	if !strings.Contains(text, progressRef) || !strings.Contains(text, decisionRef) {
+		t.Fatal("参考の表を足せていない")
+	}
+	ref := "#12"
+	for name, c := range map[string]struct {
+		op   func(string) (string, error)
+		from string
+		to   string
+	}{
+		"row":    {func(s string) (string, error) { return SetRow(KindPlan, s, "PR 1", "マージ待ち", &ref) }, "| PR | PR 1 | 実装 | 実装中 | — |", "| PR | PR 1 | 実装 | マージ待ち | #12 |"},
+		"skip":   {func(s string) (string, error) { return SkipRow(KindPlan, s, "検証 1", "要らない") }, "|  検証 | 検証 1 | 確かめる | 未 | sasaki・2026-12-31 |", "| 検証 | 検証 1 | 確かめる | スキップ | 要らない |"},
+		"due":    {func(s string) (string, error) { return SetDue(KindPlan, s, "検証 1", "2027-01-31") }, "|  検証 | 検証 1 | 確かめる | 未 | sasaki・2026-12-31 |", "| 検証 | 検証 1 | 確かめる | 未 | sasaki・2027-01-31 |"},
+		"decide": {func(s string) (string, error) { return Decide(s, "論点 1", "a", "右がよい", "2026-12-08") }, "| 論点 1 | どうする | a. 右 b. 左 |  |  |", "| 論点 1 | どうする | a. 右 b. 左 | a | 右がよい |"},
+	} {
+		if !strings.Contains(text, c.from) {
+			t.Fatalf("%s: 試験の本文に %q が無い", name, c.from)
+		}
+		got, err := c.op(text)
+		want := strings.Replace(text, c.from, c.to, 1)
+		if name == "decide" {
+			want = strings.Replace(want, "| 2026-12-01 | 作った | 試し |\n", "| 2026-12-01 | 作った | 試し |\n| 2026-12-08 | 論点 1: a | 右がよい |\n", 1)
+		}
+		if err != nil || got != want {
+			t.Errorf("%s: 最初の表の行だけを書かない: %v\n%s", name, err, got)
+		}
+		// 最初の表に同じ ID の行が 2 つあれば書かない
+		twice := strings.Replace(text, c.from, c.from+"\n"+c.from, 1)
+		if got, err := c.op(twice); !errors.As(err, new(*OpError)) || got != "" {
+			t.Errorf("%s: 最初の表で ID が重なる行を書いた: %v\n%s", name, err, got)
+		}
+	}
+}
