@@ -289,7 +289,7 @@ func TestImportSetsNextNumbersToMaxPlusOne(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]int{"P": 3, "R": 2, "I": 3, "A": 1, "F": 3, "N": 1}
+	want := map[string]int{"P": 3, "R": 2, "I": 3, "A": 1, "F": 3, "N": 1, "T": 1, "K": 1}
 	if !reflect.DeepEqual(p.Next, want) {
 		t.Fatalf("次の番号 = %v, want %v", p.Next, want)
 	}

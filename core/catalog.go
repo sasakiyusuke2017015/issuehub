@@ -1,0 +1,955 @@
+package core
+
+import (
+	"encoding/json"
+	"fmt"
+	"reflect"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"golang.org/x/text/unicode/norm"
+)
+
+// 道具の棚 (P-0005): 道具 (T) と構成 (K) の文書の読みと検査。道具と構成はプロジェクト CatalogProject にだけ置く。
+
+const (
+	KindTool Kind = "tool"
+	KindKit  Kind = "kit"
+)
+
+// CatalogProject は道具と構成を持つただ 1 つのプロジェクトの ID (設定で変えない)。
+const CatalogProject = "tools"
+
+// 道具の状態と範囲の語。
+const (
+	ToolCandidate = "候補"
+	ToolTrial     = "試用"
+	ToolAdopted   = "採用"
+	ToolRetired   = "廃止"
+	ScopeShared   = "共通"
+	scopeLimited  = "プロジェクト限定:"
+	// noFinalNewline は `## ファイル` の見出しの後ろの印 (ファイルの末尾に改行が無い)
+	noFinalNewline = "（末尾の改行なし）"
+	// maxPathName はパスの名前 1 つの UTF-8 のバイト数の上限 (書き出しの一時ファイル `<名前>.issuehub-tmp` が 255 バイトに収まる)
+	maxPathName = 242
+	tempSuffix  = ".issuehub-tmp"
+)
+
+// ToolTypes は道具の種類の語。
+var ToolTypes = []string{"agent", "command", "skill", "rule", "hook", "lib", "mcp", "codex-skill", "agents-md"}
+
+var (
+	toolStates   = []string{ToolCandidate, ToolTrial, ToolAdopted, ToolRetired}
+	toolHeader   = []string{"種類", "パック", "状態", "範囲", "作成日時"}
+	kitHeader    = []string{"入れ先", "作成日時"}
+	toolSections = []string{"系譜", "説明", "変数", "依存", "登録", "ファイル"}
+	kitSections  = []string{"系譜", "値", "道具"}
+	depKinds     = []string{"tool", "file", "script", "env"}
+	// mustBeFiles はファイルであるべき名前 (これと重なるパスは道具に持たせない。設定のファイルは `## 登録` だけが触る)
+	mustBeFiles = []string{".claude/settings.json", ".claude/settings.local.json", "AGENTS.md"}
+
+	varNameRe  = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
+	varUseRe   = regexp.MustCompile(`\{\{var:([^{}]*)\}\}`)
+	toolIDRe   = regexp.MustCompile(`^T-(?:\d{4}|[1-9]\d{4,})$`)
+	secretRes  = []*regexp.Regexp{regexp.MustCompile(`ih_[A-Za-z0-9_-]{43}`), regexp.MustCompile(`(?m)^[ \t]*-----BEGIN`)}
+	varsHead   = []string{"名前", "意味", "例"}
+	depsHead   = []string{"種類", "相手", "備考"}
+	hooksHead  = []string{"イベント", "matcher", "項目（JSON 1 行）"}
+	mcpHead    = []string{"名前", "定義（JSON 1 行）"}
+	valuesHead = []string{"名前", "値"}
+	rowsHead   = []string{"道具", "改訂", "入れた日", "備考"}
+)
+
+// ToolFile は道具の入れ先のファイル 1 つ。Body は改行を LF にそろえた中身。
+type ToolFile struct {
+	Path string
+	Body string
+}
+
+// ToolVar は `## 変数` の 1 行。
+type ToolVar struct{ Name, Meaning, Example string }
+
+// ToolDep は `## 依存` の 1 行。
+type ToolDep struct{ Kind, Target, Note string }
+
+// ToolHook は `hook` の道具の登録 1 つ (settings.json の hooks の <イベント> の組の中の 1 項目)。Item は 1 行の JSON。
+type ToolHook struct{ Event, Matcher, Item string }
+
+// ToolMCP は `mcp` の道具の登録 1 つ (.mcp.json の mcpServers の 1 項目)。Def は 1 行の JSON。
+type ToolMCP struct{ Name, Def string }
+
+// Tool は道具の文書を読んだもの。
+type Tool struct {
+	ID, Name, Type, Pack, State, Scope, CreatedAt string
+	Vars                                          []ToolVar
+	Deps                                          []ToolDep
+	Hooks                                         []ToolHook
+	MCPs                                          []ToolMCP
+	Files                                         []ToolFile
+	// UnusedVars は宣言して使っていない変数 (知らせるだけ)
+	UnusedVars []string
+	// carried は候補が持ち込む部分 (H1 の名前・パック・説明・変数・依存・登録・ファイル) を比べるための形
+	carried string
+	// fixed は `状態` と `範囲` の行を除いた文書 (`採用` の間に変わらない所)
+	fixed string
+}
+
+// Limited は `プロジェクト限定: <名前>` の名前と、限定か。
+func (t *Tool) Limited() (string, bool) { return limitedOf(t.Scope) }
+
+func limitedOf(scope string) (string, bool) {
+	name, ok := strings.CutPrefix(scope, scopeLimited)
+	return jsTrim(name), ok
+}
+
+// scopeKey は範囲を比べる形 (`プロジェクト限定:` の後ろの空白によらない)。
+func scopeKey(scope string) string {
+	if name, ok := limitedOf(scope); ok {
+		return scopeLimited + " " + name
+	}
+	return scope
+}
+
+// KitRow は構成の `## 道具` の 1 行。
+type KitRow struct {
+	Tool     string
+	Revision int
+	Added    string
+	Note     string
+}
+
+// KitValue は構成の `## 値` の 1 行。
+type KitValue struct{ Name, Value string }
+
+// Kit は構成の文書を読んだもの。
+type Kit struct {
+	ID, Target, CreatedAt string
+	Values                []KitValue
+	Rows                  []KitRow
+}
+
+// ── 文書の骨組み ──
+
+type catalogSection struct {
+	name       string
+	start, end int // 見出しの次の行から、次の `## ` 見出しの前まで
+}
+
+type catalogDoc struct {
+	lines    []string
+	marks    []FenceMark
+	title    string
+	titleOK  bool
+	header   map[string]string
+	headRows map[int]string // ヘッダ表の行の添字 → 項目 (状態・範囲を除いた形を作る)
+	sections []catalogSection
+	errs     []string
+}
+
+func (d *catalogDoc) bad(format string, a ...any) { d.errs = append(d.errs, fmt.Sprintf(format, a...)) }
+
+// readCatalogDoc は H1・ヘッダ表・`## ` の節を読む (フェンスの中の見出しは数えない)。
+func readCatalogDoc(id, text string, header, sections []string) *catalogDoc {
+	text = strings.TrimPrefix(text, "\xef\xbb\xbf")
+	lines := newLineDoc(text).lines
+	d := &catalogDoc{lines: lines, marks: computeFenceMarks(lines), header: map[string]string{}, headRows: map[int]string{}}
+	for i, l := range lines {
+		if d.marks[i] != FenceNone {
+			continue
+		}
+		if isHeadingLine(l, 2, 6) {
+			break
+		}
+		if isHeadingLine(l, 1, 1) {
+			rest := jsTrim(l[1:])
+			tid, name, ok := strings.Cut(rest, ":")
+			if ok && jsTrim(tid) == id && jsTrim(name) != "" {
+				d.title, d.titleOK = jsTrim(name), true
+			}
+			break
+		}
+	}
+	if !d.titleOK {
+		d.bad("H1 は `# %s: <名前>` (作るときは `# {{id}}: <名前>`)", id)
+	}
+	first, last, _ := headerBounds(lines)
+	if first < 0 {
+		d.bad("ヘッダ表が無い")
+	}
+	for i := first; first >= 0 && i <= last; i++ {
+		if i == first || isSeparatorRow(lines[i]) {
+			continue
+		}
+		cells := splitTableRow(lines[i])
+		key, value := cellAt(cells, 0), cellAt(cells, 1)
+		if !contains(header, key) {
+			d.bad("ヘッダ表に知らない項目がある: %s", key)
+		}
+		if _, dup := d.header[key]; dup {
+			d.bad("ヘッダ表の項目が 2 つある: %s", key)
+		}
+		d.header[key] = value
+		d.headRows[i] = key
+	}
+	for _, key := range header {
+		if _, ok := d.header[key]; !ok && first >= 0 {
+			d.bad("ヘッダ表に %s が無い", key)
+		}
+	}
+	seen := map[string]bool{}
+	for i, l := range lines {
+		if d.marks[i] != FenceNone || !isHeadingLine(l, 2, 2) {
+			continue
+		}
+		name := jsTrim(l[2:])
+		if n := len(d.sections); n > 0 {
+			d.sections[n-1].end = i
+		}
+		d.sections = append(d.sections, catalogSection{name: name, start: i + 1, end: len(lines)})
+		if !contains(sections, name) {
+			d.bad("知らない節がある: ## %s", name)
+		}
+		if seen[name] {
+			d.bad("節が 2 つある: ## %s", name)
+		}
+		seen[name] = true
+	}
+	return d
+}
+
+func (d *catalogDoc) section(name string) *catalogSection {
+	for i := range d.sections {
+		if d.sections[i].name == name {
+			return &d.sections[i]
+		}
+	}
+	return nil
+}
+
+// sectionText は節の本文 (見出しを除く。前後の空行を落とす)。
+func (d *catalogDoc) sectionText(name string) string {
+	s := d.section(name)
+	if s == nil {
+		return ""
+	}
+	return strings.Trim(strings.Join(d.lines[s.start:s.end], "\n"), "\n")
+}
+
+// rows は節の最初の表 (フェンスの外) の本文の行。見出しの行が want と違えば ok = false。
+func (d *catalogDoc) rows(name string, want []string) ([][]string, bool) {
+	s := d.section(name)
+	if s == nil {
+		return nil, true
+	}
+	var out [][]string
+	headed := false
+	for i := s.start; i < s.end; i++ {
+		l := d.lines[i]
+		if d.marks[i] != FenceNone || !startsWithPipe(l) {
+			if headed {
+				break
+			}
+			continue
+		}
+		if !headed {
+			got := splitTableRow(l)
+			if strings.Join(got, "|") != strings.Join(want, "|") {
+				d.bad("## %s の表の見出しは | %s |", name, strings.Join(want, " | "))
+				return nil, false
+			}
+			headed = true
+			continue
+		}
+		if isSeparatorRow(l) {
+			continue
+		}
+		out = append(out, splitTableRow(l))
+	}
+	return out, true
+}
+
+// ── 道具 ──
+
+// ParseTool は道具の文書を読み、文書だけで決まる検査 (ヘッダの語彙・節・フェンス・パス・変数・登録) に落ちた所を返す。
+func ParseTool(id, text string) (*Tool, []string) {
+	d := readCatalogDoc(id, text, toolHeader, toolSections)
+	t := &Tool{ID: id, Name: d.title, Type: d.header["種類"], Pack: d.header["パック"], State: d.header["状態"],
+		Scope: d.header["範囲"], CreatedAt: d.header["作成日時"]}
+	if _, ok := d.header["種類"]; ok && !contains(ToolTypes, t.Type) {
+		d.bad("種類は %s のどれか: %q", strings.Join(ToolTypes, "・"), t.Type)
+	}
+	if _, ok := d.header["状態"]; ok && !contains(toolStates, t.State) {
+		d.bad("状態は %s のどれか: %q", strings.Join(toolStates, "・"), t.State)
+	}
+	if _, ok := d.header["範囲"]; ok {
+		if name, limited := t.Limited(); t.Scope != ScopeShared && (!limited || name == "") {
+			d.bad("範囲は `共通` か `プロジェクト限定: <プロジェクト名>`: %q", t.Scope)
+		}
+	}
+	vars, _ := d.rows("変数", varsHead)
+	declared := map[string]bool{}
+	for _, r := range vars {
+		v := ToolVar{cellAt(r, 0), cellAt(r, 1), cellAt(r, 2)}
+		if !varNameRe.MatchString(v.Name) {
+			d.bad("変数の名前は [A-Z][A-Z0-9_]*: %q", v.Name)
+		}
+		if declared[v.Name] {
+			d.bad("変数が 2 つある: %s", v.Name)
+		}
+		declared[v.Name] = true
+		t.Vars = append(t.Vars, v)
+	}
+	deps, _ := d.rows("依存", depsHead)
+	for _, r := range deps {
+		dep := ToolDep{cellAt(r, 0), cellAt(r, 1), cellAt(r, 2)}
+		switch {
+		case !contains(depKinds, dep.Kind):
+			d.bad("依存の種類は %s のどれか: %q", strings.Join(depKinds, "・"), dep.Kind)
+		case dep.Target == "":
+			d.bad("依存の相手が空 (%s)", dep.Kind)
+		case dep.Kind == "tool" && !toolIDRe.MatchString(dep.Target):
+			d.bad("依存の tool の相手は道具の ID: %q", dep.Target)
+		}
+		t.Deps = append(t.Deps, dep)
+	}
+	t.readRegistrations(d)
+	t.Files = readToolFiles(d)
+	for _, f := range t.Files {
+		for _, msg := range pathProblems(f.Path, t.Type) {
+			d.bad("%s", msg)
+		}
+	}
+	if t.Type == "agents-md" && (len(t.Files) != 1 || t.Files[0].Path != "AGENTS.md") {
+		d.bad("種類 agents-md の道具はファイル AGENTS.md の 1 つだけを持つ")
+	}
+	for i, a := range t.Files {
+		for _, b := range t.Files[i+1:] {
+			if PathsOverlap(a.Path, b.Path) {
+				d.bad("ファイルのパスが重なる: %s と %s", a.Path, b.Path)
+			}
+		}
+	}
+	used := map[string]bool{}
+	for _, s := range t.varTexts() {
+		for _, m := range varUseRe.FindAllStringSubmatch(s, -1) {
+			name := m[1]
+			switch {
+			case !varNameRe.MatchString(name):
+				d.bad("変数の名前は [A-Z][A-Z0-9_]*: {{var:%s}}", name)
+			case !declared[name]:
+				d.bad("## 変数 に無い変数を使っている: {{var:%s}}", name)
+			}
+			used[name] = true
+		}
+	}
+	for _, v := range t.Vars {
+		if !used[v.Name] {
+			t.UnusedVars = append(t.UnusedVars, v.Name)
+		}
+	}
+	parts := []string{t.Name, t.Pack}
+	for _, name := range []string{"説明", "変数", "依存", "登録", "ファイル"} {
+		parts = append(parts, d.sectionText(name))
+	}
+	t.carried = strings.Join(parts, "\x00")
+	keep := []string{}
+	for i, l := range d.lines {
+		if key := d.headRows[i]; key == "状態" || key == "範囲" {
+			continue
+		}
+		keep = append(keep, l)
+	}
+	t.fixed = strings.Join(keep, "\n")
+	return t, prefixAll(id, d.errs)
+}
+
+// varTexts は変数を置き換える本文 (ファイルの中身と登録の項目)。
+func (t *Tool) varTexts() []string {
+	out := []string{}
+	for _, f := range t.Files {
+		out = append(out, f.Body)
+	}
+	for _, h := range t.Hooks {
+		out = append(out, h.Item)
+	}
+	for _, m := range t.MCPs {
+		out = append(out, m.Def)
+	}
+	return out
+}
+
+func (t *Tool) readRegistrations(d *catalogDoc) {
+	if d.section("登録") == nil {
+		return
+	}
+	switch t.Type {
+	case "hook":
+		rows, _ := d.rows("登録", hooksHead)
+		for _, r := range rows {
+			h := ToolHook{cellAt(r, 0), cellAt(r, 1), cellAt(r, 2)}
+			if h.Event == "" {
+				d.bad("登録のイベントが空")
+			}
+			if !jsonObject(h.Item) {
+				d.bad("登録の項目は 1 行の JSON のオブジェクト: %s", h.Item)
+			}
+			t.Hooks = append(t.Hooks, h)
+		}
+	case "mcp":
+		rows, _ := d.rows("登録", mcpHead)
+		names := map[string]bool{}
+		for _, r := range rows {
+			m := ToolMCP{cellAt(r, 0), cellAt(r, 1)}
+			if m.Name == "" {
+				d.bad("登録の名前が空")
+			}
+			if names[m.Name] {
+				d.bad("登録の名前が 2 つある: %s", m.Name)
+			}
+			names[m.Name] = true
+			if !jsonObject(m.Def) {
+				d.bad("登録の定義は 1 行の JSON のオブジェクト: %s", m.Def)
+			}
+			t.MCPs = append(t.MCPs, m)
+		}
+	default:
+		d.bad("## 登録 は種類 hook と mcp の道具だけが持つ")
+	}
+}
+
+func jsonObject(s string) bool {
+	var v map[string]any
+	return json.Unmarshal([]byte(s), &v) == nil && v != nil
+}
+
+// sameJSON はキーの並びと空白によらず同じ JSON の値か。
+func sameJSON(a, b string) bool {
+	var x, y any
+	if json.Unmarshal([]byte(a), &x) != nil || json.Unmarshal([]byte(b), &y) != nil {
+		return a == b
+	}
+	return reflect.DeepEqual(x, y)
+}
+
+// readToolFiles は `## ファイル` を読む: `### <パス>` ごとに、本文を `~` のフェンス 1 つで囲む。フェンスの外は見出しと空行だけ。
+func readToolFiles(d *catalogDoc) []ToolFile {
+	s := d.section("ファイル")
+	if s == nil {
+		return nil
+	}
+	out := []ToolFile{}
+	var cur *ToolFile
+	noFinal, opened := false, false
+	var body []string
+	for i := s.start; i < s.end; i++ {
+		l := d.lines[i]
+		switch d.marks[i] {
+		case FenceOpen:
+			run, rest, _ := fenceLine(l)
+			switch {
+			case cur == nil || opened:
+				d.bad("## ファイル のフェンスの前に `### <パス>` の見出しが無い")
+			case run[0] != '~' || jsTrim(rest) != "":
+				d.bad("%s: ファイルの本文は情報文字列の無い `~` のフェンスで囲む", cur.Path)
+			}
+			opened, body = true, nil
+		case FenceInside:
+			body = append(body, l)
+		case FenceClose:
+			if cur != nil && opened {
+				cur.Body = strings.Join(body, "\n")
+				if len(body) > 0 && !noFinal {
+					cur.Body += "\n"
+				}
+				out = append(out, *cur)
+			}
+			cur, opened = nil, false
+		default:
+			trimmed := jsTrim(l)
+			switch {
+			case trimmed == "":
+			case isHeadingLine(l, 3, 3):
+				if cur != nil {
+					d.bad("%s: 見出しの後にフェンスが無い", cur.Path)
+				}
+				name := jsTrim(l[3:])
+				name, noFinal = strings.CutSuffix(name, noFinalNewline)
+				cur, opened = &ToolFile{Path: jsTrim(name)}, false
+			default:
+				d.bad("## ファイル のフェンスの外に、見出しと空行のほかの行がある: %s", l)
+			}
+		}
+	}
+	if cur != nil {
+		if opened {
+			d.bad("%s: フェンスが閉じていない", cur.Path)
+		} else {
+			d.bad("%s: 見出しの後にフェンスが無い", cur.Path)
+		}
+	}
+	return out
+}
+
+// RenderToolFile は `## ファイル` の 1 つ分 (見出しとフェンス) を書く。改行は LF にそろえ、フェンスは本文のどの `~` の
+// フェンスより長くする。
+func RenderToolFile(f ToolFile) string {
+	body := strings.ReplaceAll(f.Body, "\r\n", "\n")
+	heading := "### " + f.Path
+	content := body
+	if strings.HasSuffix(body, "\n") {
+		content = strings.TrimSuffix(body, "\n")
+	} else {
+		heading += noFinalNewline
+	}
+	fence := 3
+	var lines []string
+	if body != "" {
+		lines = strings.Split(content, "\n")
+	}
+	for _, l := range lines {
+		if run, _, ok := fenceLine(l); ok && run[0] == '~' && len(run) >= fence {
+			fence = len(run) + 1
+		}
+	}
+	mark := strings.Repeat("~", fence)
+	var b strings.Builder
+	b.WriteString(heading + "\n\n" + mark + "\n")
+	for _, l := range lines {
+		b.WriteString(l + "\n")
+	}
+	b.WriteString(mark + "\n")
+	return b.String()
+}
+
+// pathProblems は入れ先のパス 1 つの検査 (範囲・名前・ファイルであるべき名前)。
+func pathProblems(p, toolType string) []string {
+	var out []string
+	bad := func(format string, a ...any) { out = append(out, fmt.Sprintf(format, a...)) }
+	if !utf8.ValidString(p) {
+		return []string{fmt.Sprintf("パスが UTF-8 でない: %q", p)}
+	}
+	if strings.HasPrefix(p, "/") || strings.Contains(p, `\`) || (len(p) >= 2 && p[1] == ':') {
+		bad("パスは入れ先の根からの相対パス (`/` で区切る): %s", p)
+		return out
+	}
+	if !norm.NFC.IsNormalString(p) {
+		bad("パスの名前は NFC で書く: %s", p)
+	}
+	if p != "AGENTS.md" && !strings.HasPrefix(p, ".claude/") && !strings.HasPrefix(p, ".agents/") {
+		bad("パスは .claude/・.agents/ の下か AGENTS.md: %s", p)
+	}
+	for _, name := range strings.Split(p, "/") {
+		switch {
+		case name == "" || name == "." || name == "..":
+			bad("パスに空の名前・`.`・`..` がある: %s", p)
+		case len(name) > maxPathName:
+			bad("パスの名前は UTF-8 で %d バイトまで (%d バイト): %s", maxPathName, len(name), p)
+		case strings.EqualFold(name, ".git"):
+			bad("パスに名前 .git がある: %s", p)
+		case foldedSuffix(name, tempSuffix):
+			bad("パスに %s で終わる名前がある (書き出しの一時ファイルの名前): %s", tempSuffix, p)
+		}
+	}
+	for _, f := range mustBeFiles {
+		if toolType == "agents-md" && p == "AGENTS.md" {
+			continue
+		}
+		if PathsOverlap(p, f) {
+			bad("パスがファイルであるべき名前 %s と重なる: %s", f, p)
+		}
+	}
+	return out
+}
+
+// foldedSuffix は name が suffix で終わるか (Unicode の単純な大文字小文字の畳み込みで比べる)。
+func foldedSuffix(name, suffix string) bool {
+	n := utf8.RuneCountInString(suffix)
+	runes := []rune(name)
+	if len(runes) < n {
+		return false
+	}
+	return strings.EqualFold(string(runes[len(runes)-n:]), suffix)
+}
+
+// PathsOverlap は 2 つのパスが重なるか: 名前ごとに比べて、全部同じ (同じパス)・一方が尽きるまで同じ (親子)・
+// ある所までが同じで次の名前が大文字小文字だけ違う。
+func PathsOverlap(a, b string) bool {
+	x, y := strings.Split(a, "/"), strings.Split(b, "/")
+	for i := 0; i < len(x) && i < len(y); i++ {
+		if x[i] == y[i] {
+			continue
+		}
+		return strings.EqualFold(x[i], y[i])
+	}
+	return true
+}
+
+func prefixAll(id string, msgs []string) []string {
+	out := make([]string, len(msgs))
+	for i, m := range msgs {
+		out[i] = id + ": " + m
+	}
+	return out
+}
+
+// ── 構成 ──
+
+// ParseKit は構成の文書を読み、文書だけで決まる検査に落ちた所を返す。
+func ParseKit(id, text string) (*Kit, []string) {
+	d := readCatalogDoc(id, text, kitHeader, kitSections)
+	k := &Kit{ID: id, Target: d.header["入れ先"], CreatedAt: d.header["作成日時"]}
+	if _, ok := d.header["入れ先"]; ok && k.Target == "" {
+		d.bad("入れ先が空")
+	}
+	values, _ := d.rows("値", valuesHead)
+	names := map[string]bool{}
+	for _, r := range values {
+		v := KitValue{cellAt(r, 0), cellAt(r, 1)}
+		if !varNameRe.MatchString(v.Name) {
+			d.bad("値の名前は [A-Z][A-Z0-9_]*: %q", v.Name)
+		}
+		if names[v.Name] {
+			d.bad("値が 2 つある: %s", v.Name)
+		}
+		names[v.Name] = true
+		k.Values = append(k.Values, v)
+	}
+	rows, _ := d.rows("道具", rowsHead)
+	tools := map[string]bool{}
+	for _, r := range rows {
+		row := KitRow{Tool: cellAt(r, 0), Added: cellAt(r, 2), Note: cellAt(r, 3)}
+		n, err := strconv.Atoi(cellAt(r, 1))
+		switch {
+		case !toolIDRe.MatchString(row.Tool):
+			d.bad("道具の列は道具の ID: %q", row.Tool)
+		case err != nil || n < 1:
+			d.bad("%s: 改訂は 1 以上の番号: %q", row.Tool, cellAt(r, 1))
+		case tools[row.Tool]:
+			d.bad("同じ道具の行が 2 つある: %s", row.Tool)
+		}
+		tools[row.Tool] = true
+		row.Revision = n
+		k.Rows = append(k.Rows, row)
+	}
+	return k, prefixAll(id, d.errs)
+}
+
+// ── 書き込みの検査 (道具と構成の集まり) ──
+
+// CatalogDoc は道具か構成 1 本の、書き込みの前と後の文書 (無ければ nil) と、後の今の改訂。
+type CatalogDoc struct {
+	Kind     Kind
+	Before   *string
+	After    *string
+	Revision int
+	// Changed はこの書き込みで変える (作る・消すを含む)
+	Changed bool
+}
+
+// CatalogSource は検査が書き込みの外から読むもの。
+type CatalogSource interface {
+	// ToolAt は道具の改訂の本文 (無ければ ok = false)
+	ToolAt(id string, revision int) (text string, ok bool, err error)
+	// AdoptedRevision は `採用` の道具が `採用` になった改訂 (書き込みの後の今の改訂まで、`採用` が続く最初の改訂)
+	AdoptedRevision(id string) (int, error)
+}
+
+// CatalogRefusal は検査が断った理由。Status は 403 (人の門)・409 (改訂の候補を使う)・422 (検査に落ちた)。
+type CatalogRefusal struct {
+	Status  int
+	Code    string
+	Message string
+	Details []string
+}
+
+func (r *CatalogRefusal) Error() string { return r.Message }
+
+func isGateState(s string) bool { return s == ToolAdopted || s == ToolRetired }
+
+// toolGate は道具 1 本の変更が人の門に当たるか (gated) と、`採用` の道具の候補が持ち込む部分を直接変えるか (carried)。
+func toolGate(before, after *Tool) (gated, carried bool) {
+	switch {
+	case before == nil:
+		return isGateState(after.State) || after.Scope == ScopeShared, false
+	case after == nil:
+		return isGateState(before.State) || before.Scope == ScopeShared, false
+	}
+	state := before.State != after.State && (isGateState(before.State) || isGateState(after.State))
+	scope := scopeKey(before.Scope) != scopeKey(after.Scope)
+	return state || scope, before.State == ToolAdopted && before.fixed != after.fixed
+}
+
+type pinnedTool struct {
+	row  KitRow
+	tool *Tool
+}
+
+// CheckCatalog は道具と構成の書き込みを検査する。docs は書き込みの後のすべての道具と構成と、消すもの (After が nil)。
+// human は書いた主体が人か。断るときは refusal を返す (人の門の 403・409 を先に、ほかは 422 をまとめて)。notices は知らせるだけのもの。
+func CheckCatalog(docs map[string]*CatalogDoc, human bool, src CatalogSource) (notices []string, refusal *CatalogRefusal, err error) {
+	ids := make([]string, 0, len(docs))
+	for id := range docs {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	tools, before := map[string]*Tool{}, map[string]*Tool{}
+	kits, kitBefore := map[string]*Kit{}, map[string]*Kit{}
+	var errs []string
+	for _, id := range ids {
+		d := docs[id]
+		if d.After != nil {
+			switch d.Kind {
+			case KindTool:
+				t, e := ParseTool(id, *d.After)
+				tools[id] = t
+				if d.Changed {
+					errs = append(errs, e...)
+				}
+			case KindKit:
+				k, e := ParseKit(id, *d.After)
+				kits[id] = k
+				if d.Changed {
+					errs = append(errs, e...)
+				}
+			}
+			if d.Changed {
+				errs = append(errs, secretProblems(id, *d.After)...)
+			}
+		}
+		if d.Changed && d.Before != nil {
+			switch d.Kind {
+			case KindTool:
+				before[id], _ = ParseTool(id, *d.Before)
+			case KindKit:
+				kitBefore[id], _ = ParseKit(id, *d.Before)
+			}
+		}
+	}
+	// 人の門
+	var gate, carried []string
+	for _, id := range ids {
+		d := docs[id]
+		if !d.Changed || d.Kind != KindTool {
+			continue
+		}
+		g, c := toolGate(before[id], tools[id])
+		switch {
+		case !human && (g || c):
+			gate = append(gate, id)
+		case c:
+			carried = append(carried, id)
+		}
+	}
+	if len(gate) > 0 && !human {
+		return nil, &CatalogRefusal{Status: 403, Code: "human_required",
+			Message: "道具の `採用`・`廃止`・`共通` に触る変更と、`採用` の道具の中身の変更は人だけが行える (" + strings.Join(gate, "・") + ")", Details: gate}, nil
+	}
+	if len(carried) > 0 {
+		return nil, &CatalogRefusal{Status: 409, Code: "use_proposal",
+			Message: "`採用` の道具の `状態` と `範囲` のほかは直接変えない (改訂の候補を作って採る): " + strings.Join(carried, "・"), Details: carried}, nil
+	}
+	for _, id := range ids {
+		d := docs[id]
+		if !d.Changed || d.Kind != KindTool {
+			continue
+		}
+		if b, a := before[id], tools[id]; b != nil && a != nil && b.State == ToolRetired && b.carried != a.carried {
+			errs = append(errs, id+": `廃止` の道具は、候補が持ち込む部分 (H1 の名前・パック・説明・変数・依存・登録・ファイル) を変えない")
+		}
+		if t := tools[id]; t != nil && t.State == ToolAdopted && t.Pack == "" {
+			errs = append(errs, id+": `採用` の道具はパックが空でない")
+		}
+		for _, v := range tools[id].unusedVars() {
+			notices = append(notices, fmt.Sprintf("%s: 変数 %s を宣言して使っていない", id, v))
+		}
+	}
+	// 構成が入れている道具は消さない
+	usedBy := map[string][]string{}
+	for _, kid := range ids {
+		if k := kits[kid]; k != nil {
+			for _, r := range k.Rows {
+				usedBy[r.Tool] = append(usedBy[r.Tool], kid)
+			}
+		}
+	}
+	for _, id := range ids {
+		if d := docs[id]; d.Changed && d.Kind == KindTool && d.After == nil && len(usedBy[id]) > 0 {
+			errs = append(errs, fmt.Sprintf("%s: 構成 %s が入れている道具は消さない (先に構成から外す)", id, strings.Join(usedBy[id], "・")))
+		}
+	}
+	// 同じパックの中で入れ先のパスが重ならない
+	for _, id := range ids {
+		t := tools[id]
+		if !docs[id].Changed || t == nil || t.Pack == "" {
+			continue
+		}
+		for _, oid := range ids {
+			o := tools[oid]
+			if oid == id || o == nil || o.Pack != t.Pack || (docs[oid].Changed && oid < id) {
+				continue
+			}
+			if a, b, ok := filesOverlap(t, o); ok {
+				errs = append(errs, fmt.Sprintf("%s: パック %s の中でパスが重なる: %s (%s) と %s (%s)", id, t.Pack, a, id, b, oid))
+			}
+		}
+	}
+	// 構成 (変える構成と、変える道具を入れている構成)
+	for _, kid := range ids {
+		k := kits[kid]
+		if k == nil {
+			continue
+		}
+		inScope := docs[kid].Changed
+		for _, r := range k.Rows {
+			if d := docs[r.Tool]; d != nil && d.Changed {
+				inScope = true
+			}
+		}
+		if !inScope {
+			continue
+		}
+		e, err := checkKit(k, kitBefore[kid], docs[kid].Changed, docs, tools, src)
+		if err != nil {
+			return nil, nil, err
+		}
+		errs = append(errs, e...)
+	}
+	if len(errs) > 0 {
+		return notices, &CatalogRefusal{Status: 422, Code: "check_failed", Message: fmt.Sprintf("道具と構成の検査に落ちた (%d 件)", len(errs)), Details: errs}, nil
+	}
+	return notices, nil, nil
+}
+
+func (t *Tool) unusedVars() []string {
+	if t == nil {
+		return nil
+	}
+	return t.UnusedVars
+}
+
+func checkKit(k, prev *Kit, changed bool, docs map[string]*CatalogDoc, tools map[string]*Tool, src CatalogSource) ([]string, error) {
+	var errs []string
+	bad := func(format string, a ...any) { errs = append(errs, k.ID+": "+fmt.Sprintf(format, a...)) }
+	prevRows := map[string]int{}
+	if prev != nil {
+		for _, r := range prev.Rows {
+			prevRows[r.Tool] = r.Revision
+		}
+	}
+	values := map[string]bool{}
+	for _, v := range k.Values {
+		values[v.Name] = true
+	}
+	pinned := []pinnedTool{}
+	for _, r := range k.Rows {
+		d, cur := docs[r.Tool], tools[r.Tool]
+		if d == nil || d.After == nil || cur == nil {
+			bad("構成に無い道具を入れている: %s", r.Tool)
+			continue
+		}
+		if r.Revision < 1 || r.Revision > d.Revision {
+			bad("%s に改訂 %d が無い (今の改訂は %d)", r.Tool, r.Revision, d.Revision)
+			continue
+		}
+		text := *d.After
+		if r.Revision != d.Revision {
+			t, ok, err := src.ToolAt(r.Tool, r.Revision)
+			if err != nil {
+				return nil, err
+			}
+			if !ok {
+				bad("%s の改訂 %d の本文が無い", r.Tool, r.Revision)
+				continue
+			}
+			text = t
+		}
+		at, _ := ParseTool(r.Tool, text)
+		for _, v := range at.Vars {
+			if !values[v.Name] {
+				bad("%s@%d の変数 %s の値が ## 値 に無い", r.Tool, r.Revision, v.Name)
+			}
+		}
+		was, had := prevRows[r.Tool]
+		fresh := changed && (!had || was != r.Revision)
+		if fresh && cur.State == ToolRetired {
+			bad("`廃止` の道具は新しく入れず、固定する改訂も変えない: %s", r.Tool)
+		}
+		if fresh && cur.State == ToolAdopted {
+			adopted, err := src.AdoptedRevision(r.Tool)
+			if err != nil {
+				return nil, err
+			}
+			if r.Revision < adopted {
+				bad("%s は改訂 %d で `採用` になった。それより前の改訂 %d には固定しない", r.Tool, adopted, r.Revision)
+			}
+		}
+		if name, limited := cur.Limited(); cur.State == ToolAdopted && limited && name != k.Target {
+			bad("%s は `プロジェクト限定: %s` の `採用` の道具で、入れ先 %s の構成には入れない", r.Tool, name, k.Target)
+		}
+		pinned = append(pinned, pinnedTool{r, at})
+	}
+	for i, a := range pinned {
+		for _, b := range pinned[i+1:] {
+			if pa, pb, ok := filesOverlap(a.tool, b.tool); ok {
+				bad("入れる道具のパスが重なる: %s (%s) と %s (%s)", pa, a.row.Tool, pb, b.row.Tool)
+			}
+			if reg, ok := registrationsOverlap(a.tool, b.tool); ok {
+				bad("入れる道具の登録が重なる: %s (%s と %s)", reg, a.row.Tool, b.row.Tool)
+			}
+		}
+	}
+	return errs, nil
+}
+
+func filesOverlap(a, b *Tool) (string, string, bool) {
+	for _, x := range a.Files {
+		for _, y := range b.Files {
+			if PathsOverlap(x.Path, y.Path) {
+				return x.Path, y.Path, true
+			}
+		}
+	}
+	return "", "", false
+}
+
+func registrationsOverlap(a, b *Tool) (string, bool) {
+	for _, x := range a.Hooks {
+		for _, y := range b.Hooks {
+			if x.Event == y.Event && x.Matcher == y.Matcher && sameJSON(x.Item, y.Item) {
+				return fmt.Sprintf("フック %s %s %s", x.Event, x.Matcher, x.Item), true
+			}
+		}
+	}
+	for _, x := range a.MCPs {
+		for _, y := range b.MCPs {
+			if x.Name == y.Name {
+				return "MCP " + x.Name, true
+			}
+		}
+	}
+	return "", false
+}
+
+// secretProblems は秘密らしい文字列 (issuehub の token の形・`-----BEGIN` で始まる行) を探す。
+func secretProblems(id, text string) []string {
+	for _, re := range secretRes {
+		if re.MatchString(text) {
+			return []string{id + ": 秘密らしい文字列 (token か鍵の形) がある"}
+		}
+	}
+	return nil
+}
+
+// ToolState は道具の文書の `状態` (読めなければ空)。
+func ToolState(text string) string {
+	d := readCatalogDoc("", text, toolHeader, toolSections)
+	return d.header["状態"]
+}
+
+// CatalogTitle は道具か構成の H1 の名前 (`# <ID>: <名前>`。読めなければ空)。
+func CatalogTitle(id, text string) string {
+	return readCatalogDoc(id, text, nil, nil).title
+}

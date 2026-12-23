@@ -1,0 +1,541 @@
+package store
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+
+	"issuehub/core"
+	"issuehub/internal/db"
+	"issuehub/internal/dbtest"
+)
+
+// 道具の棚 (P-0005 の PR 1a): 道具と構成の記録・検査・人の門・base_required・導出・置き場。
+
+// humanOf は人の主体 (PR 1a では API・MCP・コマンドのどれからも作れず、store の試験だけが渡す)。
+func humanOf(project string) Principal {
+	return Principal{Project: project, Name: "github#1 tester", Scope: "write", human: true}
+}
+
+type tdoc struct {
+	id, name, state, scope, pack, typ, vars string
+	files                                   []core.ToolFile
+}
+
+func (d tdoc) String() string {
+	id := d.id
+	if id == "" {
+		id = "{{id}}"
+	}
+	name := d.name
+	if name == "" {
+		name = "道具"
+	}
+	state := d.state
+	if state == "" {
+		state = core.ToolTrial
+	}
+	scope := d.scope
+	if scope == "" {
+		scope = "プロジェクト限定: issuehub"
+	}
+	typ := d.typ
+	if typ == "" {
+		typ = "command"
+	}
+	pack := d.pack
+	if pack == "" {
+		pack = "汎用"
+	}
+	files := d.files
+	if files == nil {
+		files = []core.ToolFile{{Path: ".claude/commands/" + strings.ToLower(strings.ReplaceAll(name, " ", "-")) + ".md", Body: "本文 {{id}}\n"}}
+	}
+	var b strings.Builder
+	b.WriteString("# " + id + ": " + name + "\n\n| 項目 | 値 |\n|---|---|\n| 種類 | " + typ + " |\n| パック | " + pack + " |\n| 状態 | " + state +
+		" |\n| 範囲 | " + scope + " |\n\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n\n## 説明\n\n一言。\n\n## 変数\n\n| 名前 | 意味 | 例 |\n|---|---|---|\n" + d.vars +
+		"\n## 依存\n\n| 種類 | 相手 | 備考 |\n|---|---|---|\n\n## ファイル\n\n")
+	for _, f := range files {
+		b.WriteString(core.RenderToolFile(f) + "\n")
+	}
+	return b.String()
+}
+
+func kdoc(id, target, values string, rows ...string) string {
+	if id == "" {
+		id = "{{id}}"
+	}
+	return "# " + id + ": " + target + "\n\n| 項目 | 値 |\n|---|---|\n| 入れ先 | " + target + " |\n\n## 値\n\n| 名前 | 値 |\n|---|---|\n" + values +
+		"\n## 道具\n\n| 道具 | 改訂 | 入れた日 | 備考 |\n|---|---|---|---|\n" + strings.Join(rows, "")
+}
+
+func krow(tool string, rev int) string {
+	return "| " + tool + " | " + strconv.Itoa(rev) + " | 2026-12-23 |  |\n"
+}
+
+// toolsStore は空のプロジェクト tools と、書ける token の書き手。
+func toolsStore(t *testing.T) (*Store, Principal) {
+	t.Helper()
+	s := newStore(t)
+	if err := s.CreateProject(ctx, ProjectSpec{ID: core.CatalogProject}); err != nil {
+		t.Fatal(err)
+	}
+	who, _ := writerOf(t, s, core.CatalogProject)
+	return s, who
+}
+
+func create(t *testing.T, s *Store, who Principal, kind, text string) string {
+	t.Helper()
+	res, err := s.Submit(ctx, core.CatalogProject, meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: kind, Key: "k", Body: &text}}})
+	if err != nil {
+		t.Fatalf("%s を作れない: %v", kind, err)
+	}
+	return res.Created["k"]
+}
+
+// readBase は今の版と世代 (読んだ版として送る)。
+func readBase(t *testing.T, s *Store) (*int64, string) {
+	t.Helper()
+	p, err := s.GetProject(ctx, core.CatalogProject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := p.Version
+	return &v, p.Generation
+}
+
+func update(s *Store, who Principal, id, text string, base *int64, gen string) (WriteResult, error) {
+	return s.Submit(ctx, core.CatalogProject, meta(who), ChangesetInput{Base: base, BaseGeneration: gen, Changes: []Change{{Op: "update", ID: id, Body: &text}}})
+}
+
+func remove(s *Store, who Principal, id string, base *int64, gen string) (WriteResult, error) {
+	return s.Submit(ctx, core.CatalogProject, meta(who), ChangesetInput{Base: base, BaseGeneration: gen, Changes: []Change{{Op: "delete", ID: id}}})
+}
+
+func wantCode(t *testing.T, name string, err error, status int, code string) {
+	t.Helper()
+	var e *Error
+	if !errors.As(err, &e) || e.Status != status || e.Code != code {
+		t.Errorf("%s = %v, want %d %s", name, err, status, code)
+	}
+}
+
+func bodyOf(t *testing.T, s *Store, id string) string {
+	t.Helper()
+	return body(t, s, core.CatalogProject, id)
+}
+
+// 作るときは H1 の {{id}} だけが ID になり、フェンスの中の {{id}} は残る。改訂が進み、導出の表に行が入る。
+func TestCatalogCreateAndDerive(t *testing.T) {
+	s, who := toolsStore(t)
+	tool := create(t, s, who, "tool", tdoc{name: "x", vars: "| BASE | 基準 | main |\n",
+		files: []core.ToolFile{{Path: ".claude/commands/x.md", Body: "{{id}} は {{var:BASE}}\n"}}}.String())
+	if tool != "T-0001" {
+		t.Fatalf("道具の ID = %s", tool)
+	}
+	text := bodyOf(t, s, tool)
+	if !strings.HasPrefix(text, "# T-0001: x\n") || !strings.Contains(text, "{{id}} は {{var:BASE}}") || !strings.Contains(text, "| 作成日時 | ") {
+		t.Fatalf("作った道具:\n%s", text)
+	}
+	kit := create(t, s, who, "kit", kdoc("", "issuehub", "| BASE | develop |\n", krow(tool, 1)))
+	if kit != "K-0001" {
+		t.Fatalf("構成の ID = %s", kit)
+	}
+	var files, vars, rows, values int
+	var path, rowTool string
+	if err := s.Pool.QueryRow(ctx, "SELECT count(*), min(path) FROM tool_files WHERE project = $1 AND record_id = $2", core.CatalogProject, tool).Scan(&files, &path); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Pool.QueryRow(ctx, "SELECT count(*) FROM tool_vars WHERE project = $1 AND record_id = $2", core.CatalogProject, tool).Scan(&vars); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Pool.QueryRow(ctx, "SELECT count(*), min(tool) FROM kit_rows WHERE project = $1 AND record_id = $2", core.CatalogProject, kit).Scan(&rows, &rowTool); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Pool.QueryRow(ctx, "SELECT count(*) FROM kit_values WHERE project = $1 AND record_id = $2", core.CatalogProject, kit).Scan(&values); err != nil {
+		t.Fatal(err)
+	}
+	if files != 1 || path != ".claude/commands/x.md" || vars != 1 || rows != 1 || rowTool != tool || values != 1 {
+		t.Errorf("導出の表 = files %d %s vars %d rows %d %s values %d", files, path, vars, rows, rowTool, values)
+	}
+	// 版の遅れは、固定した改訂と最新の改訂 (状態によらない) の差
+	base, gen := readBase(t, s)
+	next := strings.Replace(bodyOf(t, s, tool), "一言。", "二言。", 1)
+	if _, err := update(s, who, tool, next, base, gen); err != nil {
+		t.Fatal(err)
+	}
+	pins, err := s.ToolPins(ctx, core.CatalogProject, tool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pins) != 1 || pins[0] != (ToolPin{Kit: kit, Revision: 1, Latest: 2, Lag: 1}) {
+		t.Errorf("版の遅れ = %+v", pins)
+	}
+}
+
+// UTF-8 でない本文は 422。宣言して使っていない変数は書き込みを止めず、結果の notices で知らせる。
+func TestCatalogInvalidTextAndNotices(t *testing.T) {
+	s, who := toolsStore(t)
+	bad := tdoc{name: "bad", files: []core.ToolFile{{Path: ".claude/commands/bad.md", Body: "\xff\n"}}}.String()
+	_, err := s.Submit(ctx, core.CatalogProject, meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: "tool", Body: &bad}}})
+	wantCode(t, "UTF-8 でない本文", err, 422, "invalid")
+	text := tdoc{name: "n", vars: "| UNUSED | x | y |\n"}.String()
+	res, err := s.Submit(ctx, core.CatalogProject, meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: "tool", Body: &text}}})
+	if err != nil || len(res.Notices) != 1 || !strings.Contains(res.Notices[0], "UNUSED") {
+		t.Errorf("使っていない変数の知らせ = %+v %v", res.Notices, err)
+	}
+}
+
+// T と K は tools にだけ作れる (書き込みの検査と DB の制約の両方)。
+func TestCatalogOnlyInToolsProject(t *testing.T) {
+	s := newStore(t)
+	if err := s.CreateProject(ctx, ProjectSpec{ID: "other"}); err != nil {
+		t.Fatal(err)
+	}
+	who, _ := writerOf(t, s, "other")
+	for _, c := range []struct{ kind, text string }{{"tool", tdoc{}.String()}, {"kit", kdoc("", "other", "")}} {
+		_, err := s.Submit(ctx, "other", meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: c.kind, Body: &c.text}}})
+		wantCode(t, c.kind, err, 422, "tools_project_only")
+	}
+	if v := version(t, s, "other"); v != 0 {
+		t.Errorf("断った後の版 = %d", v)
+	}
+	for _, kind := range []string{"tool", "kit"} {
+		_, err := s.Pool.Exec(ctx, `INSERT INTO records (project, id, kind, prefix, number, slug, current_revision) VALUES ('other', 'X-0001', $1, 'X', 1, 'x', 1)`, kind)
+		var pgErr interface{ SQLState() string }
+		if !errors.As(err, &pgErr) || pgErr.SQLState() != "23514" {
+			t.Errorf("tools の外に %s の行を入れた: %v", kind, err)
+		}
+	}
+}
+
+// migration の前からあるプロジェクト tools でも、最初の T と K は T-0001・K-0001。
+func TestCatalogMigrationOnExistingTools(t *testing.T) {
+	url := dbtest.URL(t)
+	all, err := db.Migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := pgx.Connect(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+	if _, err := conn.Exec(ctx, `CREATE TABLE schema_migrations (version text PRIMARY KEY, name text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())`); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range all {
+		if m.Version >= "0004" {
+			break
+		}
+		if _, err := conn.Exec(ctx, m.SQL); err != nil {
+			t.Fatalf("%s: %v", m.Name, err)
+		}
+		if _, err := conn.Exec(ctx, "INSERT INTO schema_migrations (version, name) VALUES ($1, $2)", m.Version, m.Name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := conn.Exec(ctx, `INSERT INTO projects (id, name, base_branch, outputs_name, review_target_since) VALUES ('tools', 'tools', 'main', 'outputs', '')`); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"P", "R", "I", "A", "F", "N"} {
+		if _, err := conn.Exec(ctx, "INSERT INTO number_counters (project, prefix, next) VALUES ('tools', $1, 1)", p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.Migrate(ctx, db.MigrateOptions{DatabaseURL: url, BackupDir: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	who, _ := writerOf(t, s, core.CatalogProject)
+	if id := create(t, s, who, "tool", tdoc{}.String()); id != "T-0001" {
+		t.Errorf("道具の ID = %s", id)
+	}
+	if id := create(t, s, who, "kit", kdoc("", "issuehub", "")); id != "K-0001" {
+		t.Errorf("構成の ID = %s", id)
+	}
+}
+
+// 汎用の書く口で tools の T と K を変える・消すには base と baseGeneration が要る。作るだけなら要らない。
+func TestCatalogBaseRequired(t *testing.T) {
+	s, who := toolsStore(t)
+	cand := create(t, s, who, "tool", tdoc{name: "cand", state: core.ToolCandidate}.String())
+	trial := create(t, s, who, "tool", tdoc{name: "trial"}.String())
+	create(t, s, who, "tool", tdoc{name: "trial2"}.String())
+	kit := create(t, s, who, "kit", kdoc("", "issuehub", "", krow(trial, 1)))
+	base, gen := readBase(t, s)
+	edited := strings.Replace(bodyOf(t, s, trial), "一言。", "二言。", 1)
+	if _, err := update(s, who, trial, edited, base, gen); err != nil {
+		t.Fatal(err)
+	}
+	base, gen = readBase(t, s)
+	repinned := strings.Replace(bodyOf(t, s, kit), krow(trial, 1), krow(trial, 2), 1)
+	adopt := strings.Replace(bodyOf(t, s, trial), "| 状態 | 試用 |", "| 状態 | 採用 |", 1)
+	before := *base
+	wrongGen := "00000000-0000-0000-0000-000000000000"
+	for _, c := range []struct {
+		name string
+		send func(b *int64, g string) (WriteResult, error)
+	}{
+		{"候補で限定の道具の削除", func(b *int64, g string) (WriteResult, error) { return remove(s, who, cand, b, g) }},
+		{"試用の道具の全文の更新", func(b *int64, g string) (WriteResult, error) {
+			return update(s, who, trial, strings.Replace(bodyOf(t, s, trial), "二言。", "三言。", 1), b, g)
+		}},
+		{"構成の固定する改訂を変える更新", func(b *int64, g string) (WriteResult, error) { return update(s, who, kit, repinned, b, g) }},
+		{"門の変更", func(b *int64, g string) (WriteResult, error) { return update(s, who, trial, adopt, b, g) }},
+	} {
+		_, err := c.send(nil, "")
+		wantCode(t, c.name+" (base なし)", err, 422, "base_required")
+		_, err = c.send(nil, wrongGen)
+		wantCode(t, c.name+" (base なし・違う世代)", err, 422, "base_required")
+		_, err = c.send(base, "")
+		wantCode(t, c.name+" (世代なし)", err, 422, "generation_required")
+		if v := version(t, s, core.CatalogProject); v != before {
+			t.Fatalf("%s: 断った後に版が進んだ (%d → %d)", c.name, before, v)
+		}
+	}
+	// 作るだけの変更は base なしで通る
+	create(t, s, who, "tool", tdoc{name: "fresh"}.String())
+	// base と世代を付ければ通る
+	base, gen = readBase(t, s)
+	if _, err := update(s, who, kit, repinned, base, gen); err != nil {
+		t.Errorf("base 付きの更新: %v", err)
+	}
+}
+
+// 世代: drop して作り直した後、前の世代で読んだ版で送る変更は 409。
+func TestCatalogGenerationAfterDrop(t *testing.T) {
+	s, who := toolsStore(t)
+	build := func(who Principal) (string, string) {
+		tool := create(t, s, who, "tool", tdoc{name: "g"}.String())
+		base, gen := readBase(t, s)
+		if _, err := update(s, who, tool, strings.Replace(bodyOf(t, s, tool), "一言。", "二言。", 1), base, gen); err != nil {
+			t.Fatal(err)
+		}
+		return tool, create(t, s, who, "kit", kdoc("", "issuehub", "", krow(tool, 2)))
+	}
+	tool, kit := build(who)
+	oldBase, oldGen := readBase(t, s)
+	oldText := bodyOf(t, s, tool)
+	if err := s.DropProject(ctx, core.CatalogProject, core.CatalogProject); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateProject(ctx, ProjectSpec{ID: core.CatalogProject}); err != nil {
+		t.Fatal(err)
+	}
+	who, _ = writerOf(t, s, core.CatalogProject)
+	tool2, kit2 := build(who)
+	if tool2 != tool || kit2 != kit {
+		t.Fatalf("作り直した ID = %s %s", tool2, kit2)
+	}
+	before := version(t, s, core.CatalogProject)
+	_, err := update(s, who, tool, strings.Replace(oldText, "二言。", "三言。", 1), oldBase, oldGen)
+	wantCode(t, "前の世代の全文の更新", err, 409, "generation_mismatch")
+	_, err = remove(s, who, kit, oldBase, oldGen)
+	wantCode(t, "前の世代の削除", err, 409, "generation_mismatch")
+	if v := version(t, s, core.CatalogProject); v != before {
+		t.Errorf("断った後に版が進んだ")
+	}
+}
+
+// 人の門: token は門に当たる変更を、正しい base と世代でも 403。人の主体は通る。
+func TestCatalogHumanGate(t *testing.T) {
+	s, who := toolsStore(t)
+	human := humanOf(core.CatalogProject)
+	tool := create(t, s, who, "tool", tdoc{name: "gate"}.String())
+	base, gen := readBase(t, s)
+	before := *base
+	for name, edit := range map[string]func(string) string{
+		"採用 にする": func(x string) string { return strings.Replace(x, "| 状態 | 試用 |", "| 状態 | 採用 |", 1) },
+		"廃止 にする": func(x string) string { return strings.Replace(x, "| 状態 | 試用 |", "| 状態 | 廃止 |", 1) },
+		"共通 にする": func(x string) string {
+			return strings.Replace(x, "| 範囲 | プロジェクト限定: issuehub |", "| 範囲 | 共通 |", 1)
+		},
+		"限定の名前を変える": func(x string) string {
+			return strings.Replace(x, "プロジェクト限定: issuehub", "プロジェクト限定: ai_edu", 1)
+		},
+	} {
+		_, err := update(s, who, tool, edit(bodyOf(t, s, tool)), base, gen)
+		wantCode(t, "token: "+name, err, 403, "human_required")
+	}
+	for name, text := range map[string]string{
+		"採用 の道具を作る": tdoc{name: "a", state: core.ToolAdopted}.String(),
+		"共通 の候補を作る": tdoc{name: "c", state: core.ToolCandidate, scope: core.ScopeShared}.String(),
+	} {
+		_, err := s.Submit(ctx, core.CatalogProject, meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: "tool", Body: &text}}})
+		wantCode(t, "token: "+name, err, 403, "human_required")
+	}
+	if v := version(t, s, core.CatalogProject); v != before {
+		t.Fatalf("断った後に版が進んだ")
+	}
+	// 人は通る。採用 の道具の中身は人も直接変えられない
+	adopted := strings.Replace(bodyOf(t, s, tool), "| 状態 | 試用 |", "| 状態 | 採用 |", 1)
+	if _, err := update(s, human, tool, adopted, base, gen); err != nil {
+		t.Fatalf("人が採用にする: %v", err)
+	}
+	base, gen = readBase(t, s)
+	_, err := update(s, human, tool, strings.Replace(bodyOf(t, s, tool), "一言。", "二言。", 1), base, gen)
+	wantCode(t, "人が採用の道具の中身を変える", err, 409, "use_proposal")
+	_, err = remove(s, who, tool, base, gen)
+	wantCode(t, "token が採用の道具を消す", err, 403, "human_required")
+	shared := tdoc{name: "s", scope: core.ScopeShared}.String()
+	if _, err := s.Submit(ctx, core.CatalogProject, meta(human), ChangesetInput{Changes: []Change{{Op: "create", Kind: "tool", Key: "k", Body: &shared}}}); err != nil {
+		t.Fatalf("人が共通の道具を作る: %v", err)
+	}
+	// token は共通の試用の道具の本文を直せる
+	base, gen = readBase(t, s)
+	if _, err := update(s, who, "T-0002", strings.Replace(bodyOf(t, s, "T-0002"), "一言。", "二言。", 1), base, gen); err != nil {
+		t.Errorf("token が共通の試用の本文を直す: %v", err)
+	}
+	// 書いた人は版に残る
+	var author string
+	if err := s.Pool.QueryRow(ctx, "SELECT author FROM changesets WHERE project = $1 AND $2 = ANY(record_ids) ORDER BY version LIMIT 1 OFFSET 1", core.CatalogProject, tool).Scan(&author); err != nil {
+		t.Fatal(err)
+	}
+	if author != human.Name {
+		t.Errorf("採用にした版の書いた人 = %q", author)
+	}
+}
+
+// 人の主体の確かめ直しは token を引かない (PR 1a は store の中の値だけが人の主体)。
+func TestHumanPrincipalRecheck(t *testing.T) {
+	s, _ := toolsStore(t)
+	if err := humanOf(core.CatalogProject).recheck(ctx, s.Pool, core.CatalogProject); err != nil {
+		t.Errorf("人の主体の確かめ直し: %v", err)
+	}
+	var e *Error
+	if err := humanOf("other").recheck(ctx, s.Pool, core.CatalogProject); !errors.As(err, &e) || e.Status != 403 {
+		t.Errorf("別のプロジェクトの人の主体の確かめ直し = %v", err)
+	}
+}
+
+// 範囲と状態と採用の前の改訂 (採用 と 廃止 への出入りは人の主体で作る)。
+func TestCatalogKitStates(t *testing.T) {
+	s, who := toolsStore(t)
+	human := humanOf(core.CatalogProject)
+	step := func(w Principal, id string, edit func(string) string) {
+		t.Helper()
+		base, gen := readBase(t, s)
+		if _, err := update(s, w, id, edit(bodyOf(t, s, id)), base, gen); err != nil {
+			t.Fatalf("%s: %v", id, err)
+		}
+	}
+	text := func(a, b string) func(string) string {
+		return func(x string) string { return strings.Replace(x, a, b, 1) }
+	}
+	// T-0001: 改訂 1 (試用)・2 (試用)・3 (採用)
+	tool := create(t, s, who, "tool", tdoc{name: "a"}.String())
+	step(who, tool, text("一言。", "二言。"))
+	old := create(t, s, who, "kit", kdoc("", "issuehub", "", krow(tool, 1)))
+	step(human, tool, text("| 状態 | 試用 |", "| 状態 | 採用 |"))
+	pins, err := s.ToolPins(ctx, core.CatalogProject, tool)
+	if err != nil || len(pins) != 1 || pins[0].Lag != 2 {
+		t.Fatalf("前の改訂を固定した構成がある道具を採用にした後の版の遅れ = %+v %v", pins, err)
+	}
+	base, gen := readBase(t, s)
+	_, err = s.Submit(ctx, core.CatalogProject, meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: "kit", Body: str(kdoc("", "issuehub", "", krow(tool, 2)))}}})
+	wantCode(t, "採用の前の改訂を固定する行を足す", err, 422, "check_failed")
+	_, err = update(s, who, old, strings.Replace(bodyOf(t, s, old), krow(tool, 1), krow(tool, 2), 1), base, gen)
+	wantCode(t, "採用の前の改訂へ固定を変える", err, 422, "check_failed")
+	if _, err := update(s, who, old, strings.Replace(bodyOf(t, s, old), krow(tool, 1), krow(tool, 3), 1), base, gen); err != nil {
+		t.Errorf("採用の改訂へ上げる: %v", err)
+	}
+	// 限定の採用の道具は、入れ先が範囲の名前の構成にだけ入る (試用なら入る)
+	_, err = s.Submit(ctx, core.CatalogProject, meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: "kit", Body: str(kdoc("", "ai_edu", "", krow(tool, 3)))}}})
+	wantCode(t, "限定の採用を範囲の外へ", err, 422, "check_failed")
+	trial := create(t, s, who, "tool", tdoc{name: "b"}.String())
+	outside := create(t, s, who, "kit", kdoc("", "ai_edu", "", krow(trial, 1)))
+	base, gen = readBase(t, s)
+	_, err = update(s, human, trial, text("| 状態 | 試用 |", "| 状態 | 採用 |")(bodyOf(t, s, trial)), base, gen)
+	wantCode(t, "範囲の外の構成にある道具を採用", err, 422, "check_failed")
+	_, err = update(s, human, trial, text("| パック | 汎用 |", "| パック |  |")(text("| 状態 | 試用 |", "| 状態 | 採用 |")(bodyOf(t, s, trial))), base, gen)
+	wantCode(t, "パックが空の道具を採用", err, 422, "check_failed")
+	// 廃止 の道具は新しく入れられず、候補が持ち込む部分を変えられない。廃止 から外す変更は改訂になる
+	step(human, trial, text("| 状態 | 試用 |", "| 状態 | 廃止 |"))
+	_, err = s.Submit(ctx, core.CatalogProject, meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: "kit", Body: str(kdoc("", "issuehub", "", krow(trial, 1)))}}})
+	wantCode(t, "廃止の道具を新しく入れる", err, 422, "check_failed")
+	base, gen = readBase(t, s)
+	_, err = update(s, human, trial, text("本文", "直した")(bodyOf(t, s, trial)), base, gen)
+	wantCode(t, "廃止の道具のファイルを変える", err, 422, "check_failed")
+	_, err = update(s, human, outside, strings.Replace(bodyOf(t, s, outside), krow(trial, 1), krow(trial, 2), 1), base, gen)
+	wantCode(t, "廃止の道具の固定を変える", err, 422, "check_failed")
+	step(human, trial, text("| 状態 | 廃止 |", "| 状態 | 試用 |"))
+	// 同じ試用の道具を 2 つの構成に入れられる。構成が入れている道具は消せない
+	create(t, s, who, "kit", kdoc("", "issuehub", "", krow(trial, 1)))
+	base, gen = readBase(t, s)
+	_, err = remove(s, who, trial, base, gen)
+	wantCode(t, "構成が入れている道具の削除", err, 422, "check_failed")
+	// 構成に無い道具・改訂・値の欠け
+	for name, k := range map[string]string{
+		"無い道具": kdoc("", "issuehub", "", krow("T-0099", 1)),
+		"無い改訂": kdoc("", "issuehub", "", krow(trial, 9)),
+	} {
+		_, err := s.Submit(ctx, core.CatalogProject, meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: "kit", Body: str(k)}}})
+		wantCode(t, name, err, 422, "check_failed")
+	}
+	withVar := create(t, s, who, "tool", tdoc{name: "v", vars: "| BASE | x | y |\n", files: []core.ToolFile{{Path: ".claude/commands/v.md", Body: "{{var:BASE}}\n"}}}.String())
+	_, err = s.Submit(ctx, core.CatalogProject, meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: "kit", Body: str(kdoc("", "issuehub", "", krow(withVar, 1)))}}})
+	wantCode(t, "値の欠け", err, 422, "check_failed")
+	// 同じパックで同じパスの道具は作れない
+	_, err = s.Submit(ctx, core.CatalogProject, meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: "tool", Body: str(tdoc{name: "v"}.String())}}})
+	wantCode(t, "同じパックで同じパス", err, 422, "check_failed")
+}
+
+// drop で導出の表も消える。
+func TestCatalogDropRemovesDerived(t *testing.T) {
+	s, who := toolsStore(t)
+	tool := create(t, s, who, "tool", tdoc{}.String())
+	create(t, s, who, "kit", kdoc("", "issuehub", "", krow(tool, 1)))
+	if err := s.DropProject(ctx, core.CatalogProject, core.CatalogProject); err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range []string{"tool_files", "tool_vars", "tool_deps", "kit_rows", "kit_values"} {
+		var n int
+		if err := s.Pool.QueryRow(ctx, "SELECT count(*) FROM "+table+" WHERE project = $1", core.CatalogProject).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n != 0 {
+			t.Errorf("drop の後の %s = %d 行", table, n)
+		}
+	}
+}
+
+// 書き出しは T と K を tools/・kits/ に置き、--legacy (issueflow の書式) には出さない。
+func TestCatalogExport(t *testing.T) {
+	s, who := toolsStore(t)
+	tool := create(t, s, who, "tool", tdoc{name: "e"}.String())
+	create(t, s, who, "kit", kdoc("", "issuehub", "", krow(tool, 1)))
+	dir := filepath.Join(t.TempDir(), "x")
+	m, err := s.ExportDir(ctx, core.CatalogProject, dir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths := []string{}
+	for _, r := range m.Records {
+		paths = append(paths, r.Path)
+	}
+	if strings.Join(paths, " ") != "outputs/tools/T-0001-e.md outputs/kits/K-0001-issuehub.md" && strings.Join(paths, " ") != "outputs/kits/K-0001-issuehub.md outputs/tools/T-0001-e.md" {
+		t.Errorf("書き出しのパス = %v", paths)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "outputs", "tools", "T-0001-e.md")); err != nil {
+		t.Error(err)
+	}
+	legacy := filepath.Join(t.TempDir(), "y")
+	if _, err := s.ExportDir(ctx, core.CatalogProject, legacy, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, sub := range []string{"tools", "kits"} {
+		if _, err := os.Stat(filepath.Join(legacy, "outputs", sub)); !os.IsNotExist(err) {
+			t.Errorf("--legacy に %s がある: %v", sub, err)
+		}
+	}
+}

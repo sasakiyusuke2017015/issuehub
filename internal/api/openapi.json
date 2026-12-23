@@ -405,7 +405,7 @@
         "required": ["error", "code", "details"],
         "properties": {
           "error": { "type": "string", "description": "人が読む 1 行" },
-          "code": { "type": "string", "description": "機械が読む語。409: base_conflict・generation_mismatch・base_ahead・duplicate_id・op_id_reused。422: id_assigned_by_server・target_fixed・revision_unavailable・generation_required・invalid_slug・image_missing・invalid_image_ref・generated_changed・check_failed・invalid。410: revision_unavailable。503: deadlock・shutting_down。400: bad_request。401: unauthorized。403: forbidden。404: not_found。405: method_not_allowed。413: too_large。423: frozen。429: rate_limited。500: internal。502: forge_unavailable (Gitea の webhook の受け口 /hooks/gitea が PR を forge から読み直せなかった。送り直してよい)" },
+          "code": { "type": "string", "description": "機械が読む語。409: base_conflict・generation_mismatch・base_ahead・duplicate_id・op_id_reused・use_proposal (`採用` の道具の中身を直接変えた)。422: id_assigned_by_server・target_fixed・revision_unavailable・generation_required・base_required (プロジェクト tools の道具と構成を変える・消す変更に base が無い)・tools_project_only (道具と構成を tools の外に作った)・invalid_slug・image_missing・invalid_image_ref・generated_changed・check_failed・invalid。410: revision_unavailable。503: deadlock・shutting_down。400: bad_request。401: unauthorized。403: forbidden・human_required (道具の人の門に当たる変更を人でない主体が送った)。404: not_found。405: method_not_allowed。413: too_large。423: frozen。429: rate_limited。500: internal。502: forge_unavailable (Gitea の webhook の受け口 /hooks/gitea が PR を forge から読み直せなかった。送り直してよい)" },
           "details": { "description": "422 は落ちた規則・記録・行の一覧、409 は base_conflict なら対象の記録の今の改訂、generation_mismatch と base_ahead なら今の世代と版" }
         }
       },
@@ -415,7 +415,7 @@
         "properties": { "version": { "type": "string" } }
       },
       "Generation": { "type": "string", "format": "uuid", "description": "プロジェクトの世代 (作るたびに振る)。版は世代と組で指す" },
-      "Kind": { "type": "string", "enum": ["plan", "review", "issue", "audit", "flow", "ledger", "note"] },
+      "Kind": { "type": "string", "enum": ["plan", "review", "issue", "audit", "flow", "ledger", "note", "tool", "kit"] },
       "Project": {
         "type": "object",
         "required": ["id", "name", "forge", "repo", "baseBranch", "version", "generation", "frozen", "prVersion"],
@@ -808,7 +808,8 @@
           "generation": { "$ref": "#/components/schemas/Generation", "description": "今の世代" },
           "created": { "type": "object", "additionalProperties": { "type": "string" }, "description": "key → 作った記録の ID" },
           "records": { "type": "array", "items": { "type": "string" }, "description": "変えた記録の ID" },
-          "dryRun": { "type": "boolean" }
+          "dryRun": { "type": "boolean" },
+          "notices": { "type": "array", "items": { "type": "string" }, "description": "書き込みを止めない知らせ (道具の、宣言して使っていない変数)。無ければ省く" }
         }
       },
       "ChangesetPage": {

@@ -154,7 +154,7 @@ func nullable(s string) *string {
 }
 
 // counterPrefixes は番号を振る種類の接頭辞。
-var counterPrefixes = []string{"P", "R", "I", "A", "F", "N"}
+var counterPrefixes = []string{"P", "R", "I", "A", "F", "N", "T", "K"}
 
 func createProject(ctx context.Context, q Querier, spec ProjectSpec) error {
 	if err := spec.validate(); err != nil {
