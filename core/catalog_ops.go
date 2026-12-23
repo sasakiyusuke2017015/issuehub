@@ -201,18 +201,21 @@ func insertCatalogRow(out *lineDoc, d *catalogDoc, section string, head []string
 		out.insert(next.start-1, append(block, "")...)
 		return
 	}
-	block = append([]string{""}, block...)
 	at := len(out.lines)
-	if last := d.marks[at-1]; last == FenceOpen || last == FenceInside {
-		open := at - 1
-		for d.marks[open] != FenceOpen {
-			open--
-		}
-		run, _, _ := fenceLine(d.lines[open])
-		block = append([]string{run}, block...)
-	}
 	for at > 0 && jsTrim(out.lines[at-1]) == "" {
 		at--
 	}
-	out.insert(at, block...)
+	// 空行を足して読み直してから、そこが閉じていないフェンスの中かを見る (CR で終わる改行の無い最後の行は、LF を足すと読みが変わる)
+	out.insert(at, "")
+	*out = *newLineDoc(out.String())
+	if marks := computeFenceMarks(out.lines); marks[at] != FenceNone {
+		open := at
+		for marks[open] != FenceOpen {
+			open--
+		}
+		run, _, _ := fenceLine(out.lines[open])
+		out.insert(at, run)
+		at++
+	}
+	out.insert(at+1, block...)
 }

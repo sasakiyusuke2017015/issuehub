@@ -95,6 +95,11 @@ func TestKitOpsMakeSections(t *testing.T) {
 		"閉じていないフェンス":  bare + "\n```\n## 道具\n\n",
 		"フェンスの頭で終わる":  bare + "\n前置き。\n\n~~~",
 		"ヘッダ表がフェンスの中": strings.Replace(bare, "\n\n", "\n\n```\n", 1),
+		// 改行の無い最後の行が CR で終わると、後ろに LF を足したときに初めてフェンスの行と読まれる
+		"CR で終わるフェンスの終わり":           bare + "\n```\n中\n```\r",
+		"CR で終わるフェンスの頭":             bare + "\n```\r",
+		"CRLF の本文の、CR で終わるフェンスの終わり": strings.ReplaceAll(bare, "\n", "\r\n") + "\r\n```\r\n中\r\n```\r",
+		"CRLF の本文の、CR で終わるフェンスの頭":   strings.ReplaceAll(bare, "\n", "\r\n") + "\r\n```\r",
 	} {
 		out, err := AddKitRow(text, "T-0001", 1, "2026-12-23")
 		if err == nil {
