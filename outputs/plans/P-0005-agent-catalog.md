@@ -80,6 +80,7 @@
 | レビュー | R-new4-agent-catalog-plan-review | 生成 |
 | レビュー | R-new5-agent-catalog-plan-review | 生成 |
 | レビュー | R-new6-agent-catalog-pr1a-code-review | 生成 |
+| レビュー | R-new7-agent-catalog-pr1a-code-review | 生成 |
 | 回収 | I-0002 | 生成 · F-0002 |
 
 ## 目的
