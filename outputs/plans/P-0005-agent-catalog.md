@@ -688,6 +688,7 @@ ai_edu のリポジトリの `$AI7` から作った使い捨ての worktree（�
 | 2026-12-23 | 人の決定 D119 = a: I-0211 の 2 件（数の正規化の長い入力の例・`addDecimal` の前提のコメント）を PR 1a に取り込む。e1e1f411 で取り込み、Claude Code のコードレビュー（R-0330）が APPROVE。コードが変わったので Codex の 4 回目（R-0331）を取る。人の決定 D120 = a: Codex の 4 回目の前に push して `WIP:` の PR を作る（`WIP:` は Codex の 4 回目の APPROVE の後に外す） | 人の決定（D119・D120）。足した例は時間の上限で落とさない（I-0213 と同じ揺れを増やさない） |
 | 2026-12-23 | PR 1a の Codex のコードレビューの 4 回目（R-0331・対象版 e1e1f411）が APPROVE（BLOCKER 0・NICE-TO-HAVE 0）。D119 で取り込んだ試験の例とコメントで、別の製品の最後の APPROVE がそろった | `WIP:` を外す前の 3 つを確かめてから、人の確認（DB の migration）に進む |
 | 2026-12-23 | #12（PR 1a）が 2026-12-23 17:33 JST に head 67f5c893 でマージされた（棚卸し 2026-12-23）。main に入ったコードは、Codex のコードレビューの 4 回目（R-0331）が APPROVE した e1e1f411 と同じ（その後の差は記録だけ）。R-0331 の結果を記録する commit 74a91d7b はマージの後に push したので main に入らず、ブランチ `docs/issue-sync-1223` でマージして取り込んだ。PR は HANDOVER の読み替え（§6）の Draft で作らず、タイトルの `WIP:` で作っていた。これからは Draft で作り、既にある PR のブランチに push する前に、その PR がマージ済みでないかを API の GET で確かめる | 進捗表の PR 1a 行をマージ済みにする。GitHub はタイトルの `WIP:` でマージを止めず、止めるのは Draft だけ（HANDOVER §6）。migration 0004 を人が読んだかは、人の返事を受けてから書く |
+| 2026-12-23 | 人の決定 D123 = a: PR 1a（#12）の migration 0004（`migrations/0004_catalog.sql`）は人が読んだ | 進捗表の PR 1a 行の「人の確認: DB の migration」の確認 |
 
 ## 進捗
 
