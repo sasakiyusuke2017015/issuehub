@@ -16,11 +16,20 @@ import (
 	"issuehub/internal/dbtest"
 )
 
-// 道具の棚 (P-0005 の PR 1a): 道具と構成の記録・検査・人の門・base_required・導出・置き場。
+// 道具の棚 (P-0005): 道具と構成の記録・検査・人の門・base_required・導出・置き場。
 
-// humanOf は人の主体 (PR 1a では API・MCP・コマンドのどれからも作れず、store の試験だけが渡す)。
-func humanOf(project string) Principal {
-	return Principal{Project: project, Name: "github#1 tester", Scope: "write", human: true}
+// humanOf は grant した人の、管理のコマンドの主体。
+func humanOf(t *testing.T, s *Store, project string) Principal {
+	t.Helper()
+	u := User{Forge: "github", ID: 1, Login: "tester"}
+	if err := s.GrantUser(ctx, project, u); err != nil {
+		t.Fatal(err)
+	}
+	who, err := s.ManagerPrincipal(ctx, project, u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return who
 }
 
 type tdoc struct {
@@ -373,7 +382,7 @@ func TestCatalogGenerationAfterDrop(t *testing.T) {
 // 人の門: token は門に当たる変更を、正しい base と世代でも 403。人の主体は通る。
 func TestCatalogHumanGate(t *testing.T) {
 	s, who := toolsStore(t)
-	human := humanOf(core.CatalogProject)
+	human := humanOf(t, s, core.CatalogProject)
 	tool := create(t, s, who, "tool", tdoc{name: "gate"}.String())
 	base, gen := readBase(t, s)
 	before := *base
@@ -424,27 +433,15 @@ func TestCatalogHumanGate(t *testing.T) {
 	if err := s.Pool.QueryRow(ctx, "SELECT author FROM changesets WHERE project = $1 AND $2 = ANY(record_ids) ORDER BY version LIMIT 1 OFFSET 1", core.CatalogProject, tool).Scan(&author); err != nil {
 		t.Fatal(err)
 	}
-	if author != human.Name {
+	if author != "github#1 tester（管理のコマンド）" {
 		t.Errorf("採用にした版の書いた人 = %q", author)
-	}
-}
-
-// 人の主体の確かめ直しは token を引かない (PR 1a は store の中の値だけが人の主体)。
-func TestHumanPrincipalRecheck(t *testing.T) {
-	s, _ := toolsStore(t)
-	if err := humanOf(core.CatalogProject).recheck(ctx, s.Pool, core.CatalogProject); err != nil {
-		t.Errorf("人の主体の確かめ直し: %v", err)
-	}
-	var e *Error
-	if err := humanOf("other").recheck(ctx, s.Pool, core.CatalogProject); !errors.As(err, &e) || e.Status != 403 {
-		t.Errorf("別のプロジェクトの人の主体の確かめ直し = %v", err)
 	}
 }
 
 // 範囲と状態と採用の前の改訂 (採用 と 廃止 への出入りは人の主体で作る)。
 func TestCatalogKitStates(t *testing.T) {
 	s, who := toolsStore(t)
-	human := humanOf(core.CatalogProject)
+	human := humanOf(t, s, core.CatalogProject)
 	step := func(w Principal, id string, edit func(string) string) {
 		t.Helper()
 		base, gen := readBase(t, s)
@@ -682,7 +679,7 @@ func TestCatalogGateTable(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			s, who := toolsStore(t)
-			human := humanOf(core.CatalogProject)
+			human := humanOf(t, s, core.CatalogProject)
 			id := ""
 			if c.fresh == nil {
 				id = create(t, s, human, "tool", c.seed.String())

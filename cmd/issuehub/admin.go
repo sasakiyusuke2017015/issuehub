@@ -83,20 +83,39 @@ func cmdTokensCreate(e env, args []string) error {
 	scope := fs.String("scope", "", "")
 	name := fs.String("name", "", "")
 	expires := fs.Int("expires", 0, "")
+	person := fs.String("for", "", "")
+	product := fs.String("agent", "", "")
 	if _, err := parseArgs(fs, args, 0); err != nil {
 		return err
 	}
 	if *project == "" || *scope == "" || *name == "" {
 		return errUsage
 	}
+	if isSet(fs, "for") != isSet(fs, "agent") {
+		return fmt.Errorf("%w: --for と --agent は両方付けるか、両方省く", errUsage)
+	}
+	var user store.User
+	if isSet(fs, "for") {
+		var err error
+		if user, err = resolveUser(e, *person); err != nil {
+			return err
+		}
+	}
 	return withStore(e, func(st *store.Store) error {
-		value, err := st.CreateToken(context.Background(), *project, *name, *scope, *expires)
+		var value, note string
+		var err error
+		if isSet(fs, "for") {
+			value, err = st.CreateAgentToken(context.Background(), *project, *name, *scope, *expires, *product, user)
+			note = fmt.Sprintf("・%s for %s", *product, user.Subject())
+		} else {
+			value, err = st.CreateToken(context.Background(), *project, *name, *scope, *expires)
+		}
 		if err != nil {
 			return err
 		}
 		// 値は標準出力に 1 回だけ出す (変数に入れて使う)。案内は標準エラーへ
 		fmt.Fprintln(e.stdout, value)
-		fmt.Fprintf(e.stderr, "token %s (%s・%s) を作った。値はこの 1 回しか出ない\n", *name, *project, *scope)
+		fmt.Fprintf(e.stderr, "token %s (%s・%s%s) を作った。値はこの 1 回しか出ない\n", *name, *project, *scope, note)
 		return nil
 	})
 }
@@ -145,7 +164,11 @@ func cmdTokensList(e env, args []string) error {
 			return t.In(store.Tokyo).Format("2006-01-02 15:04")
 		}
 		for _, t := range list {
-			fmt.Fprintf(e.stdout, "%s  %s  期限 %s  最後に使った %s\n", t.Name, t.Scope, day(t.ExpiresAt), day(t.LastUsedAt))
+			agent := ""
+			if t.Agent != "" {
+				agent = fmt.Sprintf("  %s for %s", t.Agent, t.OnBehalfOf)
+			}
+			fmt.Fprintf(e.stdout, "%s  %s  期限 %s  最後に使った %s%s\n", t.Name, t.Scope, day(t.ExpiresAt), day(t.LastUsedAt), agent)
 		}
 		fmt.Fprintf(e.stdout, "%d 件\n", len(list))
 		return nil

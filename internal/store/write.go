@@ -1114,8 +1114,8 @@ func (w *writer) commit() (WriteResult, *model, error) {
 		message = "変更"
 	}
 	ctx, tx, project := w.ctx, w.tx, w.p.ID
-	if _, err := tx.Exec(ctx, `INSERT INTO changesets (project, version, author, channel, message, record_ids) VALUES ($1, $2, $3, $4, $5, $6)`,
-		project, version, w.op.meta.Who.Name, w.op.meta.Channel, message, res.Records); err != nil {
+	if _, err := tx.Exec(ctx, `INSERT INTO changesets (project, version, author, channel, message, record_ids, principal) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		project, version, w.op.meta.Who.author(), w.op.meta.Channel, message, res.Records, w.op.meta.Who.record()); err != nil {
 		return WriteResult{}, nil, err
 	}
 	next := &model{forge: w.p.Forge, generation: w.p.Generation, version: version, recs: maps.Clone(w.m.recs)}

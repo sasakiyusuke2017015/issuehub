@@ -79,8 +79,15 @@ const usage = `使い方:
     issuehub projects unfreeze <id>
     issuehub projects drop <id> --confirm <id>
                                        プロジェクトの全部を消す (凍結中は消さない)
+    issuehub users grant <forge>:<ユーザー名> <project>
+                                       人にプロジェクトへ書く権限を付ける (<forge> は gitea か github。名前は forge の API でユーザー ID に引き、
+                                       権限は ID に結ぶ。引けなければ止まる。forge の設定は serve と同じ)
+    issuehub users revoke (<forge>:<ユーザー名> | <forge>#<ユーザー ID>) <project>
     issuehub tokens create --project <id> --scope read|write --name <人>/<エージェント> [--expires <日数>]
-                                       値を標準出力に 1 回だけ出す (--expires は 1〜36500。省くか 0 なら期限なし)
+                         [--for <forge>:<ユーザー名> --agent claude-code|codex|other]
+                                       値を標準出力に 1 回だけ出す (--expires は 1〜36500。省くか 0 なら期限なし)。
+                                       --for と --agent は、権限のある人の代わりにその製品が書く token にする (両方付けるか両方省く。
+                                       その人の権限を外すと書けなくなる)
     issuehub tokens revoke --project <id> <名前>
     issuehub tokens list --project <id> [--json]
     issuehub prs sync <project> [--json]
@@ -142,6 +149,8 @@ var commands = map[string]command{
 	"tokens create":     cmdTokensCreate,
 	"tokens revoke":     cmdTokensRevoke,
 	"tokens list":       cmdTokensList,
+	"users grant":       cmdUsersGrant,
+	"users revoke":      cmdUsersRevoke,
 	"dev parity":        cmdDevParity,
 	"dev readmodel":     cmdDevReadmodel,
 	"prs sync":          cmdPrsSync,
