@@ -29,8 +29,8 @@ func SetToolScope(text, scope string) (string, error) {
 	return setToolField(text, "範囲", scope, toolScopeProblem(scope), scopeKey)
 }
 
-// setToolField はヘッダ表の key を value にする。read は値を比べる形。書いた後に読み直し、書いたとおりに読めなければ (表の見出しの行が
-// key で始まるなど) 変えずに誤りにする。
+// setToolField はヘッダ表の key を value にする。read は値を比べる形。書き換えるのは文書の読みが key の値を読んだ行だけで、
+// 表の見出しの行が key で始まっていても、見出しは変えない。
 func setToolField(text, key, value, problem string, read func(string) string) (string, error) {
 	if problem == "" {
 		problem = cellProblem(key, value)
@@ -38,21 +38,24 @@ func setToolField(text, key, value, problem string, read func(string) string) (s
 	if problem != "" {
 		return "", &OpError{problem}
 	}
-	current := func(text string) (string, bool) {
-		v, ok := readCatalogDoc("", text, toolHeader, toolSections).header[key]
-		return v, ok
+	d := readCatalogDoc("", text, toolHeader, toolSections)
+	at := []int{}
+	for i := range d.lines {
+		if d.headRows[i] == key {
+			at = append(at, i)
+		}
 	}
-	if now, ok := current(text); ok && read(now) == read(value) {
+	if len(at) != 1 {
+		return "", &OpError{fmt.Sprintf("ヘッダ表の %s の行が 1 つでない (%d 行)", key, len(at))}
+	}
+	if read(d.header[key]) == read(value) {
 		return text, nil
 	}
-	next, err := setHeaderField(text, key, value)
-	if err != nil {
+	out := newLineDoc(text)
+	if err := setRowCell(out, at[0], key, 1, value); err != nil {
 		return "", &OpError{err.Error()}
 	}
-	if now, _ := current(next); now != value {
-		return "", &OpError{fmt.Sprintf("ヘッダ表の %s を書けない (表の形を直してから行う)", key)}
-	}
-	return next, nil
+	return out.String(), nil
 }
 
 // cellProblem は、表のセルに書くと別の値に読める文字 (改行などの制御文字・前後の空白) があればその理由。
@@ -119,15 +122,16 @@ func SetKitValue(text, name, value string) (string, error) {
 		return "", &OpError{problem}
 	}
 	return editCatalogRow(text, "値", valuesHead, name, func(old []string) ([]string, error) {
-		if old != nil && old[1] == value {
-			return old, nil
+		if old == nil {
+			return []string{name, value}, nil
 		}
-		return []string{name, value}, nil
+		old[1] = value
+		return old, nil
 	})
 }
 
 // editCatalogRow は構成の節の表の、1 列目が key の行を書き換える。edit は今のセル (無ければ nil) から新しいセルを返す (nil なら行を外す)。
-// 節か表が無ければ作る。書いた後に読み直し、書いたとおりに読めなければ (閉じていないフェンスの中など) 変えずに誤りにする。
+// 節か表が無ければ作る。書いた後に読み直し、書いたとおりに読めなければ変えずに誤りにする。
 func editCatalogRow(text, section string, head []string, key string, edit func(old []string) ([]string, error)) (string, error) {
 	read := func(text string) (*catalogDoc, []int, []string, error) {
 		d := readCatalogDoc("", text, kitHeader, kitSections)
@@ -176,7 +180,8 @@ func editCatalogRow(text, section string, head []string, key string, edit func(o
 	return next, nil
 }
 
-// insertCatalogRow は節の表の最後に行を足す。表が無ければ節の頭に、節が無ければ `## 道具` の前 (`## 道具` は本文の終わり) に作る。
+// insertCatalogRow は節の表の最後に行を足す。表が無ければ節の頭に、節が無ければ `## 道具` の前 (`## 道具` は本文の終わり。
+// 本文が閉じていないフェンスで終わっていれば、閉じてから) に作る。
 func insertCatalogRow(out *lineDoc, d *catalogDoc, section string, head []string, row string) {
 	table := []string{tableRow(head), "|" + strings.Repeat("---|", len(head)), row}
 	if s := d.section(section); s != nil {
@@ -196,9 +201,18 @@ func insertCatalogRow(out *lineDoc, d *catalogDoc, section string, head []string
 		out.insert(next.start-1, append(block, "")...)
 		return
 	}
+	block = append([]string{""}, block...)
 	at := len(out.lines)
+	if last := d.marks[at-1]; last == FenceOpen || last == FenceInside {
+		open := at - 1
+		for d.marks[open] != FenceOpen {
+			open--
+		}
+		run, _, _ := fenceLine(d.lines[open])
+		block = append([]string{run}, block...)
+	}
 	for at > 0 && jsTrim(out.lines[at-1]) == "" {
 		at--
 	}
-	out.insert(at, append([]string{""}, block...)...)
+	out.insert(at, block...)
 }

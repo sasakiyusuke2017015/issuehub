@@ -2,6 +2,7 @@ package store
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -337,4 +338,55 @@ func TestCatalogOpReplay(t *testing.T) {
 			t.Errorf("送り直し = %+v, 1 回目 %+v", again, first)
 		}
 	})
+}
+
+// 作成の検査を通る文書なら、表の見出しの行が項目の名前で始まっていても、操作は読んでいるデータの行だけを変える。
+// 人の門は今までどおり掛かる。
+func TestToolOpsHeadingNamedAsField(t *testing.T) {
+	s, bare := toolsStore(t)
+	human := humanOf(t, s, core.CatalogProject)
+	_, gen := readBase(t, s)
+	limited, other := "プロジェクト限定: issuehub", "プロジェクト限定: ai_edu"
+	for i, head := range []string{"| 状態 | 値 |", "| 範囲 | 値 |"} {
+		text := strings.Replace(tdoc{name: fmt.Sprintf("odd-%d", i), state: core.ToolAdopted}.String(), "| 項目 | 値 |", head, 1)
+		id := create(t, s, human, "tool", text)
+		wantSame(t, s, head, bare, id, "tool-state", OpInput{State: core.ToolAdopted, Revision: intp(1), BaseGeneration: gen})
+		wantSame(t, s, head, human, id, "tool-scope", OpInput{Scope: limited, Revision: intp(1), BaseGeneration: gen})
+		for n, c := range []struct {
+			op, was, want string
+			in            OpInput
+		}{
+			{"tool-state", "| 状態 | 採用 |", "| 状態 | 廃止 |", OpInput{State: core.ToolRetired}},
+			{"tool-scope", "| 範囲 | " + limited + " |", "| 範囲 | " + other + " |", OpInput{Scope: other}},
+			{"tool-state", "| 状態 | 廃止 |", "| 状態 | 採用 |", OpInput{State: core.ToolAdopted}},
+		} {
+			c.in.Revision, c.in.BaseGeneration = intp(n+1), gen
+			before, v := bodyOf(t, s, id), version(t, s, core.CatalogProject)
+			unchanged(t, s, core.CatalogProject, func() {
+				_, err := s.Op(ctx, core.CatalogProject, id, c.op, meta(bare), c.in)
+				wantCode(t, head+" の token の "+c.op, err, 403, "human_required")
+			})
+			res := opOK(t, s, human, id, c.op, c.in)
+			if res.Version != v+1 || res.Revisions[id] != n+2 || !slices.Equal(res.Records, []string{id}) {
+				t.Errorf("見出し %q の %s = %+v, want 版 %d・改訂 %d", head, c.op, res, v+1, n+2)
+			}
+			if after := bodyOf(t, s, id); strings.Count(before, c.was) != 1 || after != strings.Replace(before, c.was, c.want, 1) {
+				t.Errorf("見出し %q の %s の本文:\n%s\n前:\n%s", head, c.op, after, before)
+			}
+		}
+	}
+}
+
+// 閉じていないフェンスで終わる構成 (作成の検査は通る) にも、節を足して道具と値を入れられる。
+func TestKitOpsUnclosedFence(t *testing.T) {
+	s, who := toolsStore(t)
+	a := create(t, s, who, "tool", tdoc{name: "a"}.String())
+	kit := create(t, s, who, "kit", "# {{id}}: issuehub\n\n| 項目 | 値 |\n|---|---|\n| 入れ先 | issuehub |\n\n```\n控え\n")
+	before := bodyOf(t, s, kit)
+	opOK(t, s, who, kit, "kit-add", OpInput{Tool: a})
+	opOK(t, s, who, kit, "kit-value", OpInput{Name: "ROOT", Value: str("x")})
+	k, errs := core.ParseKit(kit, bodyOf(t, s, kit))
+	if len(errs) > 0 || len(k.Rows) != 1 || k.Rows[0].Tool != a || !slices.Equal(k.Values, []core.KitValue{{Name: "ROOT", Value: "x"}}) || !strings.HasPrefix(bodyOf(t, s, kit), before) {
+		t.Errorf("構成 = %+v %v\n%s", k, errs, bodyOf(t, s, kit))
+	}
 }

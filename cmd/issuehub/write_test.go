@@ -550,6 +550,11 @@ func TestWriteRejectsSuccessNotForTheRequest(t *testing.T) {
 		{"kit-value の revisions が無い", value, 201, empty + `}`},
 		{"kit-value の revisions が別の構成", value, 201, empty + `,"revisions":{"K-0002":2}}`},
 		{"tool-state の改訂が 0", state, 201, empty + `,"revisions":{"T-0001":0}}`},
+		// 値の変わらない道具の操作の改訂は、要求の --revision と同じ
+		{"tool-state の改訂が要求より前", state, 201, empty + `,"revisions":{"T-0001":1}}`},
+		{"tool-state の改訂が要求より後", state, 201, empty + `,"revisions":{"T-0001":3}}`},
+		{"tool-scope の改訂が要求より前", scope, 201, empty + `,"revisions":{"T-0001":1}}`},
+		{"tool-scope の改訂が要求より後", scope, 201, empty + `,"revisions":{"T-0001":3}}`},
 		{"後ろに余りがある", issue, 201, `{` + ok + `,"created":{"issue":"I-0003"},"dryRun":false}<html></html>`},
 		{"dryRun が 2 つ (後ろが要求どおり)", issue, 201, `{` + ok + `,"created":{"issue":"I-0003"},"dryRun":true,"dryRun":false}`},
 		{"records が 2 つ", issue, 201, `{` + ok + `,"created":{"issue":"I-0003"},"dryRun":false,"records":["I-0003"]}`},

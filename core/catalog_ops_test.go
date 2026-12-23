@@ -86,12 +86,15 @@ func TestKitOpsMakeSections(t *testing.T) {
 		t.Fatalf("新しい構成 = %+v %v\n%s", k, errs, bare)
 	}
 	for name, text := range map[string]string{
-		"節が無い":      bare,
-		"末尾に改行が無い":  strings.TrimRight(bare, "\n"),
-		"CRLF":      strings.ReplaceAll(bare, "\n", "\r\n"),
-		"見出しだけ":     bare + "\n## 道具\n\n## 値\n",
-		"表の代わりに段落":  bare + "\n## 値\nまだ無い\n\n## 道具\nまだ無い\n",
-		"見出しだけで終わる": bare + "\n## 道具",
+		"節が無い":        bare,
+		"末尾に改行が無い":    strings.TrimRight(bare, "\n"),
+		"CRLF":        strings.ReplaceAll(bare, "\n", "\r\n"),
+		"見出しだけ":       bare + "\n## 道具\n\n## 値\n",
+		"表の代わりに段落":    bare + "\n## 値\nまだ無い\n\n## 道具\nまだ無い\n",
+		"見出しだけで終わる":   bare + "\n## 道具",
+		"閉じていないフェンス":  bare + "\n```\n## 道具\n\n",
+		"フェンスの頭で終わる":  bare + "\n前置き。\n\n~~~",
+		"ヘッダ表がフェンスの中": strings.Replace(bare, "\n\n", "\n\n```\n", 1),
 	} {
 		out, err := AddKitRow(text, "T-0001", 1, "2026-12-23")
 		if err == nil {
@@ -114,14 +117,16 @@ func TestKitOpsMakeSections(t *testing.T) {
 			t.Errorf("入れ先 %q = %v", target, err)
 		}
 	}
-	// 表の見出しが違う・足した行が読めない (閉じていないフェンスの中) ときは書き換えない
-	for name, text := range map[string]string{
-		"見出しが違う": bare + "\n## 道具\n\n| 道具 | 版 |\n|---|---|\n",
-		"フェンスの中": bare + "\n```\n",
-	} {
-		if out, err := AddKitRow(text, "T-0001", 1, "2026-12-23"); !errors.As(err, &oe) {
-			t.Errorf("%s = %v\n%s", name, err, out)
-		}
+	// 閉じていないフェンスで終わる本文は、フェンスを閉じてから足す
+	if out, err := AddKitRow(bare+"\n~~~~ x\n中\n", "T-0001", 1, "2026-12-23"); err != nil || out != bare+"\n~~~~ x\n中\n~~~~\n\n## 道具\n\n| 道具 | 改訂 | 入れた日 | 備考 |\n|---|---|---|---|\n| T-0001 | 1 | 2026-12-23 |  |\n" {
+		t.Errorf("閉じていないフェンス = %v\n%s", err, out)
+	}
+	// 表の見出しが違う・足した行が書いたとおりに読めないときは書き換えない
+	if out, err := AddKitRow(bare+"\n## 道具\n\n| 道具 | 版 |\n|---|---|\n", "T-0001", 1, "2026-12-23"); !errors.As(err, &oe) {
+		t.Errorf("見出しが違う = %v\n%s", err, out)
+	}
+	if out, err := AddKitRow(bare, "T-0001", 1, "2026-12-23\n"); !errors.As(err, &oe) {
+		t.Errorf("改行の入った日付 = %v\n%s", err, out)
 	}
 }
 
@@ -193,25 +198,48 @@ func TestSameValueKeepsText(t *testing.T) {
 	}
 }
 
-// ヘッダ表の見出しの行が `状態`・`範囲` で始まる文書では、書く行と読む行が違うので、書けたことにしないで断る。
+// ヘッダ表の見出しの行が `状態`・`範囲` で始まる文書でも、読んでいるデータの行だけを書き換え、見出しと仕切りの行・同じ行の
+// 余りのセルを残す。
 func TestSetToolFieldsWritesTheReadRow(t *testing.T) {
-	for _, head := range []string{"| 状態 | 採用 |", "| 状態 | 値 |", "| 範囲 | 共通 |", "| 範囲 | 値 |"} {
-		text := "# T-0001: x\n\n" + head + "\n|---|---|\n| 状態 | 試用 |\n| 範囲 | プロジェクト限定: a |\n"
-		for _, c := range []struct {
-			set        func(string, string) (string, error)
-			key, value string
-		}{{SetToolState, "状態", ToolAdopted}, {SetToolScope, "範囲", ScopeShared}} {
-			got, err := c.set(text, c.value)
-			if !strings.HasPrefix(head, "| "+c.key+" |") {
-				if err != nil || !strings.Contains(got, "\n| "+c.key+" | "+c.value+" |") {
-					t.Errorf("見出し %q の %s = %v\n%s", head, c.key, err, got)
+	for _, head := range []string{"| 状態 | 採用 |", "| 状態 | 値 |", "| 範囲 | 共通 |", "| 範囲 | 値 |", "|---|---|"} {
+		for _, end := range []string{"\n", "\r\n"} {
+			text := strings.ReplaceAll("# T-0001: x\n\n"+head+"\n| :--- | ---: |\n| 状態 | 試用 | 余り |\n| 範囲 | プロジェクト限定: a |\n", "\n", end)
+			for _, c := range []struct {
+				set              func(string, string) (string, error)
+				value, was, want string
+			}{
+				{SetToolState, ToolAdopted, "| 状態 | 試用 | 余り |", "| 状態 | 採用 | 余り |"},
+				{SetToolScope, `プロジェクト限定: a|b\`, "| 範囲 | プロジェクト限定: a |", `| 範囲 | プロジェクト限定: a\|b\ |`},
+				{SetToolState, ToolTrial, "", ""},
+				{SetToolScope, "プロジェクト限定:a", "", ""},
+			} {
+				if got, err := c.set(text, c.value); err != nil || got != strings.Replace(text, c.was, c.want, 1) {
+					t.Errorf("見出し %q を %q に = %v\n%s", head, c.value, err, got)
 				}
-				continue
-			}
-			var oe *OpError
-			if !errors.As(err, &oe) {
-				t.Errorf("見出し %q の %s = %v\n%s", head, c.key, err, got)
 			}
 		}
+	}
+	// 読む行が 1 つに決まらなければ書かない
+	var oe *OpError
+	for _, text := range []string{
+		"# T-0001: x\n",
+		"# T-0001: x\n\n| 状態 | 試用 |\n|---|---|\n| 種類 | rule |\n",
+		"# T-0001: x\n\n| 項目 | 値 |\n|---|---|\n| 状態 |\n",
+		"# T-0001: x\n\n| 項目 | 値 |\n|---|---|\n| 状態 | 試用 |\n| 状態 | 採用 |\n",
+	} {
+		if got, err := SetToolState(text, ToolAdopted); !errors.As(err, &oe) {
+			t.Errorf("%q = %v\n%s", text, err, got)
+		}
+	}
+}
+
+// 余りのセルは、値を変えても残す。
+func TestKitOpsKeepExtraCells(t *testing.T) {
+	wide := strings.NewReplacer("| ROOT | a \\| b |", "| ROOT | a \\| b | 余り |", "| T-0001 | 1 | 2026-12-01 | 理由 \\| x |", "| T-0001 | 1 | 2026-12-01 | 理由 \\| x | 余り |").Replace(opsKit)
+	if got, err := SetKitValue(wide, "ROOT", "c"); err != nil || got != strings.Replace(wide, "| ROOT | a \\| b |", "| ROOT | c |", 1) {
+		t.Errorf("値 = %v\n%s", err, got)
+	}
+	if got, err := PinKitRow(wide, "T-0001", 5); err != nil || got != strings.Replace(wide, "| T-0001 | 1 |", "| T-0001 | 5 |", 1) {
+		t.Errorf("改訂 = %v\n%s", err, got)
 	}
 }

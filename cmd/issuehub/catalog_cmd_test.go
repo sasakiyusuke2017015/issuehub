@@ -281,6 +281,33 @@ func TestManagerAs(t *testing.T) {
 		refused(t, tc, "404", "tools", "get", id)
 	}
 
+	// ヘッダ表の見出しの行が `状態`・`範囲` で始まる採用の道具も、--as で廃止にでき、範囲も変えられる
+	for _, key := range []string{"状態", "範囲"} {
+		path := toolFile(t, "head", "採用", "プロジェクト限定: issuehub")
+		writeFile(t, path, strings.Replace(readFile(t, path), "| 項目 | 値 |", "| "+key+" | 値 |", 1))
+		id := strings.TrimSpace(mustRun(t, mgr, "tools", "new", "head", "--from", path, "--as", me).stdout)
+		before := mustRun(t, tc, "tools", "get", id).stdout
+		same := append([]string{"tools", "state", id, "採用"}, read("1")...)
+		for _, r := range []result{runWith(tc, same...), runWith(mgr, as(same...)...)} {
+			if r.code != 0 || !strings.Contains(r.stderr, "変わらなかった") || !strings.Contains(r.stderr, id+" は改訂 1 ") {
+				t.Errorf("見出しが %s の、値の変わらない tools state = %+v", key, r)
+			}
+		}
+		retire := append([]string{"tools", "state", id, "廃止"}, read("1")...)
+		refused(t, tc, "human_required", retire...)
+		if r := mustRun(t, mgr, as(retire...)...); !strings.Contains(r.stderr, id+" は改訂 2 ") {
+			t.Errorf("見出しが %s の tools state = %+v", key, r)
+		}
+		if r := mustRun(t, mgr, as(append([]string{"tools", "scope", id, "共通"}, read("2")...)...)...); !strings.Contains(r.stderr, id+" は改訂 3 ") {
+			t.Errorf("見出しが %s の tools scope = %+v", key, r)
+		}
+		want := strings.NewReplacer("| 状態 | 採用 |", "| 状態 | 廃止 |", "| 範囲 | プロジェクト限定: issuehub |", "| 範囲 | 共通 |").Replace(before)
+		if after := mustRun(t, tc, "tools", "get", id).stdout; after != want {
+			t.Errorf("見出しが %s の道具の本文:\n%s\nwant:\n%s", key, after, want)
+		}
+		mustRun(t, mgr, as(append([]string{"tools", "delete", id}, read("3")...)...)...)
+	}
+
 	// 作り直した後は、前の世代で読んだ改訂の削除が --as でも通らない
 	mustRun(t, vars, "projects", "drop", core.CatalogProject, "--confirm", core.CatalogProject)
 	tc = toolsProject(t, client, vars)

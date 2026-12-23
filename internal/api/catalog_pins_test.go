@@ -147,6 +147,7 @@ func TestPins(t *testing.T) {
 		{"sample", tool, "", 404},
 		{"nothing", tool, "", 404},
 		{core.CatalogProject, tool, "?at=0", 400},
+		{core.CatalogProject, kit, "?at=0", 400},
 		{core.CatalogProject, kit, "?at=x", 400},
 		{core.CatalogProject, kit, "?at=", 400},
 	} {

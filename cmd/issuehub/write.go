@@ -208,6 +208,7 @@ type resultWant struct {
 	generation string            // 要求の baseGeneration (空なら照らさない)
 	reusable   bool              // ng-issue: 既にある起票を返すときは何も書かず、records は空
 	unchanged  bool              // 道具と構成の、値の変わらないことがある操作: 変わらなければ records は空で、revisions に対象の改訂がある
+	revision   int               // tool-state・tool-scope: 要求の、読んだ道具の改訂。変わらなければ応答の改訂と同じ (0 なら照らさない)
 }
 
 // expectedResult は送る要求から resultWant を組む。サーバは作る記録の key だけを created に返す
@@ -252,7 +253,13 @@ func expectedResult(endpoint string, in any) (resultWant, error) {
 		switch segs[n-1] {
 		case "ng-issue":
 			w.created["issue"], w.reusable = "issue", true
-		case "tool-state", "tool-scope", "kit-pin", "kit-value":
+		case "tool-state", "tool-scope":
+			w.unchanged = true
+			if x.Revision != nil {
+				w.revision = *x.Revision
+			}
+		case "kit-pin", "kit-value":
+			// kit-pin の revision は固定する道具の改訂で、応答の構成の改訂とは比べられない
 			w.unchanged = true
 		}
 	}
@@ -316,8 +323,11 @@ func checkResult(status int, raw []byte, want resultWant) (store.WriteResult, er
 	}
 	if want.unchanged && len(res.Records) == 0 {
 		for _, id := range need {
-			if res.Revisions[id] < 1 {
+			switch got := res.Revisions[id]; {
+			case got < 1:
 				return res, fmt.Errorf("書き込みの応答の records が空で、revisions に %s の改訂が無い", id)
+			case want.revision > 0 && got != want.revision:
+				return res, fmt.Errorf("書き込みの応答の records が空で、%s の改訂 (%d) が要求の改訂 (%d) と違う", id, got, want.revision)
 			}
 		}
 		return res, nil
