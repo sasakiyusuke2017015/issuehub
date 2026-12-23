@@ -31,6 +31,7 @@
 | 派生先 | I-0174 | 生成 |
 | 派生先 | I-0175 | 生成 |
 | 派生先 | I-0176 | 生成 |
+| 派生先 | I-new-catalog-pr1a-review-nice | 生成 |
 | 派生先 | I-new-catalog-restore-generation-test | 生成 |
 | 派生先 | I-new-catalog-review27-nice | 生成 |
 | 派生先 | I-new-catalog-review29-nice | 生成 |
@@ -78,6 +79,7 @@
 | レビュー | R-new3-agent-catalog-plan-review | 生成 |
 | レビュー | R-new4-agent-catalog-plan-review | 生成 |
 | レビュー | R-new5-agent-catalog-plan-review | 生成 |
+| レビュー | R-new6-agent-catalog-pr1a-code-review | 生成 |
 | 回収 | I-0002 | 生成 · F-0002 |
 
 ## 目的
@@ -668,6 +670,7 @@ ai_edu のリポジトリの `$AI7` から作った使い捨ての worktree（�
 | 2026-12-23 | Claude Code の計画レビュー（R-new4-agent-catalog-plan-review）が APPROVE（BLOCKER 0・NICE-TO-HAVE 2）。N1（`tool-delete` を `base_required` の除外の列挙に足す）・N2（`tools_project_only` を記録を引く前に判定する）は本文を直さずに I-new-catalog-review29-nice に起票し、PR 1b に着手する前に決める | APPROVE の後に本文を変えると計画レビューを取り直すため。PR 1b の字面と返す番号の細部で安全は崩れない。次は Codex の計画レビュー 13 回目 |
 | 2026-12-23 | Codex の計画レビュー 13 回目（R-new5-agent-catalog-plan-review・対象版 4b8c6d40）が APPROVE（BLOCKER 0・NICE-TO-HAVE 2）。Plan を書いた製品と別の製品の APPROVE なので、計画レビューを締めて計画行を `承認` にした。N1（PR 1b の削除の試験に、作り直した後の前の世代と、構成が入れている道具の 422 の経路を書く）は I-new-catalog-review31-nice に起票し、PR 1b に着手する前に決める。N2（`tools` が別の用途で既にある DB の扱い）は I-new-catalog-tools-project-existing に起票し、検証 1 に着手する前に決める | APPROVE の後に本文を変えると計画レビューを取り直すため。どちらも試験の明示と導入の前提で、PR 1a の範囲と安全は変わらない |
 | 2026-12-23 | 人の決定 D117 = a: Claude Code の計画レビュー（R-new-agent-catalog-plan-review）の B2 の取り込みで、T と K の置き場と `projects export` の T と K（`--legacy` に出ないことを含む）を、D116 の大枠の PR 1b から PR 1a に移したことを人が了承した | 人の決定（D117）。置き場は `records checkout|push` と `projects export` の両方が使い、PR 1a だけが main に入った間に T と K が置き場の無いまま書き出されないため |
+| 2026-12-23 | PR 1a の Claude Code のコードレビュー（R-new6-agent-catalog-pr1a-code-review・対象版 d187918a）が APPROVE（BLOCKER 0・NICE-TO-HAVE 7）。N1〜N7 は I-new-catalog-pr1a-review-nice に起票し、PR 1a のマージの前に Codex の指摘と一緒に決める。起票 I-new-catalog-review27-nice の 2 件（`base_required` を判定する段・PR 1a の人の主体の確かめ直し）は、本文を直さずに起票の「決定」に書いた形で実装と試験に固定した | 対象版を動かさずに Codex のコードレビューへ進むため。どれも PR 1a の範囲と安全を変えない |
 
 ## 進捗
 
