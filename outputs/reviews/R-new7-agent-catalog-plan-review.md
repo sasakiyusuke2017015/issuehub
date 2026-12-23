@@ -3,7 +3,7 @@
 | 項目 | 値 |
 |---|---|
 | レビュー ID | agent-catalog-codex-plan-review-15-e1dcd16d |
-| 作成日時 | 2026-12-23 22:54 JST |
+| 作成日時 | 2026-12-23 22:58 JST |
 | レビュアー | Codex |
 | ブランチ | `feature/agent-catalog-pr-1b` |
 | 対象版 | e1dcd16d092b54b3a04647ecb9a170681711fca8 |
@@ -55,3 +55,52 @@
 - 当 PR で変更されていない既存コードの bad practice は指摘しない。
 - Review file 末尾に verdict (APPROVE / NEEDS WORK / BLOCKED) を 1 行で明示すること。
 ```
+
+## 判定
+
+| 項目 | 判定 | スコープ / 意味 |
+|---|---|---|
+| 最終判定 | APPROVE | Claude Code が作成した P-0005 の対象版に対する Codex の計画レビュー 15 回目 |
+| Plan 判定 | APPROVE | BLOCKER 0 件、NICE-TO-HAVE 2 件。D130 の実装範囲と検証方針は成立する |
+| 実装判定 | N/A | 実装と試験は Plan との照合に使用 |
+| 記録整理 | OK | D130 と前回指摘の対応、および継続する 4 件の起票を確認 |
+
+## 指摘事項
+
+| 重大度 | Plan 内位置 | 指摘 | 推奨修正 |
+|---|---|---|---|
+| [NICE-TO-HAVE] N1 | [PR 1b の自動テスト](../plans/P-0005-agent-catalog.md#L482) | 自動テストの列挙では「無い記録は 404」と「構成に `at` を付けると 422」が別々に書かれている。存在確認より先に構成の `at` を断る実装でも、各条件を単独で試すと通る。実装の `TestPins` には両条件を同時に当てる `K-0009?at=1` の 404 がある。 | Plan の自動テストに「存在しない K-ID に有効な `at` を付けても 404」を明記する。既存の試験がこの組をカバーしている。 [設計](../plans/P-0005-agent-catalog.md#L424)・[TestPins](../../internal/api/catalog_pins_test.go#L146) |
+| [NICE-TO-HAVE] N2 | [T・K の記録の作成](../plans/P-0005-agent-catalog.md#L422) | 空文字の明示を 422 にする決まりは REST・MCP ともに満たす。一方、REST では `title: null` が省略と同じ `nil` に復号され、ほかの入力が正しければ作成できる。MCP は同じ入力を 400 で断り、OpenAPI も `title` を文字列と定義している。 | REST の T・K 作成でも明示した `null` を入力形式の誤りとして断る。Plan では文字列の `title` を渡した場合は空文字でも 422 `invalid`、`null` は入力形式の誤りと明記する。 [REST](../../internal/api/write.go#L346)・[MCP](../../internal/api/mcp.go#L468)・[store](../../internal/store/create.go#L219)・[OpenAPI](../../internal/api/openapi.json#L836) |
+
+## 妥当性レビュー
+
+- **D130 と読む口。** 構成の詳細と `kits get` が使うのは現在の固定と遅れで、`kits get` には `--revision` がない。前の構成の本文は記録の GET で読める。道具の `/pins?at=` は過去の本文を `at`、現在の改訂を `revision` で示し、現在の遅れを返す。PR 4 の構成の詳細も現在の行を使い、カード一覧と合わせるときは世代が揃うことを確かめる。 [棚の画面](../plans/P-0005-agent-catalog.md#L397)・[版の遅れを読む口](../plans/P-0005-agent-catalog.md#L424)・[CLI](../../cmd/issuehub/catalog.go#L232)
+- **応答の優先順。** 値の形式を検査した後、有効な `at` を付けた存在しない構成は 404、存在する構成は現在の記録を読んでから 422 `invalid`。構成の過去本文を引く前に拒否するため、その履歴の有無で 410 に変わることはない。道具では、存在しない記録や改訂が 404、復元で本文が失われた改訂が 410 `revision_unavailable`。422 の `invalid` は main の OpenAPI にある語で、P-0001 の共通エラー形式と両立する。読めない値の 400 に関する本文の補足は既存の起票にある。 [API の決まり](../plans/P-0001-extract-issueflow.md#L661)・[入力検査](../../internal/api/api.go#L72)・[GetRecordPins](../../internal/store/catalog.go#L130)・[getRecord](../../internal/store/read.go#L331)・[既存起票](../issues/I-new-catalog-d130-review-nice.md#L20)
+- **スナップショットの試験。** 道具と構成を順に試し、各組の直前に同じ HTTP の口から比較元を読む。本文を読んだ後に止め、道具の改訂と構成の固定を進める。正しい `readTx` では同じ `REPEATABLE READ` のスナップショットで行を読むため、応答全体が比較元に一致する。行を別の読みで取得すると固定と最新の改訂が変わり、比較で落ちる。行を先に読み、本文を別のスナップショットで後から読む場合も、道具と構成それぞれの本文・改訂が進むので落ちる。API がフックを通らずに別々の store の口を呼んで返す形も試験で検出できる。 [PR 1b の自動テスト](../plans/P-0005-agent-catalog.md#L482)・[TestPinsReadOneSnapshot](../../internal/api/catalog_pins_test.go#L169)・[readTx](../../internal/store/read.go#L80)
+- **世代と再送。** 改訂を指定しない `kit-add`、`kit-remove`、`kit-value` は世代を省ける。世代があれば P-0001 の順で権限の再確認後、保存済み結果より先に照合する。古い世代は同じ `opId` でも 409 `generation_mismatch`。世代を省いた同じ要求の再送は、権限と要求の指紋を確認して保存済みの版・改訂と現在の世代を返す。汎用の更新・削除には `base_required` が先に掛かり、専用操作が現在の本文から組み立てる変更にはこの条件は掛からない。操作やコマンドの引数の列挙は既存の起票で扱っている。 [P-0001 の世代](../plans/P-0001-extract-issueflow.md#L469)・[操作の ID](../plans/P-0001-extract-issueflow.md#L543)・[書き込みの順](../../internal/store/write.go#L316)・[再送の試験](../../internal/store/catalog_ops_test.go#L283)・[既存起票](../issues/I-new-catalog-d130-review-nice.md#L19)
+- **PR 1b の範囲と記録。** REST の `/pins`、store、OpenAPI、CLI、自動テストまで PR 1b で揃う。試験は有効な `at` が付いた現在の構成の 422、`at` を省いた構成の成功、無い構成の 404、道具の過去本文と現在の遅れおよび履歴なしの 410 を通る経路を持つ。D130 と前回 N1・N2 の対応は本文・起票・試験で追える。素の token の「書いた人」も main の版の記録と PR 1b の実装の両方で token の名前。 [試験](../../internal/api/catalog_pins_test.go#L94)・[CLI の試験](../../cmd/issuehub/catalog_cmd_test.go#L85)・[主体の表示](../../internal/store/principal.go#L100)・[pins の起票](../issues/I-new-catalog-kit-pins-at-nice.md)・[作成の起票](../issues/I-new-catalog-d124-review-nice.md)
+
+## 過去事例からの教訓
+
+- P-0001 は本文と版・世代を同じ読みで返し、復元で本文を失った改訂を 410 で区別した。P-0005 はこの取り決めを道具の履歴に引き継ぎ、行の取得にも同じスナップショットを使う。R-new5 の経緯を踏まえ、試験は HTTP の口を通し、道具・構成ごとに比較元を読んでから途中の更新を挟む。 [P-0001 の世代](../plans/P-0001-extract-issueflow.md#L469)・[履歴なしの上限](../plans/P-0001-extract-issueflow.md#L717)・[P-0005 の判断ログ](../plans/P-0005-agent-catalog.md#L713)
+- 撤回事例 P-0012 は DB への接続経路を増やす前提を見直したもの。D130 は既存の記録 GET と PR 1b の読み取りトランザクション内で完結し、接続経路やデプロイ構成に影響しない。
+
+## 検証
+
+- [x] 指定版が HEAD の祖先で、差分がこのレビューの下書き 1 件であることを対象文書を読む前に確認した。
+- [x] Codex 14 回目からの Plan と起票の差分を確認した。Claude Code の APPROVE 対象版からの Plan の差分は系譜・判断ログ・計画の進捗行だった。
+- [x] P-0005、関連起票、P-0001 の関連節、HANDOVER、main の既存実装、PR 1b の実装と試験を照合した。
+- [ ] Go・DB の試験は実行していない。試験の期待値と検出範囲はソースを読んで確認した。
+
+## フォローアップ
+
+- [ ] N1 は Plan の試験項目に既存ケースを明記する際に取り込む。N2 は REST と MCP の入力判定を揃える際に扱う。
+
+verdict: APPROVE
+
+## 対応
+
+2026-12-23 Claude Code（取り込む側）: Plan を書いた製品と別の製品の APPROVE なので、計画レビューを締め、P-0005 の進捗表の計画行を `承認` にした。本文は直していない。
+
+- N1: 字面は I-new-catalog-d130-review-nice の 5。試験は既にあるのでコードは変えない
+- N2: 字面は I-new-catalog-d130-review-nice の 6。コードは PR 1b で直した（REST でも 400 `bad_request`）
