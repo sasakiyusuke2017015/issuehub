@@ -30,6 +30,6 @@ PR 1a のマージの前（Codex のコードレビューの指摘と一緒に�
   - N4: 中核の構成の試験の道具 b をファイル 1 つにし、各道具が単独で通ることを確かめてから重なりを見る
   - N5: 前の世代の `records push` の試験で `generation_mismatch` も見る（Codex の B5）
 - 残りの 3 件は PR 1a では取り込まない。いつ決めるか:
-  - N2（版の遅れの読む口）: Plan に書いた（D129 a）。PR 1b の `tools get` で返し（読む口 `GET /api/v1/projects/tools/records/<T-ID>/pins` を足す）、記録の GET の形は変えない
+  - N2（版の遅れの読む口）: Plan に書いた（D129 a）。PR 1b の `tools get` と `kits get` で、本文・改訂・世代と 1 つの読みで返し（読む口 `GET /api/v1/projects/tools/records/<ID>/pins` を足す）、記録の GET の形は変えない
   - N6（50 行を超える関数の分割）: PR 1b の実装で `CheckCatalog`・`ParseTool`・`checkKit` に手を入れるとき。振る舞いを変えない整理なので、PR 1a の対象版を動かさない
   - N7（入れ先 1 つに構成 1 件）: PR 1b で検査に足す（D124 a）。P-0005 の本文（設計の「検査」・PR 1b の範囲と自動テスト）に足し、計画レビューを取り直す

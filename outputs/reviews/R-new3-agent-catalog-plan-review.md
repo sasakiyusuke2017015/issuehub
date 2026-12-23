@@ -23,20 +23,20 @@
 | 最終判定 | APPROVE | 対象版は `a1592d1c`。見たのは、前の回（R-new-agent-catalog-plan-review。対象版 `a117a0c7`）の APPROVE の後に、人の決定 D128 = a と D129 = a で直した本文と記録（`git diff 110525e3 a1592d1c`）。D128 は本文を変えない。D129 の 7 件は、設計（L193・L416）・操作の口（L405・L414・L415・L419・L423・L432）・PR 1b の範囲と自動テスト（L473〜L477）・判断ログ（L700・L701）・進捗表（L707）・4 つの起票の「## 対応」で同じに書かれている。どれも main の仕組み（`write`・`writeTx`・`CreateRecord`・`ToolPins`・試験のフック）で書ける。決定の文面より踏み込んだ 2 か所（新しい作る口の `tools_project_only` と人の門の試験・読む口 `/pins`）は、どちらも既にある要件に沿い、P-0001 と P-0005 の決まりと食い違わない。残ったのは、2 つの読みの組み合わせ・試験の当て方・口の約束・MCP の入力の定義の 4 件（どれも NICE-TO-HAVE） |
 | Plan 判定 | APPROVE | BLOCKER 0 件・NICE-TO-HAVE 4 件 |
 | 実装判定 | N/A | 計画レビュー（PR 1b は未着手） |
-| 記録整理 | OK | ヘッダの状態（🔵）・系譜の生成行（L96）・判断ログの D128 と D129 の行・進捗表の計画の行（`レビュー待ち`）・I-0206・I-0207・I-0209・I-new-catalog-review30-nice の「## 対応」が、本文の直しと合う。対象外の Codex への依頼の下書きはフォローアップに書いた |
+| 記録整理 | OK | ヘッダの状態（🔵）・系譜の生成行（L96）・判断ログの D128 と D129 の行・進捗表の計画の行（`レビュー待ち`）・I-0206・I-0207・I-0209・I-new-catalog-d124-review-nice の「## 対応」が、本文の直しと合う。対象外の Codex への依頼の下書きはフォローアップに書いた |
 
 ## 指摘事項
 
 | 重大度 | Plan 内位置 | 指摘 | 推奨修正 |
 |---|---|---|---|
 | [NICE-TO-HAVE] N1 | 版の遅れを読む口 [L416](../plans/P-0005-agent-catalog.md#L416)・人が読んだ版を照らす操作 [L419](../plans/P-0005-agent-catalog.md#L419)・Why [L420](../plans/P-0005-agent-catalog.md#L420)・コマンドの表 [L405](../plans/P-0005-agent-catalog.md#L405) | `tools get` は、記録の GET と `/pins` の 2 つの要求の結果を合わせて出す。main の読む口は要求ごとに別のスナップショットで読む（`internal/store/read.go` L80〜L88 の `readTx`）。2 つの間に `drop` の後の作り直しか `backups restore` が入ると、本文と改訂は前の DB、版の遅れは今の DB から来る。<br>`/pins` も「今の世代」を返すが、`tools get` がどちらの世代を出すか、2 つが違えばどうするかが書かれていない。`/pins` の世代を出す実装にすると、前の DB で読んだ本文と改訂の番号が新しい世代と組になる。それを `tools state`・`tools scope`・`tools delete` に渡すと通りうる。これは L420 の Why が防ぐ形（人が読んでいない文書に番号と世代が合う）にあたる | L416 に 1 文足す。「`tools get` が出す世代は記録の GET の世代。`/pins` の世代と違えば読み直す（か、読み直すように言って止まる）」。<br>別の形: `/pins` が道具の改訂と世代も 1 つの読みで返す（main の `ReviewKit`（`internal/store/kit.go` L64〜）は、本文の版と世代が変われば 1 つのスナップショットで組み直す）。これなら記録の GET の形は変えずに済む。`kits get` が構成と道具の最新の改訂を別々の要求で読むなら、同じ決まりを当てる |
-| [NICE-TO-HAVE] N2 | PR 1b の自動テスト [L474](../plans/P-0005-agent-catalog.md#L474)・[L477](../plans/P-0005-agent-catalog.md#L477)・操作の口の判定の順 [L415](../plans/P-0005-agent-catalog.md#L415) | (a) 構成が入れている道具を消すと、main の検査は断りを 2 つ返す。1 つは `core/catalog.go` L901〜L914 の「構成 K-… が入れている道具は消さない」。もう 1 つは、消す道具を入れている構成が検査の範囲に入り（L931〜L946）、`checkKit` が出す「構成に無い道具を入れている」（L981〜L983）。L474 は「構成が入れている道具の削除の検査だけに当たる組」と書くが、この組はいつも 2 つの検査に当たる。`422` と `check_failed` だけを見ると、「消さない」の検査が壊れても通る（PR 1a の `internal/store/catalog_test.go` L497〜L498 も同じ形）。<br>(b) L477 の「入れ先を分け」だけでは、1 つの検査にできない組がある。`TestCatalogKitStates` の L467〜L468 は、`採用` で `プロジェクト限定: issuehub` の道具の採用前の改訂を固定する構成を作る。入れ先を `issuehub` のままにすると L460 の構成と重なり、ほかの入れ先にすると範囲の検査（`core/catalog.go` L1021）にも当たる。`TestCatalogRegistrationNumbersOnWrite` の L640・L642 も `issuehub` の構成を 2 つ作る（I-new-catalog-review30-nice の N1 の列挙に無いが、L477 の一般の決まりで覆われる）。<br>(c) L474 の `tools_project_only` の組は「要る引数を付けて送る」とだけ書く。世代を受ける操作で相手のプロジェクトの今の世代を送ると、判定を世代の照らしの後に置いた実装でも通り、L415 の「世代と改訂の照らしより先」を見られない | (a) L474 の括弧を「門の 403 に当たらない組で、理由に『構成 K-… が入れている道具は消さない』が出ることまで見る」にする（`core/catalog_test.go` L469〜L470 の形）。<br>(b) L477 の決まりを「入れ先を分ける。分けても別の検査に当たる組は、理由で狙った検査を見る（`internal/store/catalog_test.go` L615〜L624 の `wantDetail` の形）」にする。<br>(c) 世代を受ける操作（`tools state`・`tools scope`・`tools delete`・`kits pin`・改訂を付けた `kits add`）の組は、`tools get` で読んだ `tools` の世代を送る、と書く |
+| [NICE-TO-HAVE] N2 | PR 1b の自動テスト [L474](../plans/P-0005-agent-catalog.md#L474)・[L477](../plans/P-0005-agent-catalog.md#L477)・操作の口の判定の順 [L415](../plans/P-0005-agent-catalog.md#L415) | (a) 構成が入れている道具を消すと、main の検査は断りを 2 つ返す。1 つは `core/catalog.go` L901〜L914 の「構成 K-… が入れている道具は消さない」。もう 1 つは、消す道具を入れている構成が検査の範囲に入り（L931〜L946）、`checkKit` が出す「構成に無い道具を入れている」（L981〜L983）。L474 は「構成が入れている道具の削除の検査だけに当たる組」と書くが、この組はいつも 2 つの検査に当たる。`422` と `check_failed` だけを見ると、「消さない」の検査が壊れても通る（PR 1a の `internal/store/catalog_test.go` L497〜L498 も同じ形）。<br>(b) L477 の「入れ先を分け」だけでは、1 つの検査にできない組がある。`TestCatalogKitStates` の L467〜L468 は、`採用` で `プロジェクト限定: issuehub` の道具の採用前の改訂を固定する構成を作る。入れ先を `issuehub` のままにすると L460 の構成と重なり、ほかの入れ先にすると範囲の検査（`core/catalog.go` L1021）にも当たる。`TestCatalogRegistrationNumbersOnWrite` の L640・L642 も `issuehub` の構成を 2 つ作る（I-new-catalog-d124-review-nice の N1 の列挙に無いが、L477 の一般の決まりで覆われる）。<br>(c) L474 の `tools_project_only` の組は「要る引数を付けて送る」とだけ書く。世代を受ける操作で相手のプロジェクトの今の世代を送ると、判定を世代の照らしの後に置いた実装でも通り、L415 の「世代と改訂の照らしより先」を見られない | (a) L474 の括弧を「門の 403 に当たらない組で、理由に『構成 K-… が入れている道具は消さない』が出ることまで見る」にする（`core/catalog_test.go` L469〜L470 の形）。<br>(b) L477 の決まりを「入れ先を分ける。分けても別の検査に当たる組は、理由で狙った検査を見る（`internal/store/catalog_test.go` L615〜L624 の `wantDetail` の形）」にする。<br>(c) 世代を受ける操作（`tools state`・`tools scope`・`tools delete`・`kits pin`・改訂を付けた `kits add`）の組は、`tools get` で読んだ `tools` の世代を送る、と書く |
 | [NICE-TO-HAVE] N3 | 版の遅れを読む口 [L416](../plans/P-0005-agent-catalog.md#L416)・PR 1b の範囲 [L473](../plans/P-0005-agent-catalog.md#L473) | `/pins` に、無い T-ID・道具でない ID（K-…）・`tools` 以外のプロジェクトを渡したときの答えが無い。main の `ToolPins`（`internal/store/catalog.go` L118〜L134）は記録が在るかを見ず、当たる行が無ければ空を返す。そのまま口にすると、記録の GET（`internal/store/read.go` L346〜L348 で 404）と違い、無い道具に 200 と空の一覧を返す。<br>一覧を返す口だが、P-0001 の「一覧はページ分けする」（[P-0001 L664](../plans/P-0001-extract-issueflow.md#L664)）に従うかも書かれていない（構成は入れ先 1 つに 1 件なので、件数は構成の数まで） | L416 に「無い記録・道具でない記録は 404（記録の GET と同じ）。ページ分けしない（件数は構成の数まで）」と書く。PR 1b の試験（L474）に 404 の組を足す |
 | [NICE-TO-HAVE] N4 | MCP と記録の作成 [L414](../plans/P-0005-agent-catalog.md#L414)・PR 1b の範囲 [L473](../plans/P-0005-agent-catalog.md#L473)・自動テスト [L474](../plans/P-0005-agent-catalog.md#L474) | MCP の `create_record` の入力の JSON Schema は、`openapi.json` の `RecordInput` から作る（`internal/api/mcp.go` L104〜L105・`toolSchema`）。その `kind` の列挙は `plan`・`issue`・`audit`・`flow`・`review`（`internal/api/openapi.json` L791）で、`tool` と `kit` が無い。<br>試験はこの列挙を見ない（`internal/api/api_test.go` L252〜L259 が見るのは `Kind` と `store.Kinds` だけで、MCP の呼び出しも列挙で断らない）。このため `CreateRecord` だけを直しても PR 1b の試験は通り、MCP の利用者には古い列挙が見える。<br>`body` と `slug` の説明（省くと題名だけの形で作る・slug は plan・audit・flow に要る）も T と K に当たらない。`kits new` の入れ先は、まだ登録していない名前なら slug の形（`core/write.go` L484）でなくてもよい | PR 1b の範囲（L473）に「OpenAPI の `RecordInput` の `kind` に `tool` と `kit` を足し、本文を省いたときの扱い（T は 422 か・K は入れ先から作るか）と slug の決め方を説明に書く」と足す。`RecordInput.kind` の列挙が `CreateRecord` の作れる種類と同じことを見る試験も足す |
 
 ## 妥当性レビュー
 
-`git diff 110525e3 a1592d1c` が変えたのは 6 ファイル。P-0005（28 行）・I-0206・I-0207・I-0209・I-new-catalog-review30-nice と、Codex への依頼の下書き R-new2-agent-catalog-plan-review（対象外）。
+`git diff 110525e3 a1592d1c` が変えたのは 6 ファイル。P-0005（28 行）・I-0206・I-0207・I-0209・I-new-catalog-d124-review-nice と、Codex への依頼の下書き R-new2-agent-catalog-plan-review（対象外）。
 P-0005 の変更は、系譜の生成行（L96。依頼の下書きの commit `1d78630`）・導出（L193）・コマンドの表（L405）・MCP と記録の作成（L414）・操作の口の `tools_project_only`（L415）・版の遅れを読む口（L416。新しく足した）・人が読んだ版を照らす操作（L419）・`base_required` の列挙（L423）・表の削除の行（L432）・PR 1b の範囲（L473）・自動テスト（L474・L475・L477）・判断ログの D128 と D129（L700・L701。新しく足した）・進捗表の計画の行（L707）。
 コード（`core/`・`internal/`・`cmd/`・`migrations/`）は `origin/main`（`3c57d658`。#13 のマージ）と同じで、`git diff origin/main HEAD -- core internal cmd migrations` は空。PR 1a のマージ（`27627639`）からもコードの差は無い。
 
@@ -67,7 +67,7 @@ P-0005 の変更は、系譜の生成行（L96。依頼の下書きの commit `1
 - **世代の照らし（[L419〜L420](../plans/P-0005-agent-catalog.md#L419)）**: 書く口の照らし方は変わらない。(7) の読みの組み合わせだけが N1
 - **入れ先 1 つに 1 件（[L190](../plans/P-0005-agent-catalog.md#L190)・[L192](../plans/P-0005-agent-catalog.md#L192)）**: (5) の作る口も `writeTx` のロック → `loadModel` → `checkCatalog` を通るので、L192 のロックで守る形がそのまま当たる。(6) の試験はこの口（記録の作成）で流す
 - **進捗表と状態の導出**: 計画の行は「Claude Code 30 APPROVE（R-new-agent-catalog-plan-review）→ D129 で直した」で `レビュー待ち`（[L707](../plans/P-0005-agent-catalog.md#L707)）、ヘッダは 🔵（L5）。D129 の行は「Claude Code と Codex で 1 回ずつ取り直す」とし、Plan を書いた製品と別の製品で締める決まりに合う
-- **起票の「## 対応」**: I-0206 の 1・2、I-0207、I-0209 の N2、I-new-catalog-review30-nice の N1・N2・N4（D129）と N3（D128）は、どれも本文の置き場と同じことを書いている
+- **起票の「## 対応」**: I-0206 の 1・2、I-0207、I-0209 の N2、I-new-catalog-d124-review-nice の N1・N2・N4（D129）と N3（D128）は、どれも本文の置き場と同じことを書いている
 
 ## 過去事例からの教訓
 
@@ -96,4 +96,12 @@ verdict: APPROVE
 
 ## 対応
 
-2026-12-23 Claude Code（取り込む側）: N1〜N4 は見送り、I-new-catalog-d129-review-nice に起票した（APPROVE の後に本文を変えると計画レビューを取り直すため）。PR 1b に着手する前に決める。N1 は、実装で `/pins` の世代を出すと「人が読んだ版を照らす操作」の Why が防ぐ形になるので、PR 1b の実装の前に必ず決める。N2 (a) は、この回の D129 の取り込みで書いた「削除の検査だけに当たる組」の字面が main の検査（断りが 2 つ）と合わないことの指摘。フォローアップの Codex への依頼の下書きは、対象版と主眼の差分を直す。
+2026-12-23 Claude Code（取り込む側）: N1〜N4 はいったん見送り、起票した（APPROVE の後に本文を変えると計画レビューを取り直すため）。N1 は、実装で `/pins` の世代を出すと「人が読んだ版を照らす操作」の Why が防ぐ形になるので、PR 1b の実装の前に必ず決める。N2 (a) は、この回の D129 の取り込みで書いた「削除の検査だけに当たる組」の字面が main の検査（断りが 2 つ）と合わないことの指摘。フォローアップの Codex への依頼の下書きは、対象版と主眼の差分を直す。
+
+2026-12-23 Claude Code（取り込む側）: その後、Codex の計画レビューの前に N1〜N4 を本文に取り込んだ（どれも D129 の字面の誤りか書き漏れで、N1 は Why に、N2 (a) は main の検査に関わるため）。起票は push する前に消した。
+- N1: `tools get` と `kits get` は、本文・改訂・世代・版の遅れを 1 つの読みで返す `/pins` を 1 回だけ引く（2 つの要求を合わせない）
+- N2: (a) 削除の試験は 2 つの断りを理由まで見る (b) PR 1a の試験は理由で狙った検査を見る (c) `tools_project_only` の組は `tools` の世代を送る
+- N3: `/pins` は無い記録などで 404、ページ分けしない
+- N4: `RecordInput` の `kind` と説明を PR 1b の範囲に入れ、`kits new` に `--slug` を足した
+
+直した本文は、Claude Code の計画レビューを取り直す。
