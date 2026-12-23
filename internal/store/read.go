@@ -260,7 +260,7 @@ func badCursor() error {
 }
 
 // Kinds は記録の種類の語。
-var Kinds = []string{"plan", "review", "issue", "audit", "flow", "ledger", "note"}
+var Kinds = []string{"plan", "review", "issue", "audit", "flow", "ledger", "note", "tool", "kit"}
 
 // listRecords は記録の一覧 (ID の順)。kind が空なら全種類。
 func listRecords(ctx context.Context, q Querier, project, kind string, page Page) (Paged[RecordMeta], error) {

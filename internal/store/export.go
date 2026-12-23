@@ -73,7 +73,7 @@ func (s *Store) snapshot(ctx context.Context, project string) ([]exportFile, Man
 	return files, m, nil
 }
 
-// ExportDir は今の版を dir に書き出す。legacy なら記録の置き場だけ (issueflow の書式のファイルの木。切り替えを戻すときの形)、
+// ExportDir は今の版を dir に書き出す。legacy なら記録の置き場だけ (issueflow の書式のファイルの木。切り替えを戻すときの形。道具と構成は書かない)、
 // そうでなければ目録 manifest.json も置く (API の tar.gz と同じ中身)。dir は無いか空であること。
 func (s *Store) ExportDir(ctx context.Context, project, dir string, legacy bool) (Manifest, error) {
 	if entries, err := os.ReadDir(dir); err == nil && len(entries) > 0 {
@@ -83,7 +83,9 @@ func (s *Store) ExportDir(ctx context.Context, project, dir string, legacy bool)
 	if err != nil {
 		return Manifest{}, err
 	}
-	if !legacy {
+	if legacy {
+		files, m = withoutCatalog(files, m)
+	} else {
 		raw, err := json.MarshalIndent(m, "", "  ")
 		if err != nil {
 			return Manifest{}, err
@@ -144,4 +146,31 @@ func (s *Store) ExportTar(ctx context.Context, project string, w io.Writer) (Man
 		return m, err
 	}
 	return m, gz.Close()
+}
+
+// withoutCatalog は道具と構成のファイルと目録の行を除く (issueflow の書式は道具と構成の種類を知らない)。
+func withoutCatalog(files []exportFile, m Manifest) ([]exportFile, Manifest) {
+	skip := map[string]bool{}
+	records := m.Records[:0:0]
+	for _, r := range m.Records {
+		if catalogKind(r.Kind) {
+			skip[r.Path] = true
+		} else {
+			records = append(records, r)
+		}
+	}
+	out := files[:0:0]
+	for _, f := range files {
+		if !skip[f.Path] {
+			out = append(out, f)
+		}
+	}
+	sums := make(map[string]string, len(m.Files))
+	for p, sum := range m.Files {
+		if !skip[p] {
+			sums[p] = sum
+		}
+	}
+	m.Records, m.Files = records, sums
+	return out, m
 }

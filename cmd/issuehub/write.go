@@ -266,13 +266,14 @@ func checkResult(status int, raw []byte, want resultWant) (store.WriteResult, er
 		Created    *map[string]string `json:"created"`
 		Records    *[]string          `json:"records"`
 		DryRun     *bool              `json:"dryRun"`
+		Notices    []string           `json:"notices"`
 	}
 	// 欄は決まった綴りでだけ読む (同じ欄が 2 つ・名前の大文字小文字の違う欄を、どれかに決めて読まない)
 	fields, err := jsonObject(raw)
 	if err != nil {
 		return res, fmt.Errorf("書き込みの応答が読めない: %v", err)
 	}
-	for name, dst := range map[string]any{"version": &wire.Version, "generation": &wire.Generation, "created": &wire.Created, "records": &wire.Records, "dryRun": &wire.DryRun} {
+	for name, dst := range map[string]any{"version": &wire.Version, "generation": &wire.Generation, "created": &wire.Created, "records": &wire.Records, "dryRun": &wire.DryRun, "notices": &wire.Notices} {
 		if v, ok := fields[name]; ok {
 			if err := json.Unmarshal(v, dst); err != nil {
 				return res, fmt.Errorf("書き込みの応答の %s が読めない: %v", name, err)
@@ -282,7 +283,7 @@ func checkResult(status int, raw []byte, want resultWant) (store.WriteResult, er
 	if wire.Version == nil || wire.Generation == nil || wire.Created == nil || *wire.Created == nil || wire.Records == nil || *wire.Records == nil || wire.DryRun == nil {
 		return res, fmt.Errorf("書き込みの応答に version・generation・created・records・dryRun のどれかが無い")
 	}
-	res = store.WriteResult{Version: *wire.Version, Generation: *wire.Generation, Created: *wire.Created, Records: *wire.Records, DryRun: *wire.DryRun}
+	res = store.WriteResult{Version: *wire.Version, Generation: *wire.Generation, Created: *wire.Created, Records: *wire.Records, DryRun: *wire.DryRun, Notices: wire.Notices}
 	switch {
 	case res.Version < 1 || res.Generation == "":
 		return res, fmt.Errorf("書き込みの応答の版 (%d) か世代 (%q) が無い", res.Version, res.Generation)
@@ -554,7 +555,7 @@ func jsonObject(raw []byte) (map[string]json.RawMessage, error) {
 	return fields, nil
 }
 
-// printWrite は書き込みの結果を出す (作った記録の ID を 1 行ずつ・版)。
+// printWrite は書き込みの結果を出す (作った記録の ID を 1 行ずつ・版・止めずに知らせること)。
 func printWrite(e env, res store.WriteResult, asJSON bool) error {
 	if asJSON {
 		return printJSON(e, res)
@@ -572,6 +573,9 @@ func printWrite(e env, res store.WriteResult, asJSON bool) error {
 		what = "dry-run (入れていない) の版"
 	}
 	fmt.Fprintf(e.stderr, "%s %d: %s\n", what, res.Version, strings.Join(res.Records, " "))
+	for _, n := range res.Notices {
+		fmt.Fprintf(e.stderr, "知らせ: %s\n", n)
+	}
 	return nil
 }
 

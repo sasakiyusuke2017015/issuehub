@@ -99,6 +99,9 @@ func FactsOf(r Record) Facts {
 			rows = append(rows, FlowRowFact{"plans", x})
 		}
 		return Facts{Title: c.Title, Fields: fieldsOf(c.Header), Links: humanLinks(c.Lineage), Steps: []StepFact{}, FlowRows: rows, LedgerRows: []*LedgerRow{}}
+	case KindTool, KindKit:
+		d := readCatalogDoc(r.ID, r.Text, nil, nil)
+		return Facts{Title: d.title, Fields: fieldsOf(d.header), Links: humanLinks(ParseLineage(r.Text)), Steps: []StepFact{}, FlowRows: []FlowRowFact{}, LedgerRows: []*LedgerRow{}}
 	case KindIssue:
 		is := ParseIssue(r.ID, r.Text)
 		p := ParsePlan(r.Text, r.Name)

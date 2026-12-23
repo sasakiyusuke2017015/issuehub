@@ -64,6 +64,8 @@ type WriteResult struct {
 	Created    map[string]string `json:"created"`
 	Records    []string          `json:"records"`
 	DryRun     bool              `json:"dryRun"`
+	// Notices は書き込みを止めない知らせ (道具の、宣言して使っていない変数)
+	Notices []string `json:"notices,omitempty"`
 }
 
 // WriteMeta は書き込みの要求の外側 (誰が・どの口から・要求の指紋・dryRun)。
@@ -202,6 +204,8 @@ type writeOp struct {
 	// prepare は build の前に、書き込みのトランザクションの中で読むもの (操作の口の confirm が PR の状態の写しを読む)
 	prepare func(ctx context.Context, q Querier) error
 	build   func(m *model) ([]Change, map[string]string, error)
+	// generic は汎用の書く口 (変更のまとまり) の要求の変更 (ほかの口は nil)。道具と構成の base_required を見る
+	generic []Change
 }
 
 // beforeWriteLock はテストが、1 の認証の後・2 のロックの前に書き込みを止めるためのもの。
@@ -216,7 +220,7 @@ var afterWriteTx func(project string)
 // Submit は変更のまとまりを書く。
 func (s *Store) Submit(ctx context.Context, project string, meta WriteMeta, in ChangesetInput) (WriteResult, error) {
 	return s.write(ctx, project, writeOp{meta: meta, opID: in.OpID, base: in.Base, baseGeneration: in.BaseGeneration, message: in.Message,
-		build: func(*model) ([]Change, map[string]string, error) { return in.Changes, in.Images, nil }})
+		generic: in.Changes, build: func(*model) ([]Change, map[string]string, error) { return in.Changes, in.Images, nil }})
 }
 
 // errStored は op_results の保存済みの結果を返すときに、トランザクションを (何も書かずに) 終えるための印。
@@ -306,6 +310,9 @@ func (s *Store) writeTx(ctx context.Context, tx pgx.Tx, project string, op write
 	if err := op.meta.Who.recheck(ctx, tx, project); err != nil {
 		return WriteResult{}, nil, err
 	}
+	if err := baseRequired(project, op); err != nil {
+		return WriteResult{}, nil, err
+	}
 	if op.baseGeneration != "" && op.baseGeneration != p.Generation {
 		return WriteResult{}, nil, &Error{Status: 409, Code: "generation_mismatch", Message: "プロジェクトの世代が違う (作り直された。プロジェクトを取り出し直す)",
 			Details: map[string]any{"generation": p.Generation, "version": p.Version}}
@@ -374,6 +381,20 @@ func (s *Store) writeTx(ctx context.Context, tx pgx.Tx, project string, op write
 	return w.commit()
 }
 
+// baseRequired は、汎用の書く口でプロジェクト tools の道具と構成を変える・消す変更に、読んだ版 (base) があるかを見る (P-0005)。
+// 世代の照らしより先に見る: base が無ければ、baseGeneration が今と違っても base_required を返す。
+func baseRequired(project string, op writeOp) error {
+	if project != core.CatalogProject || op.base != nil {
+		return nil
+	}
+	for _, c := range op.generic {
+		if (c.Op == "update" || c.Op == "delete") && (strings.HasPrefix(c.ID, "T-") || strings.HasPrefix(c.ID, "K-")) {
+			return invalid("base_required", c.ID+": 道具と構成を変える・消す変更には、読んだ版 (base) と世代 (baseGeneration) を付ける", nil)
+		}
+	}
+	return nil
+}
+
 func checkLimits(changes []Change) error {
 	if len(changes) == 0 {
 		return &Error{Status: 400, Code: "bad_request", Message: "変更が無い"}
@@ -434,7 +455,13 @@ func baseConflict(ctx context.Context, tx pgx.Tx, project string, base int64, id
 
 // ── 変更を当てる ──
 
-var kindPrefix = map[string]string{"plan": "P", "review": "R", "issue": "I", "audit": "A", "flow": "F", "note": "N"}
+var kindPrefix = map[string]string{"plan": "P", "review": "R", "issue": "I", "audit": "A", "flow": "F", "note": "N", "tool": "T", "kit": "K"}
+
+// catalogKind は道具の棚の記録 (道具・構成) か。
+func catalogKind(kind string) bool { return kind == "tool" || kind == "kit" }
+
+// renderless は記録の検査と導出 (core.Render) に入れない種類か (メモと道具の棚の記録。生成物を持たない)。
+func renderless(kind string) bool { return kind == "note" || catalogKind(kind) }
 
 // IsCreatedID は id が、kind の記録を作ったときに振る ID の形か (台帳は V、ほかは種類の接頭辞と番号)。
 func IsCreatedID(kind, id string) bool {
@@ -457,6 +484,7 @@ type writer struct {
 	// createdIDs は要求の変更で作る記録 (検証台帳を除く)。images の {{id}} を解決する
 	createdIDs []string
 	version    int64
+	notices    []string
 }
 
 // imageTarget は images のキーの <ID か {{...}}> を記録の ID にする。{{new:<key>}} はその key で作る記録、
@@ -578,6 +606,9 @@ func (w *writer) apply(changes []Change, images map[string]string) error {
 			if c.Kind != "ledger" && kindPrefix[c.Kind] == "" {
 				return invalid("invalid", "種類が違う: "+c.Kind, nil)
 			}
+			if catalogKind(c.Kind) && w.p.ID != core.CatalogProject {
+				return invalid("tools_project_only", fmt.Sprintf("道具と構成はプロジェクト %s にだけ作る: %s", core.CatalogProject, c.Kind), nil)
+			}
 			if c.Key != "" {
 				// key は {{new:<key>}} に書き、結果の created (op_results の jsonb) に入る
 				if !validKey(c.Key) {
@@ -692,6 +723,8 @@ func (w *writer) apply(changes []Change, images map[string]string) error {
 			pd.touched = true
 		case pd.created && rec.kind == "ledger":
 			rec.slug = ledgerSlug
+		case pd.created && catalogKind(rec.kind):
+			rec.slug = core.MemoSlug(titleOf(rec.kind, c.ID, rec.stored), rec.kind)
 		case pd.created:
 			rec.slug = core.MemoSlug(titleOf(rec.kind, c.ID, rec.stored), "issue")
 		}
@@ -700,7 +733,7 @@ func (w *writer) apply(changes []Change, images map[string]string) error {
 				return invalid("invalid", fmt.Sprintf("%s: 見出しの ID が記録の ID と違う (作るときは # {{id}}: <題名> と書く)", c.ID), nil)
 			}
 		}
-		if rec.kind != "note" && c.Body != nil {
+		if !renderless(rec.kind) && c.Body != nil {
 			if err := w.humanState(pd, prev); err != nil {
 				return err
 			}
@@ -711,6 +744,9 @@ func (w *writer) apply(changes []Change, images map[string]string) error {
 			}
 		}
 		w.touch(c.ID, pd)
+	}
+	if err := w.checkCatalog(); err != nil {
+		return err
 	}
 	if err := w.checkImages(images); err != nil {
 		return err
@@ -741,6 +777,8 @@ func titleOf(kind, id, text string) string {
 		return core.ParseFlow(text, id).Title
 	case "note":
 		return core.NoteTitle(text)
+	case "tool", "kit":
+		return core.CatalogTitle(id, text)
 	}
 	return core.ParsePlan(text, id).Title
 }
@@ -805,7 +843,7 @@ func (w *writer) baseRendered(id string) (*string, error) {
 	base := *w.op.base
 	rows, err := w.tx.Query(w.ctx, `SELECT r.id, r.kind, r.slug, v.body FROM records r
 		JOIN LATERAL (SELECT body FROM record_revisions v WHERE v.project = r.project AND v.record_id = r.id AND v.version <= $2 ORDER BY v.revision DESC LIMIT 1) v ON true
-		WHERE r.project = $1 AND r.kind <> 'note' AND (r.deleted_version IS NULL OR r.deleted_version > $2)`, w.p.ID, base)
+		WHERE r.project = $1 AND r.kind NOT IN ('note', 'tool', 'kit') AND (r.deleted_version IS NULL OR r.deleted_version > $2)`, w.p.ID, base)
 	if err != nil {
 		return nil, err
 	}
@@ -866,7 +904,7 @@ func (w *writer) checkImages(images map[string]string) error {
 		}
 		resolved, ok := w.imageTarget(target)
 		pd := w.pend[resolved]
-		if !ok || pd == nil || pd.deleted || pd.rec.kind == "note" || !pd.touched {
+		if !ok || pd == nil || pd.deleted || renderless(pd.rec.kind) || !pd.touched {
 			return bad(fmt.Sprintf("images は同じ変更で書く検査の対象の記録だけを指す: %q", key))
 		}
 		if byRecord[resolved] == nil {
@@ -881,7 +919,7 @@ func (w *writer) checkImages(images map[string]string) error {
 	}
 	for _, id := range w.order {
 		pd := w.pend[id]
-		if pd.deleted || pd.rec.kind == "note" || pd.sent == "" {
+		if pd.deleted || renderless(pd.rec.kind) || pd.sent == "" {
 			continue
 		}
 		for _, ref := range core.ShotRefs(pd.rec.stored) {
@@ -947,7 +985,7 @@ func (w *writer) assignFlows() error {
 	return nil
 }
 
-// coreSet は記録の集まり (メモを除く。消した記録を除く) を、記録ごとに text で選んだ本文で並べる。
+// coreSet は記録の集まり (メモと道具の棚の記録を除く。消した記録を除く) を、記録ごとに text で選んだ本文で並べる。
 func (w *writer) coreSet(text func(r *modelRec) string) []core.Record {
 	ids := make([]string, 0, len(w.m.recs)+len(w.order))
 	for id := range w.m.recs {
@@ -962,7 +1000,7 @@ func (w *writer) coreSet(text func(r *modelRec) string) []core.Record {
 	out := []core.Record{}
 	for _, id := range ids {
 		r := w.current(id)
-		if r == nil || r.kind == "note" {
+		if r == nil || renderless(r.kind) {
 			continue
 		}
 		out = append(out, r.core(text(r)))
@@ -1036,7 +1074,7 @@ func (w *writer) render(images map[string]string) error {
 	reshaped := []core.Record{}
 	for _, id := range w.order {
 		pd := w.pend[id]
-		if pd.rec != nil && !pd.touched && !pd.deleted && pd.rec.kind != "note" && pd.rec.kind != "ledger" {
+		if pd.rec != nil && !pd.touched && !pd.deleted && !renderless(pd.rec.kind) && pd.rec.kind != "ledger" {
 			reshaped = append(reshaped, pd.rec.core(pd.rec.rendered))
 		}
 	}
@@ -1050,7 +1088,7 @@ func (w *writer) render(images map[string]string) error {
 	}
 	for _, id := range w.order {
 		pd := w.pend[id]
-		if pd.rec != nil && pd.rec.kind == "note" && pd.touched {
+		if pd.rec != nil && renderless(pd.rec.kind) && pd.touched {
 			pd.rec.rendered = pd.rec.stored
 		}
 	}
@@ -1061,7 +1099,7 @@ func (w *writer) render(images map[string]string) error {
 
 func (w *writer) commit() (WriteResult, *model, error) {
 	version := w.p.Version + 1
-	res := WriteResult{Version: version, Generation: w.p.Generation, Created: w.created, Records: []string{}, DryRun: w.op.meta.DryRun}
+	res := WriteResult{Version: version, Generation: w.p.Generation, Created: w.created, Records: []string{}, DryRun: w.op.meta.DryRun, Notices: w.notices}
 	for _, id := range w.order {
 		if pd := w.pend[id]; pd.touched || pd.deleted {
 			res.Records = append(res.Records, id)

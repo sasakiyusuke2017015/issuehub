@@ -200,7 +200,7 @@ func (s *Store) Line(ctx context.Context, project, id string) (core.LineResult, 
 	return heavyRead(ctx, s, load, func(cur current) (core.LineResult, error) {
 		found := false
 		for _, m := range cur.Records {
-			found = found || (m.ID == id && m.Kind != "ledger" && m.Kind != "note")
+			found = found || (m.ID == id && m.Kind != "ledger" && !renderless(m.Kind))
 		}
 		if !found {
 			return core.LineResult{}, notFound("記録が無い (線を引けるのは Plan・Review・起票・Audit・フロー): %s/%s", project, id)

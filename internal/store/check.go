@@ -13,14 +13,14 @@ type CheckResult struct {
 	Errors  []string `json:"errors"`
 }
 
-// checkInput は書き込みの検査 (writer.render) が本文を変えない記録に渡すものと同じ入力: 今の改訂の derived の本文 (メモを除く)・
+// checkInput は書き込みの検査 (writer.render) が本文を変えない記録に渡すものと同じ入力: 今の改訂の derived の本文 (メモと道具の棚の記録を除く)・
 // Strict・プロジェクトの設定 (書き出しの置き場の名前・Review の対象版の規則の日付)・画像の置き場。画像の置き場は、書き込みが
 // images を送らないときと同じく対応の無い置き場にする (今の改訂の画像の対応を持たないので、画像を参照する本文は書き込みと
 // 同じく検査に落ちる)。
 func checkInput(p projectRow, m *model) core.Input {
 	recs := make([]core.Record, 0, len(m.recs))
 	for _, r := range m.recs {
-		if r.kind == "note" {
+		if renderless(r.kind) {
 			continue
 		}
 		recs = append(recs, r.core(r.rendered))

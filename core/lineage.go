@@ -12,7 +12,7 @@ import (
 // 仕様: issueflow の lineage.mjs。
 
 // PrefixDirs は接頭辞 → 記録の置き場の下のディレクトリ。
-var PrefixDirs = map[string]string{"P": "plans", "R": "reviews", "I": "issues", "A": "audits", "F": "flows"}
+var PrefixDirs = map[string]string{"P": "plans", "R": "reviews", "I": "issues", "A": "audits", "F": "flows", "T": "tools", "K": "kits"}
 
 var kindNames = map[byte]string{'P': "Plan", 'R': "Review", 'I': "Issue", 'A': "Audit", 'F': "フロー"}
 

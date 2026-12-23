@@ -23,6 +23,8 @@ type Principal struct {
 	Project string
 	Name    string
 	Scope   string
+	// human は人の主体 (道具の棚の人の門を通る)。store の外からは作れない。token の主体は人にならない
+	human bool
 }
 
 // TokenInfo は token の一覧の 1 行 (値もハッシュも含まない)。
@@ -131,6 +133,10 @@ func (s *Store) Authenticate(ctx context.Context, value string) (Principal, erro
 // drop で消えた token・取り消した token・期限の切れた token は 401、別のプロジェクトの token と read は 403。
 // 期限はロックを取った後の時刻 (clock_timestamp) で見る。now() はトランザクションの始まりの時刻で、ロックを待つ間に過ぎた期限を見逃す。
 func (p Principal) recheck(ctx context.Context, q Querier, project string) error {
+	if p.human {
+		// 人の主体は token を持たない (grant の確かめは主体の列と一緒に足す)
+		return allowed(p.Project, p.Scope, project)
+	}
 	var owner, scope string
 	err := q.QueryRow(ctx, `SELECT project, scope FROM api_tokens
 		WHERE id = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > clock_timestamp())`, p.TokenID).Scan(&owner, &scope)

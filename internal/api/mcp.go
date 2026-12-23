@@ -88,7 +88,7 @@ func opTool(name, op, desc string) toolSpec {
 var mcpTools = []toolSpec{
 	{Name: "list_records", Description: "記録の一覧 (ID の順・ページ分け)。kind で種類を絞り、kind=review では target・targetSha・noVerdict で絞れる",
 		Envelope: map[string]map[string]any{"project": envProject,
-			"kind":   {"type": "string", "enum": []string{"plan", "review", "issue", "audit", "flow", "ledger", "note"}},
+			"kind":   {"type": "string", "enum": []string{"plan", "review", "issue", "audit", "flow", "ledger", "note", "tool", "kit"}},
 			"target": {"type": "string"}, "targetSha": {"type": "string"}, "noVerdict": {"type": "boolean"},
 			"limit": {"type": "integer", "minimum": 1, "maximum": maxLimit}, "cursor": {"type": "string"}},
 		Required: []string{"project"}, Run: (*server).toolListRecords},

@@ -9,7 +9,8 @@ import (
 	"issuehub/core"
 )
 
-var derivedTables = []string{"record_fields", "record_links", "progress_rows", "flow_rows", "verify_steps", "ledger_rows", "derived"}
+var derivedTables = []string{"record_fields", "record_links", "progress_rows", "flow_rows", "verify_steps", "ledger_rows",
+	"tool_files", "tool_vars", "tool_deps", "kit_rows", "kit_values", "derived"}
 
 // saveDerived は記録 1 本の、生成物を差し込んだ文書から導出した表を入れ替える。
 func saveDerived(ctx context.Context, q Querier, project string, version int64, r core.Record) error {
@@ -25,7 +26,7 @@ func saveDerived(ctx context.Context, q Querier, project string, version int64, 
 		switch {
 		case r.Kind == core.KindPlan && fl.Key == "ステータス":
 			status = fl.Value
-		case (r.Kind == core.KindIssue || r.Kind == core.KindFlow) && fl.Key == "状態":
+		case (r.Kind == core.KindIssue || r.Kind == core.KindFlow || r.Kind == core.KindTool) && fl.Key == "状態":
 			state = fl.Value
 		}
 	}
@@ -56,7 +57,33 @@ func saveDerived(ctx context.Context, q Querier, project string, version int64, 
 		b.Queue(`INSERT INTO ledger_rows (project, record_id, ord, row_id, body, owner, due, state, record)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`, project, id, i, l.ID, l.Body, l.Owner, l.Due, l.State, l.Record)
 	}
+	queueCatalog(b, project, id, r)
 	b.Queue("INSERT INTO derived (project, record_id, version, title, status, state, body) VALUES ($1, $2, $3, $4, $5, $6, $7)",
 		project, id, version, f.Title, status, state, r.Text)
 	return q.SendBatch(ctx, b).Close()
+}
+
+// queueCatalog は道具と構成の文書から導く表の行を足す (道具のファイル・変数・依存、構成の行と値)。
+func queueCatalog(b *pgx.Batch, project, id string, r core.Record) {
+	switch r.Kind {
+	case core.KindTool:
+		t, _ := core.ParseTool(r.ID, r.Text)
+		for i, f := range t.Files {
+			b.Queue("INSERT INTO tool_files (project, record_id, ord, path, sha256) VALUES ($1, $2, $3, $4, $5)", project, id, i, f.Path, sha256Hex(f.Body))
+		}
+		for i, v := range t.Vars {
+			b.Queue("INSERT INTO tool_vars (project, record_id, ord, name, meaning, example) VALUES ($1, $2, $3, $4, $5, $6)", project, id, i, v.Name, v.Meaning, v.Example)
+		}
+		for i, d := range t.Deps {
+			b.Queue("INSERT INTO tool_deps (project, record_id, ord, kind, target, note) VALUES ($1, $2, $3, $4, $5, $6)", project, id, i, d.Kind, d.Target, d.Note)
+		}
+	case core.KindKit:
+		k, _ := core.ParseKit(r.ID, r.Text)
+		for i, row := range k.Rows {
+			b.Queue("INSERT INTO kit_rows (project, record_id, ord, tool, revision, added, note) VALUES ($1, $2, $3, $4, $5, $6, $7)", project, id, i, row.Tool, row.Revision, row.Added, row.Note)
+		}
+		for i, v := range k.Values {
+			b.Queue("INSERT INTO kit_values (project, record_id, ord, name, value) VALUES ($1, $2, $3, $4, $5)", project, id, i, v.Name, v.Value)
+		}
+	}
 }
