@@ -93,6 +93,7 @@
 | レビュー | R-0330 | 生成 |
 | レビュー | R-0331 | 生成 |
 | レビュー | R-new-agent-catalog-plan-review | 生成 |
+| レビュー | R-new2-agent-catalog-plan-review | 生成 |
 | 回収 | I-0002 | 生成 · F-0002 |
 
 ## 目的
