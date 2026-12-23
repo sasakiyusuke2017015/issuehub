@@ -98,6 +98,7 @@
 | レビュー | R-new-agent-catalog-plan-review | 生成 |
 | レビュー | R-new-agent-catalog-pr1b-code-review | 生成 |
 | レビュー | R-new2-agent-catalog-plan-review | 生成 |
+| レビュー | R-new2-agent-catalog-pr1b-code-review | 生成 |
 | レビュー | R-new3-agent-catalog-plan-review | 生成 |
 | レビュー | R-new4-agent-catalog-plan-review | 生成 |
 | レビュー | R-new5-agent-catalog-plan-review | 生成 |
