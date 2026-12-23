@@ -27,3 +27,4 @@ P-0005 の次の件を、PR 1b に着手する前に決めて Plan に書く（P
   - N3: D128 a（入れ先は文字列どおりに比べ、大文字小文字を区別する）。D124 で推奨として書いた本文のままで、本文は変えない
 - 2026-12-23 実装者（Claude Code）: N1 の書き方を、R-new3-agent-catalog-plan-review の N2 (b) を受けて直した。入れ先を分けると別の検査にも当たる組と、`422` と `check_failed` だけを見る組は、理由に狙った検査の断りが出ることを見る
 - 2026-12-23 実装者（Claude Code）: R-new2-agent-catalog-plan-review の N2 を 5 として足した。PR 1b の実装と試験で満たす
+- 2026-12-23 実装者（Claude Code）: 1〜5 を PR 1b の実装と試験で満たした。1 は PR 1a の試験の入れ先を分け、断りの理由まで見る。2 と 5 は記録の作成（REST と MCP）で道具と構成を受け、`title` は欄があれば空文字でも 422（`invalid`）。3 は文字列どおりの比べ方の試験。4 は `TestCatalogOneKitPerTargetRace`

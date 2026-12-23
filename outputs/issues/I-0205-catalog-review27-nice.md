@@ -23,3 +23,7 @@ P-0005 の次の 2 件を、PR 1a に着手する前に決めて Plan に書く�
 
 1. `base_required` は、書き込みの 2 の中で、権限を確かめ直した後・世代の照らしの前に、変更の種類で判定する（`tools` の T・K への汎用の書く口の `update` / `delete` で、`base` が無いもの。`base` があり `baseGeneration` が無いものは今までどおり P-0001 の `generation_required` で、ロックの前に返る）。Plan の「判定は書き込みの検査の中で行い」はこの段を指すと読む。答えと順（`base_required` → `generation_required` / `generation_mismatch` → `base_conflict` → 門）は Plan のとおり
 2. PR 1a の人の主体は、API・MCP・コマンドのどれからも作れない store の中の値にする。確かめ直しでは `api_tokens` を引かない。`grant` の確かめは PR 1b で足す
+
+## 対応
+
+- 2026-12-23 実装者（Claude Code）: 2 の `grant` の確かめを PR 1b で足した。書き込みの確かめ直し（プロジェクトの行のロックの中）で、`--for` の人と `--as` の人の書ける `grant` を引き、無ければ 403。`internal/store/principal_test.go` で見る

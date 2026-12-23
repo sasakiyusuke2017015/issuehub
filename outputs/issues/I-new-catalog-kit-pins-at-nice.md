@@ -45,3 +45,5 @@ Plan の本文の決まり（記録の GET と同じ）の範囲なので、PR 1
 - 2026-12-23 実装者（Claude Code）: R-new5-agent-catalog-plan-review の「記録の整理」の提案を受けて、2 つ目の選択肢を足した
 - 2026-12-23 実装者（Claude Code）: R-new6-agent-catalog-plan-review の N1 を 2 として足した
 - 2026-12-23 実装者（Claude Code）: R-new2-agent-catalog-plan-review の N1 を 3 として足した。2 と 3 は PR 1b の実装と試験で満たす。1 は人の決定待ち（D130）
+- 2026-12-23 実装者（Claude Code）: 1 は人の決定 D130 = c（2026-12-23）: 構成は `?at=` を受けず 422 で断る。`code` は、main の口が入力の誤りに返す `invalid` にした（無い構成は、記録の GET と同じく先に 404）。道具の `?at=` は変えない。実装し、`internal/api/catalog_pins_test.go` の `TestPins` で、構成に付けると 422・付けなければ返る・道具では通ることを見る
+- 2026-12-23 実装者（Claude Code）: 2 と 3 も PR 1b の試験と実装で満たした（`TestPinsReadOneSnapshot` は組ごとに、止める直前に元の答えを読む。`at` は返した本文の改訂、`revision` は今の改訂、履歴なしは 410）。1・2・3 とも P-0005 の本文に書いた
