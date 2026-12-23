@@ -66,6 +66,10 @@ type WriteResult struct {
 	DryRun     bool              `json:"dryRun"`
 	// Notices は書き込みを止めない知らせ (道具の、宣言して使っていない変数)
 	Notices []string `json:"notices,omitempty"`
+	// Revisions は変えた (作った) 道具と構成の、書き込みの後の改訂。消したものは入らない
+	Revisions map[string]int `json:"revisions,omitempty"`
+	// Pinned は kit-add が構成に固定した道具の改訂
+	Pinned int `json:"pinned,omitempty"`
 }
 
 // WriteMeta は書き込みの要求の外側 (誰が・どの口から・要求の指紋・dryRun)。
@@ -206,6 +210,8 @@ type writeOp struct {
 	build   func(m *model) ([]Change, map[string]string, error)
 	// generic は汎用の書く口 (変更のまとまり) の要求の変更 (ほかの口は nil)。道具と構成の base_required を見る
 	generic []Change
+	// finish は、組み上げた結果に操作だけが返す値を足す (opId の結果として残す前)
+	finish func(res *WriteResult)
 }
 
 // beforeWriteLock はテストが、1 の認証の後・2 のロックの前に書き込みを止めるためのもの。
@@ -1103,9 +1109,18 @@ func (w *writer) commit() (WriteResult, *model, error) {
 	for _, id := range w.order {
 		if pd := w.pend[id]; pd.touched || pd.deleted {
 			res.Records = append(res.Records, id)
+			if catalogKind(pd.rec.kind) && !pd.deleted {
+				if res.Revisions == nil {
+					res.Revisions = map[string]int{}
+				}
+				res.Revisions[id] = pd.rec.revision + 1
+			}
 		}
 	}
 	sort.Strings(res.Records)
+	if w.op.finish != nil {
+		w.op.finish(&res)
+	}
 	if w.op.meta.DryRun {
 		return WriteResult{}, nil, dryRunResult{res}
 	}

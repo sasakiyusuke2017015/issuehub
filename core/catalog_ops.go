@@ -1,0 +1,184 @@
+package core
+
+import (
+	"fmt"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode"
+)
+
+// 道具と構成の操作の口が使う、文書の指定の行だけの書き換え。ほかの行と改行の種類は変えない。
+
+// kitIDRe は構成の ID (番号の書き方は toolIDRe と同じ)。
+var kitIDRe = regexp.MustCompile(`^K-(?:\d{4}|[1-9]\d{4,})$`)
+
+// IsToolID・IsKitID は道具・構成の ID の形か。
+func IsToolID(id string) bool { return toolIDRe.MatchString(id) }
+func IsKitID(id string) bool  { return kitIDRe.MatchString(id) }
+
+// SetToolState は道具の `状態` を変える。
+func SetToolState(text, state string) (string, error) {
+	return setToolField(text, "状態", state, toolStateProblem(state))
+}
+
+// SetToolScope は道具の `範囲` を変える。
+func SetToolScope(text, scope string) (string, error) {
+	return setToolField(text, "範囲", scope, toolScopeProblem(scope))
+}
+
+func setToolField(text, key, value, problem string) (string, error) {
+	if problem == "" {
+		problem = cellProblem(key, value)
+	}
+	if problem != "" {
+		return "", &OpError{problem}
+	}
+	next, err := setHeaderField(text, key, value)
+	if err != nil {
+		return "", &OpError{err.Error()}
+	}
+	return next, nil
+}
+
+// cellProblem は、表のセルに書くと別の値に読める文字 (改行などの制御文字・前後の空白) があればその理由。
+func cellProblem(what, value string) string {
+	broken := func(r rune) bool { return unicode.IsControl(r) || r == '\u2028' || r == '\u2029' }
+	if strings.ContainsFunc(value, broken) || jsTrim(value) != value {
+		return fmt.Sprintf("%sに改行などの制御文字と前後の空白は書けない: %q", what, value)
+	}
+	return ""
+}
+
+// NewKitText は入れ先の名前だけの構成の本文。
+func NewKitText(id, target, createdAt string) (string, error) {
+	problem := cellProblem("入れ先", target)
+	if target == "" {
+		problem = "入れ先の名前が要る"
+	}
+	if problem != "" {
+		return "", &OpError{problem}
+	}
+	return strings.Join([]string{"# " + id + ": " + target, "", "| 項目 | 値 |", "|---|---|",
+		tableRow([]string{"入れ先", target}), tableRow([]string{"作成日時", createdAt}), ""}, "\n"), nil
+}
+
+// AddKitRow は構成に道具の行を足す。
+func AddKitRow(text, tool string, revision int, added string) (string, error) {
+	return editCatalogRow(text, "道具", rowsHead, tool, func(old []string) ([]string, error) {
+		if old != nil {
+			return nil, &OpError{"構成に既に入っている道具: " + tool}
+		}
+		return []string{tool, strconv.Itoa(revision), added, ""}, nil
+	})
+}
+
+// PinKitRow は道具の行の改訂を変える。
+func PinKitRow(text, tool string, revision int) (string, error) {
+	return editCatalogRow(text, "道具", rowsHead, tool, func(old []string) ([]string, error) {
+		if old == nil {
+			return nil, &NotFoundError{"構成の道具の行 " + tool}
+		}
+		old[1] = strconv.Itoa(revision)
+		return old, nil
+	})
+}
+
+// RemoveKitRow は道具の行を外す。
+func RemoveKitRow(text, tool string) (string, error) {
+	return editCatalogRow(text, "道具", rowsHead, tool, func(old []string) ([]string, error) {
+		if old == nil {
+			return nil, &NotFoundError{"構成の道具の行 " + tool}
+		}
+		return nil, nil
+	})
+}
+
+// SetKitValue は値の行を変える。無ければ足す。
+func SetKitValue(text, name, value string) (string, error) {
+	if !varNameRe.MatchString(name) {
+		return "", &OpError{fmt.Sprintf("値の名前は [A-Z][A-Z0-9_]*: %q", name)}
+	}
+	if problem := cellProblem("値", value); problem != "" {
+		return "", &OpError{problem}
+	}
+	return editCatalogRow(text, "値", valuesHead, name, func([]string) ([]string, error) { return []string{name, value}, nil })
+}
+
+// editCatalogRow は構成の節の表の、1 列目が key の行を書き換える。edit は今のセル (無ければ nil) から新しいセルを返す (nil なら行を外す)。
+// 節か表が無ければ作る。書いた後に読み直し、書いたとおりに読めなければ (閉じていないフェンスの中など) 変えずに誤りにする。
+func editCatalogRow(text, section string, head []string, key string, edit func(old []string) ([]string, error)) (string, error) {
+	read := func(text string) (*catalogDoc, []int, []string, error) {
+		d := readCatalogDoc("", text, kitHeader, kitSections)
+		d.errs = nil
+		at, ok := d.rowLines(section, head)
+		if !ok {
+			return nil, nil, nil, &OpError{strings.Join(d.errs, "・")}
+		}
+		var cells []string
+		at = slices.DeleteFunc(slices.Clone(at), func(i int) bool { return cellAt(splitTableRow(d.lines[i]), 0) != key })
+		if len(at) > 0 {
+			cells = splitTableRow(d.lines[at[0]])
+			for len(cells) < len(head) {
+				cells = append(cells, "")
+			}
+		}
+		return d, at, cells, nil
+	}
+	d, at, old, err := read(text)
+	if err != nil {
+		return "", err
+	}
+	if len(at) > 1 {
+		return "", &OpError{"同じ行が 2 つある: " + key}
+	}
+	want, err := edit(slices.Clone(old))
+	if err != nil {
+		return "", err
+	}
+	out := newLineDoc(text)
+	switch {
+	case want == nil:
+		out.remove(at[0], at[0]+1)
+	case old != nil:
+		if slices.Equal(old, want) {
+			return text, nil
+		}
+		out.lines[at[0]] = tableRow(want)
+	default:
+		insertCatalogRow(out, d, section, head, tableRow(want))
+	}
+	next := out.String()
+	if _, _, got, err := read(next); err != nil || !slices.Equal(got, want) {
+		return "", &OpError{fmt.Sprintf("## %s の表に %s を書けない (本文の形を直してから行う)", section, key)}
+	}
+	return next, nil
+}
+
+// insertCatalogRow は節の表の最後に行を足す。表が無ければ節の頭に、節が無ければ `## 道具` の前 (`## 道具` は本文の終わり) に作る。
+func insertCatalogRow(out *lineDoc, d *catalogDoc, section string, head []string, row string) {
+	table := []string{tableRow(head), "|" + strings.Repeat("---|", len(head)), row}
+	if s := d.section(section); s != nil {
+		if first, end := d.table(s); first >= 0 {
+			out.insert(end, row)
+			return
+		}
+		add := append([]string{""}, table...)
+		if s.start < s.end && jsTrim(d.lines[s.start]) != "" {
+			add = append(add, "")
+		}
+		out.insert(s.start, add...)
+		return
+	}
+	block := append([]string{"## " + section, ""}, table...)
+	if next := d.section("道具"); next != nil {
+		out.insert(next.start-1, append(block, "")...)
+		return
+	}
+	at := len(out.lines)
+	for at > 0 && jsTrim(out.lines[at-1]) == "" {
+		at--
+	}
+	out.insert(at, append([]string{""}, block...)...)
+}

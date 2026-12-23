@@ -174,7 +174,10 @@ func checkOpFields(op string, body []byte) error {
 	if err := json.Unmarshal(body, &fields); err != nil {
 		return badRequest("要求の JSON が読めない: %v", err)
 	}
-	allowed := append([]string{"opId", "base", "baseGeneration", "images"}, store.OpFields[op]...)
+	allowed := append([]string{"opId", "baseGeneration", "images"}, store.OpFields[op]...)
+	if !slices.Contains(store.CatalogOps, op) {
+		allowed = append(allowed, "base")
+	}
 	for k := range fields {
 		// 構造体への復号は欄の名前の大文字と小文字を区別しないので、ここも同じに照らす
 		if !slices.ContainsFunc(allowed, func(a string) bool { return strings.EqualFold(a, k) }) {

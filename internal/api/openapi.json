@@ -266,12 +266,12 @@
     "/api/v1/projects/{project}/records/{id}/ops/{op}": {
       "post": {
         "operationId": "recordOp",
-        "summary": "操作の口: 記録の今の改訂の指定の行だけを変えて 1 つの版にする (値が語彙の外なら 422、行・手順・論点が無ければ 404)",
+        "summary": "操作の口: 記録の今の改訂の指定の行だけを変えて 1 つの版にする (値が語彙の外なら 422、行・手順・論点が無ければ 404)。tool-* と kit-* は道具と構成の操作で、プロジェクト tools だけが受ける (ほかは記録を引く前に 422 tools_project_only)",
         "security": [{ "bearer": [] }],
         "parameters": [
           { "$ref": "#/components/parameters/project" },
           { "$ref": "#/components/parameters/id" },
-          { "name": "op", "in": "path", "required": true, "schema": { "type": "string", "enum": ["row", "step", "steps", "confirm", "decide", "log-decision", "withdraw", "wontdo", "priority", "issue-update", "ng-issue", "skip", "due"] } },
+          { "name": "op", "in": "path", "required": true, "schema": { "type": "string", "enum": ["row", "step", "steps", "confirm", "decide", "log-decision", "withdraw", "wontdo", "priority", "issue-update", "ng-issue", "skip", "due", "tool-state", "tool-scope", "tool-delete", "kit-add", "kit-remove", "kit-pin", "kit-value"] } },
           { "$ref": "#/components/parameters/dryRun" }
         ],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/OpInput" } } } },
@@ -289,6 +289,26 @@
           "429": { "$ref": "#/components/responses/Error" },
           "500": { "$ref": "#/components/responses/Error" },
           "503": { "$ref": "#/components/responses/Error" },
+          "405": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/api/v1/projects/{project}/records/{id}/pins": {
+      "get": {
+        "operationId": "getRecordPins",
+        "summary": "道具か構成の文書と、固定した改訂・道具の最新の改訂・その差 (版の遅れ) を、1 つの読みで返す。道具は入れている構成ごと、構成は道具の行ごと。道具でも構成でもない記録・tools 以外のプロジェクトは 404",
+        "parameters": [
+          { "$ref": "#/components/parameters/project" },
+          { "$ref": "#/components/parameters/id" },
+          { "name": "at", "in": "query", "required": false, "description": "道具の前の改訂の本文を返す (pins は今のもの)。構成には付けられない (422 invalid)", "schema": { "type": "integer", "minimum": 1 } }
+        ],
+        "responses": {
+          "200": { "description": "文書と版の遅れ", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RecordPins" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "410": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" },
+          "500": { "$ref": "#/components/responses/Error" },
           "405": { "$ref": "#/components/responses/Error" }
         }
       }
@@ -405,7 +425,7 @@
         "required": ["error", "code", "details"],
         "properties": {
           "error": { "type": "string", "description": "人が読む 1 行" },
-          "code": { "type": "string", "description": "機械が読む語。409: base_conflict・generation_mismatch・base_ahead・duplicate_id・op_id_reused・use_proposal (`採用` の道具の中身を直接変えた)。422: id_assigned_by_server・target_fixed・revision_unavailable・generation_required・base_required (プロジェクト tools の道具と構成を変える・消す変更に base が無い)・tools_project_only (道具と構成を tools の外に作った)・invalid_slug・image_missing・invalid_image_ref・generated_changed・check_failed・invalid。410: revision_unavailable。503: deadlock・shutting_down。400: bad_request。401: unauthorized。403: forbidden・human_required (道具の人の門に当たる変更を人でない主体が送った)。404: not_found。405: method_not_allowed。413: too_large。423: frozen。429: rate_limited。500: internal。502: forge_unavailable (Gitea の webhook の受け口 /hooks/gitea が PR を forge から読み直せなかった。送り直してよい)" },
+          "code": { "type": "string", "description": "機械が読む語。409: base_conflict・generation_mismatch・base_ahead・duplicate_id・op_id_reused・use_proposal (`採用` の道具の中身を直接変えた)・tool_changed (読んだ後に道具の改訂が進んだ)・already_in_kit (構成に既に入っている道具)。422: id_assigned_by_server・target_fixed・revision_unavailable・generation_required・base_required (プロジェクト tools の道具と構成を変える・消す変更に base が無い)・tools_project_only (道具と構成を tools の外に作った・tools の外へ tool-* か kit-* を送った)・invalid_slug・image_missing・invalid_image_ref・generated_changed・check_failed・invalid。410: revision_unavailable。503: deadlock・shutting_down。400: bad_request。401: unauthorized。403: forbidden・human_required (道具の人の門に当たる変更を人でない主体が送った)。404: not_found。405: method_not_allowed。413: too_large。423: frozen。429: rate_limited。500: internal。502: forge_unavailable (Gitea の webhook の受け口 /hooks/gitea が PR を forge から読み直せなかった。送り直してよい)" },
           "details": { "description": "422 は落ちた規則・記録・行の一覧、409 は base_conflict なら対象の記録の今の改訂、generation_mismatch と base_ahead なら今の世代と版" }
         }
       },
@@ -507,6 +527,31 @@
           }
         ]
       },
+      "RecordPins": {
+        "allOf": [
+          { "$ref": "#/components/schemas/RecordDoc" },
+          {
+            "type": "object",
+            "required": ["pins"],
+            "properties": {
+              "pins": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["revision", "latest", "lag"],
+                  "properties": {
+                    "kit": { "type": "string", "description": "道具を入れている構成の ID (道具を引いたとき)" },
+                    "tool": { "type": "string", "description": "入れている道具の ID (構成を引いたとき)" },
+                    "revision": { "type": "integer", "description": "構成が固定した道具の改訂" },
+                    "latest": { "type": "integer", "description": "道具の最新の改訂" },
+                    "lag": { "type": "integer", "description": "版の遅れ (latest - revision)" }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
       "Revision": {
         "type": "object",
         "required": ["revision", "version", "sha256", "author", "channel", "createdAt"],
@@ -592,13 +637,13 @@
       },
       "OpInput": {
         "type": "object",
-        "description": "操作ごとに使う欄が違い、opId・base・baseGeneration・images のほかに操作が使わない欄があれば 400 bad_request。row: row・state・ref / step: row・no・mark・note / steps: row / skip: row・reason / due: row・due / confirm: pr・note / decide: issue・choice・reason (reason は要る。空なら 422 invalid) / log-decision: decision・reason / withdraw: undo / wontdo: reason か undo / priority: priority / issue-update: title・body・images (更新なので本文の {{...}} は置き換えず、images の <ID か {{...}}> は起票の ID) / ng-issue: row・no・title・body・images (title は起票の口と同じく {{id}}・{{new:<key>}} を置き換えずにそのまま持つ。body と images は作る起票のもの。images の <ID か {{...}}> は {{id}} か {{new:issue}}。起票済みの手順では作らないので body と title は使わず、images の欄があれば (空のオブジェクトでも) 422 invalid_image_ref)。images を受けるのは issue-update と ng-issue だけで、ほかの操作は images の欄があれば (空のオブジェクトでも) 422 invalid_image_ref",
+        "description": "操作ごとに使う欄が違い、opId・base・baseGeneration・images のほかに操作が使わない欄があれば 400 bad_request (tool-* と kit-* は base も受けない)。row: row・state・ref / step: row・no・mark・note / steps: row / skip: row・reason / due: row・due / confirm: pr・note / decide: issue・choice・reason (reason は要る。空なら 422 invalid) / log-decision: decision・reason / withdraw: undo / wontdo: reason か undo / priority: priority / issue-update: title・body・images (更新なので本文の {{...}} は置き換えず、images の <ID か {{...}}> は起票の ID) / ng-issue: row・no・title・body・images (title は起票の口と同じく {{id}}・{{new:<key>}} を置き換えずにそのまま持つ。body と images は作る起票のもの。images の <ID か {{...}}> は {{id}} か {{new:issue}}。起票済みの手順では作らないので body と title は使わず、images の欄があれば (空のオブジェクトでも) 422 invalid_image_ref) / tool-state: state・revision / tool-scope: scope・revision / tool-delete: revision / kit-add: tool・revision (revision を省くと最新の改訂を入れ、入れた改訂を pinned で返す。既に入っていれば 409 already_in_kit) / kit-remove: tool / kit-pin: tool・revision / kit-value: name・value (value は要る。名前の行が無ければ足す)。tool-* の revision は読んだ道具の改訂で、今と違えば 409 tool_changed。tool-*・kit-pin・revision を付けた kit-add は baseGeneration (読んだときの世代) も要り、無ければ 422 generation_required。images を受けるのは issue-update と ng-issue だけで、ほかの操作は images の欄があれば (空のオブジェクトでも) 422 invalid_image_ref",
         "properties": {
           "opId": { "type": "string", "format": "uuid" },
           "base": { "type": "integer", "description": "付けたときは、対象の記録が base の後に変わっていれば 409" },
           "baseGeneration": { "$ref": "#/components/schemas/Generation" },
           "row": { "type": "string", "description": "進捗表・台帳の行 ID、検証の ID (台帳は V-NNN)" },
-          "state": { "type": "string" },
+          "state": { "type": "string", "description": "row: 行の状態、tool-state: 候補・試用・採用・廃止" },
           "ref": { "type": "string", "description": "参照 (台帳は実施記録)。省くと変えない" },
           "no": { "type": "integer", "minimum": 1, "description": "手順の番号" },
           "mark": { "type": "string", "enum": ["ok", "ng", "open"] },
@@ -613,7 +658,12 @@
           "title": { "type": "string" },
           "body": { "type": "string", "description": "issue-update・ng-issue: 起票の系譜の表より後ろの本文 (記録の本文の先頭にはならないので、先頭の U+FEFF (BOM) も文字として残る)。操作は保存済みの本文から次の本文を作り、取り込んだ記録の本文の先頭の BOM は 1 つ外して BOM なしで保存する" },
           "images": { "$ref": "#/components/schemas/Images" },
-          "due": { "type": "string", "format": "date" }
+          "due": { "type": "string", "format": "date" },
+          "revision": { "type": "integer", "minimum": 1, "description": "tool-*: 読んだ道具の改訂。kit-add・kit-pin: 固定する改訂" },
+          "scope": { "type": "string", "description": "共通 か プロジェクト限定: <プロジェクト名>" },
+          "tool": { "type": "string", "description": "道具の ID" },
+          "name": { "type": "string", "description": "値の名前 ([A-Z][A-Z0-9_]*)" },
+          "value": { "type": "string", "description": "値 (改行などの制御文字と前後の空白は書けない)" }
         }
       },
       "Kit": {
@@ -809,7 +859,9 @@
           "created": { "type": "object", "additionalProperties": { "type": "string" }, "description": "key → 作った記録の ID (記録の作成の口は記録の種類が key)" },
           "records": { "type": "array", "items": { "type": "string" }, "description": "変えた記録の ID" },
           "dryRun": { "type": "boolean" },
-          "notices": { "type": "array", "items": { "type": "string" }, "description": "書き込みを止めない知らせ (道具の、宣言して使っていない変数)。無ければ省く" }
+          "notices": { "type": "array", "items": { "type": "string" }, "description": "書き込みを止めない知らせ (道具の、宣言して使っていない変数)。無ければ省く" },
+          "revisions": { "type": "object", "additionalProperties": { "type": "integer" }, "description": "変えた道具と構成の ID → 書き込みの後の改訂 (消したものは入らない)。無ければ省く" },
+          "pinned": { "type": "integer", "description": "kit-add が構成に固定した道具の改訂 (ほかの操作は省く)" }
         }
       },
       "ChangesetPage": {

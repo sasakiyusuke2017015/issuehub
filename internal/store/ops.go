@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -16,9 +17,10 @@ import (
 // 操作の口: 記録の今の改訂の指定の行だけを書き換え、書き込みの手順 (検査を含む) を通して 1 つの版にする。
 
 // Ops は操作の名前。
-var Ops = []string{"row", "step", "steps", "confirm", "decide", "log-decision", "withdraw", "wontdo", "priority", "issue-update", "ng-issue", "skip", "due"}
+var Ops = []string{"row", "step", "steps", "confirm", "decide", "log-decision", "withdraw", "wontdo", "priority", "issue-update", "ng-issue", "skip", "due",
+	"tool-state", "tool-scope", "tool-delete", "kit-add", "kit-remove", "kit-pin", "kit-value"}
 
-// OpFields は操作ごとに使う OpInput の欄 (JSON の名前)。opId・base・baseGeneration はどの操作も使う。
+// OpFields は操作ごとに使う OpInput の欄 (JSON の名前)。opId・baseGeneration はどの操作も、base は CatalogOps のほかの操作が使う。
 // OpenAPI の OpInput の説明の表と同じ (API の試験が照らす)。
 var OpFields = map[string][]string{
 	"row":          {"row", "state", "ref"},
@@ -34,6 +36,13 @@ var OpFields = map[string][]string{
 	"priority":     {"priority"},
 	"issue-update": {"title", "body", "images"},
 	"ng-issue":     {"row", "no", "title", "body", "images"},
+	"tool-state":   {"state", "revision"},
+	"tool-scope":   {"scope", "revision"},
+	"tool-delete":  {"revision"},
+	"kit-add":      {"tool", "revision"},
+	"kit-remove":   {"tool"},
+	"kit-pin":      {"tool", "revision"},
+	"kit-value":    {"name", "value"},
 }
 
 // OpInput は操作の口の要求 (操作ごとに使う欄が違う)。
@@ -42,7 +51,7 @@ type OpInput struct {
 	Base           *int64            `json:"base,omitempty"`
 	BaseGeneration string            `json:"baseGeneration,omitempty"`
 	Row            string            `json:"row,omitempty"`      // 進捗表・台帳の行 ID、検証の ID
-	State          string            `json:"state,omitempty"`    // row
+	State          string            `json:"state,omitempty"`    // row・tool-state
 	Ref            *string           `json:"ref,omitempty"`      // row (台帳は実施記録)
 	No             int               `json:"no,omitempty"`       // step・ng-issue の手順の番号 (1 から)
 	Mark           string            `json:"mark,omitempty"`     // step: ok・ng・open
@@ -58,6 +67,11 @@ type OpInput struct {
 	Body           *string           `json:"body,omitempty"`  // issue-update・ng-issue (起票の本文)
 	Images         map[string]string `json:"images,omitempty"`
 	Due            string            `json:"due,omitempty"`
+	Revision       *int              `json:"revision,omitempty"` // tool-*: 読んだ道具の改訂、kit-add・kit-pin: 固定する改訂
+	Scope          string            `json:"scope,omitempty"`    // tool-scope
+	Tool           string            `json:"tool,omitempty"`     // kit-add・kit-remove・kit-pin: 道具の ID
+	Name           string            `json:"name,omitempty"`     // kit-value
+	Value          *string           `json:"value,omitempty"`    // kit-value
 }
 
 func opError(err error) error {
@@ -83,6 +97,9 @@ func wantKind(r *modelRec, kinds ...string) error {
 
 // Op は操作の口を流す。
 func (s *Store) Op(ctx context.Context, project, id, op string, meta WriteMeta, in OpInput) (WriteResult, error) {
+	if slices.Contains(CatalogOps, op) {
+		return s.catalogOp(ctx, project, id, op, meta, in)
+	}
 	owner := meta.Who.Name
 	var reuse *WriteResult
 	w := writeOp{meta: meta, opID: in.OpID, base: in.Base, baseGeneration: in.BaseGeneration, message: op + " " + id, targets: []string{id}}

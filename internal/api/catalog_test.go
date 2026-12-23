@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -14,7 +13,7 @@ import (
 	"issuehub/internal/store"
 )
 
-// 道具の棚 (P-0005 の PR 1a) の汎用の書く口: REST と MCP の submit_changeset が、base_required・generation_required・
+// 道具の棚 (P-0005) の汎用の書く口: REST と MCP の submit_changeset が、base_required・generation_required・
 // tools_project_only・人の門の 403 を同じに返し、断った変更は何も入れない。
 
 func catalogTool(name, state, scope string) string {
@@ -225,62 +224,56 @@ func TestCatalogCreateRecordViaAPI(t *testing.T) {
 	}
 }
 
-// seedTool は token で試用・限定の道具を作り、今の改訂の本文の状態と範囲を DB で直接書き換える。PR 1a では人の主体を
-// store の外から作れないので、採用・廃止・共通の道具を置くにはこうするしかない (門の検査は置いた本文を読む)。
-func (e *routesEnv) seedTool(t *testing.T, via, token, name, state, scope string) string {
+// human は grant した人の、管理のコマンドの主体で書く要求の外側 (人の門に当たる道具を置く)。
+func (e *routesEnv) human(t *testing.T) store.WriteMeta {
 	t.Helper()
-	r := e.submitVia(t, via, token, core.CatalogProject, map[string]any{"changes": []any{map[string]any{"op": "create", "kind": "tool", "key": "k",
-		"body": catalogTool(name, core.ToolTrial, "プロジェクト限定: issuehub")}}})
-	if r.status != 200 {
-		t.Fatalf("%s を作れない: %+v", name, r)
+	u := store.User{Forge: "github", ID: 42, Login: "someone"}
+	if err := e.st.GrantUser(context.Background(), core.CatalogProject, u); err != nil {
+		t.Fatal(err)
 	}
-	id := r.created["k"].(string)
-	ctx := context.Background()
-	from := []string{"| 状態 | 試用 |", "| 範囲 | プロジェクト限定: issuehub |"}
-	to := []string{"| 状態 | " + state + " |", "| 範囲 | " + scope + " |"}
-	tx, err := e.st.Pool.Begin(ctx)
+	who, err := e.st.ManagerPrincipal(context.Background(), core.CatalogProject, u)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tx.Rollback(ctx)
-	for _, q := range []string{
-		`UPDATE projects SET version = version + 1 WHERE id = $1`,
-		`INSERT INTO changesets (project, version, author, channel, message, record_ids)
-			SELECT $1, version, 'test-seed', 'api', 'seed', ARRAY[$2] FROM projects WHERE id = $1`,
-		`INSERT INTO record_revisions (project, record_id, revision, version, body, human_state, sha256)
-			SELECT v.project, v.record_id, v.revision + 1, p.version, replace(replace(v.body, $3, $4), $5, $6), '',
-				encode(sha256(convert_to(replace(replace(v.body, $3, $4), $5, $6), 'UTF8')), 'hex')
-			FROM record_revisions v JOIN records r ON r.project = v.project AND r.id = v.record_id AND r.current_revision = v.revision
-			JOIN projects p ON p.id = v.project WHERE v.project = $1 AND v.record_id = $2`,
-		`UPDATE records SET current_revision = current_revision + 1 WHERE project = $1 AND id = $2`,
-		`UPDATE derived d SET version = p.version, body = replace(replace(d.body, $3, $4), $5, $6), state = $7
-			FROM projects p WHERE p.id = d.project AND d.project = $1 AND d.record_id = $2`,
-	} {
-		args := []any{core.CatalogProject, id, from[0], to[0], from[1], to[1], state}
-		if _, err := tx.Exec(ctx, q, args[:maxArg(q)]...); err != nil {
-			t.Fatalf("%v\n%s", err, q)
-		}
-	}
-	if err := tx.Commit(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if d, err := e.st.GetRecord(ctx, core.CatalogProject, id, 0); err != nil || !strings.Contains(d.Body, "| 状態 | "+state+" |") || !strings.Contains(d.Body, "| 範囲 | "+scope+" |") {
-		t.Fatalf("%s を置けない: %v\n%s", name, err, d.Body)
-	}
-	return id
+	return store.WriteMeta{Who: who, Channel: "api"}
 }
 
-// 門に当たる変更のすべてを、token は REST でも MCP でも 403 human_required で断り、版も本文も変えない。門に当たらない本文の直しは通る。
+// agentToken は grant した人を代理する、書ける token。
+func (e *routesEnv) agentToken(t *testing.T) string {
+	t.Helper()
+	e.human(t)
+	v, err := e.st.CreateAgentToken(context.Background(), core.CatalogProject, "someone/codex", "write", 0, "codex", store.User{Forge: "github", ID: 42})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+// seedTool は人の主体で、門に当たる状態と範囲の道具も置く。
+func (e *routesEnv) seedTool(t *testing.T, name, state, scope string) string {
+	t.Helper()
+	res, err := e.st.CreateRecord(context.Background(), core.CatalogProject, e.human(t), store.RecordInput{Kind: "tool", Slug: name, Body: catalogTool(name, state, scope)})
+	if err != nil {
+		t.Fatalf("%s を置けない: %v", name, err)
+	}
+	return res.Created["tool"]
+}
+
+// 門に当たる変更のすべてを、素の token も代理の token も REST でも MCP でも 403 human_required で断り、版も本文も変えない。門に当たらない本文の直しは通る。
 func TestCatalogGateTableViaAPI(t *testing.T) {
 	limited := "プロジェクト限定: issuehub"
-	for _, via := range []string{"rest", "mcp"} {
-		t.Run(via, func(t *testing.T) {
+	for _, run := range [][2]string{{"rest", "素の token"}, {"mcp", "素の token"}, {"rest", "代理の token"}, {"mcp", "代理の token"}} {
+		via := run[0]
+		t.Run(via+" "+run[1], func(t *testing.T) {
 			e := newRoutes(t, store.ProjectSpec{ID: "sample"})
 			ctx := context.Background()
 			if err := e.st.CreateProject(ctx, store.ProjectSpec{ID: core.CatalogProject}); err != nil {
 				t.Fatal(err)
 			}
 			w := e.token(t, core.CatalogProject, "write")
+			if run[1] == "代理の token" {
+				w = e.agentToken(t)
+			}
 			doc := func(id string) string {
 				d, err := e.st.GetRecord(ctx, core.CatalogProject, id, 0)
 				if err != nil {
@@ -321,7 +314,7 @@ func TestCatalogGateTableViaAPI(t *testing.T) {
 				if c.create {
 					change = map[string]any{"op": "create", "kind": "tool", "body": catalogTool(c.name, c.state, c.scope)}
 				} else {
-					id = e.seedTool(t, via, w, c.name, c.state, c.scope)
+					id = e.seedTool(t, c.name, c.state, c.scope)
 					was = doc(id)
 					if c.drop {
 						change = map[string]any{"op": "delete", "id": id}
@@ -337,6 +330,12 @@ func TestCatalogGateTableViaAPI(t *testing.T) {
 				if r.status != 403 || r.code != "human_required" {
 					t.Errorf("%s = %+v, want 403 human_required", c.name, r)
 				}
+				if c.create {
+					body := change["body"]
+					if r := e.createVia(t, via, w, core.CatalogProject, map[string]any{"kind": "tool", "slug": c.name, "body": body}); r.status != 403 || r.code != "human_required" {
+						t.Errorf("%s (記録の作成) = %+v, want 403 human_required", c.name, r)
+					}
+				}
 				if v := e.version(t, core.CatalogProject); v != p.Version {
 					t.Errorf("%s: 断った後の版 %d → %d", c.name, p.Version, v)
 				}
@@ -350,7 +349,7 @@ func TestCatalogGateTableViaAPI(t *testing.T) {
 				{"edit-limited-candidate", core.ToolCandidate, limited},
 				{"edit-limited-trial", core.ToolTrial, limited},
 			} {
-				id := e.seedTool(t, via, w, c.name, c.state, c.scope)
+				id := e.seedTool(t, c.name, c.state, c.scope)
 				p, err := e.st.GetProject(ctx, core.CatalogProject)
 				if err != nil {
 					t.Fatal(err)
@@ -365,17 +364,6 @@ func TestCatalogGateTableViaAPI(t *testing.T) {
 			}
 		})
 	}
-}
-
-// maxArg は SQL の中のいちばん大きい $n。
-func maxArg(q string) int {
-	n := 0
-	for i := 1; i <= 9; i++ {
-		if strings.Contains(q, "$"+strconv.Itoa(i)) {
-			n = i
-		}
-	}
-	return n
 }
 
 func renderFile(f core.ToolFile) string {

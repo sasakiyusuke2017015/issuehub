@@ -238,37 +238,51 @@ func (d *catalogDoc) sectionText(name string) string {
 	return strings.Trim(strings.Join(d.lines[s.start:s.end], "\n"), "\n")
 }
 
-// rows は節の最初の表 (フェンスの外) の本文の行。見出しの行が want と違えば ok = false。
-func (d *catalogDoc) rows(name string, want []string) ([][]string, bool) {
+// table は節の最初の表 (フェンスの外の連続した `|` の行) の見出しの行と、最後の行の次。無ければ head = -1。
+func (d *catalogDoc) table(s *catalogSection) (head, end int) {
+	head = -1
+	for i := s.start; i < s.end; i++ {
+		row := d.marks[i] == FenceNone && startsWithPipe(d.lines[i])
+		switch {
+		case row && head < 0:
+			head = i
+		case !row && head >= 0:
+			return head, i
+		}
+	}
+	return head, s.end
+}
+
+// rowLines は節の最初の表の本文の行の添字 (仕切りの行を除く)。見出しの行が want と違えば ok = false。
+func (d *catalogDoc) rowLines(name string, want []string) (at []int, ok bool) {
 	s := d.section(name)
 	if s == nil {
 		return nil, true
 	}
-	var out [][]string
-	headed := false
-	for i := s.start; i < s.end; i++ {
-		l := d.lines[i]
-		if d.marks[i] != FenceNone || !startsWithPipe(l) {
-			if headed {
-				break
-			}
-			continue
-		}
-		if !headed {
-			got := splitTableRow(l)
-			if strings.Join(got, "|") != strings.Join(want, "|") {
-				d.bad("## %s の表の見出しは | %s |", name, strings.Join(want, " | "))
-				return nil, false
-			}
-			headed = true
-			continue
-		}
-		if isSeparatorRow(l) {
-			continue
-		}
-		out = append(out, splitTableRow(l))
+	head, end := d.table(s)
+	if head < 0 {
+		return nil, true
 	}
-	return out, true
+	if strings.Join(splitTableRow(d.lines[head]), "|") != strings.Join(want, "|") {
+		d.bad("## %s の表の見出しは | %s |", name, strings.Join(want, " | "))
+		return nil, false
+	}
+	for i := head + 1; i < end; i++ {
+		if !isSeparatorRow(d.lines[i]) {
+			at = append(at, i)
+		}
+	}
+	return at, true
+}
+
+// rows は節の最初の表の本文の行のセル。
+func (d *catalogDoc) rows(name string, want []string) ([][]string, bool) {
+	at, ok := d.rowLines(name, want)
+	var out [][]string
+	for _, i := range at {
+		out = append(out, splitTableRow(d.lines[i]))
+	}
+	return out, ok
 }
 
 // ── 道具 ──

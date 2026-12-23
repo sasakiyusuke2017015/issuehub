@@ -183,12 +183,12 @@ func TestCatalogCreateAndDerive(t *testing.T) {
 	if _, err := update(s, who, tool, next, base, gen); err != nil {
 		t.Fatal(err)
 	}
-	pins, err := s.ToolPins(ctx, core.CatalogProject, tool)
+	doc, err := s.GetRecordPins(ctx, core.CatalogProject, tool, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(pins) != 1 || pins[0] != (ToolPin{Kit: kit, Revision: 1, Latest: 2, Lag: 1}) {
-		t.Errorf("版の遅れ = %+v", pins)
+	if len(doc.Pins) != 1 || doc.Pins[0] != (Pin{Kit: kit, Revision: 1, Latest: 2, Lag: 1}) {
+		t.Errorf("版の遅れ = %+v", doc.Pins)
 	}
 }
 
@@ -457,9 +457,9 @@ func TestCatalogKitStates(t *testing.T) {
 	step(who, tool, text("一言。", "二言。"))
 	old := create(t, s, who, "kit", kdoc("", "issuehub", "", krow(tool, 1)))
 	step(human, tool, text("| 状態 | 試用 |", "| 状態 | 採用 |"))
-	pins, err := s.ToolPins(ctx, core.CatalogProject, tool)
-	if err != nil || len(pins) != 1 || pins[0].Lag != 2 {
-		t.Fatalf("前の改訂を固定した構成がある道具を採用にした後の版の遅れ = %+v %v", pins, err)
+	doc, err := s.GetRecordPins(ctx, core.CatalogProject, tool, 0)
+	if err != nil || len(doc.Pins) != 1 || doc.Pins[0].Lag != 2 {
+		t.Fatalf("前の改訂を固定した構成がある道具を採用にした後の版の遅れ = %+v %v", doc.Pins, err)
 	}
 	base, gen := readBase(t, s)
 	_, err = s.Submit(ctx, core.CatalogProject, meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: "kit", Body: str(kdoc("", "other", "", krow(tool, 2)))}}})
