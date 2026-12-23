@@ -24,12 +24,12 @@
 - 手順と観点は /home/sdt_op/issuehub-agent-catalog/.claude/commands/issue-code-review.md に従う（Gitea・develop・pnpm verify の記述は、このリポジトリ（GitHub・main・Go）に読み替える。test-history-audit のスクリプトはこのリポジトリに無いので、足したテストが消したものを否定で固定していないかは目で見る）
 - 対象版: d187918aad38e90066d499a8b24aea144e42897c（コードを最後に変えた commit）。読む前に git -C /home/sdt_op/issuehub-agent-catalog rev-parse HEAD が de8bc2e563d935637810b67f71bd9fd8588630f3 であることを確かめる（その後に commit された記録だけの版。違えば読まずにその旨だけを返す）。d187918a から de8bc2e5 までの差は outputs/ の記録だけ
 - 差分: git -C /home/sdt_op/issuehub-agent-catalog diff 68118fd8c96b79bd987f8d2af92bb624d2cdbaaf d187918aad38e90066d499a8b24aea144e42897c -- . :(exclude)outputs （main からのコードの差は d187918a の 1 commit だけ。ほかの commit は outputs/ の記録）
-- Plan: outputs/plans/P-0005-agent-catalog.md の実装計画の「1. PR 1a」（範囲と自動テストの列挙）と、設計の「道具の持ち方」「人の門」「人が読んだ版を照らす操作」の「汎用の書く口も版と世代を必須にする」「表（migration）」。PR 1a の実装の書き方として決めた 2 件は outputs/issues/I-new-catalog-review27-nice.md の「## 決定」（base_required は書き込みの 2 の中で権限の確かめ直しの後・世代の照らしの前に変更の種類で判定する。人の主体は store の外から作れない値で、確かめ直しで token を引かない）
+- Plan: outputs/plans/P-0005-agent-catalog.md の実装計画の「1. PR 1a」（範囲と自動テストの列挙）と、設計の「道具の持ち方」「人の門」「人が読んだ版を照らす操作」の「汎用の書く口も版と世代を必須にする」「表（migration）」。PR 1a の実装の書き方として決めた 2 件は outputs/issues/I-0205-catalog-review27-nice.md の「## 決定」（base_required は書き込みの 2 の中で権限の確かめ直しの後・世代の照らしの前に変更の種類で判定する。人の主体は store の外から作れない値で、確かめ直しで token を引かない）
 - PR 1b（主体の列・tokens create --for --agent・users grant と revoke・--as・操作の口 tool-state など・コマンド tools と kits）は範囲の外。PR 1a に無いことは指摘しない
-- これまでのレビュー: Claude Code のコードレビュー outputs/reviews/R-new6-agent-catalog-pr1a-code-review.md（APPROVE・BLOCKER 0・NICE-TO-HAVE 7）。N1〜N7 は outputs/issues/I-new-catalog-pr1a-review-nice.md に起票し、PR 1a のマージの前に決める。同じ指摘を BLOCKER として出すのは、要件未達か実害があるときだけ
+- これまでのレビュー: Claude Code のコードレビュー outputs/reviews/R-0323-agent-catalog-pr1a-code-review.md（APPROVE・BLOCKER 0・NICE-TO-HAVE 7）。N1〜N7 は outputs/issues/I-0209-catalog-pr1a-review-nice.md に起票し、PR 1a のマージの前に決める。同じ指摘を BLOCKER として出すのは、要件未達か実害があるときだけ
 - 実装者が流した検査: go build ./...・go vet ./...・go test ./...（DB を使う試験を含め、ISSUEHUB_TEST_DATABASE_URL を付けて流した）が緑。DB を使う試験は流さなくてよい（使い捨ての DB のコンテナはほかの作業と共有している）
 - とくに見てほしいこと: 1. 人の門の抜け道（作成・削除・状態と範囲の変化・採用の道具の中身・REST と MCP の submit_changeset と records push と記録の作成の口と操作の口のどれからも同じ判定を通るか）と、人の主体が API・MCP・コマンドから作れないこと 2. base_required の位置と返す順（Plan の base_required → generation_required と generation_mismatch → base_conflict → 人の門） 3. 構成の検査（在る道具と改訂・値・廃止・範囲・採用の前の改訂への固定は足す行と改訂を変える行だけ・パスと登録の重なり・構成が入れている道具の削除）と、採用になった改訂のたどり方 4. 入れ先のパスの検査とフェンスの読み 5. migration 0004 の既存データへの影響と制約名 6. 置き場 tools/ と kits/ と export --legacy 7. Plan の PR 1a の自動テストの列挙のうち、テストの無いもの
-- 保存先: /home/sdt_op/issuehub-agent-catalog/outputs/reviews/R-new7-agent-catalog-pr1a-code-review.md（このファイル。ヘッダの作成日時を今の JST に書き換え、この依頼の節の後ろに outputs/reviews/_template.md の残りの節を足す。系譜とヘッダのほかの欄と依頼の節は変えない。仮の名前のまま、番号は振らない）
+- 保存先: /home/sdt_op/issuehub-agent-catalog/outputs/reviews/R-0324-agent-catalog-pr1a-code-review.md（このファイル。ヘッダの作成日時を今の JST に書き換え、この依頼の節の後ろに outputs/reviews/_template.md の残りの節を足す。系譜とヘッダのほかの欄と依頼の節は変えない。仮の名前のまま、番号は振らない）
 - 書いてよいのは保存先のこのファイルだけ。ほかのファイルを変更・作成・削除しない。git の commit・push をしない。git の書き込みをしない。pnpm issueflow sync・assign を流さない。ネットワークに出ない
 - 終わったら保存先の末尾に verdict の行があることを確かめ、返答には verdict と指摘の一覧（ラベル付き・1 行ずつ）を書く
 
@@ -65,7 +65,7 @@
 
 ## Plan レビュー
 
-- PR 1a の実装範囲と自動テスト、道具の持ち方、人の門、汎用の書き込みで照らす版と世代、migration を照合した。対象とした実装上の決定は `base_required` の段と人の主体の確かめ直し。 [P-0005](../plans/P-0005-agent-catalog.md#実装計画)・[実装前の決定](../issues/I-new-catalog-review27-nice.md#決定)
+- PR 1a の実装範囲と自動テスト、道具の持ち方、人の門、汎用の書き込みで照らす版と世代、migration を照合した。対象とした実装上の決定は `base_required` の段と人の主体の確かめ直し。 [P-0005](../plans/P-0005-agent-catalog.md#実装計画)・[実装前の決定](../issues/I-0205-catalog-review27-nice.md#決定)
 
 ## 実装レビュー
 
@@ -78,7 +78,7 @@
 ## 運用 / インフラ影響
 
 - 0004 が置き換える `number_counters_prefix_check` と `records_kind_check` は 0001 の列 CHECK の既定名に対応する。既存プロジェクトには T・K のカウンターを `next = 1` で追加し、既存の種類の行は追加のプロジェクト制約を満たす。導出表は記録への外部キーで cascade し、既存の `tools` を先に作る migration 試験がある。 [0001](../../migrations/0001_records.sql#L19)・[0004](../../migrations/0004_catalog.sql)・[migration の試験](../../internal/store/catalog_test.go#L218)
-- 通常の checkout と export は T・K に `tools/`・`kits/` を使う。legacy の出力からは両方のファイルが除かれる。返却目録に残るため件数に含まれる点は前回 N1 の起票に記録済み。 [置き場](../../core/lineage.go#L15)・[legacy の除外](../../internal/store/export.go#L152)・[既存の起票](../issues/I-new-catalog-pr1a-review-nice.md)
+- 通常の checkout と export は T・K に `tools/`・`kits/` を使う。legacy の出力からは両方のファイルが除かれる。返却目録に残るため件数に含まれる点は前回 N1 の起票に記録済み。 [置き場](../../core/lineage.go#L15)・[legacy の除外](../../internal/store/export.go#L152)・[既存の起票](../issues/I-0209-catalog-pr1a-review-nice.md)
 
 ## 検証
 
@@ -91,7 +91,7 @@
 ## フォローアップ
 
 - [ ] B1〜B5 の修正を含むコード版で再レビューする。
-- [ ] N1・N2 と前回の起票について、実装者が取り込みか先送りかを決める。 [前回の起票](../issues/I-new-catalog-pr1a-review-nice.md)
+- [ ] N1・N2 と前回の起票について、実装者が取り込みか先送りかを決める。 [前回の起票](../issues/I-0209-catalog-pr1a-review-nice.md)
 
 NEEDS WORK
 
@@ -106,4 +106,4 @@ NEEDS WORK
 - NICE-TO-HAVE は 2 件とも取り込んだ
   - N1: `records push` などの通常の出力で、応答の `notices` を標準エラーに `知らせ: ` で出す（書き込みの応答の読み取りに `notices` を足した）。使っていない変数を足した push の試験で確かめる
   - N2: `drop` の試験は、変数と依存を持つ道具と値を持つ構成を作り、導出の表 5 本に行があることを確かめてから、drop の後に 0 行を確かめる
-- 前回の起票（I-new-catalog-pr1a-review-nice）のうち N1（`--legacy` の目録の記録とファイルからも T と K を除く）・N3・N4・N5 を取り込んだ。N2・N6・N7 は起票に残し、いつ決めるかを起票の対応に書いた
+- 前回の起票（I-0209）のうち N1（`--legacy` の目録の記録とファイルからも T と K を除く）・N3・N4・N5 を取り込んだ。N2・N6・N7 は起票に残し、いつ決めるかを起票の対応に書いた

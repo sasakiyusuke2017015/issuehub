@@ -1,4 +1,4 @@
-# Review: 道具の棚（P-0005）の計画レビュー（Claude Code・R-new-agent-catalog-plan-review の取り込みの後）
+# Review: 道具の棚（P-0005）の計画レビュー（Claude Code・R-0318 の取り込みの後）
 
 | 項目 | 値 |
 |---|---|
@@ -23,7 +23,7 @@
 | 最終判定 | APPROVE | 対象版は `8c5b8fe2`。前の回の B1・B2・N1〜N3 は本文で直っていて、D115・D116 の取り込みとも食い違わない。PR 1a の試験は main の今の口（`submit_changeset` の REST と MCP・`records checkout|push`・`projects export`）で流せる形になった。残ったのは文の食い違い 1 件と、書き足すとよい所 1 件（どちらも NICE-TO-HAVE） |
 | Plan 判定 | APPROVE | BLOCKER 0 件・NICE-TO-HAVE 2 件 |
 | 実装判定 | N/A | 計画レビュー |
-| 記録整理 | OK | 判断ログの 2026-12-23 の取り込みの行、進捗表（計画の行に Claude Code 27 を足した・PR 1a と PR 1b の内容）、系譜のレビュー行、I-new-catalog-restore-generation-test の追記を照らした |
+| 記録整理 | OK | 判断ログの 2026-12-23 の取り込みの行、進捗表（計画の行に Claude Code 27 を足した・PR 1a と PR 1b の内容）、系譜のレビュー行、I-0204 の追記を照らした |
 
 ## 指摘事項
 
@@ -34,7 +34,7 @@
 
 ## 妥当性レビュー
 
-`git log --oneline 5296b200..8c5b8fe -- outputs/plans/P-0005-agent-catalog.md` のうち、本文を変えたのは `f88ad8a`（D115・D116）と `8c5b8fe`（前の回の取り込み）だけ。`git diff f88ad8a 8c5b8fe` の Plan の差分は 9 か所で、系譜のレビュー行、MCP の `update_row` の 1 文、`base_required` の 1 文、PR 1a の範囲・汎用の書く口の段・人の門の段、PR 1b の範囲・世代の段・人の門の段、判断ログの 1 行、進捗表の 3 行にある。I-new-catalog-restore-generation-test の 1 行の追記もある。
+`git log --oneline 5296b200..8c5b8fe -- outputs/plans/P-0005-agent-catalog.md` のうち、本文を変えたのは `f88ad8a`（D115・D116）と `8c5b8fe`（前の回の取り込み）だけ。`git diff f88ad8a 8c5b8fe` の Plan の差分は 9 か所で、系譜のレビュー行、MCP の `update_row` の 1 文、`base_required` の 1 文、PR 1a の範囲・汎用の書く口の段・人の門の段、PR 1b の範囲・世代の段・人の門の段、判断ログの 1 行、進捗表の 3 行にある。I-0204 の 1 行の追記もある。
 
 ### 前の回の指摘が直っているか
 
@@ -43,7 +43,7 @@
 | B1（`records push` で流せない試験） | `base_required`・`generation_required`・削除・作成の組を REST と MCP の `submit_changeset` だけで試すことにした。`records push` は、前の世代で取り出したものの 409 と、ヘッダの `状態`・`範囲` を書き換えたときの 403 の 2 つに書き分けた（L441・L443）。PR 1b の代理の token の 403 も同じ形にした（L447） | main の `cmdRecordsPush` は、控えの版の最小を `Base` に、控えの世代を `BaseGeneration` にいつも付ける。送る変更は `update` だけで、ファイルが無ければ「消すのは records push ではできない」で止まる。直した後の `records push` の組は、どれもこの口で送れる。前の世代の組は、`drop` の後に書ける token を作り直せば、`writeTx` の世代の照らし（`baseGeneration != p.Generation`）で 409 になる。`records push` は kit でない置き場では送る前に世代を確かめないので、サーバまで届く。直った |
 | B2（T と K の置き場が PR 1a と PR 1b の境目で決まっていない） | 置き場 `tools/`・`kits/`（`records checkout|push` と `projects export` の両方）と「`--legacy` は T と K を書かない」を、試験ごと PR 1a に寄せた（L438・L441）。PR 1b の範囲と試験からは外し（L445・L449）、進捗表の 2 行も合わせた（L662・L663） | main では、書き出しの `recordPath`（`internal/store/store.go`）も、取り出しの `recordFilePath`（`cmd/issuehub/files.go`）も、`core.PrefixDirs` を引く。PR 1a で `PrefixDirs` に T と K を足せば、2 つの口が同時に `tools/`・`kits/` に揃う。`--legacy` は `ExportDir` の `legacy` の分岐で T と K を落とせる。取り込み（`internal/parity`）は置き場を `kindByDir` で決めるので、`PrefixDirs` に足しても issueflow の木の読み方は変わらない。直った。ただし、これは D116 の行（L654）が PR 1b に置いた「`export` の T と K」を PR 1a に動かす直しでもある。判断ログの取り込みの行（L655）は「D116 の境目の直し」と書いている。人の決定の中身を動かしたことは、Codex の計画レビューに出すときの人への報告に 1 行入れておくとよい（指摘にはしない。境目の考え方（記録の種類に付くものは 1a）は変えていない） |
 | N1（`baseGeneration` だけの要求の順） | 422 `base_required` を返し、判定を世代の照らしより先に置くと書いた（L396）。PR 1a の試験に足した（L441） | 順と試験は D115 の 9 の順に合う。ただし、L395 の「書き込みの検査の中で」と食い違う（今回の N1） |
-| N2（`drop` で token と `grant` が消える） | PR 1a は token を（L441）、PR 1b は token と `grant` を（L446）作り直すと書いた。I-new-catalog-restore-generation-test に、戻した DB の token と `grant` の前提を書くと足した | main の `api_tokens` と `user_grants` は、どちらも `projects` から `ON DELETE CASCADE`。直った |
+| N2（`drop` で token と `grant` が消える） | PR 1a は token を（L441）、PR 1b は token と `grant` を（L446）作り直すと書いた。I-0204 に、戻した DB の token と `grant` の前提を書くと足した | main の `api_tokens` と `user_grants` は、どちらも `projects` から `ON DELETE CASCADE`。直った |
 | N3（`update_row` の答え） | 「P-0001 のまま断る。今の main は `row` が記録の種類で断り 422」にした（L388） | main の `wantKind` は 422（`invalid`）を返す。直った |
 
 ### D115・D116 が本文に食い違いなく入っているか
@@ -69,7 +69,7 @@
 ## 検証 (この Review 自体の)
 
 - [x] `git -C /home/sdt_op/issuehub-agent-catalog rev-parse HEAD` が `8c5b8fe2ccc1dc5fa6b0586aac36f62e83476da0` であることを確かめた
-- [x] `git diff f88ad8a 8c5b8fe`（Plan・I-new-catalog-restore-generation-test）を word-diff で読み、前の回の「対応」と判断ログの 2026-12-23 の行に照らした
+- [x] `git diff f88ad8a 8c5b8fe`（Plan・I-0204）を word-diff で読み、前の回の「対応」と判断ログの 2026-12-23 の行に照らした
 - [x] 対象 Plan の設計の節（L128〜L432）・実装計画（L433〜L469）・リスク表・判断ログの 2026-12-23 の 3 行・進捗表を読んだ
 - [x] main の口を読んだ: `cmd/issuehub/files.go`（`cmdRecordsCheckout`・`recordFilePath`・`cmdRecordsPush`）、`internal/store/write.go`（`write`・`writeTx` の照らしの順）、`internal/store/export.go`（`snapshot`・`ExportDir` の `legacy`）、`internal/store/store.go`（`recordPath`）、`internal/store/admin.go`（`Principal`・`recheck`）、`internal/store/ops.go`（`wantKind`）、`internal/api/mcp.go`（`base`・`baseGeneration`）、`internal/parity/parity.go`（`kindByDir` と `PrefixDirs`）、`core/lineage.go`（`PrefixDirs`）、`migrations/0001_records.sql`・`0002_writes.sql`
 - [x] P-0001 の「書き込み」の 1〜7 の段を読み、「検査」が 6 の段であることを確かめた
@@ -84,4 +84,4 @@ verdict: APPROVE
 
 ## 対応
 
-2026-12-23 Claude Code（取り込む側）: N1・N2 は見送り、I-new-catalog-review27-nice に起票した（APPROVE の後に本文を変えると計画レビューを取り直すため。返す答えと試験は Plan が決めていて、安全は崩れない）。PR 1a に着手する前に決める。B2 の直しで `projects export` の T と K が PR 1b から PR 1a に動いたことは、Codex の計画レビューの依頼と人への報告に書く。
+2026-12-23 Claude Code（取り込む側）: N1・N2 は見送り、I-0205 に起票した（APPROVE の後に本文を変えると計画レビューを取り直すため。返す答えと試験は Plan が決めていて、安全は崩れない）。PR 1a に着手する前に決める。B2 の直しで `projects export` の T と K が PR 1b から PR 1a に動いたことは、Codex の計画レビューの依頼と人への報告に書く。

@@ -63,10 +63,10 @@ worktree は `/home/sdt_op/issuehub-agent-catalog`、対象は 0f4a35d。
   - 構成の検査は、改訂ごとに `ParseTool` で読み直し、`registrationsOverlap` → `sameJSON` を通る。そのため書く経路でも正規の形で比べられる。
   - 途中のディレクトリの場合では、`PathsOverlap` が `commands` と `Commands` を `EqualFold` で重なりとする。
   - 試験の結果は `/integration-verify` で見届ける必要がある。
-- `git status --short` は、レビューの前からあった未追跡の `outputs/reviews/R-new10-agent-catalog-pr1a-code-review.md` だけで、このレビューは何も変えていない。scratchpad の写しは `/tmp/claude-1000/s/142012315369/scratchpad/old-d9648ed` と `/tmp/claude-1000/s/142012315369/scratchpad/old-5abb9b2` に残っている。リポジトリの外なので、消さずに置いている。
+- `git status --short` は、レビューの前からあった未追跡の `outputs/reviews/R-0327-agent-catalog-pr1a-code-review.md` だけで、このレビューは何も変えていない。scratchpad の写しは `/tmp/claude-1000/s/142012315369/scratchpad/old-d9648ed` と `/tmp/claude-1000/s/142012315369/scratchpad/old-5abb9b2` に残っている。リポジトリの外なので、消さずに置いている。
 
 APPROVE
 
 ## 対応
 
-- 2026-12-23 実装者（Claude Code）: BLOCKER なし。NICE-TO-HAVE 2 件（長い先頭の 0 と長い小数部の試験・`addDecimal` の前提のコメント）は対象版を動かさずに Codex の 3 回目へ進むため、I-new-catalog-pr1a-review3-nice に起票した
+- 2026-12-23 実装者（Claude Code）: BLOCKER なし。NICE-TO-HAVE 2 件（長い先頭の 0 と長い小数部の試験・`addDecimal` の前提のコメント）は対象版を動かさずに Codex の 3 回目へ進むため、I-0211 に起票した

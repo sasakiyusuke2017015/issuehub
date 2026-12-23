@@ -1,4 +1,4 @@
-# I-new-catalog-review29-nice: 道具の棚の Plan の細部 2 件（tool-delete を base_required の除外の列挙に足す・tools_project_only を記録を引く前に判定する）を PR 1b の前に決める
+# I-0206: 道具の棚の Plan の細部 2 件（tool-delete を base_required の除外の列挙に足す・tools_project_only を記録を引く前に判定する）を PR 1b の前に決める
 
 | 項目 | 値 |
 |---|---|
@@ -10,7 +10,7 @@
 
 | 関係 | 相手 | 備考 |
 |---|---|---|
-| 派生元 | P-0005 | Claude Code の計画レビュー（R-new4-agent-catalog-plan-review・APPROVE）の NICE-TO-HAVE N1・N2。APPROVE の後に本文を変えると計画レビューを取り直すので、本文を直さずに起票した |
+| 派生元 | P-0005 | Claude Code の計画レビュー（R-0321・APPROVE）の NICE-TO-HAVE N1・N2。APPROVE の後に本文を変えると計画レビューを取り直すので、本文を直さずに起票した |
 
 P-0005 の次の 2 件を、PR 1b に着手する前に決めて Plan に書く（Plan を直したら計画レビューを取り直す）。
 

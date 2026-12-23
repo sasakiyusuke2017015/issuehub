@@ -1,4 +1,4 @@
-# I-new-catalog-restore-generation-test: 道具の棚の世代の試験を、P-0004 の PR 6 の後に backups restore でも流す
+# I-0204: 道具の棚の世代の試験を、P-0004 の PR 6 の後に backups restore でも流す
 
 | 項目 | 値 |
 |---|---|

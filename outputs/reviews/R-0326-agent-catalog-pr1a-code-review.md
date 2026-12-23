@@ -18,7 +18,7 @@
 ## 依頼
 
 ```text
-コードレビューの再レビューをしてください（P-0005 の PR 1a。実装は Claude Code。前回の Codex のコードレビュー outputs/reviews/R-new7-agent-catalog-pr1a-code-review.md は NEEDS WORK（BLOCKER 5・NICE-TO-HAVE 2）。マージ前の最後の APPROVE は実装者と別の製品が出すので、このレビューがそれに当たる）。
+コードレビューの再レビューをしてください（P-0005 の PR 1a。実装は Claude Code。前回の Codex のコードレビュー outputs/reviews/R-0324-agent-catalog-pr1a-code-review.md は NEEDS WORK（BLOCKER 5・NICE-TO-HAVE 2）。マージ前の最後の APPROVE は実装者と別の製品が出すので、このレビューがそれに当たる）。
 
 - 作業ディレクトリ: /home/sdt_op/issuehub-agent-catalog（git worktree・ブランチ feature/agent-catalog-pr-1a）。/home/sdt_op/issuehub（本体）と /home/sdt_op/ai_edu は読むだけ
 - 手順と観点は /home/sdt_op/issuehub-agent-catalog/.claude/commands/issue-code-review.md に従う（Gitea・develop・pnpm verify の記述は、このリポジトリ（GitHub・main・Go）に読み替える。test-history-audit のスクリプトはこのリポジトリに無いので、足したテストが消したものを否定で固定していないかは目で見る）
@@ -32,11 +32,11 @@
   4. B4: 親子・最後の名前の大文字小文字・途中のディレクトリの大文字小文字を、同じパックと構成のそれぞれで分けて試すこと（中核と store）
   5. B5: CLI の K の push と読み直し、前の世代の控えの push の 409 generation_mismatch、store の作り直しの試験で作り直した側の本文・改訂・構成が残ること
   6. 前回の NICE-TO-HAVE N1（通常の出力の notices）と N2（drop の試験の事前の行）
-- Plan: outputs/plans/P-0005-agent-catalog.md の実装計画の「1. PR 1a」（範囲と自動テストの列挙）と、設計の「道具の持ち方」「人の門」「人が読んだ版を照らす操作」の「汎用の書く口も版と世代を必須にする」「表（migration）」。PR 1a の実装の書き方として決めた 2 件は outputs/issues/I-new-catalog-review27-nice.md の「## 決定」
+- Plan: outputs/plans/P-0005-agent-catalog.md の実装計画の「1. PR 1a」（範囲と自動テストの列挙）と、設計の「道具の持ち方」「人の門」「人が読んだ版を照らす操作」の「汎用の書く口も版と世代を必須にする」「表（migration）」。PR 1a の実装の書き方として決めた 2 件は outputs/issues/I-0205-catalog-review27-nice.md の「## 決定」
 - PR 1b（主体の列・tokens create --for --agent・users grant と revoke・--as・操作の口 tool-state など・コマンド tools と kits）は範囲の外。PR 1a に無いことは指摘しない
-- これまでのレビュー: Claude Code のコードレビュー outputs/reviews/R-new6-agent-catalog-pr1a-code-review.md（d187918a・APPROVE）と outputs/reviews/R-new8-agent-catalog-pr1a-code-review.md（d9648edb・APPROVE・NICE-TO-HAVE 4）。R-new6 の N1・N3・N4・N5 は取り込み済みで、N2・N6・N7 は outputs/issues/I-new-catalog-pr1a-review-nice.md に、R-new8 の N1〜N4 は outputs/issues/I-new-catalog-pr1a-review2-nice.md に、いつ決めるかを付けて起票した。同じ指摘を BLOCKER として出すのは、要件未達か実害があるときだけ
+- これまでのレビュー: Claude Code のコードレビュー outputs/reviews/R-0323-agent-catalog-pr1a-code-review.md（d187918a・APPROVE）と outputs/reviews/R-0325-agent-catalog-pr1a-code-review.md（d9648edb・APPROVE・NICE-TO-HAVE 4）。R-new6 の N1・N3・N4・N5 は取り込み済みで、N2・N6・N7 は outputs/issues/I-0209-catalog-pr1a-review-nice.md に、R-new8 の N1〜N4 は outputs/issues/I-0210-catalog-pr1a-review2-nice.md に、いつ決めるかを付けて起票した。同じ指摘を BLOCKER として出すのは、要件未達か実害があるときだけ
 - 実装者が流した検査: go build ./...・go vet ./...・gofmt -l .（出力なし）・go test ./...（DB を使う試験を含め、ISSUEHUB_TEST_DATABASE_URL を付けて d9648edb で流した）が緑。DB を使う試験は流さなくてよい（使い捨ての DB のコンテナはほかの作業と共有している）
-- 保存先: /home/sdt_op/issuehub-agent-catalog/outputs/reviews/R-new9-agent-catalog-pr1a-code-review.md（このファイル。ヘッダの作成日時を今の JST に書き換え、この依頼の節の後ろに outputs/reviews/_template.md の残りの節を足す。系譜とヘッダのほかの欄と依頼の節は変えない。仮の名前のまま、番号は振らない）
+- 保存先: /home/sdt_op/issuehub-agent-catalog/outputs/reviews/R-0326-agent-catalog-pr1a-code-review.md（このファイル。ヘッダの作成日時を今の JST に書き換え、この依頼の節の後ろに outputs/reviews/_template.md の残りの節を足す。系譜とヘッダのほかの欄と依頼の節は変えない。仮の名前のまま、番号は振らない）
 - 書いてよいのは保存先のこのファイルだけ。ほかのファイルを変更・作成・削除しない。git の commit・push をしない。git の書き込みをしない。pnpm issueflow sync・assign を流さない。ネットワークに出ない
 - 終わったら保存先の末尾に verdict の行があることを確かめ、返答には verdict と、B1〜B5 が閉じたかと、新しい指摘の一覧（ラベル付き・1 行ずつ）を書く
 
@@ -67,7 +67,7 @@
 
 ## Plan レビュー
 
-- PR 1a の範囲と自動テスト、道具の持ち方、人の門、汎用の書き込みで照らす版と世代、migration を対応する実装に照合した。 [P-0005](../plans/P-0005-agent-catalog.md#実装計画)・[実装上の決定](../issues/I-new-catalog-review27-nice.md#決定)
+- PR 1a の範囲と自動テスト、道具の持ち方、人の門、汎用の書き込みで照らす版と世代、migration を対応する実装に照合した。 [P-0005](../plans/P-0005-agent-catalog.md#実装計画)・[実装上の決定](../issues/I-0205-catalog-review27-nice.md#決定)
 
 ## 実装レビュー
 
@@ -102,7 +102,7 @@
 
 ## フォローアップ
 
-- [ ] B2 と B4 の修正版で再レビューする。 [前回の Codex レビュー](R-new7-agent-catalog-pr1a-code-review.md)・[Claude Code の指摘の起票](../issues/I-new-catalog-pr1a-review2-nice.md)
+- [ ] B2 と B4 の修正版で再レビューする。 [前回の Codex レビュー](R-0324-agent-catalog-pr1a-code-review.md)・[Claude Code の指摘の起票](../issues/I-0210-catalog-pr1a-review2-nice.md)
 
 NEEDS WORK
 

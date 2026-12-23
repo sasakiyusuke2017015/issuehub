@@ -91,4 +91,4 @@ APPROVE
 
 ## 対応
 
-- 2026-12-23 実装者（Claude Code）: BLOCKER なし。NICE-TO-HAVE N1〜N7 は対象版を動かさずに Codex のコードレビューへ進むため、この版では取り込まず I-new-catalog-pr1a-review-nice に起票した（PR 1a のマージの前に、Codex の指摘と一緒に取り込むか決める）
+- 2026-12-23 実装者（Claude Code）: BLOCKER なし。NICE-TO-HAVE N1〜N7 は対象版を動かさずに Codex のコードレビューへ進むため、この版では取り込まず I-0209 に起票した（PR 1a のマージの前に、Codex の指摘と一緒に取り込むか決める）
