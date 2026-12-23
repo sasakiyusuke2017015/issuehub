@@ -631,13 +631,13 @@ func TestCatalogRegistrationNumbersOnWrite(t *testing.T) {
 		return tdoc{name: name, typ: "hook", reg: "| PreToolUse | Bash | " + item + " |\n",
 			files: []core.ToolFile{{Path: ".claude/hooks/" + name + ".mjs", Body: name + "\n"}}}.String()
 	}
-	big := create(t, s, who, "tool", hook("big", `{"type":"command","command":"x","n":1e400}`))
-	if !strings.Contains(bodyOf(t, s, big), "1e400") {
-		t.Fatalf("大きな数の項目:\n%s", bodyOf(t, s, big))
+	huge := create(t, s, who, "tool", hook("huge", `{"type":"command","command":"x","n":1e400}`))
+	if !strings.Contains(bodyOf(t, s, huge), "1e400") {
+		t.Fatalf("大きな数の項目:\n%s", bodyOf(t, s, huge))
 	}
 	a := create(t, s, who, "tool", hook("a", `{"type":"command","command":"y","n":1e-5000000000000000000}`))
 	b := create(t, s, who, "tool", hook("b", `{"type":"command","command":"y","n":10e-5000000000000000001}`))
-	create(t, s, who, "kit", kdoc("", "issuehub", "", krow(big, 1), krow(a, 1)))
+	create(t, s, who, "kit", kdoc("", "issuehub", "", krow(huge, 1), krow(a, 1)))
 	before := version(t, s, core.CatalogProject)
 	_, err := s.Submit(ctx, core.CatalogProject, meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: "kit", Body: str(kdoc("", "issuehub", "", krow(a, 1), krow(b, 1)))}}})
 	wantDetail(t, "等しい極端に小さな数の項目", err, "登録が重なる")

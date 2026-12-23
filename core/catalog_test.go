@@ -1,9 +1,11 @@
 package core
 
 import (
+	"math/big"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // toolDoc は道具の文書。files は `## ファイル` の中身 (RenderToolFile で書いたもの)。
@@ -520,6 +522,53 @@ func TestToolFileNameEndingWithMark(t *testing.T) {
 	}
 }
 
+// 指数の長い数も、書かれた長さに比例する時間で正規にする (値も指数も展開しない)。
+func TestCanonicalNumberLongExponent(t *testing.T) {
+	const n = 1000000
+	ten := "1" + strings.Repeat("0", n) // 10^n
+	nines := strings.Repeat("9", n)     // 10^n - 1
+	cases := []struct{ a, b string }{
+		{"1e" + ten, "10e" + nines},
+		{"1e-" + nines, "10e-" + ten},
+		{"0.1e" + ten, "1e" + nines},
+	}
+	start := time.Now()
+	for _, c := range cases {
+		x, okX := canonicalNumber(c.a)
+		y, okY := canonicalNumber(c.b)
+		if !okX || !okY || x != y {
+			t.Errorf("同じ数の正規の形が違う (%d 桁の指数)", n)
+		}
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("指数 %d 桁の正規化に %v かかった", n, d)
+	}
+	for _, c := range []struct{ in, want string }{
+		{"1E+2", "1e2"}, {"-0.0e-5", "0"}, {"1.50e1", "15e0"}, {"0.001", "1e-3"}, {"1e007", "1e7"}, {"-1e-0", "-1e0"}, {"12.3400", "1234e-2"},
+		{"1e-999999999999999999", "1e-999999999999999999"}, {"10e-1000000000000000000", "1e-999999999999999999"},
+		{"100e9999999999999999999", "1e10000000000000000001"}, {"0.01e-9999999999999999999", "1e-10000000000000000001"},
+	} {
+		if got, ok := canonicalNumber(c.in); !ok || string(got) != c.want {
+			t.Errorf("canonicalNumber(%s) = %s %v, want %s", c.in, got, ok, c.want)
+		}
+	}
+}
+
+// addDecimal は任意の長さの整数との足し算と同じ (長さの境目の 18・19 桁と、繰り上がり・繰り下がりで桁が変わるもの)。
+func TestAddDecimal(t *testing.T) {
+	es := []string{"0", "-0", "7", "-7", "999999999999999999", "-999999999999999999", "1000000000000000000", "-1000000000000000000",
+		"9999999999999999999", "-9999999999999999999", "10000000000000000000", "-10000000000000000000", "0009999999999999999999", "123456789012345678901234567890"}
+	for _, e := range es {
+		for _, d := range []int{0, 1, -1, 2, -2, 15, -15, 1000, -1000, 5000000, -5000000} {
+			want, _ := new(big.Int).SetString(e, 10)
+			want.Add(want, big.NewInt(int64(d)))
+			if got := addDecimal(e, d); got != want.String() {
+				t.Errorf("addDecimal(%s, %d) = %s, want %s", e, d, got, want)
+			}
+		}
+	}
+}
+
 // 登録の項目の JSON は精度を落とさずに比べる。キーの並び・空白・同じ数の別の書き方だけが違うものは同じ。
 func TestRegistrationJSONNumbers(t *testing.T) {
 	reg := func(item string) string {
@@ -551,7 +600,9 @@ func TestRegistrationJSONNumbers(t *testing.T) {
 	for _, item := range []string{`{"type":"command","n":1e400}`, `{"type":"command","n":-1e-400}`} {
 		mustTool(t, toolSpec{typ: "hook", reg: reg(item), files: []ToolFile{{Path: ".claude/hooks/a.mjs", Body: "a\n"}}}.text())
 	}
-	wantToolError(t, "オブジェクトでない項目", toolSpec{typ: "hook", reg: reg(`[1e400]`), files: []ToolFile{{Path: ".claude/hooks/a.mjs", Body: "a\n"}}}.text(), "1 行の JSON のオブジェクト")
+	for _, item := range []string{`[1e400]`, `{"type":"command"}}`, `{"type":"command"}]`, `{"type":"command"} x`, `{"type":"command"}{}`} {
+		wantToolError(t, "オブジェクトでない項目 "+item, toolSpec{typ: "hook", reg: reg(item), files: []ToolFile{{Path: ".claude/hooks/a.mjs", Body: "a\n"}}}.text(), "1 行の JSON のオブジェクト")
+	}
 	for name, b := range map[string]string{
 		"キーの並びと空白": `{ "n": 1, "command": "x", "type": "command" }`,
 		"1.0":      `{"type":"command","command":"x","n":1.0}`,

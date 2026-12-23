@@ -3,7 +3,6 @@ package core
 import (
 	"encoding/json"
 	"fmt"
-	"math/big"
 	"reflect"
 	"regexp"
 	"sort"
@@ -433,18 +432,19 @@ func jsonObject(s string) bool {
 func sameJSON(a, b string) bool {
 	x, okA := exactJSON(a)
 	y, okB := exactJSON(b)
-	if !okA || !okB {
-		return a == b
-	}
-	return reflect.DeepEqual(x, y)
+	return okA && okB && reflect.DeepEqual(x, y)
 }
 
 // exactJSON は JSON を読み、数を正規の形に置き換えた値を返す (1・1.0・1e0 は同じ値になる)。
 func exactJSON(s string) (any, bool) {
+	// 全体の形を先に確かめる (Decoder は値の後ろの余りの `}`・`]` を見ない)
+	if !json.Valid([]byte(s)) {
+		return nil, false
+	}
 	dec := json.NewDecoder(strings.NewReader(s))
 	dec.UseNumber()
 	var v any
-	if dec.Decode(&v) != nil || dec.More() {
+	if dec.Decode(&v) != nil {
 		return nil, false
 	}
 	var walk func(v any) (any, bool)
@@ -479,32 +479,84 @@ func exactJSON(s string) (any, bool) {
 type jsonNumber string
 
 // canonicalNumber は JSON の数を「符号・先頭と末尾の 0 を除いた数字の並び・10 の指数」の形にする。値を展開せず、指数は
-// 書かれた桁数のまま任意の精度で足し引きするので、指数の大きな数 (1e100000000・1e-5000000000000000000) でも
-// 書かれた長さの分しか使わず、どの JSON の数も正規の形になる。
+// 10 進の文字列のまま足し引きするので、指数の長い数 (1e100000000・1e-5000000000000000000) でも書かれた長さに比例する
+// 時間で、どの JSON の数も正規の形になる。
 func canonicalNumber(s string) (jsonNumber, bool) {
 	sign := ""
 	if strings.HasPrefix(s, "-") {
 		sign, s = "-", s[1:]
 	}
-	mant, exp := s, new(big.Int)
+	mant, exp := s, "0"
 	if i := strings.IndexAny(s, "eE"); i >= 0 {
-		if _, ok := exp.SetString(strings.TrimPrefix(s[i+1:], "+"), 10); !ok {
-			return "", false
-		}
-		mant = s[:i]
+		mant, exp = s[:i], strings.TrimPrefix(s[i+1:], "+")
 	}
+	// shift は指数に足す量 (小数点の後ろの桁数を引き、末尾の 0 の数を足す)。仮数の長さ以下に収まる
+	shift := 0
 	digits := mant
 	if i := strings.IndexByte(mant, '.'); i >= 0 {
 		digits = mant[:i] + mant[i+1:]
-		exp.Sub(exp, big.NewInt(int64(len(mant)-i-1)))
+		shift -= len(mant) - i - 1
+	}
+	if !allDigits(digits) || !allDigits(strings.TrimPrefix(exp, "-")) || strings.TrimPrefix(exp, "-") == "" {
+		return "", false
 	}
 	digits = strings.TrimLeft(digits, "0")
 	if digits == "" {
 		return "0", true
 	}
 	trimmed := strings.TrimRight(digits, "0")
-	exp.Add(exp, big.NewInt(int64(len(digits)-len(trimmed))))
-	return jsonNumber(sign + trimmed + "e" + exp.String()), true
+	shift += len(digits) - len(trimmed)
+	return jsonNumber(sign + trimmed + "e" + addDecimal(exp, shift)), true
+}
+
+func allDigits(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// addDecimal は 10 進の整数の文字列 e (先頭に - があってよい) に小さな整数 d を足した、正規の 10 進の文字列 (先頭の 0 なし・
+// 0 に - を付けない)。e の長さに比例する時間で済む。
+func addDecimal(e string, d int) string {
+	neg := strings.HasPrefix(e, "-")
+	mag := strings.TrimLeft(strings.TrimPrefix(e, "-"), "0")
+	if len(mag) <= 18 {
+		v, _ := strconv.ParseInt("0"+mag, 10, 64)
+		if neg {
+			v = -v
+		}
+		return strconv.FormatInt(v+int64(d), 10)
+	}
+	// |e| >= 10^18 は |d| より大きいので、足しても符号は変わらない。絶対値に d (e が負なら -d) を足す
+	if neg {
+		d = -d
+	}
+	out := []byte(mag)
+	carry := d
+	for i := len(out) - 1; i >= 0 && carry != 0; i-- {
+		v := int(out[i]-'0') + carry%10
+		carry /= 10
+		if v < 0 {
+			v += 10
+			carry--
+		} else if v > 9 {
+			v -= 10
+			carry++
+		}
+		out[i] = byte('0' + v)
+	}
+	r := string(out)
+	if carry > 0 {
+		r = strconv.Itoa(carry) + r
+	}
+	r = strings.TrimLeft(r, "0")
+	if neg {
+		r = "-" + r
+	}
+	return r
 }
 
 // readToolFiles は `## ファイル` を読む: `### <パス>` ごとに、本文を `~` のフェンス 1 つで囲む。フェンスの外は見出しと空行だけ。
