@@ -116,6 +116,7 @@
 | レビュー | R-new7-agent-catalog-plan-review | 生成 |
 | レビュー | R-new7-agent-catalog-pr1b-code-review | 生成 |
 | レビュー | R-new8-agent-catalog-plan-review | 生成 |
+| レビュー | R-new8-agent-catalog-pr1b-code-review | 生成 |
 | レビュー | R-new9-agent-catalog-plan-review | 生成 |
 | 回収 | I-0002 | 生成 · F-0002 |
 
