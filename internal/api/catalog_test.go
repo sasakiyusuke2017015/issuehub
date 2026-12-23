@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -29,26 +30,47 @@ type catalogReply struct {
 	status  int
 	code    string
 	created map[string]any
+	details string
 }
 
 // submitVia は変更のまとまりを REST か MCP の submit_changeset で送る。
 func (e *routesEnv) submitVia(t *testing.T, via, token, project string, payload map[string]any) catalogReply {
 	t.Helper()
 	if via == "mcp" {
-		args := map[string]any{"project": project}
-		for k, v := range payload {
-			args[k] = v
-		}
-		r := e.call(t, token, "submit_changeset", args)
-		if !r.Result.IsError {
-			created, _ := r.Result.StructuredContent["created"].(map[string]any)
-			return catalogReply{status: 200, created: created}
-		}
-		status, _ := r.Result.StructuredContent["status"].(float64)
-		return catalogReply{status: int(status), code: toolCode(r)}
+		return e.callCatalog(t, token, "submit_changeset", project, payload)
 	}
+	return e.postCatalog(t, token, "/api/v1/projects/"+project+"/changesets", payload)
+}
+
+// createVia は記録 1 件の作成を REST か MCP の create_record で送る。
+func (e *routesEnv) createVia(t *testing.T, via, token, project string, payload map[string]any) catalogReply {
+	t.Helper()
+	if via == "mcp" {
+		return e.callCatalog(t, token, "create_record", project, payload)
+	}
+	return e.postCatalog(t, token, "/api/v1/projects/"+project+"/records", payload)
+}
+
+func (e *routesEnv) callCatalog(t *testing.T, token, tool, project string, payload map[string]any) catalogReply {
+	t.Helper()
+	args := map[string]any{"project": project}
+	for k, v := range payload {
+		args[k] = v
+	}
+	r := e.call(t, token, tool, args)
+	if !r.Result.IsError {
+		created, _ := r.Result.StructuredContent["created"].(map[string]any)
+		return catalogReply{status: 200, created: created}
+	}
+	status, _ := r.Result.StructuredContent["status"].(float64)
+	details, _ := r.Result.StructuredContent["details"].([]any)
+	return catalogReply{status: int(status), code: toolCode(r), details: fmt.Sprint(details)}
+}
+
+func (e *routesEnv) postCatalog(t *testing.T, token, path string, payload map[string]any) catalogReply {
+	t.Helper()
 	b, _ := json.Marshal(payload)
-	req, _ := http.NewRequest("POST", e.srv.URL+"/api/v1/projects/"+project+"/changesets", bytes.NewReader(b))
+	req, _ := http.NewRequest("POST", e.srv.URL+path, bytes.NewReader(b))
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
 	res, err := http.DefaultClient.Do(req)
@@ -59,13 +81,14 @@ func (e *routesEnv) submitVia(t *testing.T, via, token, project string, payload 
 	var out struct {
 		Code    string
 		Created map[string]any
+		Details any
 	}
 	json.NewDecoder(res.Body).Decode(&out)
 	status := res.StatusCode
 	if status == 201 {
 		status = 200 // REST は作ったときに 201・変えたときに 200 を返す (MCP と並べて比べるため成功を 200 にそろえる)
 	}
-	return catalogReply{status: status, code: out.Code, created: out.Created}
+	return catalogReply{status: status, code: out.Code, created: out.Created, details: fmt.Sprint(out.Details)}
 }
 
 func TestCatalogGenericWritePaths(t *testing.T) {
@@ -154,6 +177,49 @@ func TestCatalogGenericWritePaths(t *testing.T) {
 			ok := map[string]any{"base": p.Version, "baseGeneration": p.Generation, "changes": []any{changes["試用の道具の全文の更新"]}}
 			if r := e.submitVia(t, via, w, core.CatalogProject, ok); r.status != 200 {
 				t.Errorf("base 付きの更新 = %+v", r)
+			}
+		})
+	}
+}
+
+// 記録の作成の口 (REST と MCP の create_record) は道具と構成を作り、本文なし・title 付き (空文字も) は 422 invalid、tools の外は
+// 422 tools_project_only、同じ入れ先の構成は既にある構成の ID を理由に 422 check_failed で、断った作成は何も入れない。
+func TestCatalogCreateRecordViaAPI(t *testing.T) {
+	for _, via := range []string{"rest", "mcp"} {
+		t.Run(via, func(t *testing.T) {
+			e := newRoutes(t, store.ProjectSpec{ID: "sample"})
+			if err := e.st.CreateProject(context.Background(), store.ProjectSpec{ID: core.CatalogProject}); err != nil {
+				t.Fatal(err)
+			}
+			w, sw := e.token(t, core.CatalogProject, "write"), e.token(t, "sample", "write")
+			tool, kit := catalogTool("made", core.ToolTrial, "プロジェクト限定: issuehub"), catalogKit("")
+			refused := func(name, token, project string, payload map[string]any, code, detail string) {
+				t.Helper()
+				before := e.version(t, project)
+				r := e.createVia(t, via, token, project, payload)
+				if r.status != 422 || r.code != code || !strings.Contains(r.details, detail) {
+					t.Errorf("%s = %+v, want 422 %s (%s)", name, r, code, detail)
+				}
+				if v := e.version(t, project); v != before {
+					t.Errorf("%s: 断った後の版 %d → %d", name, before, v)
+				}
+			}
+			for kind, body := range map[string]string{"tool": tool, "kit": kit} {
+				refused(kind+" の本文なし", w, core.CatalogProject, map[string]any{"kind": kind, "slug": "x"}, "invalid", "")
+				refused(kind+" の title", w, core.CatalogProject, map[string]any{"kind": kind, "slug": "x", "body": body, "title": "題"}, "invalid", "")
+				refused(kind+" の空文字の title", w, core.CatalogProject, map[string]any{"kind": kind, "slug": "x", "body": body, "title": ""}, "invalid", "")
+				refused(kind+" を tools の外へ", sw, "sample", map[string]any{"kind": kind, "slug": "x", "body": body}, "tools_project_only", "")
+				if r := e.createVia(t, via, w, core.CatalogProject, map[string]any{"kind": kind, "slug": "x", "body": body}); r.status != 200 || r.created[kind] == nil {
+					t.Errorf("%s を作る = %+v", kind, r)
+				}
+			}
+			refused("同じ入れ先の構成", w, core.CatalogProject, map[string]any{"kind": "kit", "slug": "y", "body": kit}, "check_failed", "K-0001")
+			before := e.version(t, core.CatalogProject)
+			if r := e.submitVia(t, via, w, core.CatalogProject, map[string]any{"changes": []any{map[string]any{"op": "create", "kind": "kit", "body": kit}}}); r.status != 422 || r.code != "check_failed" || !strings.Contains(r.details, "K-0001") {
+				t.Errorf("変更のまとまりで同じ入れ先の構成 = %+v", r)
+			}
+			if v := e.version(t, core.CatalogProject); v != before {
+				t.Errorf("断った後の版 %d → %d", before, v)
 			}
 		})
 	}

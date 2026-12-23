@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"issuehub/core"
@@ -166,30 +167,41 @@ func (s *Store) CreateReview(ctx context.Context, project string, meta WriteMeta
 	return s.write(ctx, project, w)
 }
 
-// RecordInput は記録 1 件の作成 (`<plans|issues|audits|flows|reviews> new`・MCP の create_record)。
+// CreatableKinds は記録の作成の口で作れる種類 (Kinds のうち、メモと検証台帳を除く)。OpenAPI の RecordInput の kind と同じ。
+var CreatableKinds = []string{"plan", "issue", "audit", "flow", "review", "tool", "kit"}
+
+// RecordInput は記録 1 件の作成 (`<plans|issues|audits|flows|reviews|tools|kits> new`・MCP の create_record)。
 // Body を省くと題名だけの本文で作り、Title を省くと slug を題名にする。Review は対象版の欄 (ReviewInput と同じ) を使う。
+// 道具と構成は Body が要り、Title を受けない (名前は本文の H1。空文字の明示も断るので、欄の有無を持つ)。
 type RecordInput struct {
-	OpID       string `json:"opId,omitempty"`
-	Kind       string `json:"kind"`
-	Slug       string `json:"slug,omitempty"`
-	Title      string `json:"title,omitempty"`
-	Body       string `json:"body,omitempty"`
-	Target     string `json:"target,omitempty"`
-	TargetSHA  string `json:"targetSha,omitempty"`
-	BaseSHA    string `json:"baseSha,omitempty"`
-	PR         int    `json:"pr,omitempty"`
-	Plan       string `json:"plan,omitempty"`
-	ReviewKind string `json:"reviewKind,omitempty"`
+	OpID       string  `json:"opId,omitempty"`
+	Kind       string  `json:"kind"`
+	Slug       string  `json:"slug,omitempty"`
+	Title      *string `json:"title,omitempty"`
+	Body       string  `json:"body,omitempty"`
+	Target     string  `json:"target,omitempty"`
+	TargetSHA  string  `json:"targetSha,omitempty"`
+	BaseSHA    string  `json:"baseSha,omitempty"`
+	PR         int     `json:"pr,omitempty"`
+	Plan       string  `json:"plan,omitempty"`
+	ReviewKind string  `json:"reviewKind,omitempty"`
 }
 
-// CreateRecord は記録を 1 件作る。Created の key は記録の種類 (plan・issue・audit・flow・review)。
+// CreateRecord は記録を 1 件作る。Created の key は記録の種類 (CreatableKinds)。
 func (s *Store) CreateRecord(ctx context.Context, project string, meta WriteMeta, in RecordInput) (WriteResult, error) {
 	// 書けない token には入力の中身の当否を返さない (権限を欄の検査より先に見る。作る口はどれも同じ)
 	if err := meta.Who.Allows(project); err != nil {
 		return WriteResult{}, err
 	}
+	if !slices.Contains(CreatableKinds, in.Kind) {
+		return WriteResult{}, invalid("invalid", fmt.Sprintf("作れる種類は %s (メモは notes): %s", strings.Join(CreatableKinds, "・"), in.Kind), nil)
+	}
 	if in.Kind != "review" && (in.Target != "" || in.TargetSHA != "" || in.BaseSHA != "" || in.PR != 0 || in.Plan != "" || in.ReviewKind != "") {
 		return WriteResult{}, invalid("invalid", "target・targetSha・baseSha・pr・plan・reviewKind は Review を作るときだけ", nil)
+	}
+	sentTitle := ""
+	if in.Title != nil {
+		sentTitle = *in.Title
 	}
 	switch in.Kind {
 	case "review":
@@ -200,14 +212,18 @@ func (s *Store) CreateRecord(ctx context.Context, project string, meta WriteMeta
 		if in.Slug != "" && !core.SlugOK(in.Slug) {
 			return WriteResult{}, invalid("invalid_slug", fmt.Sprintf("slug は英数字の語をハイフンでつなぐ (60 文字まで): %q", in.Slug), nil)
 		}
-		title := in.Title
+		title := sentTitle
 		if title == "" {
 			title = in.Slug
 		}
 		return s.CreateIssue(ctx, project, meta, IssueInput{OpID: in.OpID, Slug: in.Slug, Title: title, Body: in.Body})
-	case "plan", "audit", "flow":
-	default:
-		return WriteResult{}, invalid("invalid", "作れる種類は plan・issue・audit・flow・review (メモは notes): "+in.Kind, nil)
+	case "tool", "kit":
+		if in.Title != nil {
+			return WriteResult{}, invalid("invalid", in.Kind+" は title を受けない (名前は本文の H1 に `# {{id}}: <名前>` と書く)", nil)
+		}
+		if strings.TrimSpace(in.Body) == "" {
+			return WriteResult{}, invalid("invalid", in.Kind+" には本文が要る", nil)
+		}
 	}
 	if in.Slug == "" {
 		return WriteResult{}, invalid("invalid_slug", "slug が要る", nil)
@@ -221,7 +237,7 @@ func (s *Store) CreateRecord(ctx context.Context, project string, meta WriteMeta
 	if startsWithBOM(in.Body) {
 		return WriteResult{}, invalid("invalid", in.Kind+": "+bomMessage, nil)
 	}
-	title := strings.Join(strings.Fields(in.Title), " ")
+	title := strings.Join(strings.Fields(sentTitle), " ")
 	if title == "" && strings.TrimSpace(in.Body) == "" {
 		title = in.Slug
 	}

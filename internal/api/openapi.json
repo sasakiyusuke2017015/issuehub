@@ -82,7 +82,7 @@
       },
       "post": {
         "operationId": "createRecord",
-        "summary": "記録を 1 件作る (<種類> new・MCP の create_record)。本文を省くと題名だけの形、題名を省くと slug を題名にする。Review は対象版の入った下書きで、依頼中の印が付く (target (<ID>@<改訂>) か targetSha のどちらか 1 つ)",
+        "summary": "記録を 1 件作る (<種類> new・MCP の create_record)。plan・issue・audit・flow は、本文を省くと題名だけの形、題名を省くと slug を題名にする。tool・kit はプロジェクト tools にだけ作れ、本文が要り、題名を受けない (名前は本文の H1)。Review は対象版の入った下書きで、依頼中の印が付く (target (<ID>@<改訂>) か targetSha のどちらか 1 つ)",
         "security": [{ "bearer": [] }],
         "parameters": [
           { "$ref": "#/components/parameters/project" },
@@ -788,10 +788,10 @@
         "required": ["kind"],
         "properties": {
           "opId": { "type": "string", "format": "uuid" },
-          "kind": { "type": "string", "enum": ["plan", "issue", "audit", "flow", "review"] },
-          "slug": { "type": "string", "description": "plan・audit・flow は要る。Review は省くと <対象の slug>-<種類> (コードレビューは code-review-<sha の先頭 8 桁>)" },
-          "title": { "type": "string", "description": "省くと slug を題名にする (本文を渡したときは本文の H1 のまま)" },
-          "body": { "type": "string", "description": "省くと題名だけの形で作る。本文の ID は {{id}}。plan・audit・flow の本文の先頭が U+FEFF (BOM) なら 422 invalid (issue は起票の口の body と同じ)" },
+          "kind": { "type": "string", "enum": ["plan", "issue", "audit", "flow", "review", "tool", "kit"] },
+          "slug": { "type": "string", "description": "plan・audit・flow・tool・kit は要る。Review は省くと <対象の slug>-<種類> (コードレビューは code-review-<sha の先頭 8 桁>)" },
+          "title": { "type": "string", "description": "省くと slug を題名にする (本文を渡したときは本文の H1 のまま)。tool・kit は受けない (空文字でも付ければ 422 invalid。名前は本文の H1 に書く)" },
+          "body": { "type": "string", "description": "省くと題名だけの形で作る (tool・kit は要る。省くと 422 invalid)。本文の ID は {{id}}。plan・audit・flow・tool・kit の本文の先頭が U+FEFF (BOM) なら 422 invalid (issue は起票の口の body と同じ)" },
           "target": { "type": "string", "description": "Review: 計画レビューの対象版 <Plan か Audit の ID>@<改訂> (本文のある改訂だけ。履歴なしは 422 revision_unavailable)" },
           "targetSha": { "type": "string", "description": "Review: コードレビューの対象版 (40 桁)" },
           "baseSha": { "type": "string", "description": "Review: コードレビューの比較元 (40 桁。targetSha と一緒に要る)" },
@@ -806,7 +806,7 @@
         "properties": {
           "version": { "type": "integer", "description": "コミットした版 (保存済みの結果を返す送り直しでは、その操作がコミットした版)" },
           "generation": { "$ref": "#/components/schemas/Generation", "description": "今の世代" },
-          "created": { "type": "object", "additionalProperties": { "type": "string" }, "description": "key → 作った記録の ID" },
+          "created": { "type": "object", "additionalProperties": { "type": "string" }, "description": "key → 作った記録の ID (記録の作成の口は記録の種類が key)" },
           "records": { "type": "array", "items": { "type": "string" }, "description": "変えた記録の ID" },
           "dryRun": { "type": "boolean" },
           "notices": { "type": "array", "items": { "type": "string" }, "description": "書き込みを止めない知らせ (道具の、宣言して使っていない変数)。無ければ省く" }

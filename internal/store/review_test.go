@@ -207,7 +207,7 @@ func TestCreateRecordTitleOnly(t *testing.T) {
 	}
 	// 本文を渡して題名を変える。作成日時 が無ければサーバが入れる
 	from := "# 古い題名\n\n| 項目 | 値 |\n|---|---|\n\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n\n## 結果\n"
-	res, err = s.CreateRecord(ctx, "sample", meta(who), RecordInput{Kind: "audit", Slug: "second", Title: "新しい題名", Body: from})
+	res, err = s.CreateRecord(ctx, "sample", meta(who), RecordInput{Kind: "audit", Slug: "second", Title: str("新しい題名"), Body: from})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +218,7 @@ func TestCreateRecordTitleOnly(t *testing.T) {
 	if _, err := s.CreateRecord(ctx, "sample", meta(who), RecordInput{Kind: "plan", Slug: "lonely"}); storeError(t, err).Code != "check_failed" {
 		t.Fatalf("題名だけの Plan: %v", err)
 	}
-	if _, err := s.CreateRecord(ctx, "sample", meta(who), RecordInput{Kind: "flow", Slug: "x", Title: "x"}); err == nil {
+	if _, err := s.CreateRecord(ctx, "sample", meta(who), RecordInput{Kind: "flow", Slug: "x", Title: str("x")}); err == nil {
 		t.Fatal("起票の無いフローが通った")
 	}
 	if _, err := s.CreateRecord(ctx, "sample", meta(who), RecordInput{Kind: "note", Slug: "x"}); storeError(t, err).Code != "invalid" {

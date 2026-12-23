@@ -429,15 +429,15 @@ func TestWriteBodiesStartingWithBOM(t *testing.T) {
 		},
 		// title を付けると本文の見出しを書き換えるので、書き換える前の送られた本文で照らす
 		"記録の口 (audit・title つき)": func() error {
-			_, err := s.CreateRecord(ctx, "sample", meta(who), RecordInput{Kind: "audit", Slug: "a", Title: "新しい題", Body: bom + audit})
+			_, err := s.CreateRecord(ctx, "sample", meta(who), RecordInput{Kind: "audit", Slug: "a", Title: str("新しい題"), Body: bom + audit})
 			return err
 		},
 		"記録の口 (plan・title つき)": func() error {
-			_, err := s.CreateRecord(ctx, "sample", meta(who), RecordInput{Kind: "plan", Slug: "p", Title: "新しい題", Body: bom + withdrawn})
+			_, err := s.CreateRecord(ctx, "sample", meta(who), RecordInput{Kind: "plan", Slug: "p", Title: str("新しい題"), Body: bom + withdrawn})
 			return err
 		},
 		"記録の口 (flow・title つき)": func() error {
-			_, err := s.CreateRecord(ctx, "sample", meta(who), RecordInput{Kind: "flow", Slug: "f", Title: "新しい題", Body: bom + core.NewFlowText("{{id}}", "元の題", "", "2026-12-10 10:00 JST", "")})
+			_, err := s.CreateRecord(ctx, "sample", meta(who), RecordInput{Kind: "flow", Slug: "f", Title: str("新しい題"), Body: bom + core.NewFlowText("{{id}}", "元の題", "", "2026-12-10 10:00 JST", "")})
 			return err
 		},
 		"Review の下書き": func() error {
@@ -451,7 +451,7 @@ func TestWriteBodiesStartingWithBOM(t *testing.T) {
 	}
 	// 対照: BOM の無い同じ本文は title つきで通る (上の 422 は BOM の検査のもの)
 	for kind, text := range map[string]string{"audit": audit, "plan": withdrawn} {
-		if _, err := s.CreateRecord(ctx, "sample", meta(who), RecordInput{Kind: kind, Slug: "ok-" + kind, Title: "新しい題", Body: text}); err != nil {
+		if _, err := s.CreateRecord(ctx, "sample", meta(who), RecordInput{Kind: kind, Slug: "ok-" + kind, Title: str("新しい題"), Body: text}); err != nil {
 			t.Errorf("BOM の無い %s: %v", kind, err)
 		}
 	}

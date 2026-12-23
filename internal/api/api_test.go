@@ -257,6 +257,13 @@ func TestRoutesMatchOpenAPI(t *testing.T) {
 	if !slices.Equal(enum, store.Kinds) {
 		t.Fatalf("kind の列挙が定義と違う: %v / %v", enum, store.Kinds)
 	}
+	creatable := []string{}
+	for _, e := range s.Components.Schemas["RecordInput"].Properties["kind"].Enum {
+		creatable = append(creatable, e.(string))
+	}
+	if !slices.Equal(creatable, store.CreatableKinds) {
+		t.Fatalf("RecordInput の kind の列挙が、記録の作成で作れる種類と違う: %v / %v", creatable, store.CreatableKinds)
+	}
 	// 口ごとに受ける query の欄は、定義の query の parameters と同じ
 	for _, r := range routes {
 		op := s.Paths[r.Pattern][strings.ToLower(r.Method)]

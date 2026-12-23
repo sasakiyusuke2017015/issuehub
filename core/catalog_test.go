@@ -475,6 +475,35 @@ func TestCatalogKits(t *testing.T) {
 	}
 }
 
+// 構成は入れ先 1 つに 1 件: 作る構成と入れ先を変える構成だけを、書き込みの後のほかの構成と文字列どおりに比べる。
+func TestCatalogOneKitPerTarget(t *testing.T) {
+	kit := func(id, target, values string) string { return kitText(id, target, values, "") }
+	still := func(id, target string) *CatalogDoc {
+		return &CatalogDoc{Kind: KindKit, After: ptr(kit(id, target, "")), Revision: 1}
+	}
+	wantRefusal(t, "既にある構成と同じ入れ先を作る", checkOf(t, catalog("K-0001", still("K-0001", "issuehub"), "K-0002", kitAt(nil, kit("K-0002", "issuehub", ""))), false, nil),
+		422, "check_failed", "入れ先 issuehub の構成が既にある (K-0001)")
+	wantRefusal(t, "同じ書き込みで 2 つ作る", checkOf(t, catalog("K-0001", kitAt(nil, kit("K-0001", "issuehub", "")), "K-0002", kitAt(nil, kit("K-0002", "issuehub", ""))), false, nil),
+		422, "check_failed", "入れ先 issuehub の構成が")
+	a, b := kit("K-0001", "a", ""), kit("K-0002", "b", "")
+	wantRefusal(t, "入れ先をほかの構成と同じに変える", checkOf(t, catalog("K-0001", still("K-0001", "a"), "K-0002", kitAt(&b, kit("K-0002", "a", ""))), false, nil),
+		422, "check_failed", "(K-0001)")
+	// 前の ID の構成が入れ先を変えずに一緒に変わっても、後の構成の重なりを見落とさない
+	wantRefusal(t, "値だけ変える構成と同じ入れ先に変える", checkOf(t, catalog("K-0001", kitAt(&a, kit("K-0001", "a", "| X | y |\n")), "K-0002", kitAt(&b, kit("K-0002", "a", ""))), false, nil),
+		422, "check_failed", "(K-0001)")
+	for name, docs := range map[string]map[string]*CatalogDoc{
+		"入れ替え":            catalog("K-0001", kitAt(&a, kit("K-0001", "b", "")), "K-0002", kitAt(&b, kit("K-0002", "a", ""))),
+		"大文字小文字だけ違う":      catalog("K-0001", still("K-0001", "issuehub"), "K-0002", kitAt(nil, kit("K-0002", "IssueHub", ""))),
+		"消した構成と同じ":        catalog("K-0001", &CatalogDoc{Kind: KindKit, Before: &a, Changed: true}, "K-0002", kitAt(nil, kit("K-0002", "a", ""))),
+		"重なったままの値の変更":     catalog("K-0001", still("K-0001", "b"), "K-0002", kitAt(&b, kit("K-0002", "b", "| X | y |\n"))),
+		"重なったままの構成の片方の削除": catalog("K-0001", still("K-0001", "b"), "K-0002", &CatalogDoc{Kind: KindKit, Before: &b, Changed: true}),
+	} {
+		if r := checkOf(t, docs, false, nil); r != nil {
+			t.Errorf("%s = %+v", name, r)
+		}
+	}
+}
+
 // 秘密らしい本文は落ちる。
 func TestCatalogSecrets(t *testing.T) {
 	for name, body := range map[string]string{

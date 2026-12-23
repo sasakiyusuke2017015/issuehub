@@ -276,22 +276,53 @@ func (d *catalogDoc) rows(name string, want []string) ([][]string, bool) {
 // ParseTool は道具の文書を読み、文書だけで決まる検査 (ヘッダの語彙・節・フェンス・パス・変数・登録) に落ちた所を返す。
 func ParseTool(id, text string) (*Tool, []string) {
 	d := readCatalogDoc(id, text, toolHeader, toolSections)
-	t := &Tool{ID: id, Name: d.title, Type: d.header["種類"], Pack: d.header["パック"], State: d.header["状態"],
-		Scope: d.header["範囲"], CreatedAt: d.header["作成日時"]}
+	t := &Tool{ID: id, Name: d.title}
+	t.readHeader(d)
+	t.readVars(d)
+	t.readDeps(d)
+	t.readRegistrations(d)
+	t.readFiles(d)
+	t.checkVarUses(d)
+	t.keepComparable(d)
+	return t, prefixAll(id, d.errs)
+}
+
+func (t *Tool) readHeader(d *catalogDoc) {
+	t.Type, t.Pack, t.State, t.Scope, t.CreatedAt = d.header["種類"], d.header["パック"], d.header["状態"], d.header["範囲"], d.header["作成日時"]
 	if _, ok := d.header["種類"]; ok && !contains(ToolTypes, t.Type) {
 		d.bad("種類は %s のどれか: %q", strings.Join(ToolTypes, "・"), t.Type)
 	}
-	if _, ok := d.header["状態"]; ok && !contains(toolStates, t.State) {
-		d.bad("状態は %s のどれか: %q", strings.Join(toolStates, "・"), t.State)
-	}
-	if _, ok := d.header["範囲"]; ok {
-		if name, limited := t.Limited(); t.Scope != ScopeShared && (!limited || name == "") {
-			d.bad("範囲は `共通` か `プロジェクト限定: <プロジェクト名>`: %q", t.Scope)
+	if _, ok := d.header["状態"]; ok {
+		if msg := toolStateProblem(t.State); msg != "" {
+			d.bad("%s", msg)
 		}
 	}
-	vars, _ := d.rows("変数", varsHead)
+	if _, ok := d.header["範囲"]; ok {
+		if msg := toolScopeProblem(t.Scope); msg != "" {
+			d.bad("%s", msg)
+		}
+	}
+}
+
+// toolStateProblem・toolScopeProblem は語彙の外の値の理由 (正しければ空)。
+func toolStateProblem(state string) string {
+	if contains(toolStates, state) {
+		return ""
+	}
+	return fmt.Sprintf("状態は %s のどれか: %q", strings.Join(toolStates, "・"), state)
+}
+
+func toolScopeProblem(scope string) string {
+	if name, limited := limitedOf(scope); scope == ScopeShared || limited && name != "" {
+		return ""
+	}
+	return fmt.Sprintf("範囲は `共通` か `プロジェクト限定: <プロジェクト名>`: %q", scope)
+}
+
+func (t *Tool) readVars(d *catalogDoc) {
+	rows, _ := d.rows("変数", varsHead)
 	declared := map[string]bool{}
-	for _, r := range vars {
+	for _, r := range rows {
 		v := ToolVar{cellAt(r, 0), cellAt(r, 1), cellAt(r, 2)}
 		if !varNameRe.MatchString(v.Name) {
 			d.bad("変数の名前は [A-Z][A-Z0-9_]*: %q", v.Name)
@@ -302,8 +333,11 @@ func ParseTool(id, text string) (*Tool, []string) {
 		declared[v.Name] = true
 		t.Vars = append(t.Vars, v)
 	}
-	deps, _ := d.rows("依存", depsHead)
-	for _, r := range deps {
+}
+
+func (t *Tool) readDeps(d *catalogDoc) {
+	rows, _ := d.rows("依存", depsHead)
+	for _, r := range rows {
 		dep := ToolDep{cellAt(r, 0), cellAt(r, 1), cellAt(r, 2)}
 		switch {
 		case !contains(depKinds, dep.Kind):
@@ -315,7 +349,9 @@ func ParseTool(id, text string) (*Tool, []string) {
 		}
 		t.Deps = append(t.Deps, dep)
 	}
-	t.readRegistrations(d)
+}
+
+func (t *Tool) readFiles(d *catalogDoc) {
 	t.Files = readToolFiles(d)
 	for _, f := range t.Files {
 		for _, msg := range pathProblems(f.Path, t.Type) {
@@ -332,7 +368,14 @@ func ParseTool(id, text string) (*Tool, []string) {
 			}
 		}
 	}
-	used := map[string]bool{}
+}
+
+// checkVarUses は本文と登録が使う変数を宣言と照らす (登録とファイルを読んだ後に呼ぶ)。
+func (t *Tool) checkVarUses(d *catalogDoc) {
+	declared, used := map[string]bool{}, map[string]bool{}
+	for _, v := range t.Vars {
+		declared[v.Name] = true
+	}
 	for _, s := range t.varTexts() {
 		for _, m := range varUseRe.FindAllStringSubmatch(s, -1) {
 			name := m[1]
@@ -350,6 +393,10 @@ func ParseTool(id, text string) (*Tool, []string) {
 			t.UnusedVars = append(t.UnusedVars, v.Name)
 		}
 	}
+}
+
+// keepComparable は人の門と `廃止` の検査が前後を比べる形を作る。
+func (t *Tool) keepComparable(d *catalogDoc) {
 	parts := []string{t.Name, t.Pack}
 	for _, name := range []string{"説明", "変数", "依存", "登録", "ファイル"} {
 		parts = append(parts, d.sectionText(name))
@@ -363,7 +410,6 @@ func ParseTool(id, text string) (*Tool, []string) {
 		keep = append(keep, l)
 	}
 	t.fixed = strings.Join(keep, "\n")
-	return t, prefixAll(id, d.errs)
 }
 
 // varTexts は変数を置き換える本文 (ファイルの中身と登録の項目)。
@@ -420,11 +466,9 @@ func (t *Tool) readRegistrations(d *catalogDoc) {
 	}
 }
 
-// jsonObject は s が JSON のオブジェクト 1 つか。数は float64 に読まずに確かめる (範囲を超える 1e400 も正しい JSON)。
+// jsonObject は s が JSON のオブジェクト 1 つか。値は読まずに形だけを見る (float64 の範囲を超える 1e400 も正しい JSON)。
 func jsonObject(s string) bool {
-	v, ok := exactJSON(s)
-	_, isObject := v.(map[string]any)
-	return ok && isObject
+	return json.Valid([]byte(s)) && strings.HasPrefix(strings.TrimLeft(s, " \t\r\n"), "{")
 }
 
 // sameJSON はキーの並び・空白・数の書き方によらず同じ JSON の値か。数は丸めずに値で比べる (float64 に読むと
@@ -814,159 +858,208 @@ func toolGate(before, after *Tool) (gated, carried bool) {
 	return state || scope, before.State == ToolAdopted && before.fixed != after.fixed
 }
 
-type pinnedTool struct {
-	row  KitRow
-	tool *Tool
+// catalogCheck は CheckCatalog の 1 回分: 読んだ文書と、集めた断りと知らせ。
+type catalogCheck struct {
+	docs map[string]*CatalogDoc
+	src  CatalogSource
+	ids  []string // docs の ID (並びを決めた順)
+	// tools・kits は書き込みの後、toolsBefore・kitsBefore は変える前のもの (変える記録だけ)
+	tools, toolsBefore map[string]*Tool
+	kits, kitsBefore   map[string]*Kit
+	errs, notices      []string
+}
+
+func (c *catalogCheck) bad(id, format string, a ...any) {
+	c.errs = append(c.errs, id+": "+fmt.Sprintf(format, a...))
 }
 
 // CheckCatalog は道具と構成の書き込みを検査する。docs は書き込みの後のすべての道具と構成と、消すもの (After が nil)。
 // human は書いた主体が人か。断るときは refusal を返す (人の門の 403・409 を先に、ほかは 422 をまとめて)。notices は知らせるだけのもの。
 func CheckCatalog(docs map[string]*CatalogDoc, human bool, src CatalogSource) (notices []string, refusal *CatalogRefusal, err error) {
-	ids := make([]string, 0, len(docs))
+	c := &catalogCheck{docs: docs, src: src, tools: map[string]*Tool{}, toolsBefore: map[string]*Tool{}, kits: map[string]*Kit{}, kitsBefore: map[string]*Kit{}}
 	for id := range docs {
-		ids = append(ids, id)
+		c.ids = append(c.ids, id)
 	}
-	sort.Strings(ids)
-	tools, before := map[string]*Tool{}, map[string]*Tool{}
-	kits, kitBefore := map[string]*Kit{}, map[string]*Kit{}
+	sort.Strings(c.ids)
+	for _, id := range c.ids {
+		c.read(id)
+	}
+	if refusal := c.humanGate(human); refusal != nil {
+		return nil, refusal, nil
+	}
+	c.checkTools()
+	c.checkToolRemovals()
+	c.checkPacks()
+	c.checkTargets()
+	if err := c.checkKits(); err != nil {
+		return nil, nil, err
+	}
+	if len(c.errs) > 0 {
+		return c.notices, &CatalogRefusal{Status: 422, Code: "check_failed", Message: fmt.Sprintf("道具と構成の検査に落ちた (%d 件)", len(c.errs)), Details: c.errs}, nil
+	}
+	return c.notices, nil, nil
+}
+
+// read は文書を読む。文書だけで決まる断りは、変える記録のものだけを集める。
+func (c *catalogCheck) read(id string) {
+	d := c.docs[id]
 	var errs []string
-	for _, id := range ids {
-		d := docs[id]
-		if d.After != nil {
-			switch d.Kind {
-			case KindTool:
-				t, e := ParseTool(id, *d.After)
-				tools[id] = t
-				if d.Changed {
-					errs = append(errs, e...)
-				}
-			case KindKit:
-				k, e := ParseKit(id, *d.After)
-				kits[id] = k
-				if d.Changed {
-					errs = append(errs, e...)
-				}
-			}
-			if d.Changed {
-				errs = append(errs, secretProblems(id, *d.After)...)
-			}
-		}
-		if d.Changed && d.Before != nil {
-			switch d.Kind {
-			case KindTool:
-				before[id], _ = ParseTool(id, *d.Before)
-			case KindKit:
-				kitBefore[id], _ = ParseKit(id, *d.Before)
-			}
+	if d.After != nil {
+		switch d.Kind {
+		case KindTool:
+			c.tools[id], errs = ParseTool(id, *d.After)
+		case KindKit:
+			c.kits[id], errs = ParseKit(id, *d.After)
 		}
 	}
-	// 人の門
+	if !d.Changed {
+		return
+	}
+	if d.After != nil {
+		c.errs = append(append(c.errs, errs...), secretProblems(id, *d.After)...)
+	}
+	if d.Before != nil {
+		switch d.Kind {
+		case KindTool:
+			c.toolsBefore[id], _ = ParseTool(id, *d.Before)
+		case KindKit:
+			c.kitsBefore[id], _ = ParseKit(id, *d.Before)
+		}
+	}
+}
+
+func (c *catalogCheck) humanGate(human bool) *CatalogRefusal {
 	var gate, carried []string
-	for _, id := range ids {
-		d := docs[id]
-		if !d.Changed || d.Kind != KindTool {
+	for _, id := range c.ids {
+		if d := c.docs[id]; !d.Changed || d.Kind != KindTool {
 			continue
 		}
-		g, c := toolGate(before[id], tools[id])
+		g, direct := toolGate(c.toolsBefore[id], c.tools[id])
 		switch {
-		case !human && (g || c):
+		case !human && (g || direct):
 			gate = append(gate, id)
-		case c:
+		case direct:
 			carried = append(carried, id)
 		}
 	}
-	if len(gate) > 0 && !human {
-		return nil, &CatalogRefusal{Status: 403, Code: "human_required",
-			Message: "道具の `採用`・`廃止`・`共通` に触る変更と、`採用` の道具の中身の変更は人だけが行える (" + strings.Join(gate, "・") + ")", Details: gate}, nil
+	if len(gate) > 0 {
+		return &CatalogRefusal{Status: 403, Code: "human_required",
+			Message: "道具の `採用`・`廃止`・`共通` に触る変更と、`採用` の道具の中身の変更は人だけが行える (" + strings.Join(gate, "・") + ")", Details: gate}
 	}
 	if len(carried) > 0 {
-		return nil, &CatalogRefusal{Status: 409, Code: "use_proposal",
-			Message: "`採用` の道具の `状態` と `範囲` のほかは直接変えない (改訂の候補を作って採る): " + strings.Join(carried, "・"), Details: carried}, nil
+		return &CatalogRefusal{Status: 409, Code: "use_proposal",
+			Message: "`採用` の道具の `状態` と `範囲` のほかは直接変えない (改訂の候補を作って採る): " + strings.Join(carried, "・"), Details: carried}
 	}
-	for _, id := range ids {
-		d := docs[id]
-		if !d.Changed || d.Kind != KindTool {
+	return nil
+}
+
+func (c *catalogCheck) checkTools() {
+	for _, id := range c.ids {
+		t := c.tools[id]
+		if !c.docs[id].Changed || t == nil {
 			continue
 		}
-		if b, a := before[id], tools[id]; b != nil && a != nil && b.State == ToolRetired && b.carried != a.carried {
-			errs = append(errs, id+": `廃止` の道具は、候補が持ち込む部分 (H1 の名前・パック・説明・変数・依存・登録・ファイル) を変えない")
+		if b := c.toolsBefore[id]; b != nil && b.State == ToolRetired && b.carried != t.carried {
+			c.bad(id, "`廃止` の道具は、候補が持ち込む部分 (H1 の名前・パック・説明・変数・依存・登録・ファイル) を変えない")
 		}
-		if t := tools[id]; t != nil && t.State == ToolAdopted && t.Pack == "" {
-			errs = append(errs, id+": `採用` の道具はパックが空でない")
+		if t.State == ToolAdopted && t.Pack == "" {
+			c.bad(id, "`採用` の道具はパックが空でない")
 		}
-		for _, v := range tools[id].unusedVars() {
-			notices = append(notices, fmt.Sprintf("%s: 変数 %s を宣言して使っていない", id, v))
+		for _, v := range t.UnusedVars {
+			c.notices = append(c.notices, fmt.Sprintf("%s: 変数 %s を宣言して使っていない", id, v))
 		}
 	}
-	// 構成が入れている道具は消さない
+}
+
+// checkToolRemovals は、構成が入れている道具を消さないこと。
+func (c *catalogCheck) checkToolRemovals() {
 	usedBy := map[string][]string{}
-	for _, kid := range ids {
-		if k := kits[kid]; k != nil {
+	for _, kid := range c.ids {
+		if k := c.kits[kid]; k != nil {
 			for _, r := range k.Rows {
 				usedBy[r.Tool] = append(usedBy[r.Tool], kid)
 			}
 		}
 	}
-	for _, id := range ids {
-		if d := docs[id]; d.Changed && d.Kind == KindTool && d.After == nil && len(usedBy[id]) > 0 {
-			errs = append(errs, fmt.Sprintf("%s: 構成 %s が入れている道具は消さない (先に構成から外す)", id, strings.Join(usedBy[id], "・")))
+	for _, id := range c.ids {
+		if d := c.docs[id]; d.Changed && d.Kind == KindTool && d.After == nil && len(usedBy[id]) > 0 {
+			c.bad(id, "構成 %s が入れている道具は消さない (先に構成から外す)", strings.Join(usedBy[id], "・"))
 		}
 	}
-	// 同じパックの中で入れ先のパスが重ならない
-	for _, id := range ids {
-		t := tools[id]
-		if !docs[id].Changed || t == nil || t.Pack == "" {
+}
+
+// checkPacks は、同じパックの中で入れ先のパスが重ならないこと。
+func (c *catalogCheck) checkPacks() {
+	for _, id := range c.ids {
+		t := c.tools[id]
+		if !c.docs[id].Changed || t == nil || t.Pack == "" {
 			continue
 		}
-		for _, oid := range ids {
-			o := tools[oid]
-			if oid == id || o == nil || o.Pack != t.Pack || (docs[oid].Changed && oid < id) {
+		for _, oid := range c.ids {
+			o := c.tools[oid]
+			if oid == id || o == nil || o.Pack != t.Pack || (c.docs[oid].Changed && oid < id) {
 				continue
 			}
 			if a, b, ok := filesOverlap(t, o); ok {
-				errs = append(errs, fmt.Sprintf("%s: パック %s の中でパスが重なる: %s (%s) と %s (%s)", id, t.Pack, a, id, b, oid))
+				c.bad(id, "パック %s の中でパスが重なる: %s (%s) と %s (%s)", t.Pack, a, id, b, oid)
 			}
 		}
 	}
-	// 構成 (変える構成と、変える道具を入れている構成)
-	for _, kid := range ids {
-		k := kits[kid]
+}
+
+// targetSet は、この書き込みが構成の入れ先を決めるか (作る・入れ先を変える)。
+func (c *catalogCheck) targetSet(id string) bool {
+	k, prev := c.kits[id], c.kitsBefore[id]
+	return c.docs[id].Changed && k != nil && k.Target != "" && (prev == nil || prev.Target != k.Target)
+}
+
+// checkTargets は、構成が入れ先 1 つに 1 件なこと。入れ先を決めない変更は照らさない (先にできた重なりが、ほかの変更を止めない)。
+func (c *catalogCheck) checkTargets() {
+	for _, id := range c.ids {
+		if !c.targetSet(id) {
+			continue
+		}
+		for _, oid := range c.ids {
+			o := c.kits[oid]
+			if oid == id || o == nil || o.Target != c.kits[id].Target || (oid < id && c.targetSet(oid)) {
+				continue
+			}
+			c.bad(id, "入れ先 %s の構成が既にある (%s)。構成は入れ先 1 つに 1 件", o.Target, oid)
+		}
+	}
+}
+
+// checkKits は、変える構成と、変える道具を入れている構成の行の検査。
+func (c *catalogCheck) checkKits() error {
+	for _, kid := range c.ids {
+		k := c.kits[kid]
 		if k == nil {
 			continue
 		}
-		inScope := docs[kid].Changed
+		inScope := c.docs[kid].Changed
 		for _, r := range k.Rows {
-			if d := docs[r.Tool]; d != nil && d.Changed {
+			if d := c.docs[r.Tool]; d != nil && d.Changed {
 				inScope = true
 			}
 		}
 		if !inScope {
 			continue
 		}
-		e, err := checkKit(k, kitBefore[kid], docs[kid].Changed, docs, tools, src)
-		if err != nil {
-			return nil, nil, err
+		if err := c.checkKit(k); err != nil {
+			return err
 		}
-		errs = append(errs, e...)
 	}
-	if len(errs) > 0 {
-		return notices, &CatalogRefusal{Status: 422, Code: "check_failed", Message: fmt.Sprintf("道具と構成の検査に落ちた (%d 件)", len(errs)), Details: errs}, nil
-	}
-	return notices, nil, nil
+	return nil
 }
 
-func (t *Tool) unusedVars() []string {
-	if t == nil {
-		return nil
-	}
-	return t.UnusedVars
+type pinnedTool struct {
+	row  KitRow
+	tool *Tool
 }
 
-func checkKit(k, prev *Kit, changed bool, docs map[string]*CatalogDoc, tools map[string]*Tool, src CatalogSource) ([]string, error) {
-	var errs []string
-	bad := func(format string, a ...any) { errs = append(errs, k.ID+": "+fmt.Sprintf(format, a...)) }
+func (c *catalogCheck) checkKit(k *Kit) error {
 	prevRows := map[string]int{}
-	if prev != nil {
+	if prev := c.kitsBefore[k.ID]; prev != nil {
 		for _, r := range prev.Rows {
 			prevRows[r.Tool] = r.Revision
 		}
@@ -977,63 +1070,90 @@ func checkKit(k, prev *Kit, changed bool, docs map[string]*CatalogDoc, tools map
 	}
 	pinned := []pinnedTool{}
 	for _, r := range k.Rows {
-		d, cur := docs[r.Tool], tools[r.Tool]
-		if d == nil || d.After == nil || cur == nil {
-			bad("構成に無い道具を入れている: %s", r.Tool)
+		at, err := c.pinnedAt(k, r)
+		if err != nil {
+			return err
+		}
+		if at == nil {
 			continue
 		}
-		if r.Revision < 1 || r.Revision > d.Revision {
-			bad("%s に改訂 %d が無い (今の改訂は %d)", r.Tool, r.Revision, d.Revision)
-			continue
-		}
-		text := *d.After
-		if r.Revision != d.Revision {
-			t, ok, err := src.ToolAt(r.Tool, r.Revision)
-			if err != nil {
-				return nil, err
-			}
-			if !ok {
-				bad("%s の改訂 %d の本文が無い", r.Tool, r.Revision)
-				continue
-			}
-			text = t
-		}
-		at, _ := ParseTool(r.Tool, text)
 		for _, v := range at.Vars {
 			if !values[v.Name] {
-				bad("%s@%d の変数 %s の値が ## 値 に無い", r.Tool, r.Revision, v.Name)
+				c.bad(k.ID, "%s@%d の変数 %s の値が ## 値 に無い", r.Tool, r.Revision, v.Name)
 			}
 		}
 		was, had := prevRows[r.Tool]
-		fresh := changed && (!had || was != r.Revision)
-		if fresh && cur.State == ToolRetired {
-			bad("`廃止` の道具は新しく入れず、固定する改訂も変えない: %s", r.Tool)
-		}
-		if fresh && cur.State == ToolAdopted {
-			adopted, err := src.AdoptedRevision(r.Tool)
-			if err != nil {
-				return nil, err
-			}
-			if r.Revision < adopted {
-				bad("%s は改訂 %d で `採用` になった。それより前の改訂 %d には固定しない", r.Tool, adopted, r.Revision)
-			}
-		}
-		if name, limited := cur.Limited(); cur.State == ToolAdopted && limited && name != k.Target {
-			bad("%s は `プロジェクト限定: %s` の `採用` の道具で、入れ先 %s の構成には入れない", r.Tool, name, k.Target)
+		if err := c.checkKitRow(k, r, c.docs[k.ID].Changed && (!had || was != r.Revision)); err != nil {
+			return err
 		}
 		pinned = append(pinned, pinnedTool{r, at})
 	}
+	c.checkPinnedOverlap(k, pinned)
+	return nil
+}
+
+// pinnedAt は構成の行が固定した改訂の道具。道具か改訂が無ければ断りに足して nil。
+func (c *catalogCheck) pinnedAt(k *Kit, r KitRow) (*Tool, error) {
+	d := c.docs[r.Tool]
+	if d == nil || d.After == nil || c.tools[r.Tool] == nil {
+		c.bad(k.ID, "構成に無い道具を入れている: %s", r.Tool)
+		return nil, nil
+	}
+	if r.Revision < 1 || r.Revision > d.Revision {
+		c.bad(k.ID, "%s に改訂 %d が無い (今の改訂は %d)", r.Tool, r.Revision, d.Revision)
+		return nil, nil
+	}
+	if r.Revision == d.Revision {
+		return c.tools[r.Tool], nil
+	}
+	text, ok, err := c.src.ToolAt(r.Tool, r.Revision)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		c.bad(k.ID, "%s の改訂 %d の本文が無い", r.Tool, r.Revision)
+		return nil, nil
+	}
+	at, _ := ParseTool(r.Tool, text)
+	return at, nil
+}
+
+// checkKitRow は道具の今の状態と範囲で行を検査する。fresh はこの書き込みが固定する改訂を決めた行 (足した行・改訂を変えた行)。
+func (c *catalogCheck) checkKitRow(k *Kit, r KitRow, fresh bool) error {
+	cur := c.tools[r.Tool]
+	if fresh && cur.State == ToolRetired {
+		c.bad(k.ID, "`廃止` の道具は新しく入れず、固定する改訂も変えない: %s", r.Tool)
+	}
+	if cur.State != ToolAdopted {
+		return nil
+	}
+	if fresh {
+		adopted, err := c.src.AdoptedRevision(r.Tool)
+		if err != nil {
+			return err
+		}
+		if r.Revision < adopted {
+			c.bad(k.ID, "%s は改訂 %d で `採用` になった。それより前の改訂 %d には固定しない", r.Tool, adopted, r.Revision)
+		}
+	}
+	if name, limited := cur.Limited(); limited && name != k.Target {
+		c.bad(k.ID, "%s は `プロジェクト限定: %s` の `採用` の道具で、入れ先 %s の構成には入れない", r.Tool, name, k.Target)
+	}
+	return nil
+}
+
+// checkPinnedOverlap は、1 つの構成が入れる道具どうしのパスと登録が重ならないこと。
+func (c *catalogCheck) checkPinnedOverlap(k *Kit, pinned []pinnedTool) {
 	for i, a := range pinned {
 		for _, b := range pinned[i+1:] {
 			if pa, pb, ok := filesOverlap(a.tool, b.tool); ok {
-				bad("入れる道具のパスが重なる: %s (%s) と %s (%s)", pa, a.row.Tool, pb, b.row.Tool)
+				c.bad(k.ID, "入れる道具のパスが重なる: %s (%s) と %s (%s)", pa, a.row.Tool, pb, b.row.Tool)
 			}
 			if reg, ok := registrationsOverlap(a.tool, b.tool); ok {
-				bad("入れる道具の登録が重なる: %s (%s と %s)", reg, a.row.Tool, b.row.Tool)
+				c.bad(k.ID, "入れる道具の登録が重なる: %s (%s と %s)", reg, a.row.Tool, b.row.Tool)
 			}
 		}
 	}
-	return errs, nil
 }
 
 func filesOverlap(a, b *Tool) (string, string, bool) {

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -464,52 +465,52 @@ func TestCatalogKitStates(t *testing.T) {
 		t.Fatalf("前の改訂を固定した構成がある道具を採用にした後の版の遅れ = %+v %v", pins, err)
 	}
 	base, gen := readBase(t, s)
-	_, err = s.Submit(ctx, core.CatalogProject, meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: "kit", Body: str(kdoc("", "issuehub", "", krow(tool, 2)))}}})
-	wantCode(t, "採用の前の改訂を固定する行を足す", err, 422, "check_failed")
+	_, err = s.Submit(ctx, core.CatalogProject, meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: "kit", Body: str(kdoc("", "other", "", krow(tool, 2)))}}})
+	wantDetail(t, "採用の前の改訂を固定する行を足す", err, "改訂 3 で `採用` になった")
 	_, err = update(s, who, old, strings.Replace(bodyOf(t, s, old), krow(tool, 1), krow(tool, 2), 1), base, gen)
-	wantCode(t, "採用の前の改訂へ固定を変える", err, 422, "check_failed")
+	wantDetail(t, "採用の前の改訂へ固定を変える", err, "改訂 3 で `採用` になった")
 	if _, err := update(s, who, old, strings.Replace(bodyOf(t, s, old), krow(tool, 1), krow(tool, 3), 1), base, gen); err != nil {
 		t.Errorf("採用の改訂へ上げる: %v", err)
 	}
 	// 限定の採用の道具は、入れ先が範囲の名前の構成にだけ入る (試用なら入る)
 	_, err = s.Submit(ctx, core.CatalogProject, meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: "kit", Body: str(kdoc("", "ai_edu", "", krow(tool, 3)))}}})
-	wantCode(t, "限定の採用を範囲の外へ", err, 422, "check_failed")
+	wantDetail(t, "限定の採用を範囲の外へ", err, "入れ先 ai_edu の構成には入れない")
 	trial := create(t, s, who, "tool", tdoc{name: "b"}.String())
 	outside := create(t, s, who, "kit", kdoc("", "ai_edu", "", krow(trial, 1)))
 	base, gen = readBase(t, s)
 	_, err = update(s, human, trial, text("| 状態 | 試用 |", "| 状態 | 採用 |")(bodyOf(t, s, trial)), base, gen)
-	wantCode(t, "範囲の外の構成にある道具を採用", err, 422, "check_failed")
+	wantDetail(t, "範囲の外の構成にある道具を採用", err, "入れ先 ai_edu の構成には入れない")
 	_, err = update(s, human, trial, text("| パック | 汎用 |", "| パック |  |")(text("| 状態 | 試用 |", "| 状態 | 採用 |")(bodyOf(t, s, trial))), base, gen)
-	wantCode(t, "パックが空の道具を採用", err, 422, "check_failed")
+	wantDetail(t, "パックが空の道具を採用", err, "パックが空でない")
 	// 廃止 の道具は新しく入れられず、候補が持ち込む部分を変えられない。廃止 から外す変更は改訂になる
 	step(human, trial, text("| 状態 | 試用 |", "| 状態 | 廃止 |"))
-	_, err = s.Submit(ctx, core.CatalogProject, meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: "kit", Body: str(kdoc("", "issuehub", "", krow(trial, 1)))}}})
-	wantCode(t, "廃止の道具を新しく入れる", err, 422, "check_failed")
+	_, err = s.Submit(ctx, core.CatalogProject, meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: "kit", Body: str(kdoc("", "other", "", krow(trial, 1)))}}})
+	wantDetail(t, "廃止の道具を新しく入れる", err, "`廃止` の道具は新しく入れず")
 	base, gen = readBase(t, s)
 	_, err = update(s, human, trial, text("本文", "直した")(bodyOf(t, s, trial)), base, gen)
-	wantCode(t, "廃止の道具のファイルを変える", err, 422, "check_failed")
+	wantDetail(t, "廃止の道具のファイルを変える", err, "`廃止` の道具は、候補が持ち込む部分")
 	_, err = update(s, human, outside, strings.Replace(bodyOf(t, s, outside), krow(trial, 1), krow(trial, 2), 1), base, gen)
-	wantCode(t, "廃止の道具の固定を変える", err, 422, "check_failed")
+	wantDetail(t, "廃止の道具の固定を変える", err, "`廃止` の道具は新しく入れず")
 	step(human, trial, text("| 状態 | 廃止 |", "| 状態 | 試用 |"))
 	// 同じ試用の道具を 2 つの構成に入れられる。構成が入れている道具は消せない
-	create(t, s, who, "kit", kdoc("", "issuehub", "", krow(trial, 1)))
+	third := create(t, s, who, "kit", kdoc("", "third", "", krow(trial, 1)))
 	base, gen = readBase(t, s)
 	_, err = remove(s, who, trial, base, gen)
-	wantCode(t, "構成が入れている道具の削除", err, 422, "check_failed")
+	wantDetail(t, "構成が入れている道具の削除", err, "構成 "+outside+"・"+third+" が入れている道具は消さない")
 	// 構成に無い道具・改訂・値の欠け
-	for name, k := range map[string]string{
-		"無い道具": kdoc("", "issuehub", "", krow("T-0099", 1)),
-		"無い改訂": kdoc("", "issuehub", "", krow(trial, 9)),
+	for name, c := range map[string]struct{ kit, detail string }{
+		"無い道具": {kdoc("", "fourth", "", krow("T-0099", 1)), "構成に無い道具を入れている"},
+		"無い改訂": {kdoc("", "fourth", "", krow(trial, 9)), "改訂 9 が無い"},
 	} {
-		_, err := s.Submit(ctx, core.CatalogProject, meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: "kit", Body: str(k)}}})
-		wantCode(t, name, err, 422, "check_failed")
+		_, err := s.Submit(ctx, core.CatalogProject, meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: "kit", Body: str(c.kit)}}})
+		wantDetail(t, name, err, c.detail)
 	}
 	withVar := create(t, s, who, "tool", tdoc{name: "v", vars: "| BASE | x | y |\n", files: []core.ToolFile{{Path: ".claude/commands/v.md", Body: "{{var:BASE}}\n"}}}.String())
-	_, err = s.Submit(ctx, core.CatalogProject, meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: "kit", Body: str(kdoc("", "issuehub", "", krow(withVar, 1)))}}})
-	wantCode(t, "値の欠け", err, 422, "check_failed")
+	_, err = s.Submit(ctx, core.CatalogProject, meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: "kit", Body: str(kdoc("", "fourth", "", krow(withVar, 1)))}}})
+	wantDetail(t, "値の欠け", err, "の値が ## 値 に無い")
 	// 同じパックで同じパスの道具は作れない
 	_, err = s.Submit(ctx, core.CatalogProject, meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: "tool", Body: str(tdoc{name: "v"}.String())}}})
-	wantCode(t, "同じパックで同じパス", err, 422, "check_failed")
+	wantDetail(t, "同じパックで同じパス", err, "パック 汎用 の中でパスが重なる")
 }
 
 // drop で導出の表も消える。
@@ -599,7 +600,7 @@ func TestCatalogPathOverlapKinds(t *testing.T) {
 			// 別のパックなら道具は作れ、同じ構成に入れると断る
 			b := create(t, s, who, "tool", tdoc{name: "b", pack: "別", files: []core.ToolFile{{Path: p.b, Body: "b\n"}}}.String())
 			for _, id := range []string{a, b} {
-				create(t, s, who, "kit", kdoc("", "issuehub", "", krow(id, 1)))
+				create(t, s, who, "kit", kdoc("", "only-"+id, "", krow(id, 1)))
 			}
 			before = version(t, s, core.CatalogProject)
 			_, err = s.Submit(ctx, core.CatalogProject, meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: "kit", Body: str(kdoc("", "issuehub", "", krow(a, 1), krow(b, 1)))}}})
@@ -639,7 +640,7 @@ func TestCatalogRegistrationNumbersOnWrite(t *testing.T) {
 	b := create(t, s, who, "tool", hook("b", `{"type":"command","command":"y","n":10e-5000000000000000001}`))
 	create(t, s, who, "kit", kdoc("", "issuehub", "", krow(huge, 1), krow(a, 1)))
 	before := version(t, s, core.CatalogProject)
-	_, err := s.Submit(ctx, core.CatalogProject, meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: "kit", Body: str(kdoc("", "issuehub", "", krow(a, 1), krow(b, 1)))}}})
+	_, err := s.Submit(ctx, core.CatalogProject, meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: "kit", Body: str(kdoc("", "other", "", krow(a, 1), krow(b, 1)))}}})
 	wantDetail(t, "等しい極端に小さな数の項目", err, "登録が重なる")
 	if v := version(t, s, core.CatalogProject); v != before {
 		t.Errorf("断った後に版が進んだ")
@@ -720,6 +721,131 @@ func TestCatalogGateTable(t *testing.T) {
 				t.Errorf("人の主体で通した後の版 = %d (前 %d)", v, before)
 			}
 		})
+	}
+}
+
+// 記録の作成は T と K を受ける: 本文と slug が要り、title は (空文字でも) 受けない。門と tools の外の断りは変更のまとまりと同じ。
+func TestCatalogCreateRecord(t *testing.T) {
+	s, who := toolsStore(t)
+	if err := s.CreateProject(ctx, ProjectSpec{ID: "other"}); err != nil {
+		t.Fatal(err)
+	}
+	other, _ := writerOf(t, s, "other")
+	text := map[string]string{"tool": tdoc{name: "n"}.String(), "kit": kdoc("", "issuehub", "")}
+	for _, kind := range []string{"tool", "kit"} {
+		for name, c := range map[string]struct {
+			in   RecordInput
+			code string
+		}{
+			"本文なし":       {RecordInput{Kind: kind, Slug: "s"}, "invalid"},
+			"空白だけの本文":    {RecordInput{Kind: kind, Slug: "s", Body: " \n"}, "invalid"},
+			"title":      {RecordInput{Kind: kind, Slug: "s", Body: text[kind], Title: str("題")}, "invalid"},
+			"空文字の title": {RecordInput{Kind: kind, Slug: "s", Body: text[kind], Title: str("")}, "invalid"},
+			"slug なし":    {RecordInput{Kind: kind, Body: text[kind]}, "invalid_slug"},
+			"slug の形":    {RecordInput{Kind: kind, Slug: "a b", Body: text[kind]}, "invalid_slug"},
+		} {
+			_, err := s.CreateRecord(ctx, core.CatalogProject, meta(who), c.in)
+			wantCode(t, kind+" "+name, err, 422, c.code)
+		}
+		_, err := s.CreateRecord(ctx, "other", meta(other), RecordInput{Kind: kind, Slug: "s", Body: text[kind]})
+		wantCode(t, kind+" tools の外", err, 422, "tools_project_only")
+	}
+	shared := tdoc{name: "g", state: core.ToolCandidate, scope: core.ScopeShared}.String()
+	_, err := s.CreateRecord(ctx, core.CatalogProject, meta(who), RecordInput{Kind: "tool", Slug: "g", Body: shared})
+	wantCode(t, "門に当たる道具", err, 403, "human_required")
+	for _, kind := range []string{"note", "ledger", "nope", ""} {
+		_, err := s.CreateRecord(ctx, core.CatalogProject, meta(who), RecordInput{Kind: kind, Slug: "s", Body: "# x"})
+		wantCode(t, "作れない種類 "+kind, err, 422, "invalid")
+	}
+	if v := version(t, s, core.CatalogProject); v != 0 {
+		t.Fatalf("断った後の版 = %d", v)
+	}
+	for kind, want := range map[string]string{"tool": "T-0001", "kit": "K-0001"} {
+		res, err := s.CreateRecord(ctx, core.CatalogProject, meta(who), RecordInput{Kind: kind, Slug: "my-" + kind, Body: text[kind]})
+		if err != nil || res.Created[kind] != want {
+			t.Fatalf("%s を作る = %+v %v", kind, res, err)
+		}
+		if doc, err := s.GetRecord(ctx, core.CatalogProject, want, 0); err != nil || doc.Slug != "my-"+kind {
+			t.Errorf("%s = %+v %v", want, doc.RecordMeta, err)
+		}
+	}
+	_, err = s.CreateRecord(ctx, core.CatalogProject, meta(who), RecordInput{Kind: "kit", Slug: "again", Body: text["kit"]})
+	wantDetail(t, "同じ入れ先の構成", err, "(K-0001)")
+}
+
+// 構成は入れ先 1 つに 1 件: 全文の更新・入れ替え・消した後の作り直しと、この検査より前にできた重なりの扱い。
+func TestCatalogOneKitPerTarget(t *testing.T) {
+	s, who := toolsStore(t)
+	a := create(t, s, who, "kit", kdoc("", "a", ""))
+	b := create(t, s, who, "kit", kdoc("", "b", ""))
+	submit := func(changes ...Change) error {
+		t.Helper()
+		base, gen := readBase(t, s)
+		_, err := s.Submit(ctx, core.CatalogProject, meta(who), ChangesetInput{Base: base, BaseGeneration: gen, Changes: changes})
+		return err
+	}
+	refused := func(name, detail string, changes ...Change) {
+		t.Helper()
+		before := version(t, s, core.CatalogProject)
+		wantDetail(t, name, submit(changes...), detail)
+		if v := version(t, s, core.CatalogProject); v != before {
+			t.Errorf("%s: 断った後に版が進んだ", name)
+		}
+	}
+	made := func(target string) Change { return Change{Op: "create", Kind: "kit", Body: str(kdoc("", target, ""))} }
+	turned := func(id, target string) Change {
+		return Change{Op: "update", ID: id, Body: str(regexp.MustCompile(`(?m)^\| 入れ先 \| .* \|$`).ReplaceAllString(bodyOf(t, s, id), "| 入れ先 | "+target+" |"))}
+	}
+	refused("既にある構成と同じ入れ先を作る", "("+a+")", made("a"))
+	refused("1 つのまとまりで 2 つ作る", "入れ先 c の構成が", made("c"), made("c"))
+	refused("入れ先をほかの構成と同じに変える", "("+a+")", turned(b, "a"))
+	for _, c := range []struct {
+		name    string
+		changes []Change
+	}{
+		{"どの構成とも違う入れ先に変える", []Change{turned(b, "c")}},
+		{"2 つの構成の入れ先を入れ替える", []Change{turned(a, "c"), turned(b, "a")}},
+		{"大文字小文字だけ違う入れ先を作る", []Change{made("A")}},
+		{"構成を消す", []Change{{Op: "delete", ID: b}}},
+		{"消した構成と同じ入れ先を作る", []Change{made("a")}},
+	} {
+		if err := submit(c.changes...); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+	}
+}
+
+// 同じ入れ先の構成を同時に作っても 1 つしか入らない: 止めた方が入り、projects の行のロックを待っていた方が 422。
+func TestCatalogOneKitPerTargetRace(t *testing.T) {
+	s, who := toolsStore(t)
+	reached, release := make(chan struct{}), make(chan struct{})
+	afterFrozenCheck = func(string) { close(reached); <-release }
+	defer func() { afterFrozenCheck = nil }()
+	send := func(slug string) error {
+		_, err := s.CreateRecord(ctx, core.CatalogProject, meta(who), RecordInput{Kind: "kit", Slug: slug, Body: kdoc("", "issuehub", "")})
+		return err
+	}
+	first, second := make(chan error, 1), make(chan error, 1)
+	go func() { first <- send("one") }()
+	select {
+	case <-reached:
+	case err := <-first:
+		t.Fatalf("凍結の判定まで進まなかった: %v", err)
+	}
+	afterFrozenCheck = nil
+	go func() { second <- send("two") }()
+	waitForLockWait(t, s)
+	close(release)
+	if err := <-first; err != nil {
+		t.Fatalf("先に入った方: %v", err)
+	}
+	wantDetail(t, "ロックを待っていた方", <-second, "(K-0001)")
+	var n int
+	if err := s.Pool.QueryRow(ctx, "SELECT count(*) FROM records WHERE project = $1 AND kind = 'kit' AND NOT deleted", core.CatalogProject).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Errorf("構成 = %d 件", n)
 	}
 }
 

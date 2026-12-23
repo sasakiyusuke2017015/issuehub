@@ -878,7 +878,10 @@ func cmdRecordNew(kind string) command {
 		if err != nil {
 			return err
 		}
-		in := store.RecordInput{Kind: kind, Slug: pos[1], Title: *title}
+		in := store.RecordInput{Kind: kind, Slug: pos[1]}
+		if *title != "" {
+			in.Title = title
+		}
 		body, err := readFrom(*from)
 		if err != nil {
 			return err
