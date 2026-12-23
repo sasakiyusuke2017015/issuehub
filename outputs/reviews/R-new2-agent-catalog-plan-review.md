@@ -3,7 +3,7 @@
 | 項目 | 値 |
 |---|---|
 | レビュー ID | agent-catalog-codex-plan-review-14-f6a0c67b |
-| 作成日時 | 2026-12-23 21:31 JST |
+| 作成日時 | 2026-12-23 21:35 JST |
 | レビュアー | Codex |
 | ブランチ | `feature/agent-catalog-pr-1b` |
 | 対象版 | f6a0c67b611bb4751e4507617d483eb18e3ba76e |
@@ -63,3 +63,54 @@
 - 当 PR で変更されていない既存コードの bad practice は指摘しない。
 - Review file 末尾に verdict (APPROVE / NEEDS WORK / BLOCKED) を 1 行で明示すること。
 ```
+
+## 判定
+
+| 項目 | 判定 | スコープ / 意味 |
+|---|---|---|
+| 最終判定 | APPROVE | Claude Code が作成した P-0005 の対象版 `f6a0c67b611bb4751e4507617d483eb18e3ba76e` に対する Codex の計画レビュー 14 回目。PR 1b の実装に進める |
+| Plan 判定 | APPROVE | BLOCKER 0 件、NICE-TO-HAVE 2 件 |
+| 実装判定 | N/A | PR 1b の計画を判定。main のコードは経路と前提の照合に使用 |
+| 記録整理 | OK | D124・D128・D129 とレビューの取り込み、対応先の起票、継続する起票を照合済み |
+
+## 指摘事項
+
+| 重大度 | ファイル / 領域 | 指摘 | 推奨修正 |
+|---|---|---|---|
+| [NICE-TO-HAVE] N1 | [/pins の契約](../plans/P-0005-agent-catalog.md#L421)・[PR 1b の試験](../plans/P-0005-agent-catalog.md#L479) | 道具の過去改訂を読む組は、本文の改訂と最新の改訂が異なることを API と CLI で固定できる。main の記録 GET では `at` が返した本文の改訂、`revision` が現在の改訂。記録が存在しても写しからの復元で指定改訂の本文が失われていれば 410 `revision_unavailable` を返す。Plan の「記録の GET と同じ欄」と 404 の列挙だけでは、この区別が試験に残りにくい。 | `/pins` の OpenAPI 定義と試験に、道具の過去改訂の成功時は `at` と `revision` の両方、本文と今の版の遅れを明記する。`tools get --revision` で本文に添える改訂番号は `at` を使い、履歴なしの 410 は記録 GET と同じ契約にする。 |
+| [NICE-TO-HAVE] N2 | [記録の作成](../plans/P-0005-agent-catalog.md#L419)・[PR 1b の試験](../plans/P-0005-agent-catalog.md#L479) | T・K は `title` を付けると 422 と決めている。main の `RecordInput.Title` は `string` で、デコード後は省略と明示した空文字が同じ値になる。空でない題名だけを試すと、欄の有無を区別できていない実装でも通る。 | REST と MCP の組で、ほかの入力は有効なまま `title: ""` を明示しても 422 `invalid` で何も入らないことを確かめる。T・K の作成では入力欄の有無を判定する。 |
+
+## 妥当性レビュー
+
+- **入れ先の一意性。** D124・D128 は、書き込み後の構成の集合に対し、作成または `入れ先` が変わった構成のヘッダ値を文字列どおり照合する。この範囲なら、一括作成の重複を断り、同じ変更のまとまりでの入れ替えを許せる。既存の重複は値や道具の行を変える際の拒否理由にならず、片方の削除で解消できる。検証 1〜4 は `ai-edu`・`issuehub`・`wanonwan` の構成を使い、検証 4 は ai_edu の構成を更新する。書き出し先の worktree の作り直しは構成の再作成を伴わない。 [設計の検査](../plans/P-0005-agent-catalog.md#L195)・[検証 1〜4](../plans/P-0005-agent-catalog.md#L518)
+- **同時書き込み。** main の `writeTx` は `loadProject(..., true)` で `projects` の同じ行をロックし、権限の再確認と凍結の判定を済ませてから `afterFrozenCheck`、`loadModel`、変更の適用と `checkCatalog` に進む。後続は先行のコミット後の版を読み、以前の版のキャッシュは再利用しない。検査には変更後の文書と変更のない文書が揃う。先行をフックで止め、別接続がロック待ちに入ったのを確認してから進める試験で、後続が同じ入れ先を見て 422 になり、構成が 1 件だけ残ることを確かめられる。 [writeTx](../../internal/store/write.go#L308)・[loadProject](../../internal/store/store.go#L196)・[checkCatalog](../../internal/store/catalog.go#L16)・[waitForLockWait](../../internal/store/write_test.go#L945)
+- **書く経路。** T・K の作成は汎用の REST・MCP の変更のまとまりと、PR 1b で受ける REST・MCP の記録の作成の計 4 つの API / MCP の入口がある。`tools new`・`kits new` は記録の作成を使い、`tools new --as` は同じ作成処理に人の主体を渡す。REST・MCP の記録の作成はともに `Store.CreateRecord` に入り、その通常の作成は `Submit` へ進む。K の `入れ先` を変える口は、REST・MCP の変更のまとまりの全文更新と、その REST の口を使う `records push`。専用の `kit-*` が変えるのは道具の行か値。書き込む T・K は共通の採番・適用・検査に流せ、人の門と入れ先の検査を口ごとに重ねる必要はない。作成する種類の一覧を OpenAPI の `RecordInput` と照合する方針は、MCP の入力定義にも届く。 [REST](../../internal/api/write.go#L342)・[MCP](../../internal/api/mcp.go#L681)・[作成](../../internal/store/create.go#L186)・[records push](../../cmd/issuehub/files.go#L833)
+- **操作の順序。** `tools_project_only` は認証・権限の確認後に、指定プロジェクトの ID だけで判定できる。`tools` での書き込みは、P-0001 の手順どおりロック下の権限再確認と世代照合を行い、道具の現改訂を照らしてから変更を組む。`tool-delete` は専用操作の列挙と照合表に揃い、汎用更新・削除の `base_required` と区別できる。作り直し後の削除を token と `--as` の両方で照合し、参照中の削除は門を通過する主体で二つの理由を確かめるため、対象の検査に届く。 [P-0001 の書き込み](../plans/P-0001-extract-issueflow.md#書き込み)・[操作の口](../plans/P-0005-agent-catalog.md#L420)
+- **読み取りと画面。** `readTx` は読み取り専用の REPEATABLE READ。記録と固定行を同じ `Querier` から読むため、二つの問い合わせの間に道具の改訂と固定が変わっても、応答は一つのスナップショットから作れる。CLI の要求回数と、API からフックを通って読み取りを止める試験がそれぞれの条件を確認する。画面は受け取った世代の一致を条件に一覧と詳細を合わせ、操作にもその世代を渡す。自動更新を止めた画面試験で、世代の不一致そのものが再読み込みを起こすことを確認できる。 [readTx](../../internal/store/read.go#L80)・[P-0001 の棚の画面](../plans/P-0001-extract-issueflow.md#棚の画面)・[PR 4](../plans/P-0005-agent-catalog.md#L498)
+- **検証と記録。** PR 1a の試験は構成の入れ先を分け、別の検査が当たりうる組も狙った理由を照合する。I-0206 は操作名と判定順、I-0207 は削除の世代と参照理由、I-0209 の N2・N7 は読み取りと入れ先の検査に対応する。I-new-catalog-d124-review-nice の 4 件は D128・D129 とその後の本文に対応する。構成の過去改訂の行と比較元の取得時点は I-new-catalog-kit-pins-at-nice に記録されている。DB を正本とし、サーバで採番・検査し、forge の利用は読み取り、AI の実行機能は範囲外とする P-0001 の決定に沿っている。 [PR 1b の試験](../plans/P-0005-agent-catalog.md#L478)・[残る起票](../issues/I-new-catalog-kit-pins-at-nice.md)
+
+## 過去事例からの教訓
+
+- P-0001 は P-0435 の日時・乱数の ID を使う段を廃止し、採番をサーバに集約した。新たに受ける REST・MCP の作成も、既存の変更のまとまりと同じ採番・検査を通る。 [P-0001 の判断ログ](../plans/P-0001-extract-issueflow.md#判断ログ)
+- R-0320 と R-0322 で扱った専用プロジェクトと削除の経路を、今回の版では判定順と試験の入力まで照合できる。撤回された ai_edu の P-0012 は DB への接続経路に関する計画で、今回の変更は既存の PostgreSQL トランザクション内で完結する。 [R-0320](R-0320-agent-catalog-plan-review.md)・[R-0322](R-0322-agent-catalog-plan-review.md)
+
+## 検証
+
+- [x] 閲覧前に指定の `merge-base --is-ancestor` が終了コード 0 で、`diff --no-renames --name-only` がこの Review だけを返すことを確認した。
+- [x] P-0005 の設計・実装計画・検証・判断ログと対象 5 起票を確認した。main の `3c57d658` と前回対象の `4b8c6d40` からの差分、および `703bc436` からの P-0005 の記録差分を照合した。
+- [x] main の対象コードと worktree の `core`・`internal`・`cmd`・`migrations` に差が無いことを確認し、REST・MCP・CLI・store と既存の試験を読み合わせた。
+- [x] P-0001、P-0002、P-0004 の関連箇所、HANDOVER、レビュー手順、過去の計画レビューと撤回事例を照合した。
+- [ ] 実行検証は未実施。今回の判定は Plan と既存コードの静的な照合による。
+
+## フォローアップ
+
+- [ ] 取り込み担当が N1・N2 を扱う。見送る場合は起票し、Review の対応と Plan の判断ログに対応先を記す。
+
+verdict: APPROVE
+
+## 対応
+
+2026-12-23 Claude Code（取り込む側）: Plan を書いた製品と別の製品の APPROVE なので、計画レビューを締め、P-0005 の進捗表の計画行を `承認` にした。N1・N2 は APPROVE の後なので本文を直さずに起票した。どちらも本文の決まりの範囲なので、PR 1b の実装と試験で満たす。
+
+- N1: I-new-catalog-kit-pins-at-nice の 3
+- N2: I-new-catalog-d124-review-nice の 5

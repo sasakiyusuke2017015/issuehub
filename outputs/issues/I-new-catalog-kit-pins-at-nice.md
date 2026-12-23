@@ -10,7 +10,7 @@
 
 | 関係 | 相手 | 備考 |
 |---|---|---|
-| 派生元 | P-0005 | Claude Code の計画レビュー（R-new4-agent-catalog-plan-review・APPROVE）の NICE-TO-HAVE N3 と、R-new6-agent-catalog-plan-review（APPROVE）の NICE-TO-HAVE N1。どちらも安全と main との食い違いに関わらないので、本文を直さずに起票した |
+| 派生元 | P-0005 | Claude Code の計画レビュー（R-new4-agent-catalog-plan-review・APPROVE）の NICE-TO-HAVE N3 と、R-new6-agent-catalog-plan-review（APPROVE）の NICE-TO-HAVE N1 と、Codex の計画レビュー（R-new2-agent-catalog-plan-review・APPROVE）の NICE-TO-HAVE N1。どれも安全と main との食い違いに関わらないので、本文を直さずに起票した |
 
 ## 1. 構成に `?at=` を付けたときに返す行
 
@@ -34,7 +34,14 @@ P-0005 の PR 1b の自動テストは、`/pins` が 1 つのスナップショ�
 
 PR 1b の試験は、組ごとに、止める直前に同じ口で元の答えを読む形で書く（組ごとに別の DB にする形でもよい）。Plan の本文を次に直すときに、字面もこれに合わせる。
 
+## 3. `/pins` で前の改訂を読むときの `at` と `revision` の別と、履歴なしの 410
+
+Codex の計画レビュー（R-new2-agent-catalog-plan-review）の N1。Plan は `/pins` を「記録の GET と同じ欄」とし、返す状態は 404 だけを挙げる。記録の GET は、前の改訂を読むと `at` に返した本文の改訂、`revision` に今の改訂を入れ、写しからの復元で本文が失われた改訂は 410（`revision_unavailable`）を返す。
+
+Plan の本文の決まり（記録の GET と同じ）の範囲なので、PR 1b の実装で満たす: `/pins` の OpenAPI 定義と試験に、道具の前の改訂の成功時の `at` と `revision` の両方・本文・今の版の遅れと、410 を書く。`tools get --revision` が本文に添える改訂の番号は `at` を使う。
+
 ## 対応
 
 - 2026-12-23 実装者（Claude Code）: R-new5-agent-catalog-plan-review の「記録の整理」の提案を受けて、2 つ目の選択肢を足した
 - 2026-12-23 実装者（Claude Code）: R-new6-agent-catalog-plan-review の N1 を 2 として足した
+- 2026-12-23 実装者（Claude Code）: R-new2-agent-catalog-plan-review の N1 を 3 として足した。2 と 3 は PR 1b の実装と試験で満たす。1 は人の決定待ち（D130）
