@@ -1,4 +1,4 @@
-# I-new-catalog-d133-review-nice: 提案の操作が base と null を受けるかと、棚の画面が kit-remove・kit-value に世代を付けるかと、値の変わらない操作の字面 2 件を、P-0005 に書く
+# I-new-catalog-d133-review-nice: 提案の操作が base と null を受けるかと、棚の画面が kit-remove・kit-value に世代を付けるかと、値の変わらない操作の字面 3 件を、P-0005 に書く
 
 | 項目 | 値 |
 |---|---|
@@ -12,7 +12,7 @@
 |---|---|---|
 | 派生元 | P-0005 | Claude Code の計画レビュー（R-new9-agent-catalog-plan-review・APPROVE）の NICE-TO-HAVE N6 と、その取り直し（R-new10-agent-catalog-plan-review・APPROVE）の N4 と、Codex の計画レビュー（R-new11-agent-catalog-plan-review・APPROVE）の N1・N2 |
 
-P-0001 の「操作の口」は「棚の画面は、`base` と `baseGeneration` を必ず付けて送る」と決めている。P-0005 の「`base` と `null`」は、道具と構成の 7 つの操作（`tool-state`・`tool-scope`・`tool-delete`・`kit-add`・`kit-remove`・`kit-pin`・`kit-value`）の `base` だけを例外にした。次の 1・2 が決まっていない。3・4 は字面だけで、決まりは変わらない。どれも PR 1b の実装には響かない。
+P-0001 の「操作の口」は「棚の画面は、`base` と `baseGeneration` を必ず付けて送る」と決めている。P-0005 の「`base` と `null`」は、道具と構成の 7 つの操作（`tool-state`・`tool-scope`・`tool-delete`・`kit-add`・`kit-remove`・`kit-pin`・`kit-value`）の `base` だけを例外にした。次の 1・2 が決まっていない。3〜5 は字面だけで、決まりは変わらない。どれも PR 1b の実装には響かない。
 
 ## 決めること
 
@@ -23,5 +23,6 @@ P-0001 の「操作の口」は「棚の画面は、`base` と `baseGeneration` 
 
 3. **「順」の、引数の形の断りの場所**（Codex 16 回目の N1。遅くとも PR 2 に着手する前）: 「順」は `tools` のほかのプロジェクトの断りを、引数の形の断りより先に並べる。REST は、JSON の形と欄の断り（`checkOpFields`。`base` を付けた・`null`・知らない欄で 400）を store に渡す前に行うので、書けるほかのプロジェクトに `base` を付けて送ると、422（`tools_project_only`）でなく 400 になる。「入力の形（400）→ プロジェクト（422 `tools_project_only`）→ 操作ごとの引数（422）」と書き分ける（実装は今のまま）
 4. **「今の版」「今の改訂」の時点**（同じ N2。遅くとも PR 2 に着手する前）: `opId` の保存した結果を返す送り直しでは、`version` と `revisions` は初回の判定時点の値で、間にほかの書き込みが入れば先頭ではない。初回の応答と、保存した応答を書き分け、コマンドの表示は「応答に含まれる対象の改訂」と書く
+5. **「空の `records` を受けるのはこの 4 つの操作だけ」の範囲**（Claude Code の計画レビュー R-new10-agent-catalog-plan-review の N2。遅くとも PR 2 に着手する前）: 道具と構成の 7 つの操作の中の話なので、「7 つの操作のうち」と書き足す（P-0001 の `ng-issue` の起票済みの応答は、今のまま空の `records` を受ける）
 
 どれも P-0005 の本文を変えるので、計画レビューを取り直す。次に本文を直すとき（遅くとも上の時期）に入れる。
