@@ -29,7 +29,8 @@ func SetToolScope(text, scope string) (string, error) {
 	return setToolField(text, "範囲", scope, toolScopeProblem(scope), scopeKey)
 }
 
-// setToolField はヘッダ表の key を value にする。read は値を比べる形。
+// setToolField はヘッダ表の key を value にする。read は値を比べる形。書いた後に読み直し、書いたとおりに読めなければ (表の見出しの行が
+// key で始まるなど) 変えずに誤りにする。
 func setToolField(text, key, value, problem string, read func(string) string) (string, error) {
 	if problem == "" {
 		problem = cellProblem(key, value)
@@ -37,12 +38,19 @@ func setToolField(text, key, value, problem string, read func(string) string) (s
 	if problem != "" {
 		return "", &OpError{problem}
 	}
-	if now, ok := readCatalogDoc("", text, toolHeader, toolSections).header[key]; ok && read(now) == read(value) {
+	current := func(text string) (string, bool) {
+		v, ok := readCatalogDoc("", text, toolHeader, toolSections).header[key]
+		return v, ok
+	}
+	if now, ok := current(text); ok && read(now) == read(value) {
 		return text, nil
 	}
 	next, err := setHeaderField(text, key, value)
 	if err != nil {
 		return "", &OpError{err.Error()}
+	}
+	if now, _ := current(next); now != value {
+		return "", &OpError{fmt.Sprintf("ヘッダ表の %s を書けない (表の形を直してから行う)", key)}
 	}
 	return next, nil
 }
@@ -110,7 +118,12 @@ func SetKitValue(text, name, value string) (string, error) {
 	if problem := cellProblem("値", value); problem != "" {
 		return "", &OpError{problem}
 	}
-	return editCatalogRow(text, "値", valuesHead, name, func([]string) ([]string, error) { return []string{name, value}, nil })
+	return editCatalogRow(text, "値", valuesHead, name, func(old []string) ([]string, error) {
+		if old != nil && old[1] == value {
+			return old, nil
+		}
+		return []string{name, value}, nil
+	})
 }
 
 // editCatalogRow は構成の節の表の、1 列目が key の行を書き換える。edit は今のセル (無ければ nil) から新しいセルを返す (nil なら行を外す)。

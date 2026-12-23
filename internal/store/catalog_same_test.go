@@ -93,7 +93,7 @@ func TestSameValueKeepsRevision(t *testing.T) {
 		}
 	}
 	rewrite(a, "| 状態 | 試用 |", "|状態|  試用  |", "| 範囲 | "+limited+" |", "| 範囲 |  プロジェクト限定:issuehub|")
-	rewrite(kit, "| "+a+" | 1 | 2026-12-23 |  |", "|"+a+"| 01 |2026-12-23||", `| ROOT | a\|b |`, `|ROOT|a\|b|`, "| EMPTY |  |", "|EMPTY||")
+	rewrite(kit, "| "+a+" | 1 | 2026-12-23 |  |", "|"+a+"| 01 |2026-12-23||", `| ROOT | a\|b |`, `|ROOT|a\|b|余り|`, "| EMPTY |  |", "|EMPTY||")
 	same("字面の揃え方だけが違う行", 3)
 
 	// 値が違えば、今までどおり改訂と版が 1 つずつ進む

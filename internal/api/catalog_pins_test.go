@@ -260,9 +260,10 @@ func TestCatalogOpsViaAPI(t *testing.T) {
 	}
 }
 
-// 道具と構成の操作は、どの欄の null も 400 で断り、何も変えない。省略と同じに読むと、kit-add の revision は世代なしで最新の改訂を
-// 固定し、baseGeneration と opId は照らしと送り直しの保護が外れる。
-func TestCatalogOpsRejectNull(t *testing.T) {
+// 道具と構成の操作は、7 つとも、どの欄の null も base も 400 で断り、何も変えない。null を省略と同じに読むと、kit-add の revision は
+// 世代なしで最新の改訂を固定し、baseGeneration と opId は照らしと送り直しの保護が外れる。base は使わないので、受けると照らした
+// と思わせる。
+func TestCatalogOpsRejectNullAndBase(t *testing.T) {
 	e, w, tool, kit, gen := catalogEnv(t)
 	r := e.createVia(t, "rest", w, core.CatalogProject, map[string]any{"kind": "tool", "slug": "b", "body": catalogTool("b", core.ToolCandidate, "プロジェクト限定: issuehub")})
 	if r.status != 200 {
@@ -318,6 +319,14 @@ func TestCatalogOpsRejectNull(t *testing.T) {
 			payload := maps.Clone(full[op].payload)
 			payload[k] = nil
 			refused(op, payload)
+		}
+		// 照らしに通るはずの今の版でも受けない
+		for _, k := range []string{"base", "Base"} {
+			for _, v := range []any{before, nil} {
+				payload := maps.Clone(full[op].payload)
+				payload[k], payload["baseGeneration"] = v, gen
+				refused(op, payload)
+			}
 		}
 	}
 

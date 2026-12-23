@@ -168,6 +168,15 @@ func TestSameValueKeepsText(t *testing.T) {
 	same("値", kit, got, err)
 	got, err = SetKitValue(kit, "EMPTY", "")
 	same("空の値", kit, got, err)
+	// 読まない余りのセルがある行も同じ
+	wide := strings.NewReplacer("|T-0001| 01 |2026-12-01|理由 \\| x|", "|T-0001| 01 |2026-12-01|理由|余り|", "|ROOT|a \\| b|", "|ROOT|a \\| b|余り|").Replace(kit)
+	if strings.Count(wide, "余り") != 2 {
+		t.Fatalf("余りのセルが無い:\n%s", wide)
+	}
+	got, err = PinKitRow(wide, "T-0001", 1)
+	same("余りのセルのある行の改訂", wide, got, err)
+	got, err = SetKitValue(wide, "ROOT", "a | b")
+	same("余りのセルのある行の値", wide, got, err)
 
 	var oe *OpError
 	for _, v := range []string{"プロジェクト限定: a ", "プロジェクト限定:\ta", "プロジェクト限定: a\n"} {
@@ -181,5 +190,28 @@ func TestSameValueKeepsText(t *testing.T) {
 	}
 	if got, err := PinKitRow(kit, "T-0001", 10); err != nil || !strings.Contains(got, "| T-0001 | 10 |") {
 		t.Errorf("違う改訂 = %v\n%s", err, got)
+	}
+}
+
+// ヘッダ表の見出しの行が `状態`・`範囲` で始まる文書では、書く行と読む行が違うので、書けたことにしないで断る。
+func TestSetToolFieldsWritesTheReadRow(t *testing.T) {
+	for _, head := range []string{"| 状態 | 採用 |", "| 状態 | 値 |", "| 範囲 | 共通 |", "| 範囲 | 値 |"} {
+		text := "# T-0001: x\n\n" + head + "\n|---|---|\n| 状態 | 試用 |\n| 範囲 | プロジェクト限定: a |\n"
+		for _, c := range []struct {
+			set        func(string, string) (string, error)
+			key, value string
+		}{{SetToolState, "状態", ToolAdopted}, {SetToolScope, "範囲", ScopeShared}} {
+			got, err := c.set(text, c.value)
+			if !strings.HasPrefix(head, "| "+c.key+" |") {
+				if err != nil || !strings.Contains(got, "\n| "+c.key+" | "+c.value+" |") {
+					t.Errorf("見出し %q の %s = %v\n%s", head, c.key, err, got)
+				}
+				continue
+			}
+			var oe *OpError
+			if !errors.As(err, &oe) {
+				t.Errorf("見出し %q の %s = %v\n%s", head, c.key, err, got)
+			}
+		}
 	}
 }
