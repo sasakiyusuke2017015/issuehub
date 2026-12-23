@@ -519,7 +519,8 @@ func allDigits(s string) bool {
 }
 
 // addDecimal は 10 進の整数の文字列 e (先頭に - があってよい) に小さな整数 d を足した、正規の 10 進の文字列 (先頭の 0 なし・
-// 0 に - を付けない)。e の長さに比例する時間で済む。
+// 0 に - を付けない)。e の長さに比例する時間で済む。d の絶対値は 10^18 未満であること (呼び出し元の canonicalNumber が
+// 渡すのは仮数の長さまで)。19 桁以上の e で符号が変わらないことはこれに頼る。
 func addDecimal(e string, d int) string {
 	neg := strings.HasPrefix(e, "-")
 	mag := strings.TrimLeft(strings.TrimPrefix(e, "-"), "0")

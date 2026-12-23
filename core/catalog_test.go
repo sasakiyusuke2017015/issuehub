@@ -543,6 +543,19 @@ func TestCanonicalNumberLongExponent(t *testing.T) {
 	if d := time.Since(start); d > 5*time.Second {
 		t.Errorf("指数 %d 桁の正規化に %v かかった", n, d)
 	}
+	// 長い先頭の 0 を除くと短くなる指数と、長い小数部 (どちらも長さに比例する手間で終わり、正しい形になる)
+	zeros := strings.Repeat("0", n)
+	for _, c := range []struct{ name, in, want string }{
+		{"指数の長い先頭の 0", "1e" + zeros + "5", "1e5"},
+		{"指数の長い先頭の 0 (負)", "-1e-" + zeros + "5", "-1e-5"},
+		{"長い小数部", "0." + zeros + "1", "1e-" + strconv.Itoa(n+1)},
+		{"長い小数部と長い先頭の 0 の指数", "0." + zeros + "1e" + zeros + "5", "1e" + strconv.Itoa(5-(n+1))},
+		{"長い末尾の 0", "1" + zeros + ".0", "1e" + strconv.Itoa(n)},
+	} {
+		if got, ok := canonicalNumber(c.in); !ok || string(got) != c.want {
+			t.Errorf("%s = %s %v, want %s", c.name, got, ok, c.want)
+		}
+	}
 	for _, c := range []struct{ in, want string }{
 		{"1E+2", "1e2"}, {"-0.0e-5", "0"}, {"1.50e1", "15e0"}, {"0.001", "1e-3"}, {"1e007", "1e7"}, {"-1e-0", "-1e0"}, {"12.3400", "1234e-2"},
 		{"1e-999999999999999999", "1e-999999999999999999"}, {"10e-1000000000000000000", "1e-999999999999999999"},
