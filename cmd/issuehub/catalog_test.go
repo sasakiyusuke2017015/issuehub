@@ -17,7 +17,7 @@ import (
 
 func catalogToolText(name string) string {
 	return "# {{id}}: " + name + "\n\n| 項目 | 値 |\n|---|---|\n| 種類 | command |\n| パック | 汎用 |\n| 状態 | 試用 |\n| 範囲 | プロジェクト限定: issuehub |\n\n" +
-		"## 説明\n\n一言。\n\n## ファイル\n\n" + core.RenderToolFile(core.ToolFile{Path: ".claude/commands/" + name + ".md", Body: "本文\n"})
+		"## 説明\n\n一言。\n\n## ファイル\n\n" + renderFile(core.ToolFile{Path: ".claude/commands/" + name + ".md", Body: "本文\n"})
 }
 
 // toolsProject はプロジェクト tools を作り、書ける token と、道具 1 つ (改訂 1) とそれを入れた構成を作る。
@@ -64,6 +64,18 @@ func TestCatalogCheckoutPushExport(t *testing.T) {
 	mustRun(t, tc, "records", "push", dir, "-m", "説明を直す")
 	if got := mustRun(t, tc, "records", "get", core.CatalogProject, "T-0001").stdout; !strings.Contains(got, "二言。") {
 		t.Fatalf("T-0001:\n%s", got)
+	}
+	// 構成の更新も push で送れる
+	kit := filepath.Join(dir, "kits", "K-0001-issuehub.md")
+	writeFile(t, kit, strings.Replace(readFile(t, kit), "| 2026-12-23 |  |", "| 2026-12-23 | 見直した |", 1))
+	mustRun(t, tc, "records", "push", dir, "-m", "構成の備考")
+	if got := mustRun(t, tc, "records", "get", core.CatalogProject, "K-0001").stdout; !strings.Contains(got, "| 2026-12-23 | 見直した |") {
+		t.Fatalf("K-0001:\n%s", got)
+	}
+	// 宣言して使っていない変数は書き込みを止めず、push の標準エラーに知らせる
+	writeFile(t, tool, strings.Replace(readFile(t, tool), "## ファイル", "## 変数\n\n| 名前 | 意味 | 例 |\n|---|---|---|\n| UNUSED | x | y |\n\n## ファイル", 1))
+	if r := mustRun(t, tc, "records", "push", dir, "-m", "変数"); !strings.Contains(r.stderr, "UNUSED") {
+		t.Errorf("知らせの出ない push: %+v", r)
 	}
 	// 門に当たるヘッダの書き換え (状態・範囲) は token では 403 で、何も変わらない
 	for name, edit := range map[string][2]string{
@@ -114,10 +126,18 @@ func TestCatalogPushAfterRecreate(t *testing.T) {
 	writeFile(t, other, strings.Replace(readFile(t, other), "一言。", "別の本文。", 1))
 	mustRun(t, tc, "records", "push", again, "-m", "作り直した側の改訂 2")
 	writeFile(t, tool, strings.Replace(readFile(t, tool), "二言。", "三言。", 1))
-	if r := runWith(tc, "records", "push", dir, "-m", "前の世代"); r.code == 0 || !strings.Contains(r.stderr, "409") {
+	if r := runWith(tc, "records", "push", dir, "-m", "前の世代"); r.code == 0 || !strings.Contains(r.stderr, "409") || !strings.Contains(r.stderr, "generation_mismatch") {
 		t.Fatalf("前の世代の控えの push = %+v", r)
 	}
 	if got := mustRun(t, tc, "records", "get", core.CatalogProject, "T-0001").stdout; !strings.Contains(got, "別の本文。") || strings.Contains(got, "三言。") {
 		t.Fatalf("T-0001:\n%s", got)
 	}
+}
+
+func renderFile(f core.ToolFile) string {
+	s, err := core.RenderToolFile(f)
+	if err != nil {
+		panic(err)
+	}
+	return s
 }

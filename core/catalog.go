@@ -3,6 +3,7 @@ package core
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"reflect"
 	"regexp"
 	"sort"
@@ -425,13 +426,83 @@ func jsonObject(s string) bool {
 	return json.Unmarshal([]byte(s), &v) == nil && v != nil
 }
 
-// sameJSON はキーの並びと空白によらず同じ JSON の値か。
+// sameJSON はキーの並び・空白・数の書き方によらず同じ JSON の値か。数は丸めずに値で比べる (float64 に読むと
+// 2^53 を超える隣り合う整数が同じになる)。
 func sameJSON(a, b string) bool {
-	var x, y any
-	if json.Unmarshal([]byte(a), &x) != nil || json.Unmarshal([]byte(b), &y) != nil {
+	x, okA := exactJSON(a)
+	y, okB := exactJSON(b)
+	if !okA || !okB {
 		return a == b
 	}
 	return reflect.DeepEqual(x, y)
+}
+
+// exactJSON は JSON を読み、数を正規の形に置き換えた値を返す (1・1.0・1e0 は同じ値になる)。
+func exactJSON(s string) (any, bool) {
+	dec := json.NewDecoder(strings.NewReader(s))
+	dec.UseNumber()
+	var v any
+	if dec.Decode(&v) != nil || dec.More() {
+		return nil, false
+	}
+	var walk func(v any) (any, bool)
+	walk = func(v any) (any, bool) {
+		switch x := v.(type) {
+		case json.Number:
+			n, ok := canonicalNumber(x.String())
+			return n, ok
+		case map[string]any:
+			for k, e := range x {
+				w, ok := walk(e)
+				if !ok {
+					return nil, false
+				}
+				x[k] = w
+			}
+		case []any:
+			for i, e := range x {
+				w, ok := walk(e)
+				if !ok {
+					return nil, false
+				}
+				x[i] = w
+			}
+		}
+		return v, true
+	}
+	return walk(v)
+}
+
+// jsonNumber は正規にした JSON の数 (文字列と取り違えないための型)。
+type jsonNumber string
+
+// canonicalNumber は JSON の数を「符号・先頭と末尾の 0 を除いた数字の並び・10 の指数」の形にする。値を展開しないので、
+// 指数の大きな数 (1e100000000) でも数字の長さの分しか使わない。
+func canonicalNumber(s string) (jsonNumber, bool) {
+	sign := ""
+	if strings.HasPrefix(s, "-") {
+		sign, s = "-", s[1:]
+	}
+	mant, exp := s, int64(0)
+	if i := strings.IndexAny(s, "eE"); i >= 0 {
+		e, err := strconv.ParseInt(strings.TrimPrefix(s[i+1:], "+"), 10, 64)
+		if err != nil || e > math.MaxInt64/2 || e < math.MinInt64/2 {
+			return "", false
+		}
+		mant, exp = s[:i], e
+	}
+	digits := mant
+	if i := strings.IndexByte(mant, '.'); i >= 0 {
+		digits = mant[:i] + mant[i+1:]
+		exp -= int64(len(mant) - i - 1)
+	}
+	digits = strings.TrimLeft(digits, "0")
+	if digits == "" {
+		return "0", true
+	}
+	trimmed := strings.TrimRight(digits, "0")
+	exp += int64(len(digits) - len(trimmed))
+	return jsonNumber(sign + trimmed + "e" + strconv.FormatInt(exp, 10)), true
 }
 
 // readToolFiles は `## ファイル` を読む: `### <パス>` ごとに、本文を `~` のフェンス 1 つで囲む。フェンスの外は見出しと空行だけ。
@@ -494,8 +565,11 @@ func readToolFiles(d *catalogDoc) []ToolFile {
 }
 
 // RenderToolFile は `## ファイル` の 1 つ分 (見出しとフェンス) を書く。改行は LF にそろえ、フェンスは本文のどの `~` の
-// フェンスより長くする。
-func RenderToolFile(f ToolFile) string {
+// フェンスより長くする。名前が末尾の改行なしの印で終わるパスは、見出しで印と区別できないので書かない。
+func RenderToolFile(f ToolFile) (string, error) {
+	if strings.HasSuffix(f.Path, noFinalNewline) {
+		return "", fmt.Errorf("パスの名前が %s で終わる (見出しの印と区別できない): %s", noFinalNewline, f.Path)
+	}
 	body := strings.ReplaceAll(f.Body, "\r\n", "\n")
 	heading := "### " + f.Path
 	content := body
@@ -521,7 +595,7 @@ func RenderToolFile(f ToolFile) string {
 		b.WriteString(l + "\n")
 	}
 	b.WriteString(mark + "\n")
-	return b.String()
+	return b.String(), nil
 }
 
 // pathProblems は入れ先のパス 1 つの検査 (範囲・名前・ファイルであるべき名前)。
@@ -552,6 +626,9 @@ func pathProblems(p, toolType string) []string {
 		case foldedSuffix(name, tempSuffix):
 			bad("パスに %s で終わる名前がある (書き出しの一時ファイルの名前): %s", tempSuffix, p)
 		}
+	}
+	if strings.HasSuffix(p, noFinalNewline) {
+		bad("パスに %sで終わる名前がある (見出しの末尾の改行なしの印と区別できない): %s", noFinalNewline, p)
 	}
 	for _, f := range mustBeFiles {
 		if toolType == "agents-md" && p == "AGENTS.md" {

@@ -51,9 +51,17 @@ func (s toolSpec) text() string {
 		files = []ToolFile{{Path: ".claude/commands/x.md", Body: "本文\n"}}
 	}
 	for _, f := range files {
-		b.WriteString(RenderToolFile(f) + "\n")
+		b.WriteString(mustRender(f) + "\n")
 	}
 	return b.String()
+}
+
+func mustRender(f ToolFile) string {
+	s, err := RenderToolFile(f)
+	if err != nil {
+		panic(err)
+	}
+	return s
 }
 
 func mustTool(t *testing.T, text string) *Tool {
@@ -116,7 +124,7 @@ func TestToolFilesRoundTrip(t *testing.T) {
 			t.Errorf("往復 %q = %+v, want %q", body, tool.Files, want)
 		}
 	}
-	if got := RenderToolFile(ToolFile{Path: "p", Body: "a"}); !strings.HasPrefix(got, "### p（末尾の改行なし）\n") {
+	if got := mustRender(ToolFile{Path: "p", Body: "a"}); !strings.HasPrefix(got, "### p（末尾の改行なし）\n") {
 		t.Errorf("末尾の改行の無い本文の見出し = %q", got)
 	}
 }
@@ -279,6 +287,10 @@ func TestCatalogHumanGate(t *testing.T) {
 		"採用 にする":        {ptr(limited.text()), ptr(adopted.text())},
 		"採用 から外す":       {ptr(adopted.text()), ptr(limited.text())},
 		"廃止 にする":        {ptr(limited.text()), ptr(retired.text())},
+		"廃止 の道具を消す":     {ptr(retired.text()), nil},
+		"廃止 から外す":       {ptr(retired.text()), ptr(limited.text())},
+		"共通 の候補の道具を消す":  {ptr(toolSpec{state: ToolCandidate, scope: ScopeShared}.text()), nil},
+		"共通 の試用の道具を作る":  {nil, ptr(shared.text())},
 		"共通 にする":        {ptr(limited.text()), ptr(shared.text())},
 		"共通 から限定にする":    {ptr(shared.text()), ptr(limited.text())},
 		"限定の名前を変える":     {ptr(limited.text()), ptr(other.text())},
@@ -300,6 +312,8 @@ func TestCatalogHumanGate(t *testing.T) {
 		"限定の試用を消す":  {ptr(limited.text()), nil},
 		"試用の本文を直す":  {ptr(limited.text()), ptr(toolSpec{pack: "汎用", files: []ToolFile{{Path: ".claude/commands/x.md", Body: "直した\n"}}}.text())},
 		"共通の試用を直す":  {ptr(shared.text()), ptr(toolSpec{pack: "汎用", scope: ScopeShared, files: []ToolFile{{Path: ".claude/commands/x.md", Body: "直した\n"}}}.text())},
+		"共通の候補を直す":  {ptr(toolSpec{state: ToolCandidate, scope: ScopeShared}.text()), ptr(toolSpec{state: ToolCandidate, scope: ScopeShared, files: []ToolFile{{Path: ".claude/commands/x.md", Body: "直した\n"}}}.text())},
+		"限定の候補を直す":  {ptr(toolSpec{state: ToolCandidate}.text()), ptr(toolSpec{state: ToolCandidate, files: []ToolFile{{Path: ".claude/commands/x.md", Body: "直した\n"}}}.text())},
 		"候補を試用にする":  {ptr(toolSpec{state: ToolCandidate}.text()), ptr(toolSpec{}.text())},
 		"限定の空白だけ違う": {ptr(limited.text()), ptr(toolSpec{pack: "汎用", scope: "プロジェクト限定:issuehub"}.text())},
 	} {
@@ -436,7 +450,7 @@ func TestCatalogKits(t *testing.T) {
 	for name, b := range map[string]string{
 		"同じパス":         toolSpec{id: "T-0002", pack: "運用基盤", files: []ToolFile{{Path: ".claude/commands/x.md", Body: "b\n"}}}.text(),
 		"親子のパス":        toolSpec{id: "T-0002", pack: "運用基盤", files: []ToolFile{{Path: ".claude/commands/x.md/y.md", Body: "b\n"}}}.text(),
-		"大文字小文字だけ違うパス": toolSpec{id: "T-0002", files: []ToolFile{{Path: ".claude/Commands/y.md", Body: "b\n"}, {Path: ".claude/commands/X.md", Body: "b\n"}}}.text(),
+		"大文字小文字だけ違うパス": toolSpec{id: "T-0002", files: []ToolFile{{Path: ".claude/commands/X.md", Body: "b\n"}}}.text(),
 	} {
 		wantRefusal(t, "構成の中の"+name, checkOf(t, catalog("T-0001", toolAt(a, 1, false), "T-0002", toolAt(b, 1, false), "K-0001", kitAt(nil, kitText("K-0001", "issuehub", "", row("T-0001", 1)+row("T-0002", 1)))), false, nil), 422, "check_failed", "パスが重なる")
 	}
@@ -485,4 +499,80 @@ func TestToolMCPRegistrations(t *testing.T) {
 	b := toolSpec{id: "T-0002", typ: "mcp", reg: reg("| a | {\"command\":\"y\"} |\n"), files: []ToolFile{}}.text()
 	row := "| T-0001 | 1 |  |  |\n| T-0002 | 1 |  |  |\n"
 	wantRefusal(t, "構成の中の MCP の名前", checkOf(t, catalog("T-0001", toolAt(a, 1, false), "T-0002", toolAt(b, 1, false), "K-0001", kitAt(nil, kitText("K-0001", "issuehub", "", row))), false, nil), 422, "check_failed", "MCP a")
+}
+
+// ファイルの名前の末尾が「末尾の改行なし」の印と同じ形なら、見出しで本文の末尾の改行と区別できないので書かず、読んでも落とす。
+// 途中のディレクトリの名前に印があるのは区別できるので通る。
+func TestToolFileNameEndingWithMark(t *testing.T) {
+	for _, body := range []string{"a\n", "a"} {
+		if _, err := RenderToolFile(ToolFile{Path: ".claude/x（末尾の改行なし）", Body: body}); err == nil {
+			t.Errorf("印で終わる名前 (本文 %q) を書いた", body)
+		}
+	}
+	text := strings.Replace(toolSpec{}.text(), "### .claude/commands/x.md\n", "### .claude/commands/x.md（末尾の改行なし）（末尾の改行なし）\n", 1)
+	wantToolError(t, "印で終わる名前", text, "（末尾の改行なし）で終わる名前")
+	for _, body := range []string{"a\n", "a"} {
+		f := ToolFile{Path: ".claude/d（末尾の改行なし）/x.md", Body: body}
+		tool := mustTool(t, toolSpec{files: []ToolFile{f}}.text())
+		if len(tool.Files) != 1 || tool.Files[0] != f {
+			t.Errorf("途中の名前に印があるファイルの往復 = %+v, want %+v", tool.Files, f)
+		}
+	}
+}
+
+// 登録の項目の JSON は精度を落とさずに比べる。キーの並び・空白・同じ数の別の書き方だけが違うものは同じ。
+func TestRegistrationJSONNumbers(t *testing.T) {
+	reg := func(item string) string {
+		return "| イベント | matcher | 項目（JSON 1 行） |\n|---|---|---|\n| PreToolUse | Bash | " + item + " |\n"
+	}
+	kit := func(a, b string) map[string]*CatalogDoc {
+		ta := toolSpec{id: "T-0001", typ: "hook", reg: reg(a), files: []ToolFile{{Path: ".claude/hooks/a.mjs", Body: "a\n"}}}.text()
+		tb := toolSpec{id: "T-0002", typ: "hook", reg: reg(b), files: []ToolFile{{Path: ".claude/hooks/b.mjs", Body: "b\n"}}}.text()
+		return catalog("T-0001", toolAt(ta, 1, false), "T-0002", toolAt(tb, 1, false),
+			"K-0001", kitAt(nil, kitText("K-0001", "issuehub", "", "| T-0001 | 1 |  |  |\n| T-0002 | 1 |  |  |\n")))
+	}
+	if r := checkOf(t, kit(`{"type":"command","command":"x","n":9007199254740992}`, `{"type":"command","command":"x","n":9007199254740993}`), false, nil); r != nil {
+		t.Errorf("隣り合う大きな整数だけが違う項目 = %+v", r)
+	}
+	if r := checkOf(t, kit(`{"n":0.1}`, `{"n":0.10000000000000001}`), false, nil); r != nil {
+		t.Errorf("小数の別の値 = %+v", r)
+	}
+	// 指数の大きな数も値を展開せずに比べる
+	if r := checkOf(t, kit(`{"n":1e100000000}`, `{"n":1e100000001}`), false, nil); r != nil {
+		t.Errorf("指数だけが違う大きな数 = %+v", r)
+	}
+	wantRefusal(t, "指数の書き方だけが違う大きな数", checkOf(t, kit(`{"n":1e100000000}`, `{"n":10e99999999}`), false, nil), 422, "check_failed", "登録が重なる")
+	wantRefusal(t, "-0 と 0", checkOf(t, kit(`{"n":-0}`, `{"n":0.0}`), false, nil), 422, "check_failed", "登録が重なる")
+	for name, b := range map[string]string{
+		"キーの並びと空白": `{ "n": 1, "command": "x", "type": "command" }`,
+		"1.0":      `{"type":"command","command":"x","n":1.0}`,
+		"1e0":      `{"type":"command","command":"x","n":1e0}`,
+		"10E-1":    `{"type":"command","command":"x","n":10E-1}`,
+	} {
+		wantRefusal(t, name, checkOf(t, kit(`{"type":"command","command":"x","n":1}`, b), false, nil), 422, "check_failed", "登録が重なる")
+	}
+}
+
+// 同じパックの中と 1 つの構成の中で、親子のパス・名前の大文字小文字だけが違うパス・途中のディレクトリだけ大文字小文字が違うパスは重なる。
+// どの道具も単独では検査を通る。
+func TestCatalogOverlapKinds(t *testing.T) {
+	pairs := map[string][2]string{
+		"同じパス":      {".claude/s/x.md", ".claude/s/x.md"},
+		"親子のパス":     {".agents/skills/s/agents/openai.yaml", ".agents/skills/s/agents/openai.yaml/details.yaml"},
+		"名前の大文字小文字": {".claude/s/X.md", ".claude/s/x.md"},
+		"途中のディレクトリの大文字小文字": {".claude/s/Foo/b.md", ".claude/s/foo/a.md"},
+	}
+	for name, p := range pairs {
+		a := toolSpec{id: "T-0001", pack: "汎用", files: []ToolFile{{Path: p[0], Body: "a\n"}}}.text()
+		b := toolSpec{id: "T-0002", pack: "汎用", files: []ToolFile{{Path: p[1], Body: "b\n"}}}.text()
+		for id, text := range map[string]string{"T-0001": a, "T-0002": b} {
+			if _, errs := ParseTool(id, text); len(errs) > 0 {
+				t.Fatalf("%s: %s が単独で落ちる: %v", name, id, errs)
+			}
+		}
+		wantRefusal(t, "同じパック: "+name, checkOf(t, catalog("T-0001", toolAt(a, 1, false), "T-0002", toolAt(b, 1, true)), false, nil), 422, "check_failed", "パック 汎用 の中でパスが重なる")
+		bOther := strings.Replace(b, "| パック | 汎用 |", "| パック | 運用基盤 |", 1)
+		rows := "| T-0001 | 1 |  |  |\n| T-0002 | 1 |  |  |\n"
+		wantRefusal(t, "構成: "+name, checkOf(t, catalog("T-0001", toolAt(a, 1, false), "T-0002", toolAt(bOther, 1, false), "K-0001", kitAt(nil, kitText("K-0001", "issuehub", "", rows))), false, nil), 422, "check_failed", "入れる道具のパスが重なる")
+	}
 }

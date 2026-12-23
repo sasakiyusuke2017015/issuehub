@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -17,7 +18,7 @@ import (
 
 func catalogTool(name, state, scope string) string {
 	return "# {{id}}: " + name + "\n\n| 項目 | 値 |\n|---|---|\n| 種類 | command |\n| パック | 汎用 |\n| 状態 | " + state + " |\n| 範囲 | " + scope +
-		" |\n\n## 説明\n\n一言。\n\n## ファイル\n\n" + core.RenderToolFile(core.ToolFile{Path: ".claude/commands/" + name + ".md", Body: "本文\n"})
+		" |\n\n## 説明\n\n一言。\n\n## ファイル\n\n" + renderFile(core.ToolFile{Path: ".claude/commands/" + name + ".md", Body: "本文\n"})
 }
 
 func catalogKit(rows string) string {
@@ -156,4 +157,165 @@ func TestCatalogGenericWritePaths(t *testing.T) {
 			}
 		})
 	}
+}
+
+// seedTool は token で試用・限定の道具を作り、今の改訂の本文の状態と範囲を DB で直接書き換える。PR 1a では人の主体を
+// store の外から作れないので、採用・廃止・共通の道具を置くにはこうするしかない (門の検査は置いた本文を読む)。
+func (e *routesEnv) seedTool(t *testing.T, via, token, name, state, scope string) string {
+	t.Helper()
+	r := e.submitVia(t, via, token, core.CatalogProject, map[string]any{"changes": []any{map[string]any{"op": "create", "kind": "tool", "key": "k",
+		"body": catalogTool(name, core.ToolTrial, "プロジェクト限定: issuehub")}}})
+	if r.status != 200 {
+		t.Fatalf("%s を作れない: %+v", name, r)
+	}
+	id := r.created["k"].(string)
+	ctx := context.Background()
+	from := []string{"| 状態 | 試用 |", "| 範囲 | プロジェクト限定: issuehub |"}
+	to := []string{"| 状態 | " + state + " |", "| 範囲 | " + scope + " |"}
+	tx, err := e.st.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	for _, q := range []string{
+		`UPDATE projects SET version = version + 1 WHERE id = $1`,
+		`INSERT INTO changesets (project, version, author, channel, message, record_ids)
+			SELECT $1, version, 'test-seed', 'api', 'seed', ARRAY[$2] FROM projects WHERE id = $1`,
+		`INSERT INTO record_revisions (project, record_id, revision, version, body, human_state, sha256)
+			SELECT v.project, v.record_id, v.revision + 1, p.version, replace(replace(v.body, $3, $4), $5, $6), '',
+				encode(sha256(convert_to(replace(replace(v.body, $3, $4), $5, $6), 'UTF8')), 'hex')
+			FROM record_revisions v JOIN records r ON r.project = v.project AND r.id = v.record_id AND r.current_revision = v.revision
+			JOIN projects p ON p.id = v.project WHERE v.project = $1 AND v.record_id = $2`,
+		`UPDATE records SET current_revision = current_revision + 1 WHERE project = $1 AND id = $2`,
+		`UPDATE derived d SET version = p.version, body = replace(replace(d.body, $3, $4), $5, $6), state = $7
+			FROM projects p WHERE p.id = d.project AND d.project = $1 AND d.record_id = $2`,
+	} {
+		args := []any{core.CatalogProject, id, from[0], to[0], from[1], to[1], state}
+		if _, err := tx.Exec(ctx, q, args[:maxArg(q)]...); err != nil {
+			t.Fatalf("%v\n%s", err, q)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if d, err := e.st.GetRecord(ctx, core.CatalogProject, id, 0); err != nil || !strings.Contains(d.Body, "| 状態 | "+state+" |") || !strings.Contains(d.Body, "| 範囲 | "+scope+" |") {
+		t.Fatalf("%s を置けない: %v\n%s", name, err, d.Body)
+	}
+	return id
+}
+
+// 門に当たる変更のすべてを、token は REST でも MCP でも 403 human_required で断り、版も本文も変えない。門に当たらない本文の直しは通る。
+func TestCatalogGateTableViaAPI(t *testing.T) {
+	limited := "プロジェクト限定: issuehub"
+	for _, via := range []string{"rest", "mcp"} {
+		t.Run(via, func(t *testing.T) {
+			e := newRoutes(t, store.ProjectSpec{ID: "sample"})
+			ctx := context.Background()
+			if err := e.st.CreateProject(ctx, store.ProjectSpec{ID: core.CatalogProject}); err != nil {
+				t.Fatal(err)
+			}
+			w := e.token(t, core.CatalogProject, "write")
+			doc := func(id string) string {
+				d, err := e.st.GetRecord(ctx, core.CatalogProject, id, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return d.Body
+			}
+			swap := func(a, b string) func(string) string {
+				return func(x string) string { return strings.Replace(x, a, b, 1) }
+			}
+			state := func(from, to string) func(string) string { return swap("| 状態 | "+from+" |", "| 状態 | "+to+" |") }
+			scope := func(from, to string) func(string) string { return swap("| 範囲 | "+from+" |", "| 範囲 | "+to+" |") }
+			type gateCase struct {
+				name, state, scope string
+				create, drop       bool
+				edit               func(string) string
+			}
+			cases := []gateCase{
+				{name: "create-adopted", state: core.ToolAdopted, scope: limited, create: true},
+				{name: "create-retired", state: core.ToolRetired, scope: limited, create: true},
+				{name: "create-shared-trial", state: core.ToolTrial, scope: core.ScopeShared, create: true},
+				{name: "create-shared-candidate", state: core.ToolCandidate, scope: core.ScopeShared, create: true},
+				{name: "delete-adopted", state: core.ToolAdopted, scope: limited, drop: true},
+				{name: "delete-retired", state: core.ToolRetired, scope: limited, drop: true},
+				{name: "delete-shared-candidate", state: core.ToolCandidate, scope: core.ScopeShared, drop: true},
+				{name: "delete-shared-trial", state: core.ToolTrial, scope: core.ScopeShared, drop: true},
+				{name: "enter-adopted", state: core.ToolTrial, scope: limited, edit: state(core.ToolTrial, core.ToolAdopted)},
+				{name: "leave-adopted", state: core.ToolAdopted, scope: limited, edit: state(core.ToolAdopted, core.ToolTrial)},
+				{name: "enter-retired", state: core.ToolTrial, scope: limited, edit: state(core.ToolTrial, core.ToolRetired)},
+				{name: "leave-retired", state: core.ToolRetired, scope: limited, edit: state(core.ToolRetired, core.ToolTrial)},
+				{name: "enter-shared", state: core.ToolTrial, scope: limited, edit: scope(limited, core.ScopeShared)},
+				{name: "leave-shared", state: core.ToolTrial, scope: core.ScopeShared, edit: scope(core.ScopeShared, limited)},
+				{name: "rename-limited", state: core.ToolTrial, scope: limited, edit: scope(limited, "プロジェクト限定: ai_edu")},
+			}
+			for _, c := range cases {
+				var change map[string]any
+				id, was := "", ""
+				if c.create {
+					change = map[string]any{"op": "create", "kind": "tool", "body": catalogTool(c.name, c.state, c.scope)}
+				} else {
+					id = e.seedTool(t, via, w, c.name, c.state, c.scope)
+					was = doc(id)
+					if c.drop {
+						change = map[string]any{"op": "delete", "id": id}
+					} else {
+						change = map[string]any{"op": "update", "id": id, "body": c.edit(was)}
+					}
+				}
+				p, err := e.st.GetProject(ctx, core.CatalogProject)
+				if err != nil {
+					t.Fatal(err)
+				}
+				r := e.submitVia(t, via, w, core.CatalogProject, map[string]any{"base": p.Version, "baseGeneration": p.Generation, "changes": []any{change}})
+				if r.status != 403 || r.code != "human_required" {
+					t.Errorf("%s = %+v, want 403 human_required", c.name, r)
+				}
+				if v := e.version(t, core.CatalogProject); v != p.Version {
+					t.Errorf("%s: 断った後の版 %d → %d", c.name, p.Version, v)
+				}
+				if id != "" && doc(id) != was {
+					t.Errorf("%s: 断った後の本文:\n%s", c.name, doc(id))
+				}
+			}
+			// 門に当たらない本文の直し (共通の候補・限定の候補・限定の試用) は token で通る
+			for _, c := range []struct{ name, state, scope string }{
+				{"edit-shared-candidate", core.ToolCandidate, core.ScopeShared},
+				{"edit-limited-candidate", core.ToolCandidate, limited},
+				{"edit-limited-trial", core.ToolTrial, limited},
+			} {
+				id := e.seedTool(t, via, w, c.name, c.state, c.scope)
+				p, err := e.st.GetProject(ctx, core.CatalogProject)
+				if err != nil {
+					t.Fatal(err)
+				}
+				change := map[string]any{"op": "update", "id": id, "body": strings.Replace(doc(id), "一言。", "二言。", 1)}
+				if r := e.submitVia(t, via, w, core.CatalogProject, map[string]any{"base": p.Version, "baseGeneration": p.Generation, "changes": []any{change}}); r.status != 200 {
+					t.Errorf("%s = %+v", c.name, r)
+				}
+				if !strings.Contains(doc(id), "二言。") {
+					t.Errorf("%s: 直した本文が入っていない", c.name)
+				}
+			}
+		})
+	}
+}
+
+// maxArg は SQL の中のいちばん大きい $n。
+func maxArg(q string) int {
+	n := 0
+	for i := 1; i <= 9; i++ {
+		if strings.Contains(q, "$"+strconv.Itoa(i)) {
+			n = i
+		}
+	}
+	return n
+}
+
+func renderFile(f core.ToolFile) string {
+	s, err := core.RenderToolFile(f)
+	if err != nil {
+		panic(err)
+	}
+	return s
 }

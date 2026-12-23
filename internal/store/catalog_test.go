@@ -23,8 +23,8 @@ func humanOf(project string) Principal {
 }
 
 type tdoc struct {
-	id, name, state, scope, pack, typ, vars string
-	files                                   []core.ToolFile
+	id, name, state, scope, pack, typ, vars, deps string
+	files                                         []core.ToolFile
 }
 
 func (d tdoc) String() string {
@@ -59,9 +59,9 @@ func (d tdoc) String() string {
 	var b strings.Builder
 	b.WriteString("# " + id + ": " + name + "\n\n| 項目 | 値 |\n|---|---|\n| 種類 | " + typ + " |\n| パック | " + pack + " |\n| 状態 | " + state +
 		" |\n| 範囲 | " + scope + " |\n\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n\n## 説明\n\n一言。\n\n## 変数\n\n| 名前 | 意味 | 例 |\n|---|---|---|\n" + d.vars +
-		"\n## 依存\n\n| 種類 | 相手 | 備考 |\n|---|---|---|\n\n## ファイル\n\n")
+		"\n## 依存\n\n| 種類 | 相手 | 備考 |\n|---|---|---|\n" + d.deps + "\n## ファイル\n\n")
 	for _, f := range files {
-		b.WriteString(core.RenderToolFile(f) + "\n")
+		b.WriteString(renderFile(f) + "\n")
 	}
 	return b.String()
 }
@@ -315,15 +315,15 @@ func TestCatalogBaseRequired(t *testing.T) {
 // 世代: drop して作り直した後、前の世代で読んだ版で送る変更は 409。
 func TestCatalogGenerationAfterDrop(t *testing.T) {
 	s, who := toolsStore(t)
-	build := func(who Principal) (string, string) {
-		tool := create(t, s, who, "tool", tdoc{name: "g"}.String())
+	build := func(who Principal, say string) (string, string) {
+		tool := create(t, s, who, "tool", tdoc{name: "g", files: []core.ToolFile{{Path: ".claude/commands/g.md", Body: say + "\n"}}}.String())
 		base, gen := readBase(t, s)
 		if _, err := update(s, who, tool, strings.Replace(bodyOf(t, s, tool), "一言。", "二言。", 1), base, gen); err != nil {
 			t.Fatal(err)
 		}
 		return tool, create(t, s, who, "kit", kdoc("", "issuehub", "", krow(tool, 2)))
 	}
-	tool, kit := build(who)
+	tool, kit := build(who, "前の世代")
 	oldBase, oldGen := readBase(t, s)
 	oldText := bodyOf(t, s, tool)
 	if err := s.DropProject(ctx, core.CatalogProject, core.CatalogProject); err != nil {
@@ -333,9 +333,13 @@ func TestCatalogGenerationAfterDrop(t *testing.T) {
 		t.Fatal(err)
 	}
 	who, _ = writerOf(t, s, core.CatalogProject)
-	tool2, kit2 := build(who)
+	tool2, kit2 := build(who, "今の世代")
 	if tool2 != tool || kit2 != kit {
 		t.Fatalf("作り直した ID = %s %s", tool2, kit2)
+	}
+	nowTool, nowKit := bodyOf(t, s, tool), bodyOf(t, s, kit)
+	if !strings.Contains(nowTool, "今の世代") || strings.Contains(nowTool, "前の世代") {
+		t.Fatalf("作り直した道具の本文:\n%s", nowTool)
 	}
 	before := version(t, s, core.CatalogProject)
 	_, err := update(s, who, tool, strings.Replace(oldText, "二言。", "三言。", 1), oldBase, oldGen)
@@ -344,6 +348,20 @@ func TestCatalogGenerationAfterDrop(t *testing.T) {
 	wantCode(t, "前の世代の削除", err, 409, "generation_mismatch")
 	if v := version(t, s, core.CatalogProject); v != before {
 		t.Errorf("断った後に版が進んだ")
+	}
+	// 断った後も今の世代の本文・改訂・構成がそのまま残る
+	if got := bodyOf(t, s, tool); got != nowTool {
+		t.Errorf("断った後の道具の本文:\n%s", got)
+	}
+	if got := bodyOf(t, s, kit); got != nowKit {
+		t.Errorf("断った後の構成の本文:\n%s", got)
+	}
+	var rev int
+	if err := s.Pool.QueryRow(ctx, "SELECT current_revision FROM records WHERE project = $1 AND id = $2", core.CatalogProject, tool).Scan(&rev); err != nil {
+		t.Fatal(err)
+	}
+	if rev != 2 {
+		t.Errorf("断った後の道具の改訂 = %d", rev)
 	}
 }
 
@@ -493,17 +511,27 @@ func TestCatalogKitStates(t *testing.T) {
 // drop で導出の表も消える。
 func TestCatalogDropRemovesDerived(t *testing.T) {
 	s, who := toolsStore(t)
-	tool := create(t, s, who, "tool", tdoc{}.String())
-	create(t, s, who, "kit", kdoc("", "issuehub", "", krow(tool, 1)))
-	if err := s.DropProject(ctx, core.CatalogProject, core.CatalogProject); err != nil {
-		t.Fatal(err)
-	}
-	for _, table := range []string{"tool_files", "tool_vars", "tool_deps", "kit_rows", "kit_values"} {
+	tool := create(t, s, who, "tool", tdoc{vars: "| BASE | x | y |\n", deps: "| env | ISSUEHUB_URL |  |\n",
+		files: []core.ToolFile{{Path: ".claude/commands/d.md", Body: "{{var:BASE}}\n"}}}.String())
+	create(t, s, who, "kit", kdoc("", "issuehub", "| BASE | main |\n", krow(tool, 1)))
+	tables := []string{"tool_files", "tool_vars", "tool_deps", "kit_rows", "kit_values"}
+	count := func(table string) int {
 		var n int
 		if err := s.Pool.QueryRow(ctx, "SELECT count(*) FROM "+table+" WHERE project = $1", core.CatalogProject).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
-		if n != 0 {
+		return n
+	}
+	for _, table := range tables {
+		if n := count(table); n == 0 {
+			t.Fatalf("drop の前の %s が空", table)
+		}
+	}
+	if err := s.DropProject(ctx, core.CatalogProject, core.CatalogProject); err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range tables {
+		if n := count(table); n != 0 {
 			t.Errorf("drop の後の %s = %d 行", table, n)
 		}
 	}
@@ -530,12 +558,125 @@ func TestCatalogExport(t *testing.T) {
 		t.Error(err)
 	}
 	legacy := filepath.Join(t.TempDir(), "y")
-	if _, err := s.ExportDir(ctx, core.CatalogProject, legacy, true); err != nil {
+	lm, err := s.ExportDir(ctx, core.CatalogProject, legacy, true)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if len(lm.Records) != 0 || len(lm.Files) != 0 {
+		t.Errorf("--legacy の目録に道具と構成がある: records %d files %d", len(lm.Records), len(lm.Files))
 	}
 	for _, sub := range []string{"tools", "kits"} {
 		if _, err := os.Stat(filepath.Join(legacy, "outputs", sub)); !os.IsNotExist(err) {
 			t.Errorf("--legacy に %s がある: %v", sub, err)
 		}
 	}
+}
+
+// 同じパックのパスの重なりは、同じパスのほかに親子と大文字小文字だけの違いも断る (最後の名前・途中のディレクトリ)。
+func TestCatalogSamePackOverlapKinds(t *testing.T) {
+	s, who := toolsStore(t)
+	create(t, s, who, "tool", tdoc{name: "base", files: []core.ToolFile{{Path: ".claude/commands/x.md", Body: "x\n"}}}.String())
+	for name, path := range map[string]string{
+		"親子":           ".claude/commands/x.md/y.md",
+		"最後の名前の大文字小文字": ".claude/commands/X.md",
+		"途中のディレクトリの大文字小文字": ".claude/Commands/x.md",
+	} {
+		before := version(t, s, core.CatalogProject)
+		text := tdoc{name: "other", files: []core.ToolFile{{Path: path, Body: "y\n"}}}.String()
+		_, err := s.Submit(ctx, core.CatalogProject, meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: "tool", Body: &text}}})
+		wantCode(t, name, err, 422, "check_failed")
+		if v := version(t, s, core.CatalogProject); v != before {
+			t.Errorf("%s: 断った後に版が進んだ", name)
+		}
+	}
+	// 別のパックなら同じパスでも作れる (構成で同時に入れるときに断る)
+	text := tdoc{name: "other", pack: "別", files: []core.ToolFile{{Path: ".claude/commands/x.md", Body: "y\n"}}}.String()
+	if _, err := s.Submit(ctx, core.CatalogProject, meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: "tool", Body: &text}}}); err != nil {
+		t.Errorf("別のパックで同じパス: %v", err)
+	}
+}
+
+// 門に当たる変更のすべて: token は 403 human_required で版も本文も変わらず、人の主体は同じ変更を通す。
+func TestCatalogGateTable(t *testing.T) {
+	text := func(a, b string) func(string) string {
+		return func(x string) string { return strings.Replace(x, a, b, 1) }
+	}
+	state := func(from, to string) func(string) string { return text("| 状態 | "+from+" |", "| 状態 | "+to+" |") }
+	limited := "| 範囲 | プロジェクト限定: issuehub |"
+	shared := "| 範囲 | 共通 |"
+	type gateCase struct {
+		name  string
+		seed  tdoc                // 人の主体で作っておく道具 (create の場合は空)
+		edit  func(string) string // update
+		fresh *tdoc               // create
+		drop  bool                // delete
+	}
+	cases := []gateCase{
+		{name: "採用 の道具を作る", fresh: &tdoc{name: "n", state: core.ToolAdopted}},
+		{name: "廃止 の道具を作る", fresh: &tdoc{name: "n", state: core.ToolRetired}},
+		{name: "共通 の試用の道具を作る", fresh: &tdoc{name: "n", scope: core.ScopeShared}},
+		{name: "共通 の候補の道具を作る", fresh: &tdoc{name: "n", state: core.ToolCandidate, scope: core.ScopeShared}},
+		{name: "採用 の道具を消す", seed: tdoc{name: "g", state: core.ToolAdopted}, drop: true},
+		{name: "廃止 の道具を消す", seed: tdoc{name: "g", state: core.ToolRetired}, drop: true},
+		{name: "共通 の候補の道具を消す", seed: tdoc{name: "g", state: core.ToolCandidate, scope: core.ScopeShared}, drop: true},
+		{name: "共通 の試用の道具を消す", seed: tdoc{name: "g", scope: core.ScopeShared}, drop: true},
+		{name: "採用 にする", seed: tdoc{name: "g"}, edit: state(core.ToolTrial, core.ToolAdopted)},
+		{name: "採用 から外す", seed: tdoc{name: "g", state: core.ToolAdopted}, edit: state(core.ToolAdopted, core.ToolTrial)},
+		{name: "廃止 にする", seed: tdoc{name: "g"}, edit: state(core.ToolTrial, core.ToolRetired)},
+		{name: "廃止 から外す", seed: tdoc{name: "g", state: core.ToolRetired}, edit: state(core.ToolRetired, core.ToolTrial)},
+		{name: "共通 にする", seed: tdoc{name: "g"}, edit: text(limited, shared)},
+		{name: "共通 から外す", seed: tdoc{name: "g", scope: core.ScopeShared}, edit: text(shared, limited)},
+		{name: "限定の名前を変える", seed: tdoc{name: "g"}, edit: text("プロジェクト限定: issuehub", "プロジェクト限定: ai_edu")},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			s, who := toolsStore(t)
+			human := humanOf(core.CatalogProject)
+			id := ""
+			if c.fresh == nil {
+				id = create(t, s, human, "tool", c.seed.String())
+			}
+			send := func(w Principal) (WriteResult, error) {
+				base, gen := readBase(t, s)
+				switch {
+				case c.fresh != nil:
+					x := c.fresh.String()
+					return s.Submit(ctx, core.CatalogProject, meta(w), ChangesetInput{Changes: []Change{{Op: "create", Kind: "tool", Body: &x}}})
+				case c.drop:
+					return remove(s, w, id, base, gen)
+				default:
+					return update(s, w, id, c.edit(bodyOf(t, s, id)), base, gen)
+				}
+			}
+			before := version(t, s, core.CatalogProject)
+			was := ""
+			if id != "" {
+				was = bodyOf(t, s, id)
+			}
+			_, err := send(who)
+			wantCode(t, "token", err, 403, "human_required")
+			if v := version(t, s, core.CatalogProject); v != before {
+				t.Errorf("断った後に版が進んだ (%d → %d)", before, v)
+			}
+			if id != "" {
+				if got := bodyOf(t, s, id); got != was {
+					t.Errorf("断った後の本文:\n%s", got)
+				}
+			}
+			if _, err := send(human); err != nil {
+				t.Errorf("人の主体: %v", err)
+			}
+			if v := version(t, s, core.CatalogProject); v != before+1 {
+				t.Errorf("人の主体で通した後の版 = %d (前 %d)", v, before)
+			}
+		})
+	}
+}
+
+func renderFile(f core.ToolFile) string {
+	s, err := core.RenderToolFile(f)
+	if err != nil {
+		panic(err)
+	}
+	return s
 }

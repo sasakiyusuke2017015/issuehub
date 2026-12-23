@@ -84,7 +84,7 @@ func (s *Store) ExportDir(ctx context.Context, project, dir string, legacy bool)
 		return Manifest{}, err
 	}
 	if legacy {
-		files = withoutCatalog(files, m)
+		files, m = withoutCatalog(files, m)
 	} else {
 		raw, err := json.MarshalIndent(m, "", "  ")
 		if err != nil {
@@ -148,12 +148,15 @@ func (s *Store) ExportTar(ctx context.Context, project string, w io.Writer) (Man
 	return m, gz.Close()
 }
 
-// withoutCatalog は道具と構成のファイルを除く (issueflow の書式は道具と構成の種類を知らない)。
-func withoutCatalog(files []exportFile, m Manifest) []exportFile {
+// withoutCatalog は道具と構成のファイルと目録の行を除く (issueflow の書式は道具と構成の種類を知らない)。
+func withoutCatalog(files []exportFile, m Manifest) ([]exportFile, Manifest) {
 	skip := map[string]bool{}
+	records := m.Records[:0:0]
 	for _, r := range m.Records {
 		if catalogKind(r.Kind) {
 			skip[r.Path] = true
+		} else {
+			records = append(records, r)
 		}
 	}
 	out := files[:0:0]
@@ -162,5 +165,12 @@ func withoutCatalog(files []exportFile, m Manifest) []exportFile {
 			out = append(out, f)
 		}
 	}
-	return out
+	sums := make(map[string]string, len(m.Files))
+	for p, sum := range m.Files {
+		if !skip[p] {
+			sums[p] = sum
+		}
+	}
+	m.Records, m.Files = records, sums
+	return out, m
 }
