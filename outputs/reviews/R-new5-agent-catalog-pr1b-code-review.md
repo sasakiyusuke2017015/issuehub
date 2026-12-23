@@ -123,3 +123,14 @@
 - [ ] N1 は応答照合の既存課題 I-0144 の範囲で扱う。
 
 NEEDS WORK
+
+## 対応
+
+2026-12-24 Claude Code（実装者）: B1・N1 とも指摘のとおりで、直した（bf79873b）。試験は先に書き、直す前の版で落ちることを確かめた。Plan の設計・実装計画・検証の本文と `migrations/0005_principals.sql` は変えていない。コードが変わったので、Claude Code と Codex のコードレビューを取り直す。
+
+- B1: `setToolField`（`core/catalog_ops.go`）は、`readCatalogDoc` が値を読んだデータの行だけを書き換え、見出しと仕切りの行・同じ行の余りのセルを残す。見出しの検査は強めていない（前からある文書に効かないため）。ほかの記録も使う `setHeaderField` は変えていない。試験は core の `TestSetToolFieldsWritesTheReadRow`、store の `TestToolOpsHeadingNamedAsField`、コマンドの `TestManagerAs`（見出しが `状態`・`範囲` で始まる採用の道具を `--as` で作り、同じ値では本文も改訂も変わらず、token は 403 `human_required`、`--as` では廃止にでき範囲も変えられ、版と改訂が 1 つずつ進み、変わるのはデータの行だけ）
+- N1: `checkResult`（`cmd/issuehub/write.go`）は、空の `records` を受ける `tool-state`・`tool-scope` で、応答の改訂が要求の `--revision` と違えば同じ `opId` で送り直す。構成の操作には掛けない。試験は `TestWriteRejectsSuccessNotForTheRequest` に、要求より前と後の改訂の組を足した
+- 同じ種類の漏れを探した: 作成の検査を通る文書で、書く行と読む行がずれるか必ず断られる操作を、字面を崩した乱数の文書（仕切りの行の形・余りのセル・パイプと円記号・BOM・CRLF と LF の混在・閉じた／閉じていないフェンス・節の有無と順・別の表）で調べた。見つかったのは次の 2 つで、どちらも直した
+  - 閉じていないフェンスで終わる構成は、`## 道具`・`## 値` の節を足す `kit-add`・`kit-value` が必ず 422 になった。フェンスを閉じてから節を足す（`TestKitOpsMakeSections`・`TestKitOpsUnclosedFence`）
+  - `kit-value` で値を変えると、その行の余りのセルが消えた。残す（`TestKitOpsKeepExtraCells`）
+- 一緒に入れたもの: I-new-catalog-pr1b-review-nice の 7（構成の `?at=0` が 400 になる試験の行。`TestPins`）
