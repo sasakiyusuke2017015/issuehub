@@ -2,7 +2,7 @@
 
 | 項目 | 値 |
 |---|---|
-| 作成日時 | 2026-12-23 23:22 JST |
+| 作成日時 | 2026-12-23 23:38 JST |
 | レビュアー | Codex |
 | ブランチ | `feature/agent-catalog-pr-1b` |
 | 対象版 | 9dfe45ca35957c95e963dedbd0d1d30a7b70f39c |
@@ -52,3 +52,53 @@
 - 当 PR で変更されていない既存コードの bad practice は指摘しない。
 - Review file 末尾に verdict (APPROVE / NEEDS WORK / BLOCKED) を 1 行で明示すること。
 ```
+
+## 判定
+
+| 項目 | 判定 | スコープ / 意味 |
+|---|---|---|
+| 最終判定 | BLOCKED | token の取り消し後に進行中の書き込みが確定し得る |
+| Plan 判定 | N/A | P-0005 と P-0001 を実装との照合に使用 |
+| 実装判定 | BLOCKED | 取り消しの直列化、操作の入力検査、計画に列挙した試験の補完が必要 |
+| 記録整理 | FOLLOW-UP | 計画の字面の残りは既存の起票に記録済み |
+
+## 指摘事項
+
+| 重大度 | ファイル / 領域 | 指摘 | 推奨修正 |
+|---|---|---|---|
+| HIGH [BLOCKER] B1 | [internal/store/admin.go:101](../../internal/store/admin.go#L101)・[internal/store/write.go:307](../../internal/store/write.go#L307) | `tokens revoke` の成功後に PR 1b の書き込みが確定し得る。書き込みはプロジェクト行をロックして token を再確認するが、その確認は token 行をロックしない。`RevokeToken` はプロジェクト行をロックせず token 行を更新するため、再確認後から保存確定までの間に取り消しが完了できる。取り消しの実装は比較元から同じで、新しい操作もこの競合を引き継ぐ。既存の競合試験は再確認より前の取り消しを検証している。 | `RevokeToken` をトランザクションに入れ、`RevokeUser` と同じく `loadProject(..., true)` の後に更新する。取り消しの完了時点で版が確定しており、それ以降は同じ token の書き込みも再送も 401 になることを退行試験にする。 |
+| MEDIUM [BLOCKER] B2 | [internal/api/write.go:172](../../internal/api/write.go#L172)・[internal/store/catalog_ops.go:34](../../internal/store/catalog_ops.go#L34)・[internal/api/openapi.json:662](../../internal/api/openapi.json#L662) | REST の `kit-add` が明示的な `revision: null` を改訂の省略として扱う。OpenAPI は 1 以上の整数を定義し、改訂の省略時に限って最新を固定する。Go の復号後は省略と同じ nil になるため、不正な入力でも世代を要求せずに最新の改訂を固定し得る。 | 操作の入力で明示的な null の改訂を 400 で断る。改訂省略は最新を固定し、整数を指定した場合は世代を求め、null では版も構成も変わらないことを API で確認する。 |
+| MEDIUM [BLOCKER] B3 | [cmd/issuehub/catalog_cmd_test.go:180](../../cmd/issuehub/catalog_cmd_test.go#L180)・[internal/store/catalog_ops_test.go:160](../../internal/store/catalog_ops_test.go#L160) | P-0005 PR 1b が列挙する `tools delete` の門の組が不足している。専用操作の token 拒否は採用の道具だけ。廃止と共通の拒否は汎用の削除で確認しており、管理コマンドの削除成功は store の直接呼び出しで確認している。CLI の `--as` の削除が常に失敗しても、現在の CLI の拒否テストは通る。既存起票の N3 を計画の試験要件未達として扱う。 | 採用・廃止・共通それぞれを独立した条件にし、CLI の token 経路が 403 `human_required` で何も変えず、同じ道具を管理コマンドの `--as` で削除できることを確認する。 |
+| MEDIUM [BLOCKER] B4 | [internal/store/catalog_ops_test.go:257](../../internal/store/catalog_ops_test.go#L257)・[internal/api/catalog_pins_test.go:165](../../internal/api/catalog_pins_test.go#L165) | PR 1b の試験で指定された条件が二つ抜けている。世代の試験は作り直しの前後に同じ `catalogSample` を使うため、同じ ID と改訂 2 は作るが、本文が別という D129 の条件を作っていない。履歴なしの `/pins` は 410 を検証するが、計画に列挙された `revision_unavailable` の確認がない（既存起票の N4）。 | 作り直した側の本文を変えて改訂 2 に進め、拒否後に本文・改訂・版が同じことを確認する。履歴なしの試験では 410 と `revision_unavailable` の両方を確認する。 |
+
+## Plan レビュー
+
+実装の照合には P-0005 の PR 1b、主体 ID、人の門、操作・読み取り・migration の設計と D124・D128〜D130、および P-0001 の書き込み・操作の ID・token・API の決まりを使用した。承認済みの PR 1b にあるユーザー管理は `users grant/revoke` で、実装もこの二つを提供する。[P-0005](../plans/P-0005-agent-catalog.md#実装計画)・[P-0001](../plans/P-0001-extract-issueflow.md#書き込み)
+
+## 実装レビュー
+
+1. **人の主体と人の門。** 本番で `Principal.human` を設定するのは `ManagerPrincipal` で、その呼び出し元は管理コマンドの `--as`。REST と MCP の認証は `Authenticate` が作る token の主体を使う。作成・全文の変更と削除・専用操作はいずれも同じ書き込みの検査へ入り、人の門は変更前後の道具を照合する。採用中の本文の直接変更は人でも `use_proposal` になる。[管理コマンド](../../cmd/issuehub/catalog.go#L63)・[人の主体](../../internal/store/principal.go#L81)・[認証](../../internal/store/admin.go#L138)・[書き込みの検査](../../internal/store/catalog.go#L49)
+2. **権限の再確認と MCP の読み取り。** `users revoke` と書き込みは同じプロジェクト行のロックを取り、権限の削除が先に確定した場合は書き込み側の再確認が 403 を返す。書き込みが先にロックを取った場合は、その確定かロールバックまで `users revoke` が待つ。代理 token の MCP の読み取りが引き続き通るという Claude Code の判定は正しい。P-0005 は grant の再確認を書き込みに求め、P-0001 は MCP の読む道具にプロジェクトを読む token を求める。`tokens revoke` は再確認前に完了すれば 401 になり、再確認後の競合には B1 が残る。[権限の削除](../../internal/store/principal.go#L50)・[書き込みトランザクション](../../internal/store/write.go#L307)・[MCP の権限確認](../../internal/api/mcp.go#L460)・[P-0005 の主体 ID](../plans/P-0005-agent-catalog.md#主体-id論点-4)・[P-0001 の MCP](../plans/P-0001-extract-issueflow.md#mcp)
+3. **操作の順と再送。** 認証とプロジェクトへの書き込み権限を見た後、有効な形式の専用操作は `tools_project_only` を世代や記録の読みより先に判定する。ロック内では権限の再確認、世代、`opId`、凍結、記録の改訂、変更後の検査の順。結果と変更は同時に確定するため、同じプロジェクトの並行する再送も直列化される。変更済みの改訂より保存済みの結果が優先され、古い世代や外れた grant には結果を返さない。入れ先の重複は作成・入れ先変更の時だけ、変更後の構成を大文字小文字を区別して比較する。[専用操作](../../internal/store/catalog_ops.go#L19)・[再送と世代](../../internal/store/write.go#L316)・[入れ先検査](../../core/catalog.go#L1031)・[再送の試験](../../internal/store/catalog_ops_test.go#L284)
+4. **migration 0005。** 追加された三列は NULL を許し、0004 の token と版は CHECK に適合する。`users` と `user_grants` の定義は維持される。以前の token は空の主体を読み、従来経路で認証・認可する。版・改訂の一覧は従来の著者欄を読み、取り込みは列名を指定して版を挿入し、書き出しは記録と現在の版を読む。`projects drop` は既存の外部キーの CASCADE で token、版、権限を消す。既存データのある DB への適用は SQL と入出力経路を静的に照合した。Claude Code のレビューには実 DB での移行結果が記録されている。[migration](../../migrations/0005_principals.sql)・[版の一覧](../../internal/store/read.go#L450)・[取り込み](../../internal/store/import.go#L91)・[書き出し](../../internal/store/export.go#L45)・[drop の試験](../../internal/store/principal_test.go#L191)・[Claude Code の検証](R-new-agent-catalog-pr1b-code-review.md#検証)
+5. **pins。** 本文・改訂・版・世代と行は同じ読み取り専用の REPEATABLE READ トランザクションから返る。道具の `at` は過去の本文で、`revision` と行の遅れは現在の値。存在する構成の正の `at` は 422 `invalid`、無い記録は構成の `at` 付きでも 404、失われた改訂は 410 `revision_unavailable`。空・非数・0 の指定は HTTP 入口で 400。両 CLI は `/pins` を一度引く。[pins の store](../../internal/store/catalog.go#L130)・[改訂の読み取り](../../internal/store/read.go#L333)・[CLI](../../cmd/issuehub/catalog.go#L232)
+6. **試験との照合。** CLI と store で必須世代・異なる世代・改訂の競合・非 tools プロジェクトへの判定、構成の追加・削除・固定と拒否を確認している。API と CLI には `/pins` の要求回数、スナップショット、過去の本文、遅れ、エラーの組がある。REST と MCP の作成・全文変更、`records push`、主体の表示と権限、入れ先の競合・入れ替え・後方互換・drop も照合した。計画に明記された試験との差は B3・B4 に記録した。[CLI の試験](../../cmd/issuehub/catalog_cmd_test.go#L69)・[操作の試験](../../internal/store/catalog_ops_test.go#L48)・[pins の試験](../../internal/api/catalog_pins_test.go#L94)・[作成と人の門の試験](../../internal/api/catalog_test.go#L186)・[push の試験](../../cmd/issuehub/catalog_test.go#L113)・[主体の試験](../../internal/store/principal_test.go#L41)・[入れ先の試験](../../internal/store/catalog_test.go#L774)
+
+### 運用 / インフラ影響
+
+- 0005 の DDL は migration の既存手順でバックアップ後にトランザクションで適用される。既存行のデータ書き換えは無く、CHECK の検証中は対象テーブルの DDL ロックがかかる。[migration の実行](../../internal/db/migrate.go#L120)
+- `--as` とユーザー管理は DB 接続と既存の forge 設定を使う。compose や volume の変更は差分に含まれない。[README の実行環境](../../README.md#L119)
+
+## 検証
+
+- [x] 対象版から HEAD までの差は `outputs/` 内の 6 ファイル。比較元と分岐元のツリーは同一。先行コードレビューの対象版と今回の対象版のコード差分は空。
+- [x] 指定した二つの版の `git diff --check` と変更 Go ファイルの `gofmt -l` は出力なし。
+- [x] 追加・変更したテストの期待値を目視で確認した。削除済みの旧機能を否定条件で固定する追加は見当たらなかった。
+- [ ] このレビューではテスト・build・vet を再実行していない。`ISSUEHUB_TEST_DATABASE_URL` は未設定。全体の実行結果は依頼記載の実装者の報告を参照した。
+
+## フォローアップ
+
+- [ ] B1〜B4 を修正した対象版で再レビューする。
+- [ ] 既存の起票に記録された計画の字面と任意の改善は、それぞれの記録で扱う。[計画の残り](../issues/I-new-catalog-d130-review-nice.md)・[コードレビューの残り](../issues/I-new-catalog-pr1b-review-nice.md)
+
+BLOCKED
