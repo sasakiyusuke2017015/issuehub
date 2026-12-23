@@ -1,13 +1,14 @@
 package store
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
 	"issuehub/core"
 )
 
-// 道具と構成の操作の口 (P-0005 の PR 1b)。
+// 道具と構成の操作の口 (P-0005)。
 
 func intp(n int) *int { return &n }
 
@@ -34,14 +35,34 @@ func unchanged(t *testing.T, s *Store, project string, f func()) {
 // catalogSample は道具 2 つ (試用 a・候補 b) と、a の改訂 1 を固定した構成 1 つ。a は改訂 2 まで進める。
 func catalogSample(t *testing.T, s *Store, who Principal) (a, b, kit string) {
 	t.Helper()
+	return catalogSampleWith(t, s, who, "二言。")
+}
+
+// catalogSampleWith は、a の改訂 2 の説明を second にする catalogSample。
+func catalogSampleWith(t *testing.T, s *Store, who Principal, second string) (a, b, kit string) {
+	t.Helper()
 	a = create(t, s, who, "tool", tdoc{name: "a"}.String())
 	b = create(t, s, who, "tool", tdoc{name: "b", state: core.ToolCandidate}.String())
 	kit = create(t, s, who, "kit", kdoc("", "issuehub", "", krow(a, 1)))
 	base, gen := readBase(t, s)
-	if _, err := update(s, who, a, strings.Replace(bodyOf(t, s, a), "一言。", "二言。", 1), base, gen); err != nil {
+	if _, err := update(s, who, a, strings.Replace(bodyOf(t, s, a), "一言。", second, 1), base, gen); err != nil {
 		t.Fatal(err)
 	}
 	return a, b, kit
+}
+
+// docsOf は記録の今の改訂と本文を並べる (断った書き込みの前後で比べる)。
+func docsOf(t *testing.T, s *Store, ids ...string) string {
+	t.Helper()
+	var b strings.Builder
+	for _, id := range ids {
+		doc, err := s.GetRecord(ctx, core.CatalogProject, id, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprintf(&b, "%s 改訂 %d\n%s\n", id, doc.Revision, doc.Body)
+	}
+	return b.String()
 }
 
 // 構成の操作は base なしで通り、結果は変えた記録の今の改訂と、kit-add が入れた改訂を返す。
@@ -164,12 +185,16 @@ func TestCatalogOpsHumanGate(t *testing.T) {
 	_, gen := readBase(t, s)
 	trial := create(t, s, bare, "tool", tdoc{name: "trial"}.String())
 	adopted := create(t, s, human, "tool", tdoc{name: "adopted", state: core.ToolAdopted}.String())
+	retired := create(t, s, human, "tool", tdoc{name: "retired", state: core.ToolRetired}.String())
+	shared := create(t, s, human, "tool", tdoc{name: "shared", state: core.ToolCandidate, scope: core.ScopeShared}.String())
 	kit := create(t, s, bare, "kit", kdoc("", "issuehub", "", krow(adopted, 1)))
 	gate := []struct {
 		id, op string
 		in     OpInput
 	}{
 		{adopted, "tool-delete", OpInput{}},
+		{retired, "tool-delete", OpInput{}},
+		{shared, "tool-delete", OpInput{}},
 		{trial, "tool-scope", OpInput{Scope: "プロジェクト限定: ai_edu"}},
 		{trial, "tool-scope", OpInput{Scope: core.ScopeShared}},
 		{trial, "tool-state", OpInput{State: core.ToolAdopted}},
@@ -212,6 +237,11 @@ func TestCatalogOpsHumanGate(t *testing.T) {
 	})
 	opOK(t, s, bare, kit, "kit-remove", OpInput{Tool: trial})
 	opOK(t, s, human, trial, "tool-delete", OpInput{Revision: intp(4), BaseGeneration: gen})
+	// 門の理由が 1 つだけ (採用・廃止・共通) の道具も、人は消せる
+	opOK(t, s, bare, kit, "kit-remove", OpInput{Tool: adopted})
+	for _, id := range []string{adopted, retired, shared} {
+		opOK(t, s, human, id, "tool-delete", OpInput{Revision: intp(1), BaseGeneration: gen})
+	}
 }
 
 // catalogOps は 7 つの操作と、要る引数を付けた要求。
@@ -253,11 +283,12 @@ func TestCatalogOpsOnlyInTools(t *testing.T) {
 	})
 }
 
-// 作り直したプロジェクトに同じ番号の改訂があっても、前の世代で読んだ改訂では通らない (token も人も)。
+// 作り直したプロジェクトに、同じ ID・同じ番号の改訂で本文の違う道具があっても、前の世代で読んだ改訂では通らず、何も変わらない (token も人も)。
 func TestCatalogOpsAfterRecreate(t *testing.T) {
 	s, who := toolsStore(t)
-	catalogSample(t, s, who)
+	first, _, _ := catalogSample(t, s, who)
 	_, old := readBase(t, s)
+	readBefore := docsOf(t, s, first)
 	if err := s.DropProject(ctx, core.CatalogProject, core.CatalogProject); err != nil {
 		t.Fatal(err)
 	}
@@ -266,7 +297,12 @@ func TestCatalogOpsAfterRecreate(t *testing.T) {
 	}
 	who, _ = writerOf(t, s, core.CatalogProject)
 	human := humanOf(t, s, core.CatalogProject)
-	a, _, kit := catalogSample(t, s, who)
+	a, b, kit := catalogSampleWith(t, s, who, "三言。")
+	doc, err := s.GetRecord(ctx, core.CatalogProject, a, 0)
+	if err != nil || a != first || doc.Revision != 2 || docsOf(t, s, a) == readBefore {
+		t.Fatalf("作り直した側に、同じ ID・同じ改訂で本文の違う道具が無い: %s 改訂 %d %v", a, doc.Revision, err)
+	}
+	before := docsOf(t, s, a, b, kit)
 	unchanged(t, s, core.CatalogProject, func() {
 		ops := catalogOps(a, kit, old)
 		for _, op := range []string{"tool-state", "tool-scope", "tool-delete", "kit-pin"} {
@@ -275,9 +311,12 @@ func TestCatalogOpsAfterRecreate(t *testing.T) {
 				wantCode(t, op, err, 409, "generation_mismatch")
 			}
 		}
-		_, err := s.Op(ctx, core.CatalogProject, kit, "kit-add", meta(who), OpInput{Tool: "T-0002", Revision: intp(1), BaseGeneration: old})
+		_, err := s.Op(ctx, core.CatalogProject, kit, "kit-add", meta(who), OpInput{Tool: b, Revision: intp(1), BaseGeneration: old})
 		wantCode(t, "改訂付きの kit-add", err, 409, "generation_mismatch")
 	})
+	if after := docsOf(t, s, a, b, kit); after != before {
+		t.Errorf("断った後に記録が変わった:\n%s\n前:\n%s", after, before)
+	}
 }
 
 // 応答が届かず同じ opId で送り直した操作は、入れた改訂と今の改訂も含めて同じ結果を返し、2 度入れない。dryRun も同じ形で返す。

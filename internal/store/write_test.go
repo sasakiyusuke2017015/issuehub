@@ -941,16 +941,22 @@ func TestTokenExpiringWhileWaitingForLockIs401(t *testing.T) {
 	}
 }
 
+// lockWaiters は、この DB でロックを待っている接続の数。
+func lockWaiters(t *testing.T, s *Store) int {
+	t.Helper()
+	var n int
+	if err := s.Pool.QueryRow(ctx, "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
 // waitForLockWait は、ほかの接続がロックで待ち始めるまで待つ。
 func waitForLockWait(t *testing.T, s *Store) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		var n int
-		if err := s.Pool.QueryRow(ctx, "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'").Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		if n > 0 {
+		if lockWaiters(t, s) > 0 {
 			return
 		}
 		if time.Now().After(deadline) {
@@ -993,6 +999,105 @@ func TestFreezeRacingWriteDoesNotAdvanceAfterFreeze(t *testing.T) {
 	if now := version(t, s, "sample"); now != v {
 		t.Fatalf("freeze の返した版 %d の後に版が増えた: %d", v, now)
 	}
+}
+
+// 取り消しは、確かめ直し (recheck) を通った書き込みの確定を待つ。取り消しが返った後に確定する版は無く、
+// 同じ token の新しい書き込みも、確定した書き込みの opId の送り直しも断る。
+func TestRevokeWaitsForWriteAfterRecheck(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		who    func(t *testing.T, s *Store) Principal
+		revoke func(s *Store) error
+		status int
+	}{
+		{"token の取り消し", func(t *testing.T, s *Store) Principal { who, _ := writerOf(t, s, "sample"); return who },
+			func(s *Store) error { return s.RevokeToken(ctx, "sample", "test/w") }, 401},
+		{"代理の token の取り消し", func(t *testing.T, s *Store) Principal { return agentOf(t, s, "sample", "codex", someone) },
+			func(s *Store) error { return s.RevokeToken(ctx, "sample", "someone/codex") }, 401},
+		{"代理する人の権限を外す", func(t *testing.T, s *Store) Principal { return agentOf(t, s, "sample", "codex", someone) },
+			func(s *Store) error { return s.RevokeUser(ctx, "sample", someone) }, 403},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newStore(t)
+			importSample(t, s)
+			who := c.who(t, s)
+			in := OpInput{OpID: "8d2f6b1c-4e7a-4c9d-a1b3-5f7e9c2d4a6b", Priority: str("P1")}
+			reached, release := make(chan struct{}), make(chan struct{})
+			afterFrozenCheck = func(string) { close(reached); <-release }
+			defer func() { afterFrozenCheck = nil }()
+			type written struct {
+				res WriteResult
+				err error
+			}
+			wrote := make(chan written, 1)
+			go func() {
+				res, err := s.Op(ctx, "sample", "P-0001", "priority", meta(who), in)
+				wrote <- written{res, err}
+			}()
+			select {
+			case <-reached:
+			case w := <-wrote:
+				t.Fatalf("確かめ直しの後まで進まなかった: %v", w.err)
+			}
+			afterFrozenCheck = nil
+			// 取り消しが返った時点の版を読む
+			type done struct {
+				version int64
+				err     error
+			}
+			revoked := make(chan done, 1)
+			go func() {
+				if err := c.revoke(s); err != nil {
+					revoked <- done{err: err}
+					return
+				}
+				p, err := s.GetProject(ctx, "sample")
+				revoked <- done{p.Version, err}
+			}()
+			early := waitForLockOr(t, s, revoked)
+			close(release)
+			w := <-wrote
+			if early != nil {
+				t.Fatalf("書き込みの確定の前に取り消しが返った (取り消しの時点の版 %d・その後に確定した版 %d %v)", early.version, w.res.Version, w.err)
+			}
+			if w.err != nil {
+				t.Fatalf("先に確かめ直しを通った書き込み: %v", w.err)
+			}
+			r := <-revoked
+			if r.err != nil || r.version != w.res.Version {
+				t.Fatalf("取り消しが返った時点の版 = %d %v, want %d", r.version, r.err, w.res.Version)
+			}
+			_, err := s.Submit(ctx, "sample", meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: "note", Body: str("# メモ\n")}}})
+			if e := storeError(t, err); e.Status != c.status {
+				t.Errorf("取り消した後の書き込み = %v, want %d", e, c.status)
+			}
+			_, err = s.Op(ctx, "sample", "P-0001", "priority", meta(who), in)
+			if e := storeError(t, err); e.Status != c.status {
+				t.Errorf("取り消した後の opId の送り直し = %v, want %d", e, c.status)
+			}
+			if v := version(t, s, "sample"); v != w.res.Version {
+				t.Errorf("取り消した後の版 = %d, want %d", v, w.res.Version)
+			}
+		})
+	}
+}
+
+// waitForLockOr は、ほかの接続がロックで待ち始めれば nil を、その前に c が答えればその答えを返す。
+func waitForLockOr[T any](t *testing.T, s *Store, c <-chan T) *T {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		select {
+		case v := <-c:
+			return &v
+		case <-time.After(20 * time.Millisecond):
+		}
+		if lockWaiters(t, s) > 0 {
+			return nil
+		}
+	}
+	t.Fatal("ロックで待たず、答えも返らない")
+	return nil
 }
 
 func TestOpIDRetries(t *testing.T) {

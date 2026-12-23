@@ -221,6 +221,27 @@ func TestManagerAs(t *testing.T) {
 		t.Errorf("tools history:\n%s", strings.Join(history, "\n"))
 	}
 
+	// 門の理由が 1 つだけ (採用・廃止・共通) の道具も、token の削除は 403 で何も変えず、同じ引数に --as を付けると消える
+	for _, c := range []struct{ name, state, scope string }{
+		{"only-adopted", "採用", "プロジェクト限定: issuehub"},
+		{"only-retired", "廃止", "プロジェクト限定: issuehub"},
+		{"only-shared", "候補", "共通"},
+	} {
+		id := strings.TrimSpace(mustRun(t, mgr, "tools", "new", c.name, "--from", toolFile(t, c.name, c.state, c.scope), "--as", me).stdout)
+		del := append([]string{"tools", "delete", id}, read("1")...)
+		state := func() string {
+			return mustRun(t, tc, "tools", "get", id).stdout + mustRun(t, tc, "changesets", "list", core.CatalogProject).stdout
+		}
+		before := state()
+		refused(t, tc, "human_required", del...)
+		refused(t, agent, "human_required", del...)
+		if after := state(); after != before {
+			t.Errorf("%s: 断った削除で本文か版が変わった:\n%s\n前:\n%s", c.name, after, before)
+		}
+		mustRun(t, mgr, as(del...)...)
+		refused(t, tc, "404", "tools", "get", id)
+	}
+
 	// 作り直した後は、前の世代で読んだ改訂の削除が --as でも通らない
 	mustRun(t, vars, "projects", "drop", core.CatalogProject, "--confirm", core.CatalogProject)
 	tc = toolsProject(t, client, vars)

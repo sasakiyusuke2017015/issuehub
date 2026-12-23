@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -162,7 +163,9 @@ func TestPins(t *testing.T) {
 	if _, err := e.st.Pool.Exec(context.Background(), "UPDATE records SET history_floor = 1 WHERE id = $1", tool); err != nil {
 		t.Fatal(err)
 	}
-	e.pins(t, core.CatalogProject, tool, "?at=1", 410)
+	if _, code, _ := e.pins(t, core.CatalogProject, tool, "?at=1", 410); code != "revision_unavailable" {
+		t.Errorf("本文が失われた改訂の code = %s", code)
+	}
 }
 
 // 文書の読みと行の読みの間に、道具の改訂と構成の固定が進んでも、答えは止める直前の 1 つのスナップショット。
@@ -255,4 +258,82 @@ func TestCatalogOpsViaAPI(t *testing.T) {
 			t.Errorf("結果 %s が定義に合わない: %v", b, errs)
 		}
 	}
+}
+
+// 道具と構成の操作は、どの欄の null も 400 で断り、何も変えない。省略と同じに読むと、kit-add の revision は世代なしで最新の改訂を
+// 固定し、baseGeneration と opId は照らしと送り直しの保護が外れる。
+func TestCatalogOpsRejectNull(t *testing.T) {
+	e, w, tool, kit, gen := catalogEnv(t)
+	r := e.createVia(t, "rest", w, core.CatalogProject, map[string]any{"kind": "tool", "slug": "b", "body": catalogTool("b", core.ToolCandidate, "プロジェクト限定: issuehub")})
+	if r.status != 200 {
+		t.Fatalf("道具を作れない: %+v", r)
+	}
+	// 構成に入っていない道具を改訂 2 まで進める (入っていると 409 already_in_kit に隠れる)
+	other := r.created["tool"].(string)
+	e.mustOp(t, w, other, "tool-state", map[string]any{"state": "試用", "revision": 1, "baseGeneration": gen})
+
+	full := map[string]struct {
+		id      string
+		payload map[string]any
+	}{
+		"tool-state":  {other, map[string]any{"state": "候補", "revision": 2, "baseGeneration": gen}},
+		"tool-scope":  {other, map[string]any{"scope": "プロジェクト限定: issuehub", "revision": 2, "baseGeneration": gen}},
+		"tool-delete": {other, map[string]any{"revision": 2, "baseGeneration": gen}},
+		"kit-add":     {kit, map[string]any{"tool": other, "revision": 1, "baseGeneration": gen}},
+		"kit-remove":  {kit, map[string]any{"tool": tool, "baseGeneration": gen}},
+		"kit-pin":     {kit, map[string]any{"tool": tool, "revision": 1, "baseGeneration": gen}},
+		"kit-value":   {kit, map[string]any{"name": "ROOT", "value": "x", "baseGeneration": gen}},
+	}
+	texts := func() string {
+		var b strings.Builder
+		for _, id := range []string{tool, other, kit} {
+			doc, err := e.st.GetRecord(context.Background(), core.CatalogProject, id, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fmt.Fprintf(&b, "%s 改訂 %d\n%s\n", id, doc.Revision, doc.Body)
+		}
+		return b.String()
+	}
+	before, text := e.version(t, core.CatalogProject), texts()
+	refused := func(op string, payload map[string]any) {
+		t.Helper()
+		if r := e.op(t, w, core.CatalogProject, full[op].id, op, payload); r.status != 400 || r.code != "bad_request" {
+			t.Errorf("%s %v = %+v, want 400 bad_request", op, payload, r)
+		}
+		if v, now := e.version(t, core.CatalogProject), texts(); v != before || now != text {
+			t.Errorf("%s %v の後に版か本文が変わった: %d → %d\n%s", op, payload, before, v, now)
+			before, text = v, now
+		}
+	}
+	// 世代の無い組は、null を省略と読むと最新の改訂が入る。復号は欄の名前の大文字と小文字を区別しない
+	refused("kit-add", map[string]any{"tool": other, "revision": nil})
+	refused("kit-add", map[string]any{"tool": other, "Revision": nil})
+	refused("kit-value", map[string]any{"name": "ROOT", "value": "x", "images": map[string]any{"x": nil}})
+	for _, op := range store.CatalogOps {
+		if full[op].id == "" {
+			t.Fatalf("%s の要求が無い", op)
+		}
+		for _, k := range slices.Concat([]string{"opId", "baseGeneration", "images"}, store.OpFields[op]) {
+			payload := maps.Clone(full[op].payload)
+			payload[k] = nil
+			refused(op, payload)
+		}
+	}
+
+	// 省けば最新の改訂を固定し、整数は世代が要る
+	add := func(payload map[string]any, revision int) {
+		t.Helper()
+		e.mustOp(t, w, kit, "kit-add", payload)
+		doc, _, _ := e.pins(t, core.CatalogProject, kit, "", 200)
+		if i := slices.IndexFunc(doc.Pins, func(p store.Pin) bool { return p.Tool == other }); i < 0 || doc.Pins[i].Revision != revision {
+			t.Errorf("kit-add %v の後の行 = %+v, want 改訂 %d", payload, doc.Pins, revision)
+		}
+		e.mustOp(t, w, kit, "kit-remove", map[string]any{"tool": other})
+	}
+	add(map[string]any{"tool": other}, 2)
+	if r := e.op(t, w, core.CatalogProject, kit, "kit-add", map[string]any{"tool": other, "revision": 1}); r.status != 422 || r.code != "generation_required" {
+		t.Errorf("世代の無い改訂付きの kit-add = %+v", r)
+	}
+	add(map[string]any{"tool": other, "revision": 1, "baseGeneration": gen}, 1)
 }

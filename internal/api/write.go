@@ -169,6 +169,7 @@ func (s *server) readWrite(req *http.Request) (store.WriteMeta, []byte, error) {
 
 // checkOpFields は、操作が使わない欄 (store.OpFields の外) を 400 にする。読んで捨てると、送った値が効いたと誤って読める。
 // images はどの操作にも置いてよく、受けない操作では store が 422 invalid_image_ref を返す。body は decodeStrict が読めた後に呼ぶ。
+// 道具と構成の操作は null も 400 にする: 復号は null を省略と同じに読むので、省けない改訂と世代の照らしや、opId の送り直しの保護が黙って外れる。
 func checkOpFields(op string, body []byte) error {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(body, &fields); err != nil {
@@ -177,6 +178,11 @@ func checkOpFields(op string, body []byte) error {
 	allowed := append([]string{"opId", "baseGeneration", "images"}, store.OpFields[op]...)
 	if !slices.Contains(store.CatalogOps, op) {
 		allowed = append(allowed, "base")
+	} else if path, ok := nullPath(body); ok {
+		if path == "" {
+			path = "要求の本文"
+		}
+		return badRequest("%s に null は使えない (既定にするなら欄を省く)", path)
 	}
 	for k := range fields {
 		// 構造体への復号は欄の名前の大文字と小文字を区別しないので、ここも同じに照らす

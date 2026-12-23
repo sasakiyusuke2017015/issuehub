@@ -155,7 +155,7 @@ export ISSUEHUB_TOKEN=<tokens create が出した値>
 
 MCP（`/mcp`）は Streamable HTTP でセッションを持たない（POST だけ。まとめた要求（配列）は受けない）。受ける版は `2025-06-18` と `2025-11-25` で、`MCP-Protocol-Version` は付けなくてよく、付けたら値が 1 つでこの 2 つのどちらかのときだけ受ける（ほかと空・複数の値は 400）。`Origin` の付いた要求は、`ISSUEHUB_MCP_ORIGINS` に並べた `Origin` からだけ受ける（要求の `Host` とは照らさない。一覧に無ければ 403、一覧が空なら `Origin` の付いた要求はすべて 403）。`Origin` を送らない要求（curl・コマンド・MCP のクライアント）は受ける。JSON-RPC の `id` は文字列か整数で、`id` の無い要求は `notifications/` の知らせだけを 202 で受ける（ほかは 400）。認証は API と同じ token で、読む道具は `read`、書く道具は `write` の範囲が要り、回数の上限は API と合わせて数える。道具の入力の形は openapi.json の定義から作り、保存のときの検査と誤りの `code` は API と同じ。入口の検査は次が API と違う:
 
-- MCP は引数のどこかに `null` があれば 400 にする（既定にするなら欄を省く）。API の本文の `null` は、欄を省いたのと同じに扱う
+- MCP は引数のどこかに `null` があれば 400 にする（既定にするなら欄を省く）。API の本文の `null` は、欄を省いたのと同じに扱う。道具と構成の操作（`tool-*`・`kit-*`）と、道具と構成の作成の `title` は、API でも `null` を 400 にする
 - 記録を作るときに `id` を入れると、MCP は 422（`id_assigned_by_server`）、API は 400 を返す
 
 Gitea の webhook（`/hooks/gitea`）は署名（`X-Gitea-Signature`）を確かめ、pull request の出来事（`X-Gitea-Event` が `pull_request` か `pull_request_sync`。ヘッダが無ければ本文に `pull_request.number` があるもの）を受けたら PR を forge から読み直して表を直す。同じ配信の ID（`X-Gitea-Delivery`）は 2 回目に何もしない。確認待ち・`audit list` の「済んでいる疑い」とずれは、PR の状態の写しと取った時刻（`fetchedAt`）を返す（forge が止まっていても最後に取った値で返す）。

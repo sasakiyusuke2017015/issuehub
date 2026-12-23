@@ -97,19 +97,19 @@ func (s *Store) createToken(ctx context.Context, project, name, scope string, ex
 	return value, nil
 }
 
-// RevokeToken は取り消していない同じ名前の token を取り消す。
+// RevokeToken は取り消していない同じ名前の token を取り消す。プロジェクトの行をロックするので、取り消し終えた後にコミットする
+// 書き込みは無い。時刻はロックを取った後のもの (待った書き込みより前にならない)。
 func (s *Store) RevokeToken(ctx context.Context, project, name string) error {
-	if _, err := loadProject(ctx, s.Pool, project, false); err != nil {
+	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		if _, err := loadProject(ctx, tx, project, true); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, "UPDATE api_tokens SET revoked_at = clock_timestamp() WHERE project = $1 AND name = $2 AND revoked_at IS NULL", project, name)
+		if err == nil && tag.RowsAffected() == 0 {
+			return notFound("取り消していない token が無い: %s %s", project, name)
+		}
 		return err
-	}
-	tag, err := s.Pool.Exec(ctx, "UPDATE api_tokens SET revoked_at = now() WHERE project = $1 AND name = $2 AND revoked_at IS NULL", project, name)
-	if err != nil {
-		return err
-	}
-	if tag.RowsAffected() == 0 {
-		return notFound("取り消していない token が無い: %s %s", project, name)
-	}
-	return nil
+	})
 }
 
 // ListTokens は取り消していない token の一覧 (名前の順)。

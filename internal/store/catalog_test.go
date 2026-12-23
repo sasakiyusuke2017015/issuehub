@@ -228,8 +228,9 @@ func TestCatalogOnlyInToolsProject(t *testing.T) {
 	}
 }
 
-// migration の前からあるプロジェクト tools でも、最初の T と K は T-0001・K-0001。
-func TestCatalogMigrationOnExistingTools(t *testing.T) {
+// migrated は version より前の migration だけを当てた DB と、その接続。
+func migrated(t *testing.T, version string) (string, *pgx.Conn) {
+	t.Helper()
 	url := dbtest.URL(t)
 	all, err := db.Migrations()
 	if err != nil {
@@ -239,29 +240,121 @@ func TestCatalogMigrationOnExistingTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close(ctx)
-	if _, err := conn.Exec(ctx, `CREATE TABLE schema_migrations (version text PRIMARY KEY, name text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())`); err != nil {
-		t.Fatal(err)
-	}
+	t.Cleanup(func() { conn.Close(ctx) })
+	mustExec(t, conn, `CREATE TABLE schema_migrations (version text PRIMARY KEY, name text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())`)
 	for _, m := range all {
-		if m.Version >= "0004" {
+		if m.Version >= version {
 			break
 		}
-		if _, err := conn.Exec(ctx, m.SQL); err != nil {
-			t.Fatalf("%s: %v", m.Name, err)
-		}
-		if _, err := conn.Exec(ctx, "INSERT INTO schema_migrations (version, name) VALUES ($1, $2)", m.Version, m.Name); err != nil {
+		mustExec(t, conn, m.SQL)
+		mustExec(t, conn, "INSERT INTO schema_migrations (version, name) VALUES ($1, $2)", m.Version, m.Name)
+	}
+	mustExec(t, conn, `INSERT INTO projects (id, name, base_branch, outputs_name, review_target_since) VALUES ('tools', 'tools', 'main', 'outputs', '')`)
+	mustExec(t, conn, "INSERT INTO number_counters (project, prefix, next) SELECT 'tools', p, 1 FROM unnest(ARRAY['P', 'R', 'I', 'A', 'F', 'N']) p")
+	return url, conn
+}
+
+func mustExec(t *testing.T, conn *pgx.Conn, sql string, args ...any) {
+	t.Helper()
+	if _, err := conn.Exec(ctx, sql, args...); err != nil {
+		t.Fatalf("%.80s: %v", sql, err)
+	}
+}
+
+// 0005 は、前からある token・版・権限の行をそのまま残し、足した列を空にする。前の token は今までどおり書け、前の権限で代理の token を作れる。
+func TestPrincipalMigrationOnExistingRows(t *testing.T) {
+	url, conn := migrated(t, "0005")
+	mustExec(t, conn, "INSERT INTO number_counters (project, prefix, next) VALUES ('tools', 'T', 1), ('tools', 'K', 1)")
+	for name, cols := range map[string]string{
+		"old/write":   "'write', NULL, NULL",
+		"old/limited": "'write', now() + interval '1 day', NULL",
+		"old/expired": "'write', now() - interval '1 day', NULL",
+		"old/revoked": "'write', NULL, now()",
+		"old/read":    "'read', NULL, NULL",
+	} {
+		mustExec(t, conn, "INSERT INTO api_tokens (project, name, hash, scope, expires_at, revoked_at) VALUES ('tools', $1, $2, "+cols+")", name, sha256Hex(name))
+	}
+	mustExec(t, conn, "INSERT INTO users (forge, user_id, login) VALUES ('github', $1, $2)", someone.ID, someone.Login)
+	mustExec(t, conn, "INSERT INTO user_grants (project, forge, user_id, scope) VALUES ('tools', 'github', $1, 'write')", someone.ID)
+	mustExec(t, conn, "INSERT INTO changesets (project, version, author, channel, message, record_ids) VALUES ('tools', 1, 'old/write', 'api', '前の版', '{}'), ('tools', 2, '取り込み', 'import', '', '{}')")
+	mustExec(t, conn, "UPDATE projects SET version = 2 WHERE id = 'tools'")
+	rows := func() string {
+		t.Helper()
+		var out string
+		if err := conn.QueryRow(ctx, `SELECT concat_ws(E'\n',
+			(SELECT string_agg((to_jsonb(a) - 'on_behalf_of' - 'agent_product')::text, E'\n' ORDER BY id) FROM api_tokens a),
+			(SELECT string_agg((to_jsonb(c) - 'principal')::text, E'\n' ORDER BY version) FROM changesets c),
+			(SELECT string_agg(to_jsonb(g)::text, E'\n') FROM user_grants g),
+			(SELECT string_agg(to_jsonb(u)::text, E'\n') FROM users u))`).Scan(&out); err != nil {
 			t.Fatal(err)
 		}
+		return out
 	}
-	if _, err := conn.Exec(ctx, `INSERT INTO projects (id, name, base_branch, outputs_name, review_target_since) VALUES ('tools', 'tools', 'main', 'outputs', '')`); err != nil {
+	before := rows()
+	if _, err := db.Migrate(ctx, db.MigrateOptions{DatabaseURL: url, BackupDir: t.TempDir()}); err != nil {
 		t.Fatal(err)
 	}
-	for _, p := range []string{"P", "R", "I", "A", "F", "N"} {
-		if _, err := conn.Exec(ctx, "INSERT INTO number_counters (project, prefix, next) VALUES ('tools', $1, 1)", p); err != nil {
-			t.Fatal(err)
+	if after := rows(); after != before || strings.Count(before, "\n") != 8 {
+		t.Errorf("前からある行が変わった:\n%s\n前:\n%s", after, before)
+	}
+	var filled int
+	if err := conn.QueryRow(ctx, `SELECT (SELECT count(*) FROM api_tokens WHERE on_behalf_of IS NOT NULL OR agent_product IS NOT NULL)
+		+ (SELECT count(*) FROM changesets WHERE principal IS NOT NULL)`).Scan(&filled); err != nil || filled != 0 {
+		t.Errorf("足した列に値の入った行 = %d %v", filled, err)
+	}
+
+	s, err := Open(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for _, name := range []string{"old/expired", "old/revoked"} {
+		_, err := s.Authenticate(ctx, name)
+		wantCode(t, name, err, 401, "unauthorized")
+	}
+	note := func(value string) error {
+		t.Helper()
+		who, err := s.Authenticate(ctx, value)
+		if err != nil {
+			t.Fatalf("%s の認証: %v", value, err)
+		}
+		_, err = s.CreateNote(ctx, core.CatalogProject, meta(who), NoteInput{Body: "# メモ"})
+		return err
+	}
+	for _, name := range []string{"old/write", "old/limited"} {
+		if err := note(name); err != nil {
+			t.Errorf("%s の書き込み: %v", name, err)
+		}
+		if author, kind := lastChangeset(t, s, core.CatalogProject); author != name || kind != "token" {
+			t.Errorf("%s の書いた人 = %q %q", name, author, kind)
 		}
 	}
+	wantCode(t, "old/read の書き込み", note("old/read"), 403, "forbidden")
+	value, err := s.CreateAgentToken(ctx, core.CatalogProject, "someone/codex", "write", 0, "codex", someone)
+	if err != nil {
+		t.Fatalf("前の権限の代理の token: %v", err)
+	}
+	if err := note(value); err != nil {
+		t.Errorf("代理の token の書き込み: %v", err)
+	}
+	tokens, err := s.ListTokens(ctx, core.CatalogProject)
+	if err != nil || len(tokens) != 5 {
+		t.Errorf("token の一覧 = %+v %v", tokens, err)
+	}
+	for _, k := range tokens {
+		if old := strings.HasPrefix(k.Name, "old/"); old != (k.OnBehalfOf == "" && k.Agent == "") {
+			t.Errorf("token の主体 = %+v", k)
+		}
+	}
+	list, err := s.ListChangesets(ctx, core.CatalogProject, Page{Limit: 10})
+	if err != nil || len(list.Items) != 5 || list.Items[4].Author != "old/write" || list.Items[3].Author != "取り込み" {
+		t.Errorf("版の一覧 = %+v %v", list.Items, err)
+	}
+}
+
+// migration の前からあるプロジェクト tools でも、最初の T と K は T-0001・K-0001。
+func TestCatalogMigrationOnExistingTools(t *testing.T) {
+	url, _ := migrated(t, "0004")
 	if _, err := db.Migrate(ctx, db.MigrateOptions{DatabaseURL: url, BackupDir: t.TempDir()}); err != nil {
 		t.Fatal(err)
 	}

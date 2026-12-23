@@ -8,7 +8,7 @@ import (
 	"issuehub/core"
 )
 
-// 主体 (P-0005 の PR 1b): 人 (管理のコマンド)・エージェント (代理の token)・素の token と、grant。
+// 主体 (P-0005): 人 (管理のコマンド)・エージェント (代理の token)・素の token と、grant。
 
 var someone = User{Forge: "github", ID: 3456789, Login: "someone"}
 
