@@ -543,6 +543,15 @@ func TestRegistrationJSONNumbers(t *testing.T) {
 	}
 	wantRefusal(t, "指数の書き方だけが違う大きな数", checkOf(t, kit(`{"n":1e100000000}`, `{"n":10e99999999}`), false, nil), 422, "check_failed", "登録が重なる")
 	wantRefusal(t, "-0 と 0", checkOf(t, kit(`{"n":-0}`, `{"n":0.0}`), false, nil), 422, "check_failed", "登録が重なる")
+	wantRefusal(t, "指数の極端に小さな等しい数", checkOf(t, kit(`{"n":1e-5000000000000000000}`, `{"n":10e-5000000000000000001}`), false, nil), 422, "check_failed", "登録が重なる")
+	if r := checkOf(t, kit(`{"n":1e-5000000000000000000}`, `{"n":1e-5000000000000000001}`), false, nil); r != nil {
+		t.Errorf("指数の極端に小さな別の数 = %+v", r)
+	}
+	// 入口の検査も数を float64 に読まない
+	for _, item := range []string{`{"type":"command","n":1e400}`, `{"type":"command","n":-1e-400}`} {
+		mustTool(t, toolSpec{typ: "hook", reg: reg(item), files: []ToolFile{{Path: ".claude/hooks/a.mjs", Body: "a\n"}}}.text())
+	}
+	wantToolError(t, "オブジェクトでない項目", toolSpec{typ: "hook", reg: reg(`[1e400]`), files: []ToolFile{{Path: ".claude/hooks/a.mjs", Body: "a\n"}}}.text(), "1 行の JSON のオブジェクト")
 	for name, b := range map[string]string{
 		"キーの並びと空白": `{ "n": 1, "command": "x", "type": "command" }`,
 		"1.0":      `{"type":"command","command":"x","n":1.0}`,

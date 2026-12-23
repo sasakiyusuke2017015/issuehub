@@ -3,7 +3,7 @@ package core
 import (
 	"encoding/json"
 	"fmt"
-	"math"
+	"math/big"
 	"reflect"
 	"regexp"
 	"sort"
@@ -421,9 +421,11 @@ func (t *Tool) readRegistrations(d *catalogDoc) {
 	}
 }
 
+// jsonObject は s が JSON のオブジェクト 1 つか。数は float64 に読まずに確かめる (範囲を超える 1e400 も正しい JSON)。
 func jsonObject(s string) bool {
-	var v map[string]any
-	return json.Unmarshal([]byte(s), &v) == nil && v != nil
+	v, ok := exactJSON(s)
+	_, isObject := v.(map[string]any)
+	return ok && isObject
 }
 
 // sameJSON はキーの並び・空白・数の書き方によらず同じ JSON の値か。数は丸めずに値で比べる (float64 に読むと
@@ -476,33 +478,33 @@ func exactJSON(s string) (any, bool) {
 // jsonNumber は正規にした JSON の数 (文字列と取り違えないための型)。
 type jsonNumber string
 
-// canonicalNumber は JSON の数を「符号・先頭と末尾の 0 を除いた数字の並び・10 の指数」の形にする。値を展開しないので、
-// 指数の大きな数 (1e100000000) でも数字の長さの分しか使わない。
+// canonicalNumber は JSON の数を「符号・先頭と末尾の 0 を除いた数字の並び・10 の指数」の形にする。値を展開せず、指数は
+// 書かれた桁数のまま任意の精度で足し引きするので、指数の大きな数 (1e100000000・1e-5000000000000000000) でも
+// 書かれた長さの分しか使わず、どの JSON の数も正規の形になる。
 func canonicalNumber(s string) (jsonNumber, bool) {
 	sign := ""
 	if strings.HasPrefix(s, "-") {
 		sign, s = "-", s[1:]
 	}
-	mant, exp := s, int64(0)
+	mant, exp := s, new(big.Int)
 	if i := strings.IndexAny(s, "eE"); i >= 0 {
-		e, err := strconv.ParseInt(strings.TrimPrefix(s[i+1:], "+"), 10, 64)
-		if err != nil || e > math.MaxInt64/2 || e < math.MinInt64/2 {
+		if _, ok := exp.SetString(strings.TrimPrefix(s[i+1:], "+"), 10); !ok {
 			return "", false
 		}
-		mant, exp = s[:i], e
+		mant = s[:i]
 	}
 	digits := mant
 	if i := strings.IndexByte(mant, '.'); i >= 0 {
 		digits = mant[:i] + mant[i+1:]
-		exp -= int64(len(mant) - i - 1)
+		exp.Sub(exp, big.NewInt(int64(len(mant)-i-1)))
 	}
 	digits = strings.TrimLeft(digits, "0")
 	if digits == "" {
 		return "0", true
 	}
 	trimmed := strings.TrimRight(digits, "0")
-	exp += int64(len(digits) - len(trimmed))
-	return jsonNumber(sign + trimmed + "e" + strconv.FormatInt(exp, 10)), true
+	exp.Add(exp, big.NewInt(int64(len(digits)-len(trimmed))))
+	return jsonNumber(sign + trimmed + "e" + exp.String()), true
 }
 
 // readToolFiles は `## ファイル` を読む: `### <パス>` ごとに、本文を `~` のフェンス 1 つで囲む。フェンスの外は見出しと空行だけ。

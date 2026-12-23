@@ -23,8 +23,8 @@ func humanOf(project string) Principal {
 }
 
 type tdoc struct {
-	id, name, state, scope, pack, typ, vars, deps string
-	files                                         []core.ToolFile
+	id, name, state, scope, pack, typ, vars, deps, reg string
+	files                                              []core.ToolFile
 }
 
 func (d tdoc) String() string {
@@ -59,7 +59,11 @@ func (d tdoc) String() string {
 	var b strings.Builder
 	b.WriteString("# " + id + ": " + name + "\n\n| 項目 | 値 |\n|---|---|\n| 種類 | " + typ + " |\n| パック | " + pack + " |\n| 状態 | " + state +
 		" |\n| 範囲 | " + scope + " |\n\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n\n## 説明\n\n一言。\n\n## 変数\n\n| 名前 | 意味 | 例 |\n|---|---|---|\n" + d.vars +
-		"\n## 依存\n\n| 種類 | 相手 | 備考 |\n|---|---|---|\n" + d.deps + "\n## ファイル\n\n")
+		"\n## 依存\n\n| 種類 | 相手 | 備考 |\n|---|---|---|\n" + d.deps + "\n")
+	if d.reg != "" {
+		b.WriteString("## 登録\n\n| イベント | matcher | 項目（JSON 1 行） |\n|---|---|---|\n" + d.reg + "\n")
+	}
+	b.WriteString("## ファイル\n\n")
 	for _, f := range files {
 		b.WriteString(renderFile(f) + "\n")
 	}
@@ -572,27 +576,73 @@ func TestCatalogExport(t *testing.T) {
 	}
 }
 
-// 同じパックのパスの重なりは、同じパスのほかに親子と大文字小文字だけの違いも断る (最後の名前・途中のディレクトリ)。
-func TestCatalogSamePackOverlapKinds(t *testing.T) {
-	s, who := toolsStore(t)
-	create(t, s, who, "tool", tdoc{name: "base", files: []core.ToolFile{{Path: ".claude/commands/x.md", Body: "x\n"}}}.String())
-	for name, path := range map[string]string{
-		"親子":           ".claude/commands/x.md/y.md",
-		"最後の名前の大文字小文字": ".claude/commands/X.md",
-		"途中のディレクトリの大文字小文字": ".claude/Commands/x.md",
-	} {
-		before := version(t, s, core.CatalogProject)
-		text := tdoc{name: "other", files: []core.ToolFile{{Path: path, Body: "y\n"}}}.String()
-		_, err := s.Submit(ctx, core.CatalogProject, meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: "tool", Body: &text}}})
-		wantCode(t, name, err, 422, "check_failed")
-		if v := version(t, s, core.CatalogProject); v != before {
-			t.Errorf("%s: 断った後に版が進んだ", name)
+// 同じパックのパスの重なりと、別のパックの道具を同じ構成に入れるときのパスの重なりは、同じパスのほかに親子と大文字小文字だけの違い
+// (最後の名前・途中のディレクトリ) も断る。断った理由を詳細で確かめ、版は進まない。
+func TestCatalogPathOverlapKinds(t *testing.T) {
+	pairs := []struct{ name, a, b string }{
+		{"親子", ".claude/commands/x.md", ".claude/commands/x.md/y.md"},
+		{"最後の名前の大文字小文字", ".claude/commands/x.md", ".claude/commands/X.md"},
+		{"途中のディレクトリの大文字小文字", ".claude/commands/x.md", ".claude/Commands/y.md"},
+	}
+	for _, p := range pairs {
+		t.Run(p.name, func(t *testing.T) {
+			s, who := toolsStore(t)
+			a := create(t, s, who, "tool", tdoc{name: "a", files: []core.ToolFile{{Path: p.a, Body: "a\n"}}}.String())
+			// 同じパック
+			before := version(t, s, core.CatalogProject)
+			same := tdoc{name: "b", files: []core.ToolFile{{Path: p.b, Body: "b\n"}}}.String()
+			_, err := s.Submit(ctx, core.CatalogProject, meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: "tool", Body: &same}}})
+			wantDetail(t, "同じパック", err, "パック 汎用 の中でパスが重なる")
+			if v := version(t, s, core.CatalogProject); v != before {
+				t.Errorf("同じパック: 断った後に版が進んだ")
+			}
+			// 別のパックなら道具は作れ、同じ構成に入れると断る
+			b := create(t, s, who, "tool", tdoc{name: "b", pack: "別", files: []core.ToolFile{{Path: p.b, Body: "b\n"}}}.String())
+			for _, id := range []string{a, b} {
+				create(t, s, who, "kit", kdoc("", "issuehub", "", krow(id, 1)))
+			}
+			before = version(t, s, core.CatalogProject)
+			_, err = s.Submit(ctx, core.CatalogProject, meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: "kit", Body: str(kdoc("", "issuehub", "", krow(a, 1), krow(b, 1)))}}})
+			wantDetail(t, "構成", err, "入れる道具のパスが重なる")
+			if v := version(t, s, core.CatalogProject); v != before {
+				t.Errorf("構成: 断った後に版が進んだ")
+			}
+		})
+	}
+}
+
+// wantDetail は 422 check_failed で、詳細のどれかに want が入っていること。
+func wantDetail(t *testing.T, name string, err error, want string) {
+	t.Helper()
+	wantCode(t, name, err, 422, "check_failed")
+	var e *Error
+	if errors.As(err, &e) {
+		if lines, ok := e.Details.([]string); !ok || !strings.Contains(strings.Join(lines, "\n"), want) {
+			t.Errorf("%s の詳細 = %v, want %q", name, e.Details, want)
 		}
 	}
-	// 別のパックなら同じパスでも作れる (構成で同時に入れるときに断る)
-	text := tdoc{name: "other", pack: "別", files: []core.ToolFile{{Path: ".claude/commands/x.md", Body: "y\n"}}}.String()
-	if _, err := s.Submit(ctx, core.CatalogProject, meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: "tool", Body: &text}}}); err != nil {
-		t.Errorf("別のパックで同じパス: %v", err)
+}
+
+// 登録の項目の数は、道具を書く経路でも丸めずに扱う: float64 の範囲を超える数を含む項目を受け付け、等しい数の別の書き方
+// (指数の極端に小さな数も) だけが違う項目を同じ構成に入れると断る。
+func TestCatalogRegistrationNumbersOnWrite(t *testing.T) {
+	s, who := toolsStore(t)
+	hook := func(name, item string) string {
+		return tdoc{name: name, typ: "hook", reg: "| PreToolUse | Bash | " + item + " |\n",
+			files: []core.ToolFile{{Path: ".claude/hooks/" + name + ".mjs", Body: name + "\n"}}}.String()
+	}
+	big := create(t, s, who, "tool", hook("big", `{"type":"command","command":"x","n":1e400}`))
+	if !strings.Contains(bodyOf(t, s, big), "1e400") {
+		t.Fatalf("大きな数の項目:\n%s", bodyOf(t, s, big))
+	}
+	a := create(t, s, who, "tool", hook("a", `{"type":"command","command":"y","n":1e-5000000000000000000}`))
+	b := create(t, s, who, "tool", hook("b", `{"type":"command","command":"y","n":10e-5000000000000000001}`))
+	create(t, s, who, "kit", kdoc("", "issuehub", "", krow(big, 1), krow(a, 1)))
+	before := version(t, s, core.CatalogProject)
+	_, err := s.Submit(ctx, core.CatalogProject, meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: "kit", Body: str(kdoc("", "issuehub", "", krow(a, 1), krow(b, 1)))}}})
+	wantDetail(t, "等しい極端に小さな数の項目", err, "登録が重なる")
+	if v := version(t, s, core.CatalogProject); v != before {
+		t.Errorf("断った後に版が進んだ")
 	}
 }
 
