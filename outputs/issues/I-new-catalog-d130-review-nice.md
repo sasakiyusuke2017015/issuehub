@@ -24,3 +24,9 @@
 ## 対応
 
 - 2026-12-23 実装者（Claude Code）: 6 の実装を PR 1b で直した。REST の記録の作成が `title: null` を省略と同じに扱って道具と構成を作れたので、MCP と同じく 400（`bad_request`）で断る。ほかの種類の `null` の扱いは変えていない（試験は `TestCatalogCreateRecordViaAPI`）。残りは本文の字面だけ
+- 2026-12-24 実装者（Claude Code）: 1〜6 の字面を、D133（値の変わらない操作）と一緒に P-0005 の本文に入れた。PR 1b の実装は今の形のままでよい。残りは無い
+  - 1: 「操作の口と API とコマンド」の「`base` と `null`」に、7 つの操作はどれも `base` を受けず、棚の画面も送らないと書いた。どの欄の `null` も 400 になることも一緒に書いた（Codex のコードレビュー R-new2-agent-catalog-pr1b-code-review の B2 の直し）
+  - 2: 「主体 ID」とコマンドの表の `tools history`（道具と構成の ID を受ける）
+  - 3: 「世代をまたいで照らさないもの」と、コマンドの表の `kits add|remove|pin`・`kits value`
+  - 4・5: 「版の遅れを読む口」と PR 1b の自動テスト
+  - 6: 記録の作成の説明と PR 1b の自動テスト
