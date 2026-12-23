@@ -51,8 +51,8 @@ func cellProblem(what, value string) string {
 	return ""
 }
 
-// NewKitText は入れ先の名前だけの構成の本文。
-func NewKitText(id, target, createdAt string) (string, error) {
+// NewKitText は入れ先の名前だけの構成の本文 (`作成日時` は作るときにサーバが足す)。
+func NewKitText(id, target string) (string, error) {
 	problem := cellProblem("入れ先", target)
 	if target == "" {
 		problem = "入れ先の名前が要る"
@@ -61,7 +61,7 @@ func NewKitText(id, target, createdAt string) (string, error) {
 		return "", &OpError{problem}
 	}
 	return strings.Join([]string{"# " + id + ": " + target, "", "| 項目 | 値 |", "|---|---|",
-		tableRow([]string{"入れ先", target}), tableRow([]string{"作成日時", createdAt}), ""}, "\n"), nil
+		tableRow([]string{"入れ先", target}), ""}, "\n"), nil
 }
 
 // AddKitRow は構成に道具の行を足す。

@@ -69,6 +69,25 @@ const usage = `使い方:
     issuehub records skip <project> <Plan の ID か V> <検証の ID> <理由>
     issuehub records due <project> <Plan の ID か V> <検証の ID> <YYYY-MM-DD>
 
+  道具の棚 (P-0005。<project> は省くと tools。読むものは ISSUEHUB_URL、書くものは ISSUEHUB_URL・ISSUEHUB_TOKEN。--json で JSON):
+    issuehub tools new [<project>] <slug> --from <ファイル> [--as <人>]
+    issuehub tools list [<project>]
+    issuehub tools get [<project>] <T-ID> [--revision <改訂>]
+                                       本文を標準出力に、改訂・版・世代と、入れている構成ごとの版の遅れを標準エラーに出す
+    issuehub tools history [<project>] <T-ID>   改訂ごとの日時・書いた人
+    issuehub tools state [<project>] <T-ID> <候補|試用|採用|廃止> --revision <読んだ改訂> --generation <読んだ世代> [--as <人>]
+    issuehub tools scope [<project>] <T-ID> <範囲> --revision <読んだ改訂> --generation <読んだ世代> [--as <人>]
+                                       範囲は 共通 か 'プロジェクト限定: <プロジェクト名>'
+    issuehub tools delete [<project>] <T-ID> --revision <読んだ改訂> --generation <読んだ世代> [--as <人>]
+                                       --as <forge>:<ユーザー名> は、コンテナの中で (ISSUEHUB_DATABASE_URL・serve と同じ forge の設定) その人として
+                                       DB に直接書く (users grant した人だけ)。採用・廃止・共通に触る変更は token では 403 で、--as なら通る
+    issuehub kits new [<project>] <入れ先の名前> [--slug <slug>]   slug を省くと入れ先の名前
+    issuehub kits get [<project>] <K-ID>   本文を標準出力に、改訂・版・世代と、道具ごとの版の遅れを標準エラーに出す
+    issuehub kits add [<project>] <K-ID> <T-ID> [<改訂> --generation <読んだ世代>]   改訂を省くと最新を入れる
+    issuehub kits remove [<project>] <K-ID> <T-ID>
+    issuehub kits pin [<project>] <K-ID> <T-ID> <改訂> --generation <読んだ世代>
+    issuehub kits value [<project>] <K-ID> <名前> <値>   ハイフンで始まる値は、値の前に -- を置く
+
   コンテナの中でだけ (ISSUEHUB_DATABASE_URL):
     issuehub projects create <id> [--name <名前>] [--forge gitea|github --repo <owner>/<name>] [--base-branch <名前>]
     issuehub projects import <project> <git のディレクトリ> <sha> [--forge gitea|github --repo <owner>/<name>]

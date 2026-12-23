@@ -77,10 +77,11 @@ func TestKitRowOps(t *testing.T) {
 
 // 節や表の無い構成には作って足す。改行の種類は本文に合わせる。
 func TestKitOpsMakeSections(t *testing.T) {
-	bare, err := NewKitText("K-0001", "issuehub", "2026-12-23 10:00")
+	bare, err := NewKitText("K-0001", "issuehub")
 	if err != nil {
 		t.Fatal(err)
 	}
+	bare += "| 作成日時 | 2026-12-23 10:00 |\n"
 	if k, errs := ParseKit("K-0001", bare); len(errs) > 0 || k.Target != "issuehub" || k.CreatedAt != "2026-12-23 10:00" {
 		t.Fatalf("新しい構成 = %+v %v\n%s", k, errs, bare)
 	}
@@ -109,7 +110,7 @@ func TestKitOpsMakeSections(t *testing.T) {
 	}
 	var oe *OpError
 	for _, target := range []string{"", "a\nb", " a"} {
-		if _, err := NewKitText("K-0001", target, "x"); !errors.As(err, &oe) {
+		if _, err := NewKitText("K-0001", target); !errors.As(err, &oe) {
 			t.Errorf("入れ先 %q = %v", target, err)
 		}
 	}

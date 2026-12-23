@@ -38,6 +38,26 @@ func printJSON(e env, v any) error {
 	return enc.Encode(v)
 }
 
+// allPages は一覧の口を最後のページまで読む。
+func allPages[T any](u string, q url.Values) ([]T, error) {
+	items := []T{}
+	if q == nil {
+		q = url.Values{}
+	}
+	q.Set("limit", "100")
+	for {
+		var page store.Paged[T]
+		if err := getJSON(u+"?"+q.Encode(), &page); err != nil {
+			return nil, err
+		}
+		items = append(items, page.Items...)
+		if page.NextCursor == nil {
+			return items, nil
+		}
+		q.Set("cursor", *page.NextCursor)
+	}
+}
+
 // cmdRecordsList は記録の一覧を、ページを辿って全部出す。kind が空なら --kind で選ぶ (無ければ全種類)。
 func cmdRecordsList(kind string) command {
 	return func(e env, args []string) error {
@@ -62,25 +82,13 @@ func cmdRecordsList(kind string) command {
 		if err != nil {
 			return err
 		}
-		items := []store.RecordMeta{}
-		cursor := ""
-		for {
-			q := url.Values{"limit": {"100"}}
-			if kind != "" {
-				q.Set("kind", kind)
-			}
-			if cursor != "" {
-				q.Set("cursor", cursor)
-			}
-			var page store.Paged[store.RecordMeta]
-			if err := getJSON(projectPath(base, pos[0], "records")+"?"+q.Encode(), &page); err != nil {
-				return err
-			}
-			items = append(items, page.Items...)
-			if page.NextCursor == nil {
-				break
-			}
-			cursor = *page.NextCursor
+		q := url.Values{}
+		if kind != "" {
+			q.Set("kind", kind)
+		}
+		items, err := allPages[store.RecordMeta](projectPath(base, pos[0], "records"), q)
+		if err != nil {
+			return err
 		}
 		if *asJSON {
 			return printJSON(e, items)
@@ -135,22 +143,9 @@ func cmdChangesetsList(e env, args []string) error {
 	if err != nil {
 		return err
 	}
-	items := []store.Changeset{}
-	cursor := ""
-	for {
-		q := url.Values{"limit": {"100"}}
-		if cursor != "" {
-			q.Set("cursor", cursor)
-		}
-		var page store.Paged[store.Changeset]
-		if err := getJSON(projectPath(base, pos[0], "changesets")+"?"+q.Encode(), &page); err != nil {
-			return err
-		}
-		items = append(items, page.Items...)
-		if page.NextCursor == nil {
-			break
-		}
-		cursor = *page.NextCursor
+	items, err := allPages[store.Changeset](projectPath(base, pos[0], "changesets"), nil)
+	if err != nil {
+		return err
 	}
 	if *asJSON {
 		return printJSON(e, items)
@@ -177,31 +172,19 @@ func cmdReviewsList(e env, args []string) error {
 	if err != nil {
 		return err
 	}
-	items := []store.RecordMeta{}
-	cursor := ""
-	for {
-		q := url.Values{"kind": {"review"}, "limit": {"100"}}
-		if *target != "" {
-			q.Set("target", *target)
-		}
-		if *targetSHA != "" {
-			q.Set("targetSha", *targetSHA)
-		}
-		if *noVerdict {
-			q.Set("noVerdict", "1")
-		}
-		if cursor != "" {
-			q.Set("cursor", cursor)
-		}
-		var page store.Paged[store.RecordMeta]
-		if err := getJSON(projectPath(base, pos[0], "records")+"?"+q.Encode(), &page); err != nil {
-			return err
-		}
-		items = append(items, page.Items...)
-		if page.NextCursor == nil {
-			break
-		}
-		cursor = *page.NextCursor
+	q := url.Values{"kind": {"review"}}
+	if *target != "" {
+		q.Set("target", *target)
+	}
+	if *targetSHA != "" {
+		q.Set("targetSha", *targetSHA)
+	}
+	if *noVerdict {
+		q.Set("noVerdict", "1")
+	}
+	items, err := allPages[store.RecordMeta](projectPath(base, pos[0], "records"), q)
+	if err != nil {
+		return err
 	}
 	if *asJSON {
 		return printJSON(e, items)

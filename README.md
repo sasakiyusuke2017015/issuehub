@@ -60,6 +60,15 @@ DB に直接繋ぐ管理の操作（`ISSUEHUB_DATABASE_URL` が要る）:
 
 `tokens create` は token の値を標準出力に 1 回だけ出す。
 
+人の代わりにエージェントが書く token は、その人に権限を付けてから、人と製品を付けて作る（版の「書いた人」に製品と人が残り、権限を外すと書けなくなる）:
+
+```bash
+./issuehub users grant github:alice demo
+./issuehub tokens create --project demo --scope write --name alice/claude-code --for github:alice --agent claude-code
+```
+
+`users grant` と `--for` は、名前を forge の API で今のユーザー ID に引き、権限を ID に結ぶ（引けなければ止まる）。forge の環境変数は下の `serve` と同じ。
+
 既にある記録を取り込むときは、`projects create` の代わりに git の clone と commit を渡す:
 
 ```bash
@@ -105,9 +114,9 @@ export ISSUEHUB_TOKEN=<tokens create が出した値>
 | 口 | 要る環境変数 | 主なコマンド |
 |---|---|---|
 | バイナリ自身 | `ISSUEHUB_DATABASE_URL` | `serve`・`migrate`・`version` |
-| API を引く（読む） | `ISSUEHUB_URL` | `records list / get / line / checkout / status`・`plans / issues / audits / flows / reviews list`・`backlog list`・`turn list`・`audit list`・`changesets list`・`reviews kit` |
-| API に書く | `ISSUEHUB_URL`・`ISSUEHUB_TOKEN` | `issues / plans / audits / flows / reviews new`・`records push`・`records row / step / decide / …`（記録への操作）・`notes add / promote / rm` |
-| 管理（DB に直接） | `ISSUEHUB_DATABASE_URL` | `projects create / import / export / parity / freeze / unfreeze / drop`・`tokens create / revoke / list`・`prs sync`（PR の状態とマージ済みの PR の変更ファイルを forge から読み直す。forge の環境変数は `serve` と同じ） |
+| API を引く（読む） | `ISSUEHUB_URL` | `records list / get / line / checkout / status`・`plans / issues / audits / flows / reviews list`・`backlog list`・`turn list`・`audit list`・`changesets list`・`reviews kit`・`tools list / get / history`・`kits get` |
+| API に書く | `ISSUEHUB_URL`・`ISSUEHUB_TOKEN` | `issues / plans / audits / flows / reviews new`・`records push`・`records row / step / decide / …`（記録への操作）・`notes add / promote / rm`・`tools new / state / scope / delete`・`kits new / add / remove / pin / value` |
+| 管理（DB に直接） | `ISSUEHUB_DATABASE_URL` | `projects create / import / export / parity / freeze / unfreeze / drop`・`tokens create / revoke / list`・`users grant / revoke`・`tools new / state / scope / delete --as <人>`・`prs sync`（PR の状態とマージ済みの PR の変更ファイルを forge から読み直す。forge の環境変数は `serve` と同じ） |
 
 記録の本文を編集する流れは、取り出して直して送る:
 
@@ -117,6 +126,22 @@ export ISSUEHUB_TOKEN=<tokens create が出した値>
 ./issuehub records push work -m "完了条件を足す"
 ```
 
+### 道具の棚
+
+エージェントの道具（コマンド・エージェント・スキル・フックなど）と、それを入れる構成（入れ先のリポジトリごとの道具と値の一覧）は、専用のプロジェクト `tools` に記録として持つ（`issuehub projects create tools`）。`tools`・`kits` のコマンドは `<project>` を省くと `tools` を使う。
+
+```bash
+./issuehub tools new code-reviewer --from code-reviewer.md
+./issuehub tools get T-0001                          # 本文と、改訂・世代・入れている構成ごとの版の遅れ
+./issuehub kits new demo
+./issuehub kits add K-0001 T-0001                    # 最新の改訂を固定して入れる
+./issuehub kits pin K-0001 T-0001 2 --generation <読んだ世代>
+./issuehub kits value K-0001 BASE_BRANCH main
+```
+
+- 状態・範囲の変更と削除（`tools state / scope / delete`）は、`tools get` で読んだ改訂と世代を `--revision`・`--generation` で渡す。読んだ後に変わっていれば 409 で止まる
+- `採用`・`廃止`・`共通` に触る変更は人だけが行える。token（エージェントの token も）では 403 になり、`users grant` した人が、サーバの中で `--as <forge>:<ユーザー名>` を付けて行う
+
 `dev parity`・`dev readmodel` は DB を使わない開発用（clone の 1 つの commit の記録を中核で導く）。`dev sign-webhook --project <id> <file>` は、今のディレクトリの `./.env` の `ISSUEHUB_WEBHOOK_SECRET_<ID>` で webhook の本文の署名（`X-Gitea-Signature` の値）だけを出す。
 
 ## API
@@ -124,7 +149,7 @@ export ISSUEHUB_TOKEN=<tokens create が出した値>
 `/api/v1/` の下。定義は [internal/api/openapi.json](internal/api/openapi.json) で、動いているサーバの `/api/v1/openapi.json` からも引ける。
 
 - 読む口（GET）は認証なし（API だけ。MCP は読む道具も token が要る）
-- 書く口（POST）は `Authorization: Bearer <token>`。token はプロジェクトごとで、範囲は `read` か `write`。token ごとに 1 分 600 回まで
+- 書く口（POST）は `Authorization: Bearer <token>`。token はプロジェクトごとで、範囲は `read` か `write`。人を代理する token は、その人の権限が外されていれば書けない。token ごとに 1 分 600 回まで
 - 一覧は `limit`（既定 50・上限 100）と `cursor` でページ分けする
 - 誤りはどの状態の番号でも同じ形（`Error`）で返す
 
@@ -143,7 +168,7 @@ Gitea の webhook（`/hooks/gitea`）は署名（`X-Gitea-Signature`）を確か
 | [core/](core/) | 記録の中核。Markdown の文書を読み、検査し、表と生成物を導く（DB を使わない） |
 | [internal/api/](internal/api/) | HTTP の API と OpenAPI の定義 |
 | [internal/store/](internal/store/) | DB への読み書き・取り込みと書き出し・番号・token・PR の状態の写し |
-| [internal/forge/](internal/forge/) | Gitea と GitHub の PR を読む口と、webhook の署名 |
+| [internal/forge/](internal/forge/) | Gitea と GitHub の PR と利用者を読む口と、webhook の署名 |
 | [internal/prsync/](internal/prsync/) | PR の照会（定期の照会・`prs sync`・webhook を受けた読み直し） |
 | [internal/forgetest/](internal/forgetest/) | 試験の偽の Gitea と偽の GitHub |
 | [internal/db/](internal/db/) | migration の適用と、適用の前の dump |

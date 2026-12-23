@@ -812,6 +812,31 @@ func TestCatalogOneKitPerTarget(t *testing.T) {
 	}
 }
 
+// 先にできた入れ先の重なり (試験が DB に直接入れる) は、作る・入れ先を変えるのほかの変更を止めない。
+func TestCatalogExistingTargetOverlapDoesNotBlock(t *testing.T) {
+	s, who := toolsStore(t)
+	a := create(t, s, who, "kit", kdoc("", "a", ""))
+	b := create(t, s, who, "kit", kdoc("", "b", ""))
+	for _, table := range []string{"record_revisions", "derived"} {
+		tag, err := s.Pool.Exec(ctx, "UPDATE "+table+" SET body = replace(body, '| 入れ先 | b |', '| 入れ先 | a |') WHERE record_id = $1", b)
+		if err != nil || tag.RowsAffected() != 1 {
+			t.Fatalf("%s: %v %v", table, tag, err)
+		}
+	}
+	// 書き換える前の記録の集まりを覚えていない Store で書く
+	fresh, err := Open(ctx, s.Pool.Config().ConnString())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fresh.Close()
+	if text := bodyOf(t, fresh, b); !strings.Contains(text, "| 入れ先 | a |") {
+		t.Fatalf("重なりを置けていない:\n%s", text)
+	}
+	for _, id := range []string{a, b} {
+		opOK(t, fresh, who, id, "kit-value", OpInput{Name: "ROOT", Value: str("x")})
+	}
+}
+
 // 同じ入れ先の構成を同時に作っても 1 つしか入らない: 止めた方が入り、projects の行のロックを待っていた方が 422。
 func TestCatalogOneKitPerTargetRace(t *testing.T) {
 	s, who := toolsStore(t)
