@@ -7,7 +7,7 @@
 | 担当 | Claude Code + 笹木さん |
 | ブランチ | 計画は `docs/issuehub-deploy-backup`・PR 6 は `feature/issuehub-deploy-backup-pr-6`（issuehub のリポジトリ） |
 | 優先度 | P2 |
-| 関連 PR | TBD |
+| 関連 PR | #11 |
 
 ## 系譜
 
@@ -374,7 +374,7 @@ stg の issuehub を Gitea の OAuth2 のアプリとして登録し（リダイ
 
 | 種類 | ID | 内容 | 状態 | 参照 |
 |---|---|---|---|---|
-| 計画 | 計画 | 計画レビュー（P-0001 から PR 6 を切り出し、置き場の決めごとと I-0149 の当て方を足した版） | 承認 | Claude Code NEEDS WORK（R-0296） · Claude Code APPROVE（R-0295） · Claude Code APPROVE（R-0297） · Codex NEEDS WORK（R-0298） · Claude Code NEEDS WORK（R-0299） · Claude Code APPROVE（R-0300） · Codex NEEDS WORK（R-0301） · Claude Code NEEDS WORK（R-0302） · Claude Code APPROVE（R-0303） · Codex NEEDS WORK（R-0304） · Claude Code NEEDS WORK（R-0305） · Claude Code NEEDS WORK（R-0306） · Claude Code APPROVE（R-0307） · Claude Code APPROVE（R-0308） · Codex NEEDS WORK（R-0309） · Claude Code APPROVE（R-0310） · Claude Code APPROVE（R-0311） · Codex NEEDS WORK（R-0312） · Claude Code NEEDS WORK（R-0313） · Claude Code APPROVE（R-0314） · Codex NEEDS WORK（R-0315） · Claude Code APPROVE（R-0316） · Codex APPROVE（R-0317） |
+| 計画 | 計画 | 計画レビュー（P-0001 から PR 6 を切り出し、置き場の決めごとと I-0149 の当て方を足した版） | 承認 | Claude Code NEEDS WORK（R-0296） · Claude Code APPROVE（R-0295） · Claude Code APPROVE（R-0297） · Codex NEEDS WORK（R-0298） · Claude Code NEEDS WORK（R-0299） · Claude Code APPROVE（R-0300） · Codex NEEDS WORK（R-0301） · Claude Code NEEDS WORK（R-0302） · Claude Code APPROVE（R-0303） · Codex NEEDS WORK（R-0304） · Claude Code NEEDS WORK（R-0305） · Claude Code NEEDS WORK（R-0306） · Claude Code APPROVE（R-0307） · Claude Code APPROVE（R-0308） · Codex NEEDS WORK（R-0309） · Claude Code APPROVE（R-0310） · Claude Code APPROVE（R-0311） · Codex NEEDS WORK（R-0312） · Claude Code NEEDS WORK（R-0313） · Claude Code APPROVE（R-0314） · Codex NEEDS WORK（R-0315） · Claude Code APPROVE（R-0316） · Codex APPROVE（R-0317） · docs PR #11 |
 | PR | PR 6 | Dockerfile・compose・migrate・README・コマンドのバイナリを配る口・バックアップと復元・版を上げる手順・書き出しの写し・image の push・stg に立てる（issuehub のリポジトリ） | 未着手 | — · 人の確認: migration を含み、stg サーバ（共有環境）に新しい compose を立てる |
 | 検証 | 検証 1d | 開発 PC で、バックアップと復元と、写しだけからの復元を確かめる（検証 1c の後） | 未 | 笹木さん・2026-12-26 |
 | 検証 | 検証 2a | stg サーバで、起動・メモリ・取り込みの予行・速さ・バックアップ・版を上げる手順を確かめる（PR 6 の後） | 未 | 笹木さん・2027-01-08 |
