@@ -40,6 +40,7 @@
 | 派生先 | I-0210 | 生成 |
 | 派生先 | I-0211 | 生成 |
 | 派生先 | I-0213 | 生成 |
+| 派生先 | I-new-catalog-review30-nice | 生成 |
 | レビュー | R-0258 | 生成 |
 | レビュー | R-0259 | 生成 |
 | レビュー | R-0260 | 生成 |
@@ -91,6 +92,7 @@
 | レビュー | R-0329 | 生成 |
 | レビュー | R-0330 | 生成 |
 | レビュー | R-0331 | 生成 |
+| レビュー | R-new-agent-catalog-plan-review | 生成 |
 | 回収 | I-0002 | 生成 · F-0002 |
 
 ## 目的
@@ -692,12 +694,13 @@ ai_edu のリポジトリの `$AI7` から作った使い捨ての worktree（�
 | 2026-12-23 | #12（PR 1a）が 2026-12-23 17:33 JST に head 67f5c893 でマージされた（棚卸し 2026-12-23）。main に入ったコードは、Codex のコードレビューの 4 回目（R-0331）が APPROVE した e1e1f411 と同じ（その後の差は記録だけ）。R-0331 の結果を記録する commit 74a91d7b はマージの後に push したので main に入らず、ブランチ `docs/issue-sync-1223` でマージして取り込んだ。PR は HANDOVER の読み替え（§6）の Draft で作らず、タイトルの `WIP:` で作っていた。これからは Draft で作り、既にある PR のブランチに push する前に、その PR がマージ済みでないかを API の GET で確かめる | 進捗表の PR 1a 行をマージ済みにする。GitHub はタイトルの `WIP:` でマージを止めず、止めるのは Draft だけ（HANDOVER §6）。migration 0004 を人が読んだかは、人の返事を受けてから書く |
 | 2026-12-23 | 人の決定 D123 = a: PR 1a（#12）の migration 0004（`migrations/0004_catalog.sql`）は人が読んだ | 進捗表の PR 1a 行の「人の確認: DB の migration」の確認 |
 | 2026-12-23 | 人の決定 D124 = a: I-0209 の N7（構成は入れ先 1 つに 1 件、を検査していない）を PR 1b で検査に足す。設計の「検査」に足した: 構成を作る書き込みと構成の `入れ先` を変える書き込みで、入れ先が書き込みの後のほかの構成と同じなら 422（理由に同じ入れ先の構成の ID を出す）。照らすのは作る・入れ先を変える書き込みだけで、ほかの変更と消す書き込みは照らさない。同時の書き込みは、T と K がプロジェクト `tools` にだけあり、P-0001 の書き込みの 2 で同じ `projects` の行をロックしてから検査するので 2 件にならない（`kits new` は `base` を付けない作成なので、版の照合ではなくこのロックで守る）。入れ先の比べ方は Plan の決まり（登録したプロジェクトの ID か、まだ登録していない名前）から一意に決まらないので、推奨（`範囲` の `プロジェクト限定: X` と入れ先を照らすのと同じく文字列どおり。大文字小文字を区別する）で書き、人の判断に回す。PR 1b の範囲と自動テストに足し、I-0209 の N7 に書いた | 人の決定（D124）。言葉の表は構成を「入れ先 1 つに 1 件」とするが、検査に無かった。計画レビューの APPROVE（R-0322）の後に本文を変えたので、計画レビューを取り直す（Claude Code の後に Codex） |
+| 2026-12-23 | Claude Code の計画レビュー（R-new-agent-catalog-plan-review）が APPROVE（BLOCKER 0・NICE-TO-HAVE 4）。N1（PR 1a の試験の同じ入れ先の構成）・N2（記録の作成の口で T と K を受けるか）・N3（入れ先の比べ方の人の判断を受ける時と置き場）・N4（同時の書き込みの試験の書き方）は本文を直さずに I-new-catalog-review30-nice に起票し、PR 1b に着手する前に決める | APPROVE の後に本文を変えると計画レビューを取り直すため。どれも PR 1b の試験と範囲の字面で、足した検査の中身と安全は変わらない。次は Codex の計画レビュー 14 回目 |
 
 ## 進捗
 
 | 種類 | ID | 内容 | 状態 | 参照 |
 |---|---|---|---|---|
-| 計画 | 計画 | 計画レビュー | レビュー待ち | Claude Code 1 NEEDS WORK（R-0258）→ 直した · Claude Code 2 NEEDS WORK（R-0259）→ 直した · Claude Code 3 NEEDS WORK（R-0260）→ 直した · Claude Code 4 APPROVE（R-0261）· Codex 1 NEEDS WORK（R-0262）→ 直した · Claude Code 5 APPROVE（R-0263）· Codex 2 NEEDS WORK（R-0264）→ 直した · Claude Code 6 NEEDS WORK（R-0265）→ 直した · Claude Code 7 NEEDS WORK（R-0266）→ 直した · Claude Code 8 APPROVE（R-0267） · Codex 3 NEEDS WORK（R-0268）→ 直した · Claude Code 9 APPROVE（R-0269） · Codex 4 NEEDS WORK（R-0270）→ 直した · Claude Code 10 APPROVE（R-0271） · Codex 5 NEEDS WORK（R-0272）→ 直した · Claude Code 11 NEEDS WORK（R-0273）→ 直した · Claude Code 12 NEEDS WORK（R-0274）→ 直した · Claude Code 13 NEEDS WORK（R-0275）→ 直した · Claude Code 14 APPROVE（R-0276）→ D81 で NICE-TO-HAVE 1・2・7 を本文で直した · Claude Code 15 NEEDS WORK（R-0277）→ 直した · Claude Code 16 APPROVE（R-0278） · Codex 6 NEEDS WORK（R-0279）→ 直した · Claude Code 17 NEEDS WORK（R-0280）→ 直した · Claude Code 18 NEEDS WORK（R-0281）→ 直した · Claude Code 19 APPROVE（R-0282）→ D82 で NICE-TO-HAVE 1・2・3 を本文で直した · Claude Code 20 APPROVE（R-0283） · Codex 7 NEEDS WORK（R-0284）→ D84 で直した · Claude Code 21 APPROVE（R-0285） · Codex 8 NEEDS WORK（R-0286）→ D88 で直した · Claude Code 22 NEEDS WORK（R-0287）→ 直した · Claude Code 23 NEEDS WORK（R-0288）→ 直した · Claude Code 24 APPROVE（R-0289） · Codex 9 NEEDS WORK（R-0290）→ D90 で直した · Claude Code 25 APPROVE（R-0291） · Codex 10 NEEDS WORK（R-0292）→ D101 で直した · Claude Code 26 APPROVE（R-0293） · Codex 11 APPROVE（R-0294）→ D115・D116 で直した · Claude Code 27 NEEDS WORK（R-0318）→ 直した · Claude Code 28 APPROVE（R-0319） · Codex 12 NEEDS WORK（R-0320）→ 直した · Claude Code 29 APPROVE（R-0321） · Codex 13 APPROVE（R-0322）→ D124 で直した · docs PR #10 |
+| 計画 | 計画 | 計画レビュー | レビュー待ち | Claude Code 1 NEEDS WORK（R-0258）→ 直した · Claude Code 2 NEEDS WORK（R-0259）→ 直した · Claude Code 3 NEEDS WORK（R-0260）→ 直した · Claude Code 4 APPROVE（R-0261）· Codex 1 NEEDS WORK（R-0262）→ 直した · Claude Code 5 APPROVE（R-0263）· Codex 2 NEEDS WORK（R-0264）→ 直した · Claude Code 6 NEEDS WORK（R-0265）→ 直した · Claude Code 7 NEEDS WORK（R-0266）→ 直した · Claude Code 8 APPROVE（R-0267） · Codex 3 NEEDS WORK（R-0268）→ 直した · Claude Code 9 APPROVE（R-0269） · Codex 4 NEEDS WORK（R-0270）→ 直した · Claude Code 10 APPROVE（R-0271） · Codex 5 NEEDS WORK（R-0272）→ 直した · Claude Code 11 NEEDS WORK（R-0273）→ 直した · Claude Code 12 NEEDS WORK（R-0274）→ 直した · Claude Code 13 NEEDS WORK（R-0275）→ 直した · Claude Code 14 APPROVE（R-0276）→ D81 で NICE-TO-HAVE 1・2・7 を本文で直した · Claude Code 15 NEEDS WORK（R-0277）→ 直した · Claude Code 16 APPROVE（R-0278） · Codex 6 NEEDS WORK（R-0279）→ 直した · Claude Code 17 NEEDS WORK（R-0280）→ 直した · Claude Code 18 NEEDS WORK（R-0281）→ 直した · Claude Code 19 APPROVE（R-0282）→ D82 で NICE-TO-HAVE 1・2・3 を本文で直した · Claude Code 20 APPROVE（R-0283） · Codex 7 NEEDS WORK（R-0284）→ D84 で直した · Claude Code 21 APPROVE（R-0285） · Codex 8 NEEDS WORK（R-0286）→ D88 で直した · Claude Code 22 NEEDS WORK（R-0287）→ 直した · Claude Code 23 NEEDS WORK（R-0288）→ 直した · Claude Code 24 APPROVE（R-0289） · Codex 9 NEEDS WORK（R-0290）→ D90 で直した · Claude Code 25 APPROVE（R-0291） · Codex 10 NEEDS WORK（R-0292）→ D101 で直した · Claude Code 26 APPROVE（R-0293） · Codex 11 APPROVE（R-0294）→ D115・D116 で直した · Claude Code 27 NEEDS WORK（R-0318）→ 直した · Claude Code 28 APPROVE（R-0319） · Codex 12 NEEDS WORK（R-0320）→ 直した · Claude Code 29 APPROVE（R-0321） · Codex 13 APPROVE（R-0322）→ D124 で直した · Claude Code 30 APPROVE（R-new-agent-catalog-plan-review） · docs PR #10 |
 | PR | PR 1a | 道具と構成の記録・検査・人の門・導出・置き場と export・migration（issuehub のリポジトリ） | マージ済み | Claude Code 1 APPROVE（R-0323） · Codex 1 NEEDS WORK（R-0324）→ 直した · Claude Code 2 APPROVE（R-0325） · Codex 2 NEEDS WORK（R-0326）→ 直した · Claude Code 3 BLOCKED（R-0327）→ 直した · Claude Code 4 APPROVE（R-0328） · Codex 3 APPROVE（R-0329）→ D119 で NICE-TO-HAVE を取り込んだ · Claude Code 5 APPROVE（R-0330） · Codex 4 APPROVE（R-0331） · #12 · 人の確認: DB の migration |
 | PR | PR 1b | 主体の列・tokens の --for と --agent・users grant と revoke・操作の口・コマンド（issuehub のリポジトリ） | 未着手 | — · 人の確認: DB の migration と、P-0001 の token と版の表に列を足す |
 | PR | PR 2 | 取り込みと改訂の候補（issuehub のリポジトリ） | 未着手 | — · 人の確認: DB の migration |
