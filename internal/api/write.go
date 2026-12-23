@@ -343,6 +343,25 @@ func (s *server) recordOp(w http.ResponseWriter, req *http.Request) error {
 	return nil
 }
 
+// checkCatalogTitle は、道具と構成の作成で null の title を断る。復号は null を欄の省略と同じ nil にするので、title を受けない
+// 種類に付いた欄を store が見つけられない。
+func checkCatalogTitle(kind string, body []byte) error {
+	if kind != "tool" && kind != "kit" {
+		return nil
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(body, &fields); err != nil {
+		return badRequest("要求の JSON が読めない: %v", err)
+	}
+	for k, v := range fields {
+		// 復号は欄の名前の大文字と小文字を区別しない
+		if strings.EqualFold(k, "title") && string(v) == "null" {
+			return badRequest("%s に null は使えない (%s は title を受けない)", k, kind)
+		}
+	}
+	return nil
+}
+
 func (s *server) createRecord(w http.ResponseWriter, req *http.Request) error {
 	meta, body, err := s.readWrite(req)
 	if err != nil {
@@ -350,6 +369,9 @@ func (s *server) createRecord(w http.ResponseWriter, req *http.Request) error {
 	}
 	var in store.RecordInput
 	if err := decodeStrict(body, &in); err != nil {
+		return err
+	}
+	if err := checkCatalogTitle(in.Kind, body); err != nil {
 		return err
 	}
 	res, err := s.store.CreateRecord(req.Context(), req.PathValue("project"), meta, in)

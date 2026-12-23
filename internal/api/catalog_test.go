@@ -181,7 +181,7 @@ func TestCatalogGenericWritePaths(t *testing.T) {
 	}
 }
 
-// 記録の作成の口 (REST と MCP の create_record) は道具と構成を作り、本文なし・title 付き (空文字も) は 422 invalid、tools の外は
+// 記録の作成の口 (REST と MCP の create_record) は道具と構成を作り、本文なし・title 付き (空文字も) は 422 invalid、null の title は 400、tools の外は
 // 422 tools_project_only、同じ入れ先の構成は既にある構成の ID を理由に 422 check_failed で、断った作成は何も入れない。
 func TestCatalogCreateRecordViaAPI(t *testing.T) {
 	for _, via := range []string{"rest", "mcp"} {
@@ -207,9 +207,22 @@ func TestCatalogCreateRecordViaAPI(t *testing.T) {
 				refused(kind+" の本文なし", w, core.CatalogProject, map[string]any{"kind": kind, "slug": "x"}, "invalid", "")
 				refused(kind+" の title", w, core.CatalogProject, map[string]any{"kind": kind, "slug": "x", "body": body, "title": "題"}, "invalid", "")
 				refused(kind+" の空文字の title", w, core.CatalogProject, map[string]any{"kind": kind, "slug": "x", "body": body, "title": ""}, "invalid", "")
+				before := e.version(t, core.CatalogProject)
+				if r := e.createVia(t, via, w, core.CatalogProject, map[string]any{"kind": kind, "slug": "x", "body": body, "title": nil}); r.status != 400 || r.code != "bad_request" {
+					t.Errorf("%s の null の title = %+v, want 400 bad_request", kind, r)
+				}
+				if v := e.version(t, core.CatalogProject); v != before {
+					t.Errorf("%s の null の title を断った後の版 %d → %d", kind, before, v)
+				}
 				refused(kind+" を tools の外へ", sw, "sample", map[string]any{"kind": kind, "slug": "x", "body": body}, "tools_project_only", "")
 				if r := e.createVia(t, via, w, core.CatalogProject, map[string]any{"kind": kind, "slug": "x", "body": body}); r.status != 200 || r.created[kind] == nil {
 					t.Errorf("%s を作る = %+v", kind, r)
+				}
+			}
+			// REST は、道具と構成のほかの種類の null の title を省略と同じに扱う
+			if via == "rest" {
+				if r := e.createVia(t, via, w, core.CatalogProject, map[string]any{"kind": "audit", "slug": "null-title", "title": nil}); r.status != 200 || r.created["audit"] == nil {
+					t.Errorf("棚卸しの null の title = %+v", r)
 				}
 			}
 			refused("同じ入れ先の構成", w, core.CatalogProject, map[string]any{"kind": "kit", "slug": "y", "body": kit}, "check_failed", "K-0001")
