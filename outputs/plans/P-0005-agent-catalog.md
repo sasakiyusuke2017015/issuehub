@@ -7,7 +7,7 @@
 | 担当 | Claude Code + 笹木さん |
 | ブランチ | `docs/agent-catalog`（この Plan）・issuehub のリポジトリの作業ブランチ `feature/agent-catalog-pr-<行 ID>`（PR 1a・PR 1b・PR 2〜PR 5） |
 | 優先度 | P2 |
-| 関連 PR | #10 |
+| 関連 PR | #10・#12 |
 
 ## 系譜
 
@@ -692,7 +692,7 @@ ai_edu のリポジトリの `$AI7` から作った使い捨ての worktree（�
 | 種類 | ID | 内容 | 状態 | 参照 |
 |---|---|---|---|---|
 | 計画 | 計画 | 計画レビュー | 承認 | Claude Code 1 NEEDS WORK（R-0258）→ 直した · Claude Code 2 NEEDS WORK（R-0259）→ 直した · Claude Code 3 NEEDS WORK（R-0260）→ 直した · Claude Code 4 APPROVE（R-0261）· Codex 1 NEEDS WORK（R-0262）→ 直した · Claude Code 5 APPROVE（R-0263）· Codex 2 NEEDS WORK（R-0264）→ 直した · Claude Code 6 NEEDS WORK（R-0265）→ 直した · Claude Code 7 NEEDS WORK（R-0266）→ 直した · Claude Code 8 APPROVE（R-0267） · Codex 3 NEEDS WORK（R-0268）→ 直した · Claude Code 9 APPROVE（R-0269） · Codex 4 NEEDS WORK（R-0270）→ 直した · Claude Code 10 APPROVE（R-0271） · Codex 5 NEEDS WORK（R-0272）→ 直した · Claude Code 11 NEEDS WORK（R-0273）→ 直した · Claude Code 12 NEEDS WORK（R-0274）→ 直した · Claude Code 13 NEEDS WORK（R-0275）→ 直した · Claude Code 14 APPROVE（R-0276）→ D81 で NICE-TO-HAVE 1・2・7 を本文で直した · Claude Code 15 NEEDS WORK（R-0277）→ 直した · Claude Code 16 APPROVE（R-0278） · Codex 6 NEEDS WORK（R-0279）→ 直した · Claude Code 17 NEEDS WORK（R-0280）→ 直した · Claude Code 18 NEEDS WORK（R-0281）→ 直した · Claude Code 19 APPROVE（R-0282）→ D82 で NICE-TO-HAVE 1・2・3 を本文で直した · Claude Code 20 APPROVE（R-0283） · Codex 7 NEEDS WORK（R-0284）→ D84 で直した · Claude Code 21 APPROVE（R-0285） · Codex 8 NEEDS WORK（R-0286）→ D88 で直した · Claude Code 22 NEEDS WORK（R-0287）→ 直した · Claude Code 23 NEEDS WORK（R-0288）→ 直した · Claude Code 24 APPROVE（R-0289） · Codex 9 NEEDS WORK（R-0290）→ D90 で直した · Claude Code 25 APPROVE（R-0291） · Codex 10 NEEDS WORK（R-0292）→ D101 で直した · Claude Code 26 APPROVE（R-0293） · Codex 11 APPROVE（R-0294）→ D115・D116 で直した · Claude Code 27 NEEDS WORK（R-0318）→ 直した · Claude Code 28 APPROVE（R-0319） · Codex 12 NEEDS WORK（R-0320）→ 直した · Claude Code 29 APPROVE（R-0321） · Codex 13 APPROVE（R-0322） · docs PR #10 |
-| PR | PR 1a | 道具と構成の記録・検査・人の門・導出・置き場と export・migration（issuehub のリポジトリ） | 実装中 | Claude Code 1 APPROVE（R-0323） · Codex 1 NEEDS WORK（R-0324）→ 直した · Claude Code 2 APPROVE（R-0325） · Codex 2 NEEDS WORK（R-0326）→ 直した · Claude Code 3 BLOCKED（R-0327）→ 直した · Claude Code 4 APPROVE（R-0328） · Codex 3 APPROVE（R-0329）→ D119 で NICE-TO-HAVE を取り込んだ · Claude Code 5 APPROVE（R-0330） · 人の確認: DB の migration |
+| PR | PR 1a | 道具と構成の記録・検査・人の門・導出・置き場と export・migration（issuehub のリポジトリ） | 実装中 | Claude Code 1 APPROVE（R-0323） · Codex 1 NEEDS WORK（R-0324）→ 直した · Claude Code 2 APPROVE（R-0325） · Codex 2 NEEDS WORK（R-0326）→ 直した · Claude Code 3 BLOCKED（R-0327）→ 直した · Claude Code 4 APPROVE（R-0328） · Codex 3 APPROVE（R-0329）→ D119 で NICE-TO-HAVE を取り込んだ · Claude Code 5 APPROVE（R-0330） · #12 · 人の確認: DB の migration |
 | PR | PR 1b | 主体の列・tokens の --for と --agent・users grant と revoke・操作の口・コマンド（issuehub のリポジトリ） | 未着手 | — · 人の確認: DB の migration と、P-0001 の token と版の表に列を足す |
 | PR | PR 2 | 取り込みと改訂の候補（issuehub のリポジトリ） | 未着手 | — · 人の確認: DB の migration |
 | PR | PR 3 | 書き出し・控え・依存の検査・設定への登録・手直し・配布の形（issuehub のリポジトリ） | 未着手 | — · 人の確認: DB の migration と配布の形（論点 2） |
