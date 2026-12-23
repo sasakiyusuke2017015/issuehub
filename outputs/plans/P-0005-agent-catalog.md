@@ -39,6 +39,7 @@
 | 派生先 | I-new-catalog-review29-nice | 生成 |
 | 派生先 | I-new-catalog-review31-nice | 生成 |
 | 派生先 | I-new-catalog-tools-project-existing | 生成 |
+| 派生先 | I-new-flaky-code-ranges-timing | 生成 |
 | レビュー | R-0258 | 生成 |
 | レビュー | R-0259 | 生成 |
 | レビュー | R-0260 | 生成 |
@@ -79,6 +80,7 @@
 | レビュー | R-new-agent-catalog-plan-review | 生成 |
 | レビュー | R-new10-agent-catalog-pr1a-code-review | 生成 |
 | レビュー | R-new11-agent-catalog-pr1a-code-review | 生成 |
+| レビュー | R-new12-agent-catalog-pr1a-code-review | 生成 |
 | レビュー | R-new2-agent-catalog-plan-review | 生成 |
 | レビュー | R-new3-agent-catalog-plan-review | 生成 |
 | レビュー | R-new4-agent-catalog-plan-review | 生成 |
@@ -680,13 +682,14 @@ ai_edu のリポジトリの `$AI7` から作った使い捨ての worktree（�
 | 2026-12-23 | PR 1a の Claude Code のコードレビュー（R-new6-agent-catalog-pr1a-code-review・対象版 d187918a）が APPROVE（BLOCKER 0・NICE-TO-HAVE 7）。N1〜N7 は I-new-catalog-pr1a-review-nice に起票し、PR 1a のマージの前に Codex の指摘と一緒に決める。起票 I-new-catalog-review27-nice の 2 件（`base_required` を判定する段・PR 1a の人の主体の確かめ直し）は、本文を直さずに起票の「決定」に書いた形で実装と試験に固定した | 対象版を動かさずに Codex のコードレビューへ進むため。どれも PR 1a の範囲と安全を変えない |
 | 2026-12-23 | PR 1a の Codex のコードレビュー（R-new7-agent-catalog-pr1a-code-review・対象版 d187918a）が NEEDS WORK（BLOCKER 5・NICE-TO-HAVE 2）。B1〜B5 と N1・N2 を直し、I-new-catalog-pr1a-review-nice の N1・N3・N4・N5 も取り込んだ（N2・N6・N7 は起票に残し、いつ決めるかを書いた）。直した版 d9648edb の Claude Code のコードレビュー（R-new8-agent-catalog-pr1a-code-review）が APPROVE（BLOCKER 0・NICE-TO-HAVE 4）。N1〜N4 は I-new-catalog-pr1a-review2-nice に起票した | 対象版を動かさずに Codex の再レビューへ進むため。B3〜B5 は実装は要件を満たしていて、足りなかったのは試験。見送った細部はどれも PR 1a の範囲と安全を変えない |
 | 2026-12-23 | PR 1a の Codex の再レビュー（R-new9-agent-catalog-pr1a-code-review・対象版 d9648edb）が NEEDS WORK（B1・B3・B5 は閉じ、B2・B4 が残る）。B2（登録の JSON の数を入口でも比べるときも丸めない）と B4（別のパックの道具を同じ構成に入れるパスの重なりの store の試験）を直し、I-new-catalog-pr1a-review2-nice の N1（B2 で閉じた）と N4 も取り込んだ。途中の版 5abb9b2 を Claude Code のコードレビュー（R-new10）が BLOCKED（値の後ろの余りを通す・指数の計算が 2 乗の時間）で差し戻し、直した版 0f4a35d2 の Claude Code のコードレビュー（R-new11）が APPROVE（NICE-TO-HAVE 2 は I-new-catalog-pr1a-review3-nice に起票）。同じ対象で Codex の NEEDS WORK が 2 回続いたので、3 回目を起動するかは人に確かめてから決める | 対象版を動かさずに Codex の 3 回目へ進むため。見送った細部は試験の足しとコメントで、PR 1a の範囲と安全を変えない |
+| 2026-12-23 | PR 1a の Codex のコードレビューの 3 回目（R-new12-agent-catalog-pr1a-code-review・対象版 0f4a35d2）が APPROVE（BLOCKER 0・NICE-TO-HAVE 1。R-new9 の B2・B4 は閉じた）。NICE-TO-HAVE（`jsonObject` が捨てる値の数まで正規にする）は I-new-catalog-pr1a-review4-nice に起票した。全体の go test で時間を測る試験 `TestCodeRangesFastOnBlockStarts` が負荷の高いときに落ちる揺れを I-new-flaky-code-ranges-timing に起票した | 別の製品の最後の APPROVE が出たので、対象版を動かさずに PR の手順へ進む。見送った細部は重い処理の重複だけで、正しさと PR 1a の範囲を変えない。時間の試験の揺れは PR 1a が触っていない試験で、PR 1a の検査の結果を変えない |
 
 ## 進捗
 
 | 種類 | ID | 内容 | 状態 | 参照 |
 |---|---|---|---|---|
 | 計画 | 計画 | 計画レビュー | 承認 | Claude Code 1 NEEDS WORK（R-0258）→ 直した · Claude Code 2 NEEDS WORK（R-0259）→ 直した · Claude Code 3 NEEDS WORK（R-0260）→ 直した · Claude Code 4 APPROVE（R-0261）· Codex 1 NEEDS WORK（R-0262）→ 直した · Claude Code 5 APPROVE（R-0263）· Codex 2 NEEDS WORK（R-0264）→ 直した · Claude Code 6 NEEDS WORK（R-0265）→ 直した · Claude Code 7 NEEDS WORK（R-0266）→ 直した · Claude Code 8 APPROVE（R-0267） · Codex 3 NEEDS WORK（R-0268）→ 直した · Claude Code 9 APPROVE（R-0269） · Codex 4 NEEDS WORK（R-0270）→ 直した · Claude Code 10 APPROVE（R-0271） · Codex 5 NEEDS WORK（R-0272）→ 直した · Claude Code 11 NEEDS WORK（R-0273）→ 直した · Claude Code 12 NEEDS WORK（R-0274）→ 直した · Claude Code 13 NEEDS WORK（R-0275）→ 直した · Claude Code 14 APPROVE（R-0276）→ D81 で NICE-TO-HAVE 1・2・7 を本文で直した · Claude Code 15 NEEDS WORK（R-0277）→ 直した · Claude Code 16 APPROVE（R-0278） · Codex 6 NEEDS WORK（R-0279）→ 直した · Claude Code 17 NEEDS WORK（R-0280）→ 直した · Claude Code 18 NEEDS WORK（R-0281）→ 直した · Claude Code 19 APPROVE（R-0282）→ D82 で NICE-TO-HAVE 1・2・3 を本文で直した · Claude Code 20 APPROVE（R-0283） · Codex 7 NEEDS WORK（R-0284）→ D84 で直した · Claude Code 21 APPROVE（R-0285） · Codex 8 NEEDS WORK（R-0286）→ D88 で直した · Claude Code 22 NEEDS WORK（R-0287）→ 直した · Claude Code 23 NEEDS WORK（R-0288）→ 直した · Claude Code 24 APPROVE（R-0289） · Codex 9 NEEDS WORK（R-0290）→ D90 で直した · Claude Code 25 APPROVE（R-0291） · Codex 10 NEEDS WORK（R-0292）→ D101 で直した · Claude Code 26 APPROVE（R-0293） · Codex 11 APPROVE（R-0294）→ D115・D116 で直した · Claude Code 27 NEEDS WORK（R-new-agent-catalog-plan-review）→ 直した · Claude Code 28 APPROVE（R-new2-agent-catalog-plan-review） · Codex 12 NEEDS WORK（R-new3-agent-catalog-plan-review）→ 直した · Claude Code 29 APPROVE（R-new4-agent-catalog-plan-review） · Codex 13 APPROVE（R-new5-agent-catalog-plan-review） · docs PR #10 |
-| PR | PR 1a | 道具と構成の記録・検査・人の門・導出・置き場と export・migration（issuehub のリポジトリ） | 実装中 | — · 人の確認: DB の migration |
+| PR | PR 1a | 道具と構成の記録・検査・人の門・導出・置き場と export・migration（issuehub のリポジトリ） | 実装中 | Claude Code 1 APPROVE（R-new6-agent-catalog-pr1a-code-review） · Codex 1 NEEDS WORK（R-new7-agent-catalog-pr1a-code-review）→ 直した · Claude Code 2 APPROVE（R-new8-agent-catalog-pr1a-code-review） · Codex 2 NEEDS WORK（R-new9-agent-catalog-pr1a-code-review）→ 直した · Claude Code 3 BLOCKED（R-new10-agent-catalog-pr1a-code-review）→ 直した · Claude Code 4 APPROVE（R-new11-agent-catalog-pr1a-code-review） · Codex 3 APPROVE（R-new12-agent-catalog-pr1a-code-review） · 人の確認: DB の migration |
 | PR | PR 1b | 主体の列・tokens の --for と --agent・users grant と revoke・操作の口・コマンド（issuehub のリポジトリ） | 未着手 | — · 人の確認: DB の migration と、P-0001 の token と版の表に列を足す |
 | PR | PR 2 | 取り込みと改訂の候補（issuehub のリポジトリ） | 未着手 | — · 人の確認: DB の migration |
 | PR | PR 3 | 書き出し・控え・依存の検査・設定への登録・手直し・配布の形（issuehub のリポジトリ） | 未着手 | — · 人の確認: DB の migration と配布の形（論点 2） |
