@@ -33,6 +33,7 @@
 | 派生先 | I-0176 | 生成 |
 | 派生先 | I-new-catalog-pr1a-review-nice | 生成 |
 | 派生先 | I-new-catalog-pr1a-review2-nice | 生成 |
+| 派生先 | I-new-catalog-pr1a-review3-nice | 生成 |
 | 派生先 | I-new-catalog-restore-generation-test | 生成 |
 | 派生先 | I-new-catalog-review27-nice | 生成 |
 | 派生先 | I-new-catalog-review29-nice | 生成 |
@@ -76,6 +77,8 @@
 | レビュー | R-0293 | 生成 |
 | レビュー | R-0294 | 生成 |
 | レビュー | R-new-agent-catalog-plan-review | 生成 |
+| レビュー | R-new10-agent-catalog-pr1a-code-review | 生成 |
+| レビュー | R-new11-agent-catalog-pr1a-code-review | 生成 |
 | レビュー | R-new2-agent-catalog-plan-review | 生成 |
 | レビュー | R-new3-agent-catalog-plan-review | 生成 |
 | レビュー | R-new4-agent-catalog-plan-review | 生成 |
@@ -676,6 +679,7 @@ ai_edu のリポジトリの `$AI7` から作った使い捨ての worktree（�
 | 2026-12-23 | 人の決定 D117 = a: Claude Code の計画レビュー（R-new-agent-catalog-plan-review）の B2 の取り込みで、T と K の置き場と `projects export` の T と K（`--legacy` に出ないことを含む）を、D116 の大枠の PR 1b から PR 1a に移したことを人が了承した | 人の決定（D117）。置き場は `records checkout|push` と `projects export` の両方が使い、PR 1a だけが main に入った間に T と K が置き場の無いまま書き出されないため |
 | 2026-12-23 | PR 1a の Claude Code のコードレビュー（R-new6-agent-catalog-pr1a-code-review・対象版 d187918a）が APPROVE（BLOCKER 0・NICE-TO-HAVE 7）。N1〜N7 は I-new-catalog-pr1a-review-nice に起票し、PR 1a のマージの前に Codex の指摘と一緒に決める。起票 I-new-catalog-review27-nice の 2 件（`base_required` を判定する段・PR 1a の人の主体の確かめ直し）は、本文を直さずに起票の「決定」に書いた形で実装と試験に固定した | 対象版を動かさずに Codex のコードレビューへ進むため。どれも PR 1a の範囲と安全を変えない |
 | 2026-12-23 | PR 1a の Codex のコードレビュー（R-new7-agent-catalog-pr1a-code-review・対象版 d187918a）が NEEDS WORK（BLOCKER 5・NICE-TO-HAVE 2）。B1〜B5 と N1・N2 を直し、I-new-catalog-pr1a-review-nice の N1・N3・N4・N5 も取り込んだ（N2・N6・N7 は起票に残し、いつ決めるかを書いた）。直した版 d9648edb の Claude Code のコードレビュー（R-new8-agent-catalog-pr1a-code-review）が APPROVE（BLOCKER 0・NICE-TO-HAVE 4）。N1〜N4 は I-new-catalog-pr1a-review2-nice に起票した | 対象版を動かさずに Codex の再レビューへ進むため。B3〜B5 は実装は要件を満たしていて、足りなかったのは試験。見送った細部はどれも PR 1a の範囲と安全を変えない |
+| 2026-12-23 | PR 1a の Codex の再レビュー（R-new9-agent-catalog-pr1a-code-review・対象版 d9648edb）が NEEDS WORK（B1・B3・B5 は閉じ、B2・B4 が残る）。B2（登録の JSON の数を入口でも比べるときも丸めない）と B4（別のパックの道具を同じ構成に入れるパスの重なりの store の試験）を直し、I-new-catalog-pr1a-review2-nice の N1（B2 で閉じた）と N4 も取り込んだ。途中の版 5abb9b2 を Claude Code のコードレビュー（R-new10）が BLOCKED（値の後ろの余りを通す・指数の計算が 2 乗の時間）で差し戻し、直した版 0f4a35d2 の Claude Code のコードレビュー（R-new11）が APPROVE（NICE-TO-HAVE 2 は I-new-catalog-pr1a-review3-nice に起票）。同じ対象で Codex の NEEDS WORK が 2 回続いたので、3 回目を起動するかは人に確かめてから決める | 対象版を動かさずに Codex の 3 回目へ進むため。見送った細部は試験の足しとコメントで、PR 1a の範囲と安全を変えない |
 
 ## 進捗
 
