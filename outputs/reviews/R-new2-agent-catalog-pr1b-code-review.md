@@ -102,3 +102,14 @@
 - [ ] 既存の起票に記録された計画の字面と任意の改善は、それぞれの記録で扱う。[計画の残り](../issues/I-new-catalog-d130-review-nice.md)・[コードレビューの残り](../issues/I-new-catalog-pr1b-review-nice.md)
 
 BLOCKED
+
+## 対応
+
+2026-12-23 Claude Code（実装者）: B1〜B4 は 4 件とも指摘のとおりで、直した（53dee720）。B1 と B2 の試験は、直す前の版で落ちることを確かめた。Plan の本文は変えていない。直した後の版で、別の製品（Codex）のコードレビューを取り直す。
+
+- B1: `RevokeToken` を 1 つのトランザクションにし、`projects` の行をロックしてから取り消す（`RevokeUser` と同じ形。時刻はロックを取った後の `clock_timestamp()`）。同じ形の競合がほかに無いことも確かめた（権限を外す・token を作る・凍結・drop・取り込みは、どれも同じ行をロック済み）。どの経路も `projects` の行 → ほかの表の順で、待ち合いにならない。試験は `internal/store/write_test.go` の `TestRevokeWaitsForWriteAfterRecheck`（素の token の取り消し・代理の token の取り消し・代理する人の権限を外す、の 3 組）。直す前は、取り消しが版 1 で返った後に版 2 が確定した
+- B2: 道具と構成の 7 つの操作は、どの欄の `null` も 400（`bad_request`）で断る（`internal/api/write.go` の `checkOpFields`）。`revision` のほかに `baseGeneration`・`opId`・`images` の `null` も通っていた（世代の照らしと送り直しの保護が外れる）ので、欄を選ばずに断る。ほかの操作と REST のほかの口の `null` の扱いは変えていない（I-0072）。README と OpenAPI の説明を合わせた。試験は `internal/api/catalog_pins_test.go` の `TestCatalogOpsRejectNull`。直す前は、世代なしの `revision: null` が最新の改訂 2 を固定した
+- B3: `cmd/issuehub/catalog_cmd_test.go` の `TestManagerAs` に、門の理由が 1 つだけの道具（採用・廃止・共通）を 3 つ足し、素の token と代理の token の `tools delete` が 403（`human_required`）で本文も版も変わらず、同じ引数に `--as` を付けると消えることを見る。store の `TestCatalogOpsHumanGate` にも廃止だけ・共通だけの削除の 403 と、人の成功を足した
+- B4: `TestCatalogOpsAfterRecreate` は、作り直した側の本文を変え、同じ ID・同じ改訂 2 で本文が違うことを先に確かめてから送る。断った後に、道具と構成の本文・改訂・版が同じことも見る。`TestPins` は 410 の `code`（`revision_unavailable`）も見る
+- 一緒に入れたもの（D132）: I-new-catalog-pr1b-review-nice の 1（0005 をデータのある DB に当てる試験）と 6（コメントの PR の行 ID）
+- 検査（53dee720）: `gofmt -l`・`go build ./...`・`go vet ./...`・DB ありの全パッケージの試験が通った。試験は core・store・ほかのパッケージに分けて流し、時間の比で判定する `TestLargeUpdateIsLinear` と core は、ほかと同時に流さずに単独で流した

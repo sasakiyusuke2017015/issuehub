@@ -20,3 +20,13 @@ Codex のコードレビューの結果と一緒に、PR 1b のマージの前�
 4. **410 の `code`**（N4）: 本文が失われた改訂の `/pins?at=` の試験は 410 だけを見る。`revision_unavailable` も見る
 5. **Gitea の組織名**（N5）: 人の利用者かの確かめは、応答に `type` のある GitHub でだけ効く。Gitea が組織も利用者の口で返すなら、`users grant gitea:<組織名>` が通る（打てるのはコンテナに入れる人だけで、組織はログインしない）。Gitea の実物で 1 回確かめ、通るなら組織の口で断るか README に書く
 6. **コメントの「PR 1b」**（N6）: `internal/store/catalog_ops_test.go` と `internal/store/principal_test.go` のコメントに PR の行 ID が残る。「（P-0005）」だけにする
+
+## 対応
+
+- 2026-12-23 実装者（Claude Code）: 人の決定 D132 = a（1 と 6 も PR 1b の直しに入れる）で、1・3・4・6 を PR 1b で直した（53dee720）。3 と 4 は、Codex のコードレビュー（R-new2-agent-catalog-pr1b-code-review）の B3・B4 と同じ指摘
+  - 1: `TestPrincipalMigrationOnExistingRows`（`internal/store/catalog_test.go`）。0004 まで当てた DB に、token（有効・期限付き・期限切れ・取り消し済み・読むだけ）・版・権限の行を置いて `0005` を当て、前からある列が同じ・足した列が空・前の token で今までどおり書ける・前の権限で代理の token を作れることを見る
+  - 3: `TestManagerAs`（コマンド）と `TestCatalogOpsHumanGate`（store）
+  - 4: `TestPins`
+  - 6: コメントから PR の行 ID を消した
+- 2026-12-23 人の決定 D133 = c: 2（値の変わらない操作の改訂）は、改訂を足さずに今の状態を返す。D134 = a で、Plan への反映と実装を PR 1b に入れる
+- 残り: 5（Gitea の組織名）だけ。Gitea の実物で 1 回確かめる
