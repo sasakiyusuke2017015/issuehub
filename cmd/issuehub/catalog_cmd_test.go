@@ -124,10 +124,38 @@ func TestCatalogCommands(t *testing.T) {
 	mustRun(t, tc, "kits", "remove", "K-0001", "T-0002")
 	mustRun(t, tc, "kits", "value", "K-0001", "ROOT", "a | b")
 	mustRun(t, tc, "kits", "value", "K-0001", "ROOT_2", "--", "-x")
+
+	// 値が今と同じなら、版を足さずに、変わらなかったことと対象の改訂を出して終わる (送る要求は 1 回)
+	log := mustRun(t, tc, "changesets", "list", core.CatalogProject).stdout
+	kitRev := regexp.MustCompile(`K-0001 改訂 (\d+) `).FindStringSubmatch(mustRun(t, tc, "kits", "get", "K-0001").stderr)[1]
+	for _, c := range []struct {
+		id, rev string
+		args    []string
+	}{
+		{"T-0001", "2", []string{"tools", "state", "T-0001", "候補", "--revision", "2", "--generation", gen}},
+		{"T-0001", "2", []string{"tools", "scope", "T-0001", limited, "--revision", "2", "--generation", gen}},
+		{"K-0001", kitRev, []string{"kits", "pin", "K-0001", "T-0001", "2", "--generation", gen}},
+		{"K-0001", kitRev, []string{"kits", "value", "K-0001", "ROOT", "a | b"}},
+	} {
+		calls()
+		r := runWith(tc, c.args...)
+		if got := calls(); len(got) != 1 {
+			t.Errorf("%v の要求 = %v", c.args, got)
+		}
+		if r.code != 0 || r.stdout != "" || !strings.Contains(r.stderr, "変わらなかった") || !strings.Contains(r.stderr, c.id+" は改訂 "+c.rev+" (世代 "+gen+")") {
+			t.Errorf("%v = %+v, want %s の改訂 %s", c.args, r, c.id, c.rev)
+		}
+	}
+	if after := mustRun(t, tc, "changesets", "list", core.CatalogProject).stdout; after != log {
+		t.Errorf("値の変わらないコマンドで版が進んだ:\n%s", after)
+	}
 	if r := mustRun(t, tc, "kits", "get", "K-0001"); !strings.Contains(r.stdout, "| ROOT | a \\| b |\n") || !strings.Contains(r.stdout, "| ROOT_2 | -x |\n") {
 		t.Errorf("値 = %s", r.stdout)
 	}
-	if r := mustRun(t, tc, "tools", "scope", "T-0002", limited, "--revision", "1", "--generation", gen, "--json"); !strings.Contains(r.stdout, `"T-0002": 2`) {
+	if r := mustRun(t, tc, "tools", "scope", "T-0002", limited, "--revision", "1", "--generation", gen, "--json"); !strings.Contains(r.stdout, `"T-0002": 1`) || !strings.Contains(r.stdout, `"records": []`) {
+		t.Errorf("値の変わらない --json = %q", r.stdout)
+	}
+	if r := mustRun(t, tc, "tools", "state", "T-0002", "試用", "--revision", "1", "--generation", gen, "--json"); !strings.Contains(r.stdout, `"T-0002": 2`) {
 		t.Errorf("--json = %q", r.stdout)
 	}
 	mustRun(t, tc, "tools", "delete", "T-0002", "--revision", "2", "--generation", gen)
@@ -203,6 +231,17 @@ func TestManagerAs(t *testing.T) {
 	refused(t, mgr, "generation_required", as("tools", "delete", "T-0002", "--revision", "2")...)
 	mustRun(t, mgr, as(append([]string{"tools", "state", core.CatalogProject, "T-0002", "廃止"}, read("2")...)...)...)
 	mustRun(t, mgr, as(append([]string{"tools", "state", "T-0002", "採用"}, read("3")...)...)...)
+	// 値が今と同じなら、--as でも token でも版を足さずに終わる (門に当たる値でも)
+	log := mustRun(t, tc, "changesets", "list", core.CatalogProject).stdout
+	again := append([]string{"tools", "state", "T-0002", "採用"}, read("4")...)
+	for _, r := range []result{runWith(mgr, as(again...)...), runWith(tc, again...)} {
+		if r.code != 0 || !strings.Contains(r.stderr, "変わらなかった") || !strings.Contains(r.stderr, "T-0002 は改訂 4 (世代 "+gen+")") {
+			t.Errorf("値の変わらない tools state = %+v", r)
+		}
+	}
+	if after := mustRun(t, tc, "changesets", "list", core.CatalogProject).stdout; after != log {
+		t.Errorf("値の変わらない tools state で版が進んだ:\n%s", after)
+	}
 	mustRun(t, tc, "kits", "add", "K-0001", "T-0002")
 	r := runWith(mgr, as(append([]string{"tools", "delete", "T-0002"}, read("4")...)...)...)
 	if r.code == 0 || !strings.Contains(r.stderr, "422 check_failed") || !strings.Contains(r.stderr, "構成 K-0001 が入れている道具は消さない") || !strings.Contains(r.stderr, "構成に無い道具を入れている: T-0002") {

@@ -10,6 +10,7 @@ import (
 )
 
 // 道具と構成の操作の口が使う、文書の指定の行だけの書き換え。ほかの行と改行の種類は変えない。
+// 変える値が、文書を読んだ今の値と同じなら、行の字面が違っても本文をそのまま返す。
 
 // kitIDRe は構成の ID (番号の書き方は toolIDRe と同じ)。
 var kitIDRe = regexp.MustCompile(`^K-(?:\d{4}|[1-9]\d{4,})$`)
@@ -20,20 +21,24 @@ func IsKitID(id string) bool  { return kitIDRe.MatchString(id) }
 
 // SetToolState は道具の `状態` を変える。
 func SetToolState(text, state string) (string, error) {
-	return setToolField(text, "状態", state, toolStateProblem(state))
+	return setToolField(text, "状態", state, toolStateProblem(state), func(v string) string { return v })
 }
 
-// SetToolScope は道具の `範囲` を変える。
+// SetToolScope は道具の `範囲` を変える。今の値と同じかは、人の門と同じ読み方で比べる。
 func SetToolScope(text, scope string) (string, error) {
-	return setToolField(text, "範囲", scope, toolScopeProblem(scope))
+	return setToolField(text, "範囲", scope, toolScopeProblem(scope), scopeKey)
 }
 
-func setToolField(text, key, value, problem string) (string, error) {
+// setToolField はヘッダ表の key を value にする。read は値を比べる形。
+func setToolField(text, key, value, problem string, read func(string) string) (string, error) {
 	if problem == "" {
 		problem = cellProblem(key, value)
 	}
 	if problem != "" {
 		return "", &OpError{problem}
+	}
+	if now, ok := readCatalogDoc("", text, toolHeader, toolSections).header[key]; ok && read(now) == read(value) {
+		return text, nil
 	}
 	next, err := setHeaderField(text, key, value)
 	if err != nil {
@@ -80,7 +85,9 @@ func PinKitRow(text, tool string, revision int) (string, error) {
 		if old == nil {
 			return nil, &NotFoundError{"構成の道具の行 " + tool}
 		}
-		old[1] = strconv.Itoa(revision)
+		if now, err := strconv.Atoi(old[1]); err != nil || now != revision {
+			old[1] = strconv.Itoa(revision)
+		}
 		return old, nil
 	})
 }

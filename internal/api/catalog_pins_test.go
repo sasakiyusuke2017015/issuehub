@@ -337,3 +337,71 @@ func TestCatalogOpsRejectNull(t *testing.T) {
 	}
 	add(map[string]any{"tool": other, "revision": 1, "baseGeneration": gen}, 1)
 }
+
+// 値の変わらない操作は、REST でも版を足さず、201 (dryRun なら 200) と今の版・空の records・対象の改訂を OpenAPI の形で返す。
+// opId の結果は保存し、dryRun の結果は保存しない。
+func TestSameValueOpsViaAPI(t *testing.T) {
+	e, w, tool, kit, gen := catalogEnv(t)
+	e.mustOp(t, w, kit, "kit-value", map[string]any{"name": "ROOT", "value": "x"})
+	e.mustOp(t, w, tool, "tool-state", map[string]any{"state": "候補", "revision": 1, "baseGeneration": gen})
+	s := loadSpec(t)
+	const pattern = "/api/v1/projects/{project}/records/{id}/ops/{op}"
+	send := func(id, op, query string, payload map[string]any) (int, string, store.WriteResult) {
+		t.Helper()
+		b, _ := json.Marshal(payload)
+		req, _ := http.NewRequest("POST", e.srv.URL+"/api/v1/projects/"+core.CatalogProject+"/records/"+id+"/ops/"+op+query, strings.NewReader(string(b)))
+		req.Header.Set("Authorization", "Bearer "+w)
+		req.Header.Set("Content-Type", "application/json")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		raw, _ := io.ReadAll(res.Body)
+		var v any
+		var out store.WriteResult
+		sc, _ := s.responseSchema(pattern, "POST", res.StatusCode)
+		if err := json.Unmarshal(raw, &v); err != nil || sc == nil {
+			t.Fatalf("%s %d の定義か JSON が無い: %v", op, res.StatusCode, err)
+		}
+		if errs := s.validate(sc, v, "応答"); len(errs) > 0 {
+			t.Errorf("%s の応答が定義に合わない:\n%s", op, strings.Join(errs, "\n"))
+		}
+		json.Unmarshal(raw, &out)
+		return res.StatusCode, string(raw), out
+	}
+	before := e.version(t, core.CatalogProject)
+	for i, c := range []struct {
+		id, op   string
+		payload  map[string]any
+		revision int
+	}{
+		{tool, "tool-state", map[string]any{"state": "候補", "revision": 2, "baseGeneration": gen}, 2},
+		{tool, "tool-scope", map[string]any{"scope": "プロジェクト限定: issuehub", "revision": 2, "baseGeneration": gen}, 2},
+		{kit, "kit-pin", map[string]any{"tool": tool, "revision": 1, "baseGeneration": gen}, 2},
+		{kit, "kit-value", map[string]any{"name": "ROOT", "value": "x"}, 2},
+	} {
+		c.payload["opId"] = fmt.Sprintf("33333333-3333-4333-8333-33333333333%d", i)
+		for _, q := range []struct {
+			query  string
+			status int
+			dry    bool
+		}{{"?dryRun=1", 200, true}, {"", 201, false}, {"", 201, false}} {
+			status, raw, res := send(c.id, c.op, q.query, c.payload)
+			if status != q.status || res.DryRun != q.dry || res.Version != before || res.Generation != gen || !strings.Contains(raw, `"records":[]`) ||
+				!strings.Contains(raw, `"created":{}`) || !maps.Equal(res.Revisions, map[string]int{c.id: c.revision}) {
+				t.Errorf("%s%s = %d %s, want 版 %d・改訂 %d", c.op, q.query, status, raw, before, c.revision)
+			}
+		}
+	}
+	if v := e.version(t, core.CatalogProject); v != before {
+		t.Errorf("値の変わらない操作で版が %d → %d", before, v)
+	}
+	// 間にほかの書き込みが入った後の送り直しは、保存した結果を返して値を戻さない
+	e.mustOp(t, w, kit, "kit-value", map[string]any{"name": "ROOT", "value": "y"})
+	status, raw, res := send(kit, "kit-value", "", map[string]any{"name": "ROOT", "value": "x", "opId": "33333333-3333-4333-8333-333333333333"})
+	doc, _, _ := e.pins(t, core.CatalogProject, kit, "", 200)
+	if status != 201 || res.Version != before || res.Revisions[kit] != 2 || doc.Revision != 3 || !strings.Contains(doc.Body, "| ROOT | y |") {
+		t.Errorf("送り直し = %d %s, 構成の改訂 %d\n%s", status, raw, doc.Revision, doc.Body)
+	}
+}

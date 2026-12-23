@@ -140,6 +140,7 @@ export ISSUEHUB_TOKEN=<tokens create が出した値>
 ```
 
 - 状態・範囲の変更と削除（`tools state / scope / delete`）は、`tools get` で読んだ改訂と世代を `--revision`・`--generation` で渡す。読んだ後に変わっていれば 409 で止まる
+- `tools state / scope`・`kits pin / value` に今と同じ値を渡すと、改訂を足さずに、変わらなかったことと今の改訂を出して終わる
 - `採用`・`廃止`・`共通` に触る変更は人だけが行える。token（エージェントの token も）では 403 になり、`users grant` した人が、サーバの中で `--as <forge>:<ユーザー名>` を付けて行う
 
 `dev parity`・`dev readmodel` は DB を使わない開発用（clone の 1 つの commit の記録を中核で導く）。`dev sign-webhook --project <id> <file>` は、今のディレクトリの `./.env` の `ISSUEHUB_WEBHOOK_SECRET_<ID>` で webhook の本文の署名（`X-Gitea-Signature` の値）だけを出す。

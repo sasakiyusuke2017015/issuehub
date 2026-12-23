@@ -266,7 +266,7 @@
     "/api/v1/projects/{project}/records/{id}/ops/{op}": {
       "post": {
         "operationId": "recordOp",
-        "summary": "操作の口: 記録の今の改訂の指定の行だけを変えて 1 つの版にする (値が語彙の外なら 422、行・手順・論点が無ければ 404)。tool-* と kit-* は道具と構成の操作で、プロジェクト tools だけが受ける (ほかは記録を引く前に 422 tools_project_only)",
+        "summary": "操作の口: 記録の今の改訂の指定の行だけを変えて 1 つの版にする (値が語彙の外なら 422、行・手順・論点が無ければ 404)。tool-* と kit-* は道具と構成の操作で、プロジェクト tools だけが受ける (ほかは記録を引く前に 422 tools_project_only)。tool-state・tool-scope・kit-pin・kit-value は、送られた値が今と同じなら版も改訂も足さずに今の状態を返す",
         "security": [{ "bearer": [] }],
         "parameters": [
           { "$ref": "#/components/parameters/project" },
@@ -276,7 +276,7 @@
         ],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/OpInput" } } } },
         "responses": {
-          "201": { "description": "入れた (ng-issue で手順に起票の印が既にあれば、作らずにその ID と今の版を返す。dryRun なら 200)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/WriteResult" } } } },
+          "201": { "description": "入れた (ng-issue で手順に起票の印が既にあれば、作らずにその ID と今の版を返す。tool-state・tool-scope・kit-pin・kit-value で値が今と同じなら、入れずに今の版・空の records・対象の改訂を返す。dryRun なら 200)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/WriteResult" } } } },
           "200": { "description": "dryRun の結果 (入れていない)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/WriteResult" } } } },
           "400": { "$ref": "#/components/responses/Error" },
           "401": { "$ref": "#/components/responses/Error" },
@@ -854,13 +854,13 @@
         "type": "object",
         "required": ["version", "generation", "created", "records", "dryRun"],
         "properties": {
-          "version": { "type": "integer", "description": "コミットした版 (保存済みの結果を返す送り直しでは、その操作がコミットした版)" },
+          "version": { "type": "integer", "description": "コミットした版 (何も入れなかった操作では、判定した時点の版。保存済みの結果を返す送り直しでは、初めの要求がコミットした版か判定した時点の版で、今の最新とは限らない)" },
           "generation": { "$ref": "#/components/schemas/Generation", "description": "今の世代" },
           "created": { "type": "object", "additionalProperties": { "type": "string" }, "description": "key → 作った記録の ID (記録の作成の口は記録の種類が key)" },
-          "records": { "type": "array", "items": { "type": "string" }, "description": "変えた記録の ID" },
+          "records": { "type": "array", "items": { "type": "string" }, "description": "変えた記録の ID (何も入れなかった操作では空)" },
           "dryRun": { "type": "boolean" },
           "notices": { "type": "array", "items": { "type": "string" }, "description": "書き込みを止めない知らせ (道具の、宣言して使っていない変数)。無ければ省く" },
-          "revisions": { "type": "object", "additionalProperties": { "type": "integer" }, "description": "変えた道具と構成の ID → 書き込みの後の改訂 (消したものは入らない)。無ければ省く" },
+          "revisions": { "type": "object", "additionalProperties": { "type": "integer" }, "description": "変えた道具と構成の ID → 書き込みの後の改訂 (消したものは入らない)。値の変わらない操作では、対象の ID → 判定した時点の改訂 (保存済みの結果を返す送り直しでも初めの値で、今の最新とは限らない)。無ければ省く" },
           "pinned": { "type": "integer", "description": "kit-add が構成に固定した道具の改訂 (ほかの操作は省く)" }
         }
       },

@@ -145,3 +145,41 @@ func TestSetToolFields(t *testing.T) {
 		}
 	}
 }
+
+// 読んだ値が今と同じなら、行の字面が違っても本文をそのまま返す。範囲は人の門と同じ読み方で比べ、書けない文字は同じ値でも断る。
+func TestSameValueKeepsText(t *testing.T) {
+	tool := "# T-0001: x\n\n| 項目 | 値 |\n|---|---|\n|状態|  候補 |\n| 範囲 |プロジェクト限定:a|\n"
+	kit := strings.NewReplacer("| T-0001 | 1 | 2026-12-01 | 理由 \\| x |", "|T-0001| 01 |2026-12-01|理由 \\| x|", "| ROOT | a \\| b |", "|ROOT|a \\| b|", "| EMPTY |  |", "|EMPTY||").Replace(opsKit)
+	same := func(what, text, got string, err error) {
+		t.Helper()
+		if err != nil || got != text {
+			t.Errorf("%s = %v\n%s", what, err, got)
+		}
+	}
+	got, err := SetToolState(tool, ToolCandidate)
+	same("状態", tool, got, err)
+	for _, v := range []string{"プロジェクト限定:a", "プロジェクト限定: a", "プロジェクト限定:  a"} {
+		got, err = SetToolScope(tool, v)
+		same("範囲 "+v, tool, got, err)
+	}
+	got, err = PinKitRow(kit, "T-0001", 1)
+	same("改訂", kit, got, err)
+	got, err = SetKitValue(kit, "ROOT", "a | b")
+	same("値", kit, got, err)
+	got, err = SetKitValue(kit, "EMPTY", "")
+	same("空の値", kit, got, err)
+
+	var oe *OpError
+	for _, v := range []string{"プロジェクト限定: a ", "プロジェクト限定:\ta", "プロジェクト限定: a\n"} {
+		if _, err := SetToolScope(tool, v); !errors.As(err, &oe) {
+			t.Errorf("範囲 %q = %v", v, err)
+		}
+	}
+	// 名前が違うだけの行・値の違いは書き換える
+	if got, err := SetToolScope(tool, "プロジェクト限定: ab"); err != nil || !strings.Contains(got, "| 範囲 | プロジェクト限定: ab |") {
+		t.Errorf("違う範囲 = %v\n%s", err, got)
+	}
+	if got, err := PinKitRow(kit, "T-0001", 10); err != nil || !strings.Contains(got, "| T-0001 | 10 |") {
+		t.Errorf("違う改訂 = %v\n%s", err, got)
+	}
+}

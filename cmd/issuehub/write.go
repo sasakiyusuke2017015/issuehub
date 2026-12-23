@@ -207,6 +207,7 @@ type resultWant struct {
 	records    []string          // 応答の records に要る ID (更新・削除・操作の対象)
 	generation string            // 要求の baseGeneration (空なら照らさない)
 	reusable   bool              // ng-issue: 既にある起票を返すときは何も書かず、records は空
+	unchanged  bool              // 道具と構成の、値の変わらないことがある操作: 変わらなければ records は空で、revisions に対象の改訂がある
 }
 
 // expectedResult は送る要求から resultWant を組む。サーバは作る記録の key だけを created に返す
@@ -248,8 +249,11 @@ func expectedResult(endpoint string, in any) (resultWant, error) {
 			return resultWant{}, err
 		}
 		w.records = append(w.records, id)
-		if segs[n-1] == "ng-issue" {
+		switch segs[n-1] {
+		case "ng-issue":
 			w.created["issue"], w.reusable = "issue", true
+		case "tool-state", "tool-scope", "kit-pin", "kit-value":
+			w.unchanged = true
 		}
 	}
 	return w, nil
@@ -308,6 +312,14 @@ func checkResult(status int, raw []byte, want resultWant) (store.WriteResult, er
 		need = append(need, id)
 	}
 	if want.reusable && len(res.Records) == 0 {
+		return res, nil
+	}
+	if want.unchanged && len(res.Records) == 0 {
+		for _, id := range need {
+			if res.Revisions[id] < 1 {
+				return res, fmt.Errorf("書き込みの応答の records が空で、revisions に %s の改訂が無い", id)
+			}
+		}
 		return res, nil
 	}
 	for _, id := range need {
@@ -575,7 +587,11 @@ func printWrite(e env, res store.WriteResult, asJSON bool) error {
 	if res.DryRun {
 		what = "dry-run (入れていない) の版"
 	}
-	fmt.Fprintf(e.stderr, "%s %d: %s\n", what, res.Version, strings.Join(res.Records, " "))
+	records := strings.Join(res.Records, " ")
+	if len(res.Records) == 0 && len(res.Revisions) > 0 {
+		records = "変わらなかった (送った値はこの版の値と同じ。版も改訂も足していない)"
+	}
+	fmt.Fprintf(e.stderr, "%s %d: %s\n", what, res.Version, records)
 	// 道具と構成は、続けて読んだ改訂と世代を渡す操作に使う値を出す
 	for _, id := range slices.Sorted(maps.Keys(res.Revisions)) {
 		fmt.Fprintf(e.stderr, "%s は改訂 %d (世代 %s)\n", id, res.Revisions[id], res.Generation)

@@ -41,6 +41,9 @@ func (s *Store) catalogOp(ctx context.Context, project, id, op string, meta Writ
 			}
 		}
 		change, err := catalogChange(r, op, in, pinned)
+		if err == nil && change.Body != nil && *change.Body == r.stored {
+			return nil, nil, unchangedRecord{r}
+		}
 		return []Change{change}, nil, opError(err)
 	}
 	w.finish = func(res *WriteResult) { res.Pinned = pinned }
@@ -67,7 +70,8 @@ func checkCatalogInput(op string, in OpInput) error {
 	return nil
 }
 
-// catalogChange は今の本文から変更を組み立てる。pinned は kit-add が固定する改訂。
+// catalogChange は今の本文から変更を組み立てる。pinned は kit-add が固定する改訂。tool-state・tool-scope・kit-pin・kit-value は、
+// 送られた値が今と同じなら今の本文のまま返る (kit-add・kit-remove・tool-delete は、通れば必ず変わる)。
 func catalogChange(r *modelRec, op string, in OpInput, pinned int) (Change, error) {
 	var next string
 	var err error
