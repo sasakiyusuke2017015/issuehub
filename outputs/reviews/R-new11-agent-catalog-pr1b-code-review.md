@@ -3,7 +3,7 @@
 | 項目 | 値 |
 |---|---|
 | レビュー ID | agent-catalog-pr1b-codex-code-review-4-cef0f056 |
-| 作成日時 | 2026-12-24 13:04 JST |
+| 作成日時 | 2026-12-24 14:09 JST |
 | レビュアー | Codex |
 | ブランチ | `feature/agent-catalog-pr-1b` |
 | 対象版 | cef0f0567e73005b3731ba72dd48196f7f1928b4 |
@@ -62,3 +62,60 @@
 - 当 PR で変更されていない既存コードの bad practice は指摘しない。
 - Review file 末尾に verdict (APPROVE / NEEDS WORK / BLOCKED) を 1 行で明示すること。
 ```
+
+## 判定
+
+| 項目 | 判定 | スコープ / 意味 |
+|---|---|---|
+| 最終判定 | NEEDS WORK | BLOCKER 1 件、NICE-TO-HAVE 1 件 |
+| Plan 判定 | N/A | P-0005 と P-0001 を実装と試験の照合に使用 |
+| 実装判定 | NEEDS WORK | 節の追加でフェンス内の末尾行が閉じフェンスに変わる場合がある |
+| 記録整理 | OK | PR 1b の範囲と判断ログを照合 |
+
+## 指摘事項
+
+| 重大度 | ファイル / 領域 | 指摘 | 推奨修正 |
+|---|---|---|---|
+| [BLOCKER] B1 残り | [core/catalog_ops.go:225](../../core/catalog_ops.go#L225) | LF の構成で、ヘッダ表の後ろが Go 文字列で `"\n~~~text\n控え\n~~~\r"` の場合、元の本文の最後の行はフェンス内のデータ行。行を分ける処理は末尾の単独 CR を行の中身に残し、フェンスの読み手は CR を含む記号列を閉じ行と認めない。ところが `unclosedFence` は先に LF をつないで読み直すため、末尾の CR が CRLF に取り込まれ、既存の行が閉じフェンスに変わる。`kit-add` と `kit-value` はともに成功し、元の本文はバイト列の接頭辞として残るが、保存後にコードブロックを読むと最後のデータ行が失われる。f62ac5bb にも残っていた境界。 [行の分割](../../core/jsstr.go#L54)・[フェンスの判定](../../core/table.go#L24) | 元の行分割でデータと判定した末尾の CR を、節の追加後もデータとして読み取れる区切りを足し、別の行でフェンスを閉じる。たとえばこの組では LF の代わりに CRLF を足せば、元の CR はデータに残る。両操作について、操作前後で元の行の印と中身を照合する。 |
+| [NICE-TO-HAVE] N3 | [cmd/issuehub/catalog_cmd_test.go:181](../../cmd/issuehub/catalog_cmd_test.go#L181) | PR 1b の試験一覧にある素の token での `tools delete` のうち、改訂の省略・古い改訂・構成が使用中である場合の 2 理由は store で判定を固定している。CLI では古い改訂と使用中の 2 理由を `--as` で確かめており、素の token での HTTP 経路のこれら 3 組は直接固定していない。 [store の試験](../../internal/store/catalog_ops_test.go#L140)・[管理コマンドの試験](../../cmd/issuehub/catalog_cmd_test.go#L247) | CLI の拒否表に素の token で改訂を省いた削除、古い改訂での削除、構成に入っている候補または試用の道具の削除を足す。使用中の組は 422 と両方の理由を照合する。 |
+
+## Plan レビュー
+
+- 主体 ID・人の門・操作の口と API とコマンド・migration・PR 1b の自動テストを照合した。D124・D128〜D130・D132〜D136・D138・D139 と、P-0001 の権限・世代・操作 ID・書き込み順を実装の判定に用いた。 [P-0005 の設計](../plans/P-0005-agent-catalog.md#設計)・[PR 1b](../plans/P-0005-agent-catalog.md#実装計画)・[P-0001 の書き込み](../plans/P-0001-extract-issueflow.md#書き込み)
+
+## 実装レビュー
+
+### 前回の指摘
+
+- **B1 は前回の再現例を解消。末尾の CR の境界が残る。** 元の U+00A0 の行、空行、空白だけの行は末尾の空白を飛ばす前に挿入先を決めることで、フェンスの内側に残る。末尾が改行付きなら行分割で生じた最後の空要素の手前、改行なしなら最後の行の後ろで閉じる。追加試験は 12 種の末尾と 4 種の本文に対し、`kit-add` と `kit-value` の単独および両順を通し、元の本文とのバイト単位の接頭辞、元の行の印、新しい節をパーサーが読めることを照合する。行の分割・挿入・フェンス判定をメモリ上で再現すると、単独の 96 組は対象版ですべて成立し、旧版では 72 組で失敗した。元の U+00A0 の行がある store の試験も、旧版の出力では接頭辞に一致せず落ちる。回帰試験の CR は通常のデータ行または開き行の末尾に付く。閉じ行に見えるデータの末尾に CR がある組は指摘欄のとおり。従来の `TestKitOpsMakeSections` にその形はあるが、操作成功と行・値の件数を見ており、以前のデータ行の印を照合していない。 [挿入](../../core/catalog_ops.go#L204)・[core の回帰試験](../../core/catalog_ops_test.go#L140)・[CR の既存試験](../../core/catalog_ops_test.go#L101)・[store の回帰試験](../../internal/store/catalog_ops_test.go#L455)
+- **N1 解消。** 読むときの空セル補完を値の比較と読み直しに使い、保存時には元の列数を超えた末尾の空セルだけを外す。`kit-pin` では 2 列の行は 2 列のまま、日付や明示した空欄がある 3 列の行はその値と列数を保持する。旧版はこの 3 組すべてで余分な空欄を書き、本文一致の検査に落ちる。`kit-value` は 1 列の行に変更対象の値の列を 1 つだけ足し、2 列なら値だけ変える。この 2 組は旧版でも成立する。双方とも同値なら元の本文を返し、元からある余りのセルは空欄も保持する。 [照合と保存](../../core/catalog_ops.go#L145)・[短い行の試験](../../core/catalog_ops_test.go#L297)・[余りのセルの試験](../../core/catalog_ops_test.go#L325)
+- **N2 解消。** `tools scope` の改訂省略は 422 `invalid`、改訂 2 の道具に改訂 1 を渡すと 409 `tool_changed`。異なる世代を明示する 5 操作は 409 `generation_mismatch` を要求する。いずれも終了コード 2 と標準出力が空であることを検査し、前後の版一覧・道具 2 件と構成の本文・改訂・世代を照合する。仮に CLI が世代を捨てれば 422 `generation_required`、現世代に差し替えれば後続の検査か成功へ進むので、どちらも新しい期待値に落ちる。旧改訂を現改訂に丸めると範囲変更は人の門に進み、改訂省略時に現在値を補っても同じく 403 になり、期待する 409 または 422 に一致しない。この失敗経路は引数から書き込みまでを読んで確認した。 [CLI の試験](../../cmd/issuehub/catalog_cmd_test.go#L168)・[試験の拒否判定](../../cmd/issuehub/users_test.go#L26)・[CLI の要求](../../cmd/issuehub/catalog.go#L108)・[store の改訂検査](../../internal/store/catalog_ops.go#L53)・[世代の照合](../../internal/store/write.go#L322)
+
+### 変更範囲と既存の挙動
+
+- フェンスが閉じている本文とフェンスのない本文では、末尾の空白を飛ばす位置も挿入する行も同じ。旧版の空行と節の別々の挿入は、同じ改行を使うため一括挿入と等価。LF・CRLF・混在・末尾改行なしを含む 18,312 組の末尾挿入をメモリ上で比較し一致した。既存の節や表へ足す経路と行を外す経路は差分上も同じ。既存行を変更した際の差は N1 の補完された空セルに限られる。 [挿入](../../core/catalog_ops.go#L188)・[行の追加と削除](../../core/jsstr.go#L103)・[既存の節追加試験](../../core/catalog_ops_test.go#L80)
+- 書き込みでは、プロジェクトをロックして主体の権限・世代・保存済み操作 ID・凍結を照合し、道具の改訂を照合した後に本文を編集する。同値の判定は行の保存より前にあり、本文が同じなら今の版・世代・改訂と空の `records` を返す。予行では結果を保存せず、実行で操作 ID があれば再送用の結果だけを保存する。本文が変わる場合は共通の検査と確定を通る。権限・人の門・構成の参照と入れ先の検査の経路に重点差分はない。 [操作と本文比較](../../internal/store/catalog_ops.go#L24)・[書き込み順と同値応答](../../internal/store/write.go#L313)・[共通検査](../../internal/store/catalog.go#L16)・[同値の試験](../../internal/store/catalog_same_test.go#L59)
+- D139 の余りのセルは前後の空白を除いたセル値と行末が比較に残る。追加の 2 組は `甲 乙` と `甲  乙`、`甲 乙` と `甲乙` を比べ、token で 403 `human_required`、人で 409 `use_proposal` を要求する。連続する内部空白を一つにそろえる変更なら前者、内部空白を消す変更なら両方の比較が等しくなり、対象の期待値を満たさないことを照合した。書き込みを許す表の揃え方と、余りのセルを保った専用操作も既存試験で固定されている。 [比較値](../../core/catalog.go#L414)・[判定](../../core/catalog.go#L873)・[空白の試験](../../core/catalog_test.go#L365)・[書き込みの試験](../../internal/store/catalog_ops_test.go#L381)
+
+### PR 1b の自動テスト
+
+- 世代と改訂の省略・不一致、プロジェクト再作成、対象外プロジェクト、同じ道具の再追加、採用前・廃止後の固定、削除の参照検査、`base` と `null` に対応するケースを確認した。再作成後の記録と版は store、管理コマンドの実際の再作成と権限の付け直しは CLI で確認する。削除の一部で CLI の直接の照合がない点は N3。 [操作](../../internal/store/catalog_ops_test.go#L70)・[再作成](../../internal/store/catalog_ops_test.go#L288)・[管理コマンド](../../cmd/issuehub/catalog_cmd_test.go#L353)・[base と null](../../internal/api/catalog_pins_test.go#L267)
+- D133 の本文・版・改訂・遅れ、権限に関わる状態・同値でも断る場合・予行・再送、CLI の送信回数と応答照合を確認した。`/pins` は CLI の 1 回の読み、API の版指定と 404・410・422、読みの途中で書き込みを挟む 2 組に対応する。 [store の同値](../../internal/store/catalog_same_test.go#L59)・[REST の同値](../../internal/api/catalog_pins_test.go#L353)・[CLI の同値](../../cmd/issuehub/catalog_cmd_test.go#L127)・[CLI の再送](../../cmd/issuehub/write_test.go#L500)・[版と遅れ](../../internal/api/catalog_pins_test.go#L95)・[同一スナップショット](../../internal/api/catalog_pins_test.go#L173)
+- REST と MCP の T/K 作成・許可する種類と入力検査・主体による門の判定、代理の token と権限の取消・管理コマンドと履歴、構成の入れ先の作成・更新・重複・競合・既存重複の扱いを照合した。今回の追加試験の否定条件は現行の入力検査と人の門の拒否を照合する。 [API の作成](../../internal/api/catalog_test.go#L186)・[OpenAPI の列挙](../../internal/api/api_test.go)・[人の門](../../internal/api/catalog_test.go#L276)・[主体と履歴](../../cmd/issuehub/catalog_cmd_test.go#L229)・[主体試験](../../internal/store/principal_test.go#L41)・[入れ先の試験](../../internal/store/catalog_test.go#L867)・[records push](../../cmd/issuehub/catalog_test.go#L113)
+
+### 運用・インフラ
+
+- migration 0005 の差分は主体を持たない既存行を NULL のまま許す列と制約。D136 および Codex の第 1 回対象版からファイルの差分はなく、既存データへの適用と drop の試験がある。権限の付与・取消と書き込みは同じプロジェクト行のロックで順序づける。 [migration](../../migrations/0005_principals.sql)・[既存データの試験](../../internal/store/catalog_test.go#L265)・[drop の試験](../../internal/store/principal_test.go#L191)・[権限の更新](../../internal/store/principal.go#L33)
+
+## 検証
+
+- [x] 読み取り前に対象版と HEAD の差分 6 パスがすべて `outputs/` 配下であることを確認。PR 全体の比較元と分岐元の tree は一致。重点差分 5 ファイル、PR 全体差分 40 ファイル。
+- [x] PR 全体の `git diff --check`、変更 Go ファイルの `gofmt -l`、OpenAPI の JSON 構文を確認。追加試験の否定条件を目視で照合した。
+- [x] ファイルを作らずに行分割・挿入・フェンス判定を再現し、元の B1 の再現例と、末尾の CR が閉じフェンスを出現させる組を確認した。N1 と余りのセルの比較もメモリ上で照合した。
+- [ ] Go のビルド・vet・試験は再実行していない。指定ファイルだけに書き込む条件のため、再現と変更時の試験の失敗はコードの追跡とメモリ上の照合で確認した。DB の `ISSUEHUB_TEST_DATABASE_URL` は未設定。実装者の Go と DB の検査結果は依頼欄に記載。
+
+## フォローアップ
+
+- B1 の末尾 CR の再現例を回帰試験に加え、修正した対象版でコードレビューを取り直す。
+
+verdict: NEEDS WORK
