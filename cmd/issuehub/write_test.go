@@ -513,6 +513,13 @@ func TestWriteRejectsSuccessNotForTheRequest(t *testing.T) {
 	pin := append([]string{"kits", "pin", "K-0001", "T-0001", "2"}, gen...)
 	value := []string{"kits", "value", "K-0001", "ROOT", "x"}
 	const empty = `{"version":3,` + g + `,"records":[],"created":{},"dryRun":false`
+	const candidate = `,"proposals":[{"number":4,"tool":"T-0001","version":1,"baseRevision":1,"state":"open","existing":false}]}`
+	doc := filepath.Join(t.TempDir(), "tool.md")
+	writeFile(t, doc, "# T-0001: x\n")
+	propose := append([]string{"tools", "propose", "T-0001", "--from", doc}, read...)
+	readVersion := append([]string{"--version", "1"}, gen...)
+	revise := append([]string{"tools", "proposal-update", "4", "--from", doc}, readVersion...)
+	rebase := append([]string{"tools", "proposal-rebase", "4"}, readVersion...)
 	for _, c := range []struct {
 		name   string
 		args   []string
@@ -555,6 +562,16 @@ func TestWriteRejectsSuccessNotForTheRequest(t *testing.T) {
 		{"tool-state の改訂が要求より後", state, 201, empty + `,"revisions":{"T-0001":3}}`},
 		{"tool-scope の改訂が要求より前", scope, 201, empty + `,"revisions":{"T-0001":1}}`},
 		{"tool-scope の改訂が要求より後", scope, 201, empty + `,"revisions":{"T-0001":3}}`},
+		// 候補の操作は、proposals に送った番号 (作る操作は送った件数) があるときだけ受ける
+		{"tools propose に 200", propose, 200, empty + candidate},
+		{"tools propose の proposals が無い", propose, 201, empty + `}`},
+		{"tools propose の世代が違う", propose, 201, strings.Replace(empty, "-000000000001", "-000000000002", 1) + candidate},
+		{"tools proposal-update に 200", revise, 200, empty + candidate},
+		{"tools proposal-update の候補が別の番号", revise, 201, empty + strings.Replace(candidate, `"number":4`, `"number":5`, 1)},
+		{"tools proposal-rebase の proposals が無い", rebase, 201, empty + `}`},
+		{"tools accept に 200", append([]string{"tools", "accept", "4"}, readVersion...), 200, empty + candidate},
+		{"tools accept の候補が別の番号", append([]string{"tools", "accept", "4"}, readVersion...), 201, `{"version":3,` + g + `,"records":["T-0001"],"created":{},"dryRun":false,"revisions":{"T-0001":2}` + strings.Replace(candidate, `"number":4`, `"number":5`, 1)},
+		{"tools reject の proposals が無い", append([]string{"tools", "reject", "4"}, readVersion...), 201, empty + `}`},
 		{"後ろに余りがある", issue, 201, `{` + ok + `,"created":{"issue":"I-0003"},"dryRun":false}<html></html>`},
 		{"dryRun が 2 つ (後ろが要求どおり)", issue, 201, `{` + ok + `,"created":{"issue":"I-0003"},"dryRun":true,"dryRun":false}`},
 		{"records が 2 つ", issue, 201, `{` + ok + `,"created":{"issue":"I-0003"},"dryRun":false,"records":["I-0003"]}`},
@@ -937,6 +954,10 @@ func TestExpectedResult(t *testing.T) {
 		{"ng-issue", "http://h/api/v1/projects/p/records/V/ops/ng-issue", store.OpInput{}, resultWant{created: map[string]string{"issue": "issue"}, records: []string{"V"}, reusable: true}},
 		{"ほかの操作", "http://h/api/v1/projects/p%2Fq/records/P-0001/ops/row?dryRun=true", store.OpInput{BaseGeneration: "g"},
 			resultWant{dryRun: true, created: map[string]string{}, records: []string{"P-0001"}, generation: "g"}},
+		{"候補を作る", "http://h/api/v1/projects/tools/proposals", store.ProposalsInput{BaseGeneration: "g", Proposals: make([]store.ProposalInput, 2)},
+			resultWant{created: map[string]string{}, generation: "g", proposals: 2}},
+		{"候補への操作", "http://h/api/v1/projects/tools/proposals/12/ops/proposal-accept?dryRun=1", store.ProposalOpInput{BaseGeneration: "g"},
+			resultWant{dryRun: true, created: map[string]string{}, generation: "g", proposals: 1, proposal: 12}},
 	} {
 		w, err := expectedResult(c.endpoint, c.in)
 		if err != nil || !reflect.DeepEqual(w, c.want) {

@@ -70,7 +70,7 @@ func unknownNote(err error, unknown bool) error {
 	if !unknown {
 		return err
 	}
-	return fmt.Errorf("%w (先の送信は入ったか分からないまま終わった (応答の前に切れた・issuehub が断ったと言えない 5xx) ので、入っているかもしれない。流し直す前に changesets list か記録の一覧で確かめる)", err)
+	return fmt.Errorf("%w (先の送信は入ったか分からないまま終わった (応答の前に切れた・issuehub が断ったと言えない 5xx) ので、入っているかもしれない。流し直す前に changesets list か記録の一覧 (改訂の候補は tools proposals list --state all) で確かめる)", err)
 }
 
 const postAttempts = 3
@@ -209,6 +209,8 @@ type resultWant struct {
 	reusable   bool              // ng-issue: 既にある起票を返すときは何も書かず、records は空
 	unchanged  bool              // 道具と構成の、値の変わらないことがある操作: 変わらなければ records は空で、revisions に対象の改訂がある
 	revision   int               // tool-state・tool-scope: 要求の、読んだ道具の改訂。変わらなければ応答の改訂と同じ (0 なら照らさない)
+	proposals  int               // 改訂の候補の操作: 応答の proposals の件数 (0 ならほかの書き込みで、照らさない)
+	proposal   int               // 候補 1 つへの操作: 応答の proposals にある候補の番号 (0 なら照らさない)
 }
 
 // expectedResult は送る要求から resultWant を組む。サーバは作る記録の key だけを created に返す
@@ -237,6 +239,18 @@ func expectedResult(endpoint string, in any) (resultWant, error) {
 			case c.Op == "update" || c.Op == "delete":
 				w.records = append(w.records, c.ID)
 			}
+		}
+	case store.ProposalsInput:
+		w.generation, w.proposals = x.BaseGeneration, len(x.Proposals)
+	case store.ProposalOpInput:
+		w.generation, w.proposals = x.BaseGeneration, 1
+		segs := strings.Split(u.EscapedPath(), "/")
+		n := len(segs)
+		if n < 4 || segs[n-4] != "proposals" || segs[n-2] != "ops" {
+			return resultWant{}, fmt.Errorf("候補の操作の口でない: %s", endpoint)
+		}
+		if w.proposal, err = strconv.Atoi(segs[n-3]); err != nil {
+			return resultWant{}, err
 		}
 	case store.OpInput:
 		w.generation = x.BaseGeneration
@@ -268,7 +282,7 @@ func expectedResult(endpoint string, in any) (resultWant, error) {
 
 // checkResult は成功の応答の本文を WriteResult として読み、公開している形 (必須の欄・版は 1 以上・世代がある) と
 // 状態 (入れたら 201・dryRun なら 200)・要求の dryRun・作った記録の key と ID の形・records に対象と作った記録があること・
-// 要求の baseGeneration が、この要求の結果に合うかを確かめる。合わなければ、代理や別の口の応答か、送り直しの間に
+// 要求の baseGeneration・proposals に操作した候補 (作る操作は送った件数) があることが、この要求の結果に合うかを確かめる。合わなければ、代理や別の口の応答か、送り直しの間に
 // 入った別の要求の応答を受けたかもしれず、入ったかが分からない。
 func checkResult(status int, raw []byte, want resultWant) (store.WriteResult, error) {
 	var res store.WriteResult
@@ -281,13 +295,15 @@ func checkResult(status int, raw []byte, want resultWant) (store.WriteResult, er
 		Notices    []string           `json:"notices"`
 		Revisions  map[string]int     `json:"revisions"`
 		Pinned     int                `json:"pinned"`
+
+		Proposals []store.ProposalResult `json:"proposals"`
 	}
 	// 欄は決まった綴りでだけ読む (同じ欄が 2 つ・名前の大文字小文字の違う欄を、どれかに決めて読まない)
 	fields, err := jsonObject(raw)
 	if err != nil {
 		return res, fmt.Errorf("書き込みの応答が読めない: %v", err)
 	}
-	for name, dst := range map[string]any{"version": &wire.Version, "generation": &wire.Generation, "created": &wire.Created, "records": &wire.Records, "dryRun": &wire.DryRun, "notices": &wire.Notices, "revisions": &wire.Revisions, "pinned": &wire.Pinned} {
+	for name, dst := range map[string]any{"version": &wire.Version, "generation": &wire.Generation, "created": &wire.Created, "records": &wire.Records, "dryRun": &wire.DryRun, "notices": &wire.Notices, "revisions": &wire.Revisions, "pinned": &wire.Pinned, "proposals": &wire.Proposals} {
 		if v, ok := fields[name]; ok {
 			if err := json.Unmarshal(v, dst); err != nil {
 				return res, fmt.Errorf("書き込みの応答の %s が読めない: %v", name, err)
@@ -297,7 +313,7 @@ func checkResult(status int, raw []byte, want resultWant) (store.WriteResult, er
 	if wire.Version == nil || wire.Generation == nil || wire.Created == nil || *wire.Created == nil || wire.Records == nil || *wire.Records == nil || wire.DryRun == nil {
 		return res, fmt.Errorf("書き込みの応答に version・generation・created・records・dryRun のどれかが無い")
 	}
-	res = store.WriteResult{Version: *wire.Version, Generation: *wire.Generation, Created: *wire.Created, Records: *wire.Records, DryRun: *wire.DryRun, Notices: wire.Notices, Revisions: wire.Revisions, Pinned: wire.Pinned}
+	res = store.WriteResult{Version: *wire.Version, Generation: *wire.Generation, Created: *wire.Created, Records: *wire.Records, DryRun: *wire.DryRun, Notices: wire.Notices, Revisions: wire.Revisions, Pinned: wire.Pinned, Proposals: wire.Proposals}
 	switch {
 	case res.Version < 1 || res.Generation == "":
 		return res, fmt.Errorf("書き込みの応答の版 (%d) か世代 (%q) が無い", res.Version, res.Generation)
@@ -309,6 +325,10 @@ func checkResult(status int, raw []byte, want resultWant) (store.WriteResult, er
 		return res, fmt.Errorf("書き込みの応答の状態 (%d) が要求 (dryRun %v) と合わない", status, want.dryRun)
 	case len(res.Created) != len(want.created):
 		return res, fmt.Errorf("書き込みの応答の created が要求と合わない: %v", res.Created)
+	case want.proposals > 0 && len(res.Proposals) != want.proposals:
+		return res, fmt.Errorf("書き込みの応答の proposals の件数 (%d) が要求 (%d) と違う", len(res.Proposals), want.proposals)
+	case want.proposal > 0 && res.Proposals[0].Number != want.proposal:
+		return res, fmt.Errorf("書き込みの応答の候補の番号 (%d) が要求 (%d) と違う", res.Proposals[0].Number, want.proposal)
 	}
 	need := slices.Clone(want.records)
 	for k, kind := range want.created {
@@ -598,10 +618,24 @@ func printWrite(e env, res store.WriteResult, asJSON bool) error {
 		what = "dry-run (入れていない) の版"
 	}
 	records := strings.Join(res.Records, " ")
-	if len(res.Records) == 0 && len(res.Revisions) > 0 {
+	switch {
+	case len(res.Records) > 0 || len(res.Revisions) == 0:
+	case len(res.Proposals) > 0:
+		records = "道具は変わらなかった (候補を採っても最新の改訂と同じ。版も改訂も足していない)"
+	default:
 		records = "変わらなかった (送った値はこの版の値と同じ。版も改訂も足していない)"
 	}
-	fmt.Fprintf(e.stderr, "%s %d: %s\n", what, res.Version, records)
+	// 道具を変えない候補の操作は、版を足さない
+	if records != "" || len(res.Proposals) == 0 {
+		fmt.Fprintf(e.stderr, "%s %d: %s\n", what, res.Version, records)
+	}
+	for _, p := range res.Proposals {
+		existing := ""
+		if p.Existing {
+			existing = "。同じ中身の開いた候補が既にあるので、足していない"
+		}
+		fmt.Fprintf(e.stderr, "候補 %d (%s) は版 %d・元の改訂 %d・%s (世代 %s)%s\n", p.Number, p.Tool, p.Version, p.BaseRevision, p.State, res.Generation, existing)
+	}
 	// 道具と構成は、続けて読んだ改訂と世代を渡す操作に使う値を出す
 	for _, id := range slices.Sorted(maps.Keys(res.Revisions)) {
 		fmt.Fprintf(e.stderr, "%s は改訂 %d (世代 %s)\n", id, res.Revisions[id], res.Generation)

@@ -1,0 +1,437 @@
+package main
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"issuehub/core"
+	"issuehub/internal/store"
+)
+
+// 改訂の候補のコマンド (tools propose・tools proposals・tools proposal-update・tools proposal-rebase・tools accept・tools reject)。
+
+// proposalClient は道具 T-0001 とそれを入れた K-0001 のある tools と、素の token・代理の token・人の管理のコマンドの環境。
+type proposalClient struct {
+	t                 *testing.T
+	plain, agent, mgr map[string]string
+	calls             func() []string
+	gen, body         string
+}
+
+const proposer = "github:someone"
+
+func newProposalClient(t *testing.T) (c proposalClient, client, vars map[string]string) {
+	t.Helper()
+	client, vars, _ = clientFixture(t)
+	c.t = t
+	c.plain, c.calls = counted(t, toolsProject(t, client, vars))
+	c.mgr, _, _ = forgeVars(t, vars)
+	mustRun(t, c.mgr, "users", "grant", proposer, core.CatalogProject)
+	token := mustRun(t, c.mgr, "tokens", "create", "--project", core.CatalogProject, "--scope", "write", "--name", "someone/codex", "--for", proposer, "--agent", "codex")
+	c.agent = map[string]string{"ISSUEHUB_URL": client["ISSUEHUB_URL"], "ISSUEHUB_TOKEN": strings.TrimSpace(token.stdout)}
+	r := mustRun(t, c.plain, "tools", "get", "T-0001")
+	c.gen, c.body = generationOf(t, r), r.stdout
+	return c, client, vars
+}
+
+// file は道具の本文の説明を word に替えた文書のファイル。
+func (c proposalClient) file(word string) string {
+	c.t.Helper()
+	path := filepath.Join(c.t.TempDir(), "proposal.md")
+	writeFile(c.t, path, strings.Replace(c.body, "一言。", word, 1))
+	return path
+}
+
+func (c proposalClient) base(revision string) []string {
+	return []string{"--revision", revision, "--generation", c.gen}
+}
+
+func (c proposalClient) read(version string) []string {
+	return []string{"--version", version, "--generation", c.gen}
+}
+
+func (c proposalClient) as(args ...string) []string { return append(args, "--as", proposer) }
+
+// state は版の一覧と、道具・構成・候補の全部。
+func (c proposalClient) state() string {
+	c.t.Helper()
+	out := ""
+	for _, args := range [][]string{{"changesets", "list", core.CatalogProject}, {"tools", "get", "T-0001"}, {"kits", "get", "K-0001"}} {
+		r := mustRun(c.t, c.plain, args...)
+		out += r.stdout + r.stderr
+	}
+	var list []store.ProposalMeta
+	if err := json.Unmarshal([]byte(mustRun(c.t, c.plain, "tools", "proposals", "list", "--state", "all", "--json").stdout), &list); err != nil {
+		c.t.Fatal(err)
+	}
+	for _, m := range list {
+		r := mustRun(c.t, c.plain, "tools", "proposals", "get", strconv.Itoa(m.Number), "--json")
+		out += r.stdout
+	}
+	return out
+}
+
+func join(a []string, b ...string) []string { return append(slices.Clone(a), b...) }
+
+func TestProposalCommands(t *testing.T) {
+	c, client, _ := newProposalClient(t)
+	mustRun(t, c.plain, "kits", "new", "wanonwan")
+	mustRun(t, c.plain, "kits", "add", "K-0002", "T-0001")
+	before := []string{}
+	for _, args := range [][]string{{"changesets", "list", core.CatalogProject}, {"tools", "get", "T-0001"}} {
+		before = append(before, mustRun(t, c.plain, args...).stdout)
+	}
+
+	// 作る: 素の token でも代理の token でも、標準出力に番号を出す
+	r := mustRun(t, c.plain, append([]string{"tools", "propose", "T-0001", "--from", c.file("二言。"), "-m", "説明を直す"}, c.base("1")...)...)
+	if r.stdout != "1\n" || !strings.Contains(r.stderr, "候補 1 (T-0001) は版 1・元の改訂 1・open (世代 "+c.gen+")") {
+		t.Fatalf("tools propose = %+v", r)
+	}
+	if r := mustRun(t, c.agent, append([]string{"tools", "propose", "T-0001", "--from", c.file("三言。")}, c.base("1")...)...); r.stdout != "2\n" {
+		t.Errorf("代理の token の tools propose = %+v", r)
+	}
+	if r := mustRun(t, c.agent, append([]string{"tools", "propose", "T-0001", "--from", c.file("二言。")}, c.base("1")...)...); r.stdout != "1\n" || !strings.Contains(r.stderr, "既にある") {
+		t.Errorf("同じ文書の tools propose = %+v", r)
+	}
+	for i, args := range [][]string{{"changesets", "list", core.CatalogProject}, {"tools", "get", "T-0001"}} {
+		if after := mustRun(t, c.plain, args...).stdout; after != before[i] {
+			t.Errorf("候補を作った後の %v:\n%s", args, after)
+		}
+	}
+
+	// 読む: 1 回の要求で、本文を標準出力に、ほかを標準エラーに出す
+	c.calls()
+	r = mustRun(t, c.plain, "tools", "proposals", "get", "1")
+	if got := c.calls(); len(got) != 1 || got[0] != "/api/v1/projects/tools/proposals/1" {
+		t.Errorf("tools proposals get の要求 = %v", got)
+	}
+	if r.stdout != strings.Replace(c.body, "一言。", "二言。", 1) || generationOf(t, r) != c.gen {
+		t.Errorf("tools proposals get = %+v", r)
+	}
+	for _, want := range []string{"候補 1 (T-0001) 版 1・open", "元の改訂 1・道具の最新の改訂 1・検査したときの最新の改訂 1", "メッセージ: 説明を直す", "採ると出る断り: 無し", "変えた ## 説明", "ファイル 1 (.claude/commands/chk.md)"} {
+		if !strings.Contains(r.stderr, want) {
+			t.Errorf("tools proposals get に %q が無い:\n%s", want, r.stderr)
+		}
+	}
+	var doc store.ProposalDoc
+	if r := mustRun(t, c.plain, "tools", "proposals", "get", "2", "--json"); json.Unmarshal([]byte(r.stdout), &doc) != nil || doc.Number != 2 || doc.CheckedRevision != 1 || doc.Generation != c.gen || !strings.Contains(doc.CreatedBy, "codex for github#42") {
+		t.Errorf("tools proposals get --json = %+v", r)
+	}
+	if r := mustRun(t, c.plain, "tools", "proposals", "list"); strings.Count(r.stdout, "\n") != 2 || !strings.Contains(r.stdout, "説明を直す") {
+		t.Errorf("tools proposals list = %q", r.stdout)
+	}
+	if r := mustRun(t, c.plain, "tools", "proposals", "list", "--tool", "T-0099"); r.stdout != "" {
+		t.Errorf("別の道具の一覧 = %q", r.stdout)
+	}
+
+	// 直す・付け替える
+	if r := mustRun(t, c.agent, append([]string{"tools", "proposal-update", "1", "--from", c.file("四言。")}, c.read("1")...)...); r.stdout != "" || !strings.Contains(r.stderr, "候補 1 (T-0001) は版 2") {
+		t.Errorf("tools proposal-update = %+v", r)
+	}
+	if r := mustRun(t, c.plain, append([]string{"tools", "proposal-rebase", "1"}, c.read("2")...)...); !strings.Contains(r.stderr, "候補 1 (T-0001) は版 2") {
+		t.Errorf("最新のままの tools proposal-rebase = %+v", r)
+	}
+	if r := mustRun(t, c.mgr, c.as(append([]string{"tools", "accept", "2"}, c.read("1")...)...)...); !strings.Contains(r.stderr, "T-0001 は改訂 2 (世代 "+c.gen+")") || !strings.Contains(r.stderr, "候補 2 (T-0001) は版 1・元の改訂 1・accepted") {
+		t.Fatalf("tools accept --as = %+v", r)
+	}
+	log := mustRun(t, c.plain, "changesets", "list", core.CatalogProject).stdout
+	if head, _, _ := strings.Cut(log, "\n"); !strings.Contains(head, "github#42 Someone（管理のコマンド）") || !strings.Contains(head, "proposal-accept 2 T-0001") {
+		t.Errorf("採った版 = %s", head)
+	}
+	refused(t, c.mgr, "409 proposal_conflict", c.as(append([]string{"tools", "accept", "1"}, c.read("2")...)...)...)
+	if r := mustRun(t, c.plain, append([]string{"tools", "proposal-rebase", "1"}, c.read("2")...)...); !strings.Contains(r.stderr, "候補 1 (T-0001) は版 3・元の改訂 2") {
+		t.Errorf("tools proposal-rebase = %+v", r)
+	}
+	r = mustRun(t, c.plain, "tools", "proposals", "get", "1")
+	for _, want := range []string{"直していない印", "採ると出る断り: 1 件", "改訂 1 から 2 への付け替えで食い違った部分", "最新: 変えた", "候補: 変えた", "三言。", "四言。"} {
+		if !strings.Contains(r.stderr, want) {
+			t.Errorf("付け替えた候補の tools proposals get に %q が無い:\n%s", want, r.stderr)
+		}
+	}
+	refused(t, c.mgr, "422 check_failed", c.as(append([]string{"tools", "accept", "1"}, c.read("3")...)...)...)
+	mustRun(t, c.plain, append([]string{"tools", "proposal-update", "1", "--from", c.file("三言。\n\n四言。")}, c.read("3")...)...)
+
+	// 採る・断るは人だけ。断ったコマンドは何も変えない
+	was := c.state()
+	for name, vars := range map[string]map[string]string{"素の token": c.plain, "代理の token": c.agent} {
+		for _, op := range []string{"accept", "reject"} {
+			refused(t, vars, "403 human_required", append([]string{"tools", op, "1"}, c.read("4")...)...)
+			if after := c.state(); after != was {
+				t.Errorf("%s の tools %s の後に変わった:\n%s", name, op, after)
+			}
+		}
+	}
+	refused(t, c.mgr, "権限を持たない", append([]string{"tools", "accept", "1", "--as", "github:stranger"}, c.read("4")...)...)
+	refused(t, c.plain, "ISSUEHUB_DATABASE_URL", c.as(append([]string{"tools", "accept", "1"}, c.read("4")...)...)...)
+	refused(t, c.mgr, "409 proposal_changed", c.as(append([]string{"tools", "accept", "1"}, c.read("3")...)...)...)
+	refused(t, c.plain, "409 proposal_changed", append([]string{"tools", "proposal-rebase", "1"}, c.read("3")...)...)
+	const old = "00000000-0000-4000-8000-000000000000"
+	refused(t, c.mgr, "409 generation_mismatch", c.as("tools", "accept", "1", "--version", "4", "--generation", old)...)
+	refused(t, c.plain, "409 generation_mismatch", "tools", "proposal-update", "1", "--version", "4", "--generation", old, "--from", c.file("x"))
+	refused(t, c.plain, "409 generation_mismatch", "tools", "propose", "T-0001", "--revision", "1", "--generation", old, "--from", c.file("x"))
+	refused(t, c.plain, "422 invalid", append([]string{"tools", "propose", "T-0001", "--from", c.file("x")}, c.base("9")...)...)
+	refused(t, c.plain, "404 not_found", append([]string{"tools", "propose", "T-0099", "--from", c.file("x")}, c.base("1")...)...)
+	refused(t, c.plain, "404 not_found", append([]string{"tools", "proposal-rebase", "99"}, c.read("1")...)...)
+	refused(t, c.plain, "404 not_found", "tools", "proposals", "get", "99")
+	refused(t, c.plain, "400 bad_request", "tools", "proposals", "list", "--state", "closed")
+	refused(t, c.plain, "400 bad_request", "tools", "proposals", "list", "--tool", "")
+	if after := c.state(); after != was {
+		t.Errorf("断ったコマンドで変わった:\n%s\n前:\n%s", after, was)
+	}
+
+	// 採った応答の改訂と世代を kits pin に渡せる。ほかの構成の固定は変わらない
+	var res store.WriteResult
+	if r := mustRun(t, c.mgr, c.as(append([]string{"tools", "accept", "1", "--json"}, c.read("4")...)...)...); json.Unmarshal([]byte(r.stdout), &res) != nil || res.Revisions["T-0001"] != 3 || len(res.Proposals) != 1 || res.Proposals[0].State != "accepted" {
+		t.Fatalf("tools accept --json = %+v", r)
+	}
+	mustRun(t, c.plain, "kits", "pin", "K-0001", "T-0001", strconv.Itoa(res.Revisions["T-0001"]), "--generation", res.Generation)
+	for kit, pin := range map[string]string{"K-0001": "T-0001 固定 3・最新 3", "K-0002": "T-0001 固定 1・最新 3"} {
+		if r := mustRun(t, c.plain, "kits", "get", kit); !strings.Contains(r.stderr, pin) {
+			t.Errorf("採った後の %s = %s, want %s", kit, r.stderr, pin)
+		}
+	}
+	if got := mustRun(t, c.plain, "tools", "get", "T-0001").stdout; !strings.Contains(got, "三言。\n\n四言。") {
+		t.Errorf("採った道具:\n%s", got)
+	}
+
+	// 採っても最新と変わらない候補は、版も改訂も足さずに閉じる。断るのも版を足さない
+	log = mustRun(t, c.plain, "changesets", "list", core.CatalogProject).stdout
+	mustRun(t, c.plain, append([]string{"tools", "propose", "T-0001", "--from", c.file("一言。")}, c.base("1")...)...)
+	mustRun(t, c.agent, append([]string{"tools", "propose", "T-0001", "--from", c.file("断る。")}, c.base("3")...)...)
+	if r := mustRun(t, c.mgr, c.as(append([]string{"tools", "accept", "3"}, c.read("1")...)...)...); !strings.Contains(r.stderr, "道具は変わらなかった") || !strings.Contains(r.stderr, "T-0001 は改訂 3 (世代 "+c.gen+")") {
+		t.Errorf("変わらない候補の tools accept = %+v", r)
+	}
+	if r := mustRun(t, c.mgr, c.as(append([]string{"tools", "reject", "4"}, c.read("1")...)...)...); !strings.Contains(r.stderr, "候補 4 (T-0001) は版 1・元の改訂 3・rejected") {
+		t.Errorf("tools reject --as = %+v", r)
+	}
+	if after := mustRun(t, c.plain, "changesets", "list", core.CatalogProject).stdout; after != log {
+		t.Errorf("版を足さない操作で版が進んだ:\n%s", after)
+	}
+	for _, op := range []string{"accept", "reject"} {
+		refused(t, c.mgr, "409 proposal_closed", c.as(append([]string{"tools", op, "4"}, c.read("1")...)...)...)
+	}
+	refused(t, c.agent, "409 proposal_closed", append([]string{"tools", "proposal-rebase", "4"}, c.read("1")...)...)
+	if r := mustRun(t, c.plain, "tools", "proposals", "get", "4"); !strings.Contains(r.stdout, "断る。") || !strings.Contains(r.stderr, "rejected") {
+		t.Errorf("断った候補 = %+v", r)
+	}
+	if r := mustRun(t, c.plain, "tools", "proposals", "list"); r.stdout != "" {
+		t.Errorf("開いた候補 = %q", r.stdout)
+	}
+	if r := mustRun(t, c.plain, "tools", "proposals", "list", "--state", "accepted", "--tool", "T-0001"); strings.Count(r.stdout, "\n") != 3 {
+		t.Errorf("採った候補 = %q", r.stdout)
+	}
+	// 書ける token の無いプロジェクトには作れない
+	refused(t, client, "403", append([]string{"tools", "propose", "T-0001", "--from", c.file("x")}, c.base("1")...)...)
+}
+
+// 読んだ版・改訂・世代と文書は省けない: 省いたコマンドは今の値で補わず、何も送らずに使い方で終わる。<project> と、要らない --as も受けない。
+func TestProposalCommandsNeedWhatWasRead(t *testing.T) {
+	c, _, _ := newProposalClient(t)
+	from := []string{"--from", c.file("二言。")}
+	mustRun(t, c.plain, append(append([]string{"tools", "propose", "T-0001"}, from...), c.base("1")...)...)
+	propose, update := join([]string{"tools", "propose", "T-0001"}, from...), join([]string{"tools", "proposal-update", "1"}, from...)
+	rebase, accept, reject := []string{"tools", "proposal-rebase", "1"}, []string{"tools", "accept", "1"}, []string{"tools", "reject", "1"}
+	c.calls()
+	stop := func(want string, args ...string) {
+		t.Helper()
+		for _, vars := range []map[string]string{c.plain, c.mgr} {
+			r := runWith(vars, args...)
+			if r.code != 2 || r.stdout != "" || !strings.HasPrefix(r.stderr, usage) || !strings.Contains(r.stderr[len(usage):], want) {
+				t.Errorf("%v = %d %q %q, want 使い方と %q", args, r.code, r.stdout, strings.TrimPrefix(r.stderr, usage), want)
+			}
+		}
+	}
+	stop("--revision が要る", join(propose, "--generation", c.gen)...)
+	stop("--generation", join(propose, "--revision", "1")...)
+	stop("--generation", join(propose, "--revision", "1", "--generation", "")...)
+	stop("--revision は 1 以上", join(propose, "--revision", "0", "--generation", c.gen)...)
+	stop("--from", join([]string{"tools", "propose", "T-0001"}, c.base("1")...)...)
+	stop("--from", join([]string{"tools", "proposal-update", "1"}, c.read("1")...)...)
+	for _, args := range [][]string{update, rebase, accept, reject, c.as(accept...), c.as(reject...)} {
+		stop("--version が要る", join(args, "--generation", c.gen)...)
+		stop("--generation", join(args, "--version", "1")...)
+		stop("--version は 1 以上", join(args, "--version", "0", "--generation", c.gen)...)
+	}
+	stop("", join([]string{"tools", "propose", core.CatalogProject, "T-0001"}, append(from, c.base("1")...)...)...)
+	stop("", join([]string{"tools", "accept", core.CatalogProject, "1"}, c.read("1")...)...)
+	stop("", "tools", "proposals", "list", core.CatalogProject)
+	stop("", "tools", "proposals", "get")
+	stop("", "tools", "proposals", "get", core.CatalogProject, "1")
+	stop("", "tools", "proposals", "drop", "1")
+	stop("", "tools", "proposals")
+	for _, number := range []string{"x", "0", "01", "-1"} {
+		stop("候補の ID", append([]string{"tools", "accept"}, append(c.read("1"), "--", number)...)...)
+		stop("候補の ID", "tools", "proposals", "get", "--", number)
+	}
+	for _, args := range [][]string{join(propose, c.base("1")...), join(update, c.read("1")...), join(rebase, c.read("1")...)} {
+		stop("", c.as(args...)...)
+	}
+	if r := runWith(c.mgr, append([]string{"tools", "accept", "1", "--as", "someone"}, c.read("1")...)...); r.code != 2 || !strings.HasPrefix(r.stderr, usage) || !strings.Contains(r.stderr, "人は gitea:") {
+		t.Errorf("--as の形の誤り = %+v", r)
+	}
+	if got := c.calls(); len(got) != 0 {
+		t.Errorf("使い方で終わったコマンドが送った要求 = %v", got)
+	}
+	if r := mustRun(t, c.plain, "tools", "proposals", "get", "1"); !strings.Contains(r.stderr, "版 1・open") {
+		t.Errorf("候補 = %+v", r)
+	}
+}
+
+// 作り直した後は、同じ番号・同じ版の候補でも、前に読んだ世代では採れない。
+func TestProposalAcceptAfterRecreate(t *testing.T) {
+	c, client, vars := newProposalClient(t)
+	mustRun(t, c.plain, append([]string{"tools", "propose", "T-0001", "--from", c.file("前。")}, c.base("1")...)...)
+	mustRun(t, vars, "projects", "drop", core.CatalogProject, "--confirm", core.CatalogProject)
+	next := c
+	next.plain, next.calls = counted(t, toolsProject(t, client, vars))
+	mustRun(t, c.mgr, "users", "grant", proposer, core.CatalogProject)
+	refused(t, next.plain, "404", "tools", "proposals", "get", "1") // drop で候補も消える
+	next.gen = generationOf(t, mustRun(t, next.plain, "tools", "get", "T-0001"))
+	if r := mustRun(t, next.plain, append([]string{"tools", "propose", "T-0001", "--from", next.file("後。")}, next.base("1")...)...); r.stdout != "1\n" {
+		t.Fatalf("作り直した後の候補 = %+v", r)
+	}
+	was := next.state()
+	for _, op := range []string{"accept", "reject"} {
+		refused(t, c.mgr, "409 generation_mismatch", c.as(append([]string{"tools", op, "1"}, c.read("1")...)...)...)
+	}
+	refused(t, next.plain, "409 generation_mismatch", append([]string{"tools", "proposal-rebase", "1"}, c.read("1")...)...)
+	if after := next.state(); after != was {
+		t.Errorf("前の世代の操作で変わった:\n%s", after)
+	}
+	mustRun(t, c.mgr, next.as(append([]string{"tools", "accept", "1"}, next.read("1")...)...)...)
+}
+
+// `採用` の道具の候補は、token で送って --as で採れて、状態は採用のまま。開いた候補がある道具は、token でも --as でも消せない。
+func TestProposalAdoptedToolAndDelete(t *testing.T) {
+	c, _, _ := newProposalClient(t)
+	mustRun(t, c.mgr, c.as(append([]string{"tools", "state", "T-0001", "採用"}, c.base("1")...)...)...)
+	c.body = mustRun(t, c.plain, "tools", "get", "T-0001").stdout
+	mustRun(t, c.agent, append([]string{"tools", "propose", "T-0001", "--from", c.file("二言。")}, c.base("2")...)...)
+	if r := mustRun(t, c.mgr, c.as(append([]string{"tools", "accept", "1"}, c.read("1")...)...)...); !strings.Contains(r.stderr, "T-0001 は改訂 3") {
+		t.Fatalf("採用の道具の候補を採る = %+v", r)
+	}
+	if got := mustRun(t, c.plain, "tools", "get", "T-0001").stdout; got != strings.Replace(c.body, "一言。", "二言。", 1) || !strings.Contains(got, "| 状態 | 採用 |") {
+		t.Errorf("採った後の道具:\n%s", got)
+	}
+
+	free := strings.TrimSpace(mustRun(t, c.plain, "tools", "new", "free", "--from", toolFile(t, "free", "候補", "プロジェクト限定: issuehub")).stdout)
+	path := filepath.Join(t.TempDir(), "free.md")
+	writeFile(t, path, strings.Replace(mustRun(t, c.plain, "tools", "get", free).stdout, "一言。", "二言。", 1))
+	number := strings.TrimSpace(mustRun(t, c.plain, append([]string{"tools", "propose", free, "--from", path}, c.base("1")...)...).stdout)
+	del := append([]string{"tools", "delete", free}, c.base("1")...)
+	for _, r := range []result{runWith(c.plain, del...), runWith(c.agent, del...), runWith(c.mgr, c.as(del...)...)} {
+		if r.code != 2 || !strings.Contains(r.stderr, "422 check_failed") || !strings.Contains(r.stderr, "("+number+")") {
+			t.Errorf("開いた候補がある道具の削除 = %+v", r)
+		}
+	}
+	mustRun(t, c.mgr, c.as(append([]string{"tools", "reject", number}, c.read("1")...)...)...)
+	mustRun(t, c.plain, del...)
+	if r := mustRun(t, c.plain, "tools", "proposals", "get", number); !strings.Contains(r.stderr, "道具は消えている") || !strings.Contains(r.stdout, "二言。") {
+		t.Errorf("消した道具の候補 = %+v", r)
+	}
+	if r := mustRun(t, c.plain, "tools", "proposals", "list", "--tool", free, "--state", "all"); strings.Count(r.stdout, "\n") != 1 {
+		t.Errorf("消した道具の候補の一覧 = %q", r.stdout)
+	}
+}
+
+// 表として読まれない行のある道具は、tools new でも records push でも 422 で、何も変わらない。
+func TestUnreadRowsCommands(t *testing.T) {
+	c, _, _ := newProposalClient(t)
+	const table = "| 種類 | 相手 | 備考 |\n|---|---|---|\n"
+	const deps, more = "## 依存\n\n" + table + "| env | HOME |  |\n", "| env | PATH |  |\n"
+	path := toolFile(t, "unread", "候補", "プロジェクト限定: issuehub")
+	text := readFile(t, path)
+	was := c.state() + mustRun(t, c.plain, "tools", "list").stdout
+	for name, section := range map[string]string{
+		"2 つ目の表":           deps + "\n" + table + more,
+		"離れた行":             deps + "\n" + more,
+		"先頭に | の無い行":       deps + strings.TrimPrefix(more, "| "),
+		"地の文":              deps + "\nメモ\n",
+		"箇条書き":             deps + "\n- メモ\n",
+		"コメントの中の表":         deps + "\n<!--\n" + table + more + "-->\n",
+		"フェンスの中の表":         deps + "\n~~~\n" + table + more + "~~~\n",
+		"### の見出しの下の表":     deps + "\n### 足した分\n\n" + table + more,
+		"見出しよりセルの多い行":      deps + "| env | PATH |  | 余り |\n",
+		"表の途中の仕切り行":        deps + "|---|---|---|\n" + more,
+		"表の末尾の仕切り行":        deps + "|---|---|---|\n",
+		"見出しの後に 2 行続く仕切り行": strings.Replace(deps, "|---|---|---|\n", "|---|---|---|\n|---|---|---|\n", 1),
+	} {
+		writeFile(t, path, strings.Replace(text, "## ファイル", section+"\n## ファイル", 1))
+		refused(t, c.plain, "表として読まない行が増えた", "tools", "new", "unread", "--from", path)
+		dir := t.TempDir()
+		mustRun(t, c.plain, "records", "checkout", core.CatalogProject, "T-0001", "--dir", dir)
+		file := filepath.Join(dir, "tools", "T-0001-chk.md")
+		writeFile(t, file, strings.Replace(readFile(t, file), "## ファイル", section+"\n## ファイル", 1))
+		if r := runWith(c.plain, "records", "push", dir, "-m", name); r.code == 0 || !strings.Contains(r.stderr, "422 check_failed") || !strings.Contains(r.stderr, "表として読まない行が増えた") {
+			t.Errorf("%s の records push = %+v", name, r)
+		}
+	}
+	if after := c.state() + mustRun(t, c.plain, "tools", "list").stdout; after != was {
+		t.Errorf("断ったコマンドで変わった:\n%s", after)
+	}
+}
+
+// 成功の応答は、候補の操作では、要求の dryRun に合う状態 (dryRun は 200・ほかは 201) と、proposals に送った番号 (作る操作は送った件数) がある
+// ときだけ受ける。候補のコマンドは dryRun を送らないので、dryRun の要求は送る関数で見る。
+func TestProposalResponseChecks(t *testing.T) {
+	prev := postRetryWait
+	postRetryWait = 0
+	defer func() { postRetryWait = prev }()
+	const g = "00000000-0000-0000-0000-000000000001"
+	body, one := "# x", 1
+	create := store.ProposalsInput{BaseGeneration: g, Proposals: []store.ProposalInput{{Tool: "T-0001", Revision: &one, Body: &body}}}
+	op := store.ProposalOpInput{BaseGeneration: g, Version: &one}
+	proposal := func(numbers ...string) string {
+		items := []string{}
+		for _, n := range numbers {
+			items = append(items, `{"number":`+n+`,"tool":"T-0001","version":1,"baseRevision":1,"state":"open","existing":false}`)
+		}
+		return `,"proposals":[` + strings.Join(items, ",") + `]`
+	}
+	for _, c := range []struct {
+		name, path string
+		in         any
+		status     int
+		dry        string
+		tail       string
+		ok         bool
+	}{
+		{"作る", "/proposals", create, 201, "false", proposal("4"), true},
+		{"作る (200)", "/proposals", create, 200, "false", proposal("4"), false},
+		{"作る (proposals が無い)", "/proposals", create, 201, "false", "", false},
+		{"作る (proposals が空)", "/proposals", create, 201, "false", proposal(), false},
+		{"作る (proposals が多い)", "/proposals", create, 201, "false", proposal("4", "5"), false},
+		{"作る dryRun", "/proposals?dryRun=1", create, 200, "true", proposal("4"), true},
+		{"作る dryRun (201)", "/proposals?dryRun=1", create, 201, "true", proposal("4"), false},
+		{"採る", "/proposals/4/ops/proposal-accept", op, 201, "false", proposal("4"), true},
+		{"採る (200)", "/proposals/4/ops/proposal-accept", op, 200, "false", proposal("4"), false},
+		{"採る (proposals が無い)", "/proposals/4/ops/proposal-accept", op, 201, "false", `,"revisions":{"T-0001":2}`, false},
+		{"採る (別の番号)", "/proposals/4/ops/proposal-accept", op, 201, "false", proposal("5"), false},
+		{"付け替える dryRun", "/proposals/4/ops/proposal-rebase?dryRun=1", op, 200, "true", proposal("4"), true},
+		{"付け替える dryRun (201)", "/proposals/4/ops/proposal-rebase?dryRun=1", op, 201, "true", proposal("4"), false},
+		{"付け替える dryRun (入れた応答)", "/proposals/4/ops/proposal-rebase?dryRun=1", op, 200, "false", proposal("4"), false},
+	} {
+		calls := 0
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			calls++
+			w.WriteHeader(c.status)
+			io.WriteString(w, `{"version":3,"generation":"`+g+`","records":[],"created":{},"dryRun":`+c.dry+c.tail+`}`)
+		}))
+		e := env{io.Discard, io.Discard, func(k string) string { return map[string]string{"ISSUEHUB_TOKEN": "ih_test"}[k] }}
+		res, err := postJSON(e, srv.URL+"/api/v1/projects/tools"+c.path, c.in)
+		srv.Close()
+		if c.ok && (err != nil || calls != 1 || len(res.Proposals) != 1 || res.Proposals[0].Number != 4) {
+			t.Errorf("%s = %+v %v (%d 回送った)", c.name, res, err, calls)
+		}
+		if !c.ok && (err == nil || calls != 3 || !strings.Contains(err.Error(), "入っているかもしれない")) {
+			t.Errorf("%s: %v (%d 回送った)", c.name, err, calls)
+		}
+	}
+}
