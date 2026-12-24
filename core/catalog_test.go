@@ -361,6 +361,113 @@ func TestCatalogUseProposal(t *testing.T) {
 	}
 }
 
+// `採用` の道具の `状態` と `範囲` の行は、値のほか (値の後ろのセルと改行の種類) も直接変えない。空白と揃え方の違いと 2 行の置き場所は変更に数えない。
+func TestCatalogAdoptedFieldRows(t *testing.T) {
+	plain := toolSpec{pack: "汎用", state: ToolAdopted}.text()
+	state, scope := "| 状態 | 採用 |\n", "| 範囲 | プロジェクト限定: issuehub |\n"
+	extra := strings.NewReplacer(state, "| 状態 | 採用 | 余り |\n", scope, "| 範囲 | プロジェクト限定: issuehub | 余り |  |\n").Replace(plain)
+	swap := func(text, a, b string) string {
+		if strings.Count(text, a) != 1 {
+			t.Fatalf("%q が 1 つでない:\n%s", a, text)
+		}
+		return strings.Replace(text, a, b, 1)
+	}
+	docs := func(before, after string) map[string]*CatalogDoc {
+		return map[string]*CatalogDoc{"T-0001": {Kind: KindTool, Before: &before, After: &after, Revision: 2, Changed: true}}
+	}
+	for name, c := range map[string][2]string{
+		"状態 に余りのセルを足す":      {plain, swap(plain, state, "| 状態 | 採用 | 足した文 |\n")},
+		"状態 に空の余りのセルを足す":    {plain, swap(plain, state, "| 状態 | 採用 |  |\n")},
+		"状態 の余りのセルを変える":     {extra, swap(extra, "| 採用 | 余り |", "| 採用 | 別の文 |")},
+		"状態 の余りのセルを消す":      {extra, swap(extra, "| 採用 | 余り |", "| 採用 |")},
+		"範囲 に余りのセルを足す":      {plain, swap(plain, scope, "| 範囲 | プロジェクト限定: issuehub | 足した文 |\n")},
+		"範囲 の余りのセルを変える":     {extra, swap(extra, "issuehub | 余り |", "issuehub | 別の文 |")},
+		"範囲 の余りのセルを消す":      {extra, swap(extra, "issuehub | 余り |  |", "issuehub |")},
+		"範囲 の空の余りのセルを消す":    {extra, swap(extra, "issuehub | 余り |  |", "issuehub | 余り |")},
+		"余りのセルを 範囲 から 状態 へ": {swap(plain, scope, "| 範囲 | プロジェクト限定: issuehub | 余り |\n"), swap(plain, state, "| 状態 | 採用 | 余り |\n")},
+		"状態 の行の改行の種類":       {plain, swap(plain, state, "| 状態 | 採用 |\r\n")},
+		"ほかの行の改行の種類":        {plain, swap(plain, "一言。\n", "一言。\r\n")},
+		"全部の行の改行の種類":        {plain, strings.ReplaceAll(plain, "\n", "\r\n")},
+		"末尾の改行を消す":          {plain, strings.TrimSuffix(plain, "\n")},
+		"末尾に空行を足す":          {plain, plain + "\n"},
+	} {
+		wantRefusal(t, "token: "+name, checkOf(t, docs(c[0], c[1]), false, nil), 403, "human_required", "T-0001")
+		wantRefusal(t, "人: "+name, checkOf(t, docs(c[0], c[1]), true, nil), 409, "use_proposal", "T-0001")
+	}
+	for name, c := range map[string][2]string{
+		"空白と揃え方だけが違う":       {plain, swap(swap(plain, state, "|状態|  採用\n"), scope, "\t| 範囲 |プロジェクト限定:issuehub|  \n")},
+		"余りのセルの空白と揃え方だけが違う": {extra, swap(swap(extra, "| 状態 | 採用 | 余り |", "|状態|採用|余り"), "| 余り |  |", "|  余り ||")},
+		"2 行の置き場所だけが違う":     {extra, swap(swap(extra, "| 状態 | 採用 | 余り |\n", ""), "| 種類 | command |", "| 状態 | 採用 | 余り |\n| 種類 | command |")},
+		"余りのセルのある行を、変えずに送る": {extra, extra},
+	} {
+		if r := checkOf(t, docs(c[0], c[1]), false, nil); r != nil {
+			t.Errorf("token: %s = %+v", name, r)
+		}
+	}
+	// 値だけを変えるのは、余りのセルがあっても人には通る
+	for name, after := range map[string]string{
+		"廃止 にする": swap(extra, "| 状態 | 採用 |", "| 状態 | 廃止 |"),
+		"共通 にする": swap(extra, "| プロジェクト限定: issuehub |", "| 共通 |"),
+	} {
+		wantRefusal(t, "token: "+name, checkOf(t, docs(extra, after), false, nil), 403, "human_required", "T-0001")
+		if r := checkOf(t, docs(extra, after), true, nil); r != nil {
+			t.Errorf("人: %s = %+v", name, r)
+		}
+	}
+}
+
+// `採用` の道具の本文のどこか 1 か所に文字を足すか消すかした変更のうち、token で通るのは、`状態` と `範囲` の行の空白と揃え方だけが違うもの。
+func TestCatalogAdoptedOneEdit(t *testing.T) {
+	const space = " \r\u3000\ufeff"
+	// shape は `状態` と `範囲` の行から、空白と行の端の `|` を除いた本文
+	shape := func(text string) string {
+		lines := strings.SplitAfter(text, "\n")
+		for i, l := range lines {
+			row := strings.TrimRight(l, "\r\n")
+			bare := strings.Map(func(r rune) rune {
+				if strings.ContainsRune(space, r) {
+					return -1
+				}
+				return r
+			}, row)
+			if i < 12 && (strings.HasPrefix(bare, "|状態|") || strings.HasPrefix(bare, "|範囲|")) {
+				lines[i] = strings.TrimSuffix(bare, "|") + l[len(row):]
+			}
+		}
+		return strings.Join(lines, "")
+	}
+	reg := "| イベント | matcher | 項目（JSON 1 行） |\n|---|---|---|\n| PreToolUse | Bash | {\"type\":\"command\",\"command\":\"node x\"} |\n"
+	before := strings.Replace(toolSpec{pack: "汎用", state: ToolAdopted, typ: "hook", reg: reg, extra: "\n"}.text(), "| 採用 |", "| 採用 | 余 |", 1)
+	passed, refused := 0, 0
+	try := func(what, after string) {
+		if after == before {
+			return
+		}
+		docs := map[string]*CatalogDoc{"T-0001": {Kind: KindTool, Before: &before, After: &after, Revision: 2, Changed: true}}
+		if checkOf(t, docs, false, nil) != nil {
+			refused++
+			return
+		}
+		if passed++; shape(after) != shape(before) {
+			t.Errorf("%s が token で通った:\n%q", what, after)
+		}
+	}
+	for at, r := range before + "\n" {
+		for _, add := range []string{" ", "\u3000", "|", "x", "\r", "\n", "\r\n", "`", "\\", "#", "| 状態 | 採用 |\n", "```\n", "\ufeff"} {
+			// 先頭の BOM は、書く口が検査の前に断る
+			if at > 0 || add != "\ufeff" {
+				try(strconv.Itoa(at)+" に "+strconv.Quote(add)+" を足した本文", before[:at]+add+before[at:])
+			}
+		}
+		if at < len(before) {
+			try(strconv.Itoa(at)+" の "+strconv.QuoteRune(r)+" を消した本文", before[:at]+before[at+len(string(r)):])
+		}
+	}
+	if passed == 0 || refused == 0 {
+		t.Errorf("通った変更 %d・断った変更 %d", passed, refused)
+	}
+}
+
 // `廃止` の道具は候補が持ち込む部分を変えられず、`状態` を外す変更はできる。
 func TestCatalogRetired(t *testing.T) {
 	before := toolSpec{pack: "汎用", state: ToolRetired}.text()

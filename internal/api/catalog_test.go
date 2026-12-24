@@ -320,6 +320,8 @@ func TestCatalogGateTableViaAPI(t *testing.T) {
 				{name: "enter-shared", state: core.ToolTrial, scope: limited, edit: scope(limited, core.ScopeShared)},
 				{name: "leave-shared", state: core.ToolTrial, scope: core.ScopeShared, edit: scope(core.ScopeShared, limited)},
 				{name: "rename-limited", state: core.ToolTrial, scope: limited, edit: scope(limited, "プロジェクト限定: ai_edu")},
+				{name: "extra-state-cell", state: core.ToolAdopted, scope: limited, edit: swap("| 状態 | 採用 |", "| 状態 | 採用 | 足した文 |")},
+				{name: "extra-scope-cell", state: core.ToolAdopted, scope: limited, edit: swap("| 範囲 | "+limited+" |", "| 範囲 | "+limited+" | 足した文 |")},
 			}
 			for _, c := range cases {
 				var change map[string]any

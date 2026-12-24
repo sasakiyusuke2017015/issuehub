@@ -93,7 +93,7 @@ type Tool struct {
 	UnusedVars []string
 	// carried は候補が持ち込む部分 (H1 の名前・パック・説明・変数・依存・登録・ファイル) を比べるための形
 	carried string
-	// fixed は `状態` と `範囲` の行を除いた文書 (`採用` の間に変わらない所)
+	// fixed は `状態` と `範囲` の値を除いた文書 (`採用` の間に変わらない所)
 	fixed string
 }
 
@@ -140,11 +140,12 @@ type catalogSection struct {
 
 type catalogDoc struct {
 	lines    []string
+	ends     []string // 行ごとの改行 (最後の行は空)
 	marks    []FenceMark
 	title    string
 	titleOK  bool
 	header   map[string]string
-	headRows map[int]string // ヘッダ表の行の添字 → 項目 (状態・範囲を除いた形を作る)
+	headRows map[int]string // ヘッダ表の行の添字 → 項目 (状態・範囲の値を除いた形を作る)
 	sections []catalogSection
 	errs     []string
 }
@@ -154,8 +155,9 @@ func (d *catalogDoc) bad(format string, a ...any) { d.errs = append(d.errs, fmt.
 // readCatalogDoc は H1・ヘッダ表・`## ` の節を読む (フェンスの中の見出しは数えない)。
 func readCatalogDoc(id, text string, header, sections []string) *catalogDoc {
 	text = strings.TrimPrefix(text, "\xef\xbb\xbf")
-	lines := newLineDoc(text).lines
-	d := &catalogDoc{lines: lines, marks: computeFenceMarks(lines), header: map[string]string{}, headRows: map[int]string{}}
+	split := newLineDoc(text)
+	lines := split.lines
+	d := &catalogDoc{lines: lines, ends: split.ends, marks: computeFenceMarks(lines), header: map[string]string{}, headRows: map[int]string{}}
 	for i, l := range lines {
 		if d.marks[i] != FenceNone {
 			continue
@@ -416,14 +418,23 @@ func (t *Tool) keepComparable(d *catalogDoc) {
 		parts = append(parts, d.sectionText(name))
 	}
 	t.carried = strings.Join(parts, "\x00")
-	keep := []string{}
+	// `状態` と `範囲` の行は、値を除いて読んだセルと改行で比べる (空白と揃え方と、2 行の置き場所の違いは数えない)
+	var fixed strings.Builder
+	rows := map[string][]string{}
 	for i, l := range d.lines {
-		if key := d.headRows[i]; key == "状態" || key == "範囲" {
+		key := d.headRows[i]
+		if key != "状態" && key != "範囲" {
+			fixed.WriteString(l + d.ends[i])
 			continue
 		}
-		keep = append(keep, l)
+		cells := splitTableRow(l)
+		cells = append([]string{key}, cells[min(2, len(cells)):]...)
+		rows[key] = append(rows[key], strings.Join(cells, "\x00")+d.ends[i])
 	}
-	t.fixed = strings.Join(keep, "\n")
+	for _, key := range []string{"状態", "範囲"} {
+		fixed.WriteString("\x00" + strings.Join(rows[key], "\x00"))
+	}
+	t.fixed = fixed.String()
 }
 
 // varTexts は変数を置き換える本文 (ファイルの中身と登録の項目)。

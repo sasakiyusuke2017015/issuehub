@@ -377,6 +377,80 @@ func TestToolOpsHeadingNamedAsField(t *testing.T) {
 	}
 }
 
+// `採用` の道具の `状態` と `範囲` の行の余りのセルは、全文の更新では token も人も変えられず、値を変える操作は余りのセルを残す。
+func TestAdoptedToolExtraCells(t *testing.T) {
+	s, bare := toolsStore(t)
+	human := humanOf(t, s, core.CatalogProject)
+	agent := agentOf(t, s, core.CatalogProject, "codex", someone)
+	limited, other := "プロジェクト限定: issuehub", "プロジェクト限定: ai_edu"
+	state, scope := "| 状態 | 採用 |", "| 範囲 | "+limited+" |"
+	plain := tdoc{name: "plain", state: core.ToolAdopted}.String()
+	extra := strings.NewReplacer(state, state+" 状態の余り |", scope, scope+" 範囲の余り |").Replace(tdoc{name: "extra", state: core.ToolAdopted}.String())
+	plainID, extraID := create(t, s, human, "tool", plain), create(t, s, human, "tool", extra)
+	writers := []struct {
+		name string
+		who  Principal
+		code string
+		http int
+	}{{"素の token", bare, "human_required", 403}, {"代理の token", agent, "human_required", 403}, {"人", human, "use_proposal", 409}}
+	for _, c := range []struct{ name, id, from, to string }{
+		{"状態 に足す", plainID, state, state + " 足した文 |"},
+		{"範囲 に足す", plainID, scope, scope + " 足した文 |"},
+		{"状態 を変える", extraID, "状態の余り", "別の文"},
+		{"範囲 を変える", extraID, "範囲の余り", "別の文"},
+		{"状態 から消す", extraID, " 状態の余り |", ""},
+		{"範囲 から消す", extraID, " 範囲の余り |", ""},
+		{"改行の種類を変える", plainID, "\n", "\r\n"},
+	} {
+		was := bodyOf(t, s, c.id)
+		next := strings.ReplaceAll(was, c.from, c.to)
+		if next == was {
+			t.Fatalf("%s: %q が無い:\n%s", c.name, c.from, was)
+		}
+		base, gen := readBase(t, s)
+		before := catalogView(t, s, plainID, extraID)
+		for _, w := range writers {
+			_, err := update(s, w.who, c.id, next, base, gen)
+			wantCode(t, w.name+": "+c.name, err, w.http, w.code)
+		}
+		if after := catalogView(t, s, plainID, extraID); after != before {
+			t.Errorf("%s: 断った後の記録か版:\n%s\n前:\n%s", c.name, after, before)
+		}
+	}
+	_, gen := readBase(t, s)
+	for _, w := range writers {
+		wantSame(t, s, w.name, w.who, extraID, "tool-state", OpInput{State: core.ToolAdopted, Revision: intp(1), BaseGeneration: gen})
+		wantSame(t, s, w.name, w.who, extraID, "tool-scope", OpInput{Scope: limited, Revision: intp(1), BaseGeneration: gen})
+	}
+	want := bodyOf(t, s, extraID)
+	for n, c := range []struct {
+		op, from, to string
+		in           OpInput
+	}{
+		{"tool-scope", "| 範囲 | " + limited + " |", "| 範囲 | " + other + " |", OpInput{Scope: other}},
+		{"tool-state", "| 状態 | 採用 |", "| 状態 | 廃止 |", OpInput{State: core.ToolRetired}},
+		{"tool-state", "| 状態 | 廃止 |", "| 状態 | 採用 |", OpInput{State: core.ToolAdopted}},
+	} {
+		c.in.Revision, c.in.BaseGeneration = intp(n+1), gen
+		unchanged(t, s, core.CatalogProject, func() {
+			for _, who := range []Principal{bare, agent} {
+				_, err := s.Op(ctx, core.CatalogProject, extraID, c.op, meta(who), c.in)
+				wantCode(t, "token の "+c.op, err, 403, "human_required")
+			}
+		})
+		opOK(t, s, human, extraID, c.op, c.in)
+		want = strings.Replace(want, c.from, c.to, 1)
+		if got := bodyOf(t, s, extraID); got != want {
+			t.Errorf("%s の後の本文:\n%s\nwant:\n%s", c.op, got, want)
+		}
+	}
+	// 空白と揃え方の違いだけの更新は、token でも通る
+	base, gen := readBase(t, s)
+	if _, err := update(s, bare, extraID, strings.Replace(want, "| 状態 | 採用 | 状態の余り |", "|状態|採用|状態の余り", 1), base, gen); err != nil {
+		t.Errorf("揃え方だけを変える: %v", err)
+	}
+}
+
 // 閉じていないフェンスで終わる構成 (作成の検査は通る) にも、節を足して道具と値を入れられる。
 func TestKitOpsUnclosedFence(t *testing.T) {
 	s, who := toolsStore(t)

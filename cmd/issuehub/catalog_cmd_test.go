@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -304,6 +305,27 @@ func TestManagerAs(t *testing.T) {
 		want := strings.NewReplacer("| 状態 | 採用 |", "| 状態 | 廃止 |", "| 範囲 | プロジェクト限定: issuehub |", "| 範囲 | 共通 |").Replace(before)
 		if after := mustRun(t, tc, "tools", "get", id).stdout; after != want {
 			t.Errorf("見出しが %s の道具の本文:\n%s\nwant:\n%s", key, after, want)
+		}
+		mustRun(t, mgr, as(append([]string{"tools", "delete", id}, read("3")...)...)...)
+	}
+
+	// `状態` と `範囲` の行に余りのセルがある採用の道具も、--as で変えられ、余りのセルは残る
+	{
+		path := toolFile(t, "extra", "採用", "プロジェクト限定: issuehub")
+		text := strings.NewReplacer("| 状態 | 採用 |", "| 状態 | 採用 | 余り 1 |", "| 範囲 | プロジェクト限定: issuehub |", "| 範囲 | プロジェクト限定: issuehub | 余り 2 |").Replace(readFile(t, path))
+		writeFile(t, path, text)
+		id := strings.TrimSpace(mustRun(t, mgr, "tools", "new", "extra", "--from", path, "--as", me).stdout)
+		before := mustRun(t, tc, "tools", "get", id).stdout
+		for i, args := range [][]string{{"tools", "scope", id, "共通"}, {"tools", "state", id, "廃止"}} {
+			args = append(args, read(strconv.Itoa(i+1))...)
+			refused(t, tc, "human_required", args...)
+			if r := mustRun(t, mgr, as(args...)...); !strings.Contains(r.stderr, id+" は改訂 "+strconv.Itoa(i+2)+" ") {
+				t.Errorf("余りのセルのある道具の %s = %+v", args[1], r)
+			}
+		}
+		want := strings.NewReplacer("| 状態 | 採用 | 余り 1 |", "| 状態 | 廃止 | 余り 1 |", "| 範囲 | プロジェクト限定: issuehub | 余り 2 |", "| 範囲 | 共通 | 余り 2 |").Replace(before)
+		if after := mustRun(t, tc, "tools", "get", id).stdout; after != want || after == before {
+			t.Errorf("余りのセルのある道具の本文:\n%s\nwant:\n%s", after, want)
 		}
 		mustRun(t, mgr, as(append([]string{"tools", "delete", id}, read("3")...)...)...)
 	}
