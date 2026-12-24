@@ -105,6 +105,7 @@
 | レビュー | R-new10-agent-catalog-plan-review | 生成 |
 | レビュー | R-new10-agent-catalog-pr1b-code-review | 生成 |
 | レビュー | R-new11-agent-catalog-plan-review | 生成 |
+| レビュー | R-new11-agent-catalog-pr1b-code-review | 生成 |
 | レビュー | R-new2-agent-catalog-plan-review | 生成 |
 | レビュー | R-new2-agent-catalog-pr1b-code-review | 生成 |
 | レビュー | R-new3-agent-catalog-plan-review | 生成 |
