@@ -193,10 +193,12 @@ CI（[.github/workflows/go.yml](.github/workflows/go.yml)）も同じものを�
 DB を使うテストは `ISSUEHUB_TEST_DATABASE_URL`（DB を作れる利用者の接続先）が無ければ飛ばす。手元で流すとき:
 
 ```bash
-docker run -d --name issuehub-test-pg -e POSTGRES_PASSWORD=test -p 127.0.0.1:55432:5432 postgres:16
+docker run -d --name issuehub-test-pg -e POSTGRES_PASSWORD=test --tmpfs /var/lib/postgresql/data:rw,size=1g -p 127.0.0.1:55432:5432 postgres:16 -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_wal_size=256MB
 export ISSUEHUB_TEST_DATABASE_URL=postgres://postgres:test@127.0.0.1:55432/postgres
 go test ./...
 ```
+
+この PostgreSQL は試験専用。データをメモリに置き、ディスクへの同期を切っているので速く、コンテナを止めると中身は消える。
 
 このリポジトリ自身の記録（`outputs/`）の検査:
 
