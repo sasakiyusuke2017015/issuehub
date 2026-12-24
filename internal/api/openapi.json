@@ -403,6 +403,98 @@
           "405": { "$ref": "#/components/responses/Error" }
         }
       }
+    },
+    "/api/v1/projects/{project}/proposals": {
+      "get": {
+        "operationId": "listProposals",
+        "summary": "改訂の候補の一覧 (番号の順)。文書は返さない。候補はプロジェクト tools だけにあり、ほかのプロジェクトは 404",
+        "parameters": [
+          { "$ref": "#/components/parameters/project" },
+          { "name": "tool", "in": "query", "required": false, "description": "道具の ID (この道具の候補だけ)", "schema": { "type": "string" } },
+          { "name": "state", "in": "query", "required": false, "description": "候補の状態 (all は全部)", "schema": { "type": "string", "enum": ["open", "accepted", "rejected", "all"], "default": "open" } },
+          { "$ref": "#/components/parameters/limit" },
+          { "$ref": "#/components/parameters/cursor" }
+        ],
+        "responses": {
+          "200": { "description": "1 ページ", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ProposalPage" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "500": { "$ref": "#/components/responses/Error" },
+          "405": { "$ref": "#/components/responses/Error" }
+        }
+      },
+      "post": {
+        "operationId": "createProposals",
+        "summary": "改訂の候補を作る (proposal-create)。全部作るか、1 つも作らないか",
+        "description": "プロジェクトの版は進まず、created と records は空。同じ道具・元の改訂・文書の開いた候補があれば、足さずにその番号を返す (existing)。400 bad_request: JSON の形の誤り・知らない欄 (base も)・どこかの欄の null (proposals の中も)・proposals が 0 件。413 too_large: proposals が 200 件を超える・文書の合計が 5 MiB を超える・文書でない欄の合計が 1 MiB を超える。422: tools のほかのプロジェクト (tools_project_only)・baseGeneration が無い (generation_required)・tool が道具の ID でない・revision か body が無い・無い改訂・UTF-8 でないか NUL か先頭の BOM のある文書 (invalid)・本文の失われた改訂 (revision_unavailable)・道具の本文にできない中身 (check_failed)。無いか消した道具は 404。ほかの検査に落ちる文書は作れて、候補の check に出る",
+        "security": [{ "bearer": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/project" },
+          { "$ref": "#/components/parameters/dryRun" }
+        ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ProposalsInput" } } } },
+        "responses": {
+          "201": { "description": "通った (opId の送り直しと、何も変えなかった操作も)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/WriteResult" } } } },
+          "200": { "description": "dryRun の結果 (入れていない)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/WriteResult" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/ProposalConflict" },
+          "413": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" },
+          "423": { "$ref": "#/components/responses/Error" },
+          "429": { "$ref": "#/components/responses/Error" },
+          "500": { "$ref": "#/components/responses/Error" },
+          "503": { "$ref": "#/components/responses/Error" },
+          "405": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/api/v1/projects/{project}/proposals/{number}": {
+      "get": {
+        "operationId": "getProposal",
+        "summary": "改訂の候補 1 件 (文書・検査の結果・道具の最新の改訂・世代を 1 つの読みで返す)。閉じた候補も、道具を消した候補も読める。tools のほかのプロジェクトは 404",
+        "parameters": [{ "$ref": "#/components/parameters/project" }, { "name": "number", "in": "path", "required": true, "description": "候補の番号 (十進の決まった書き方だけ。ほかは 400)", "schema": { "type": "integer", "minimum": 1 } }],
+        "responses": {
+          "200": { "description": "候補", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ProposalDoc" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "500": { "$ref": "#/components/responses/Error" },
+          "405": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/api/v1/projects/{project}/proposals/{number}/ops/{op}": {
+      "post": {
+        "operationId": "operateProposal",
+        "summary": "改訂の候補 1 件を、直す (proposal-update)・最新の改訂に付け替える (proposal-rebase)・採る (proposal-accept)・断る (proposal-reject)。採ると道具の新しい改訂になる",
+        "description": "採る・断るは人だけで、token は 403 human_required。プロジェクトの版が進むのは、採って改訂を足したときだけ。無い操作は 404。400 bad_request: JSON の形の誤り・知らない欄 (base も)・使わない欄 (proposal-update のほかの body)・どこかの欄の null。413 too_large: 文書 (付け替えと採るときは、組み立てた文書) が 5 MiB を超える・文書でない欄の合計が 1 MiB を超える。422: tools のほかのプロジェクト (tools_project_only)・baseGeneration が無い (generation_required)・version が無い・proposal-update に body が無い・UTF-8 でないか NUL か先頭の BOM のある文書 (invalid)・道具の本文にできない中身・直していない印か読み取れない文書か廃止の道具の候補・書き込みの検査 (check_failed)。候補は道具を消した後も残るので、消した道具の閉じた候補への操作も 404 でなく 409 proposal_closed (読んだ版が今と違えば、先に 409 proposal_changed)",
+        "security": [{ "bearer": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/project" },
+          { "name": "number", "in": "path", "required": true, "description": "候補の番号 (十進の決まった書き方だけ。ほかは 400)", "schema": { "type": "integer", "minimum": 1 } },
+          { "name": "op", "in": "path", "required": true, "schema": { "type": "string", "enum": ["proposal-update", "proposal-rebase", "proposal-accept", "proposal-reject"] } },
+          { "$ref": "#/components/parameters/dryRun" }
+        ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ProposalOpInput" } } } },
+        "responses": {
+          "201": { "description": "通った (opId の送り直しと、何も変えなかった操作も)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/WriteResult" } } } },
+          "200": { "description": "dryRun の結果 (入れていない)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/WriteResult" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/ProposalConflict" },
+          "413": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" },
+          "423": { "$ref": "#/components/responses/Error" },
+          "429": { "$ref": "#/components/responses/Error" },
+          "500": { "$ref": "#/components/responses/Error" },
+          "503": { "$ref": "#/components/responses/Error" },
+          "405": { "$ref": "#/components/responses/Error" }
+        }
+      }
     }
   },
   "components": {
@@ -417,7 +509,24 @@
       "bearer": { "type": "http", "scheme": "bearer", "description": "issuehub tokens create が出す token (プロジェクトごと・read / write)。書く口は予行 (dryRun) も write が要り、read は 403 forbidden。書く口は 認証 (401) → 回数の上限 (429) → 権限 (403) → 入力 (query・本文) の検査 (400・413・422) の順に見るので、書けない token には入力の当否を返さない" }
     },
     "responses": {
-      "Error": { "description": "誤り", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+      "Error": { "description": "誤り", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+      "ProposalConflict": {
+        "description": "読んだ世代か候補の版が今と違う・候補が閉じている・食い違いがある・同じ中身の別の開いた候補がある・opId の使い回し。details の形は code ごとに違う",
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [{ "$ref": "#/components/schemas/Error" }],
+              "anyOf": [
+                { "properties": { "code": { "const": "proposal_changed" }, "details": { "$ref": "#/components/schemas/ProposalChangedDetails" } } },
+                { "properties": { "code": { "const": "proposal_closed" }, "details": { "$ref": "#/components/schemas/ProposalClosedDetails" } } },
+                { "properties": { "code": { "const": "proposal_conflict" }, "details": { "$ref": "#/components/schemas/ProposalConflictDetails" } } },
+                { "properties": { "code": { "const": "proposal_exists" }, "details": { "$ref": "#/components/schemas/ProposalExistsDetails" } } },
+                { "properties": { "code": { "enum": ["generation_mismatch", "op_id_reused"] } } }
+              ]
+            }
+          }
+        }
+      }
     },
     "schemas": {
       "Error": {
@@ -425,8 +534,8 @@
         "required": ["error", "code", "details"],
         "properties": {
           "error": { "type": "string", "description": "人が読む 1 行" },
-          "code": { "type": "string", "description": "機械が読む語。409: base_conflict・generation_mismatch・base_ahead・duplicate_id・op_id_reused・use_proposal (`採用` の道具の中身を直接変えた)・tool_changed (読んだ後に道具の改訂が進んだ)・already_in_kit (構成に既に入っている道具)・proposal_changed (読んだ後に改訂の候補が直されたか付け替えられた)・proposal_closed (採ったか断った候補)・proposal_conflict (最新の改訂と候補の両方が変えた部分がある)・proposal_exists (同じ中身の別の開いた候補がある)。422: id_assigned_by_server・target_fixed・revision_unavailable・generation_required・base_required (プロジェクト tools の道具と構成を変える・消す変更に base が無い)・tools_project_only (道具と構成を tools の外に作った・tools の外へ tool-* か kit-* を送った)・invalid_slug・image_missing・invalid_image_ref・generated_changed・check_failed・invalid。410: revision_unavailable。503: deadlock・shutting_down。400: bad_request。401: unauthorized。403: forbidden・human_required (道具の人の門に当たる変更を人でない主体が送った)。404: not_found。405: method_not_allowed。413: too_large。423: frozen。429: rate_limited。500: internal。502: forge_unavailable (Gitea の webhook の受け口 /hooks/gitea が PR を forge から読み直せなかった。送り直してよい)" },
-          "details": { "description": "422 は落ちた規則・記録・行の一覧、409 は base_conflict なら対象の記録の今の改訂、generation_mismatch と base_ahead なら今の世代と版" }
+          "code": { "type": "string", "description": "機械が読む語。409: base_conflict・generation_mismatch・base_ahead・duplicate_id・op_id_reused・use_proposal (`採用` の道具の中身を直接変えた)・tool_changed (読んだ後に道具の改訂が進んだ)・already_in_kit (構成に既に入っている道具)・proposal_changed (読んだ後に改訂の候補が直されたか付け替えられた)・proposal_closed (採ったか断った候補)・proposal_conflict (最新の改訂と候補の両方が変えた部分がある)・proposal_exists (同じ中身の別の開いた候補がある)。422: id_assigned_by_server・target_fixed・revision_unavailable・generation_required・base_required (プロジェクト tools の道具と構成を変える・消す変更に base が無い)・tools_project_only (道具と構成を tools の外に作った・tools の外へ tool-* か kit-* か改訂の候補の操作を送った)・invalid_slug・image_missing・invalid_image_ref・generated_changed・check_failed・invalid。410: revision_unavailable。503: deadlock・shutting_down。400: bad_request。401: unauthorized。403: forbidden・human_required (道具の人の門に当たる変更か、改訂の候補を採る・断る操作を、人でない主体が送った)。404: not_found。405: method_not_allowed。413: too_large。423: frozen。429: rate_limited。500: internal。502: forge_unavailable (Gitea の webhook の受け口 /hooks/gitea が PR を forge から読み直せなかった。送り直してよい)" },
+          "details": { "description": "422 は落ちた規則・記録・行の一覧、409 は base_conflict なら対象の記録の今の改訂、generation_mismatch と base_ahead なら今の世代と版、proposal_* なら ProposalConflict の応答の形" }
         }
       },
       "Version": {
@@ -859,10 +968,201 @@
           "created": { "type": "object", "additionalProperties": { "type": "string" }, "description": "key → 作った記録の ID (記録の作成の口は記録の種類が key)" },
           "records": { "type": "array", "items": { "type": "string" }, "description": "変えた記録の ID (何も入れなかった操作では空)" },
           "dryRun": { "type": "boolean" },
-          "notices": { "type": "array", "items": { "type": "string" }, "description": "書き込みを止めない知らせ (道具の、宣言して使っていない変数)。無ければ省く" },
-          "revisions": { "type": "object", "additionalProperties": { "type": "integer" }, "description": "変えた道具と構成の ID → 書き込みの後の改訂 (消したものは入らない)。値の変わらない操作では、対象の ID → 判定した時点の改訂 (保存済みの結果を返す送り直しでも初めの値で、今の最新とは限らない)。無ければ省く" },
-          "pinned": { "type": "integer", "description": "kit-add が構成に固定した道具の改訂 (ほかの操作は省く)" }
+          "notices": { "type": "array", "items": { "type": "string" }, "description": "書き込みを止めない知らせ (道具の、宣言して使っていない変数・前からある表として読まない行・前からある同じ鍵の登録)。無ければ省く" },
+          "revisions": { "type": "object", "additionalProperties": { "type": "integer" }, "description": "変えた道具と構成の ID → 書き込みの後の改訂 (消したものは入らない)。値の変わらない操作と、採っても道具の変わらない候補を採ったときは、対象の道具か構成の ID → 判定した時点の改訂 (保存済みの結果を返す送り直しでも初めの値で、今の最新とは限らない)。無ければ省く" },
+          "pinned": { "type": "integer", "description": "kit-add が構成に固定した道具の改訂 (ほかの操作は省く)" },
+          "proposals": { "type": "array", "items": { "$ref": "#/components/schemas/ProposalResult" }, "description": "改訂の候補の操作の、作った候補 (送った順) か対象の候補。ほかの書き込みは省く" }
         }
+      },
+      "ProposalInput": {
+        "type": "object",
+        "required": ["tool", "revision", "body"],
+        "properties": {
+          "tool": { "type": "string", "description": "道具の ID" },
+          "revision": { "type": "integer", "minimum": 1, "description": "元にした (読んだ) 道具の改訂。最新でなくてよい" },
+          "body": { "type": "string", "description": "道具の本文と同じ形の文書 (H1 の ID はその道具の ID)。{{id}} は置き換えない" },
+          "message": { "type": "string", "description": "候補の説明 (一覧と取得で返す)" }
+        }
+      },
+      "ProposalsInput": {
+        "type": "object",
+        "required": ["baseGeneration", "proposals"],
+        "properties": {
+          "opId": { "type": "string", "format": "uuid", "description": "同じ opId と同じ要求の送り直しは前の結果を返す (7 日)" },
+          "baseGeneration": { "$ref": "#/components/schemas/Generation", "description": "道具を読んだときの世代 (要る。今と違えば 409 generation_mismatch)" },
+          "proposals": { "type": "array", "minItems": 1, "maxItems": 200, "items": { "$ref": "#/components/schemas/ProposalInput" } }
+        }
+      },
+      "ProposalOpInput": {
+        "type": "object",
+        "required": ["baseGeneration", "version"],
+        "properties": {
+          "opId": { "type": "string", "format": "uuid", "description": "同じ opId と同じ要求の送り直しは前の結果を返す (7 日)" },
+          "baseGeneration": { "$ref": "#/components/schemas/Generation", "description": "候補を読んだときの世代 (要る。今と違えば 409 generation_mismatch)" },
+          "version": { "type": "integer", "minimum": 1, "description": "読んだ候補の版 (今と違えば 409 proposal_changed)" },
+          "body": { "type": "string", "description": "proposal-update の新しい文書 (要る)。ほかの操作に付けると 400" }
+        }
+      },
+      "ProposalState": { "type": "string", "enum": ["open", "accepted", "rejected"] },
+      "ProposalResult": {
+        "type": "object",
+        "required": ["number", "tool", "version", "baseRevision", "state", "existing"],
+        "properties": {
+          "number": { "type": "integer", "minimum": 1, "description": "候補の番号" },
+          "tool": { "type": "string" },
+          "version": { "type": "integer", "minimum": 1, "description": "候補の版 (文書か元の改訂が変わるたびに 1 進む)" },
+          "baseRevision": { "type": "integer", "minimum": 1, "description": "元の改訂" },
+          "state": { "$ref": "#/components/schemas/ProposalState" },
+          "existing": { "type": "boolean", "description": "足さずに、既にある同じ中身の開いた候補を返したか" }
+        }
+      },
+      "Proposal": {
+        "type": "object",
+        "required": ["number", "tool", "version", "baseRevision", "latestRevision", "checkedRevision", "state", "unresolved", "message", "acceptedRevision", "createdBy", "createdAt", "updatedBy", "updatedAt", "closedBy", "closedAt"],
+        "properties": {
+          "number": { "type": "integer", "minimum": 1, "description": "候補の番号 (プロジェクトの通し番号。使い回さない)" },
+          "tool": { "type": "string", "description": "道具の ID" },
+          "version": { "type": "integer", "minimum": 1, "description": "候補の版 (文書か元の改訂が変わるたびに 1 進む)" },
+          "baseRevision": { "type": "integer", "minimum": 1, "description": "元の改訂" },
+          "latestRevision": { "type": ["integer", "null"], "description": "道具の今の最新の改訂 (消した道具は null)" },
+          "checkedRevision": { "type": "integer", "minimum": 1, "description": "検査したときの道具の最新の改訂。latestRevision と違えば check は古い (採るときに検査し直す)" },
+          "state": { "$ref": "#/components/schemas/ProposalState" },
+          "unresolved": { "type": "boolean", "description": "直していない印 (食い違いのあった付け替えの後、proposal-update で直すまで付く。付いている間は採れず、付け替えられない)" },
+          "message": { "type": "string" },
+          "acceptedRevision": { "type": ["integer", "null"], "description": "採った後の道具の改訂 (採っていなければ null)" },
+          "createdBy": { "type": "string" },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "updatedBy": { "type": ["string", "null"], "description": "最後に直したか付け替えた主体" },
+          "updatedAt": { "type": ["string", "null"], "format": "date-time" },
+          "closedBy": { "type": ["string", "null"], "description": "採ったか断った人" },
+          "closedAt": { "type": ["string", "null"], "format": "date-time" }
+        }
+      },
+      "ProposalPage": {
+        "type": "object",
+        "required": ["items", "total", "nextCursor", "generation"],
+        "properties": {
+          "items": { "type": "array", "items": { "$ref": "#/components/schemas/Proposal" } },
+          "total": { "type": "integer" },
+          "nextCursor": { "type": ["string", "null"], "description": "世代を含む。世代が違えば 400" },
+          "generation": { "$ref": "#/components/schemas/Generation" }
+        }
+      },
+      "ProposalDoc": {
+        "allOf": [
+          { "$ref": "#/components/schemas/Proposal" },
+          {
+            "type": "object",
+            "required": ["body", "check", "generation"],
+            "properties": {
+              "body": { "type": "string", "description": "候補の文書" },
+              "check": { "$ref": "#/components/schemas/ProposalCheck" },
+              "generation": { "$ref": "#/components/schemas/Generation" }
+            }
+          }
+        ]
+      },
+      "ProposalCheck": {
+        "type": "object",
+        "description": "作った・直した・付け替えたときの検査の結果 (checkedRevision の改訂に当てたもの)。読み取れない文書では、部分を比べて決める conflicts・touched・contents が null",
+        "required": ["refusals", "notices", "conflicts", "touched", "contents", "rebased"],
+        "properties": {
+          "refusals": { "type": "array", "items": { "type": "string" }, "description": "採ると出る断り (人の門は入れない)" },
+          "notices": { "type": "array", "items": { "type": "string" }, "description": "採るのを止めない知らせ" },
+          "conflicts": { "type": ["array", "null"], "items": { "$ref": "#/components/schemas/PartConflict" }, "description": "最新の改訂と候補の両方が変えた部分" },
+          "touched": { "type": ["array", "null"], "items": { "$ref": "#/components/schemas/PartChange" }, "description": "候補が元の改訂から変えた部分の全部" },
+          "contents": { "oneOf": [{ "$ref": "#/components/schemas/ProposalContents" }, { "type": "null" }] },
+          "rebased": { "type": "array", "items": { "$ref": "#/components/schemas/RebasedParts" }, "description": "食い違いのあった付け替えの、両方の側の変更 (候補を直した後も残る)" }
+        }
+      },
+      "ProposalContents": {
+        "type": "object",
+        "description": "候補の文書から読み取った、変数・依存・登録の数とファイルのパスの全部",
+        "required": ["vars", "deps", "registrations", "files"],
+        "properties": {
+          "vars": { "type": "integer" },
+          "deps": { "type": "integer" },
+          "registrations": { "type": "integer" },
+          "files": { "type": "array", "items": { "type": "string" } }
+        }
+      },
+      "PartName": { "type": "string", "enum": ["名前", "パック", "説明", "変数", "依存", "登録", "ファイル"], "description": "道具の本文の部分 (名前は H1 の名前。ファイルは path で見分ける)" },
+      "PartChangeKind": { "type": "string", "enum": ["added", "changed", "removed"], "description": "元の改訂から、足した・変えた・消した" },
+      "PartChange": {
+        "type": "object",
+        "required": ["part", "change"],
+        "properties": {
+          "part": { "$ref": "#/components/schemas/PartName" },
+          "path": { "type": "string", "description": "part がファイルのときだけ" },
+          "change": { "$ref": "#/components/schemas/PartChangeKind" }
+        }
+      },
+      "PartConflict": {
+        "type": "object",
+        "required": ["part", "latest", "proposal"],
+        "properties": {
+          "part": { "$ref": "#/components/schemas/PartName" },
+          "path": { "type": "string", "description": "part がファイルのときだけ" },
+          "latest": { "$ref": "#/components/schemas/PartChangeKind", "description": "最新の改訂の側の変更" },
+          "proposal": { "$ref": "#/components/schemas/PartChangeKind", "description": "候補の側の変更" }
+        }
+      },
+      "PartValues": {
+        "type": "object",
+        "required": ["base", "latest", "proposal"],
+        "properties": {
+          "base": { "type": "string" },
+          "latest": { "type": "string" },
+          "proposal": { "type": "string" }
+        }
+      },
+      "SideChange": {
+        "type": "object",
+        "required": ["change", "lines"],
+        "properties": {
+          "change": { "$ref": "#/components/schemas/PartChangeKind" },
+          "lines": { "type": "array", "items": { "type": "string" }, "description": "元の改訂からの行の差分" },
+          "finalNewline": { "type": "boolean", "description": "ファイルの末尾の改行の有無が変わったか、ファイルを足したときの、変えた後の有無 (ほかは省く)" }
+        }
+      },
+      "PartSides": {
+        "type": "object",
+        "required": ["part", "latest", "proposal"],
+        "properties": {
+          "part": { "$ref": "#/components/schemas/PartName" },
+          "path": { "type": "string", "description": "part がファイルのときだけ" },
+          "latest": { "$ref": "#/components/schemas/SideChange" },
+          "proposal": { "$ref": "#/components/schemas/SideChange" },
+          "values": { "$ref": "#/components/schemas/PartValues", "description": "part が名前かパックのときの 3 つの値 (ほかは省く)" }
+        }
+      },
+      "RebasedParts": {
+        "type": "object",
+        "required": ["base", "latest", "parts"],
+        "properties": {
+          "base": { "type": "integer", "description": "付け替える前の元の改訂" },
+          "latest": { "type": "integer", "description": "付け替えた先の改訂" },
+          "parts": { "type": "array", "items": { "$ref": "#/components/schemas/PartSides" } }
+        }
+      },
+      "ProposalChangedDetails": {
+        "type": "object",
+        "description": "409 proposal_changed: 候補の番号と今の版",
+        "required": ["number", "version"],
+        "properties": { "number": { "type": "integer" }, "version": { "type": "integer" } }
+      },
+      "ProposalClosedDetails": {
+        "type": "object",
+        "description": "409 proposal_closed: 候補の番号と状態",
+        "required": ["number", "state"],
+        "properties": { "number": { "type": "integer" }, "state": { "type": "string", "enum": ["accepted", "rejected"] } }
+      },
+      "ProposalConflictDetails": { "type": "array", "description": "409 proposal_conflict: 最新の改訂と候補の両方が変えた部分の全部", "items": { "$ref": "#/components/schemas/PartConflict" } },
+      "ProposalExistsDetails": {
+        "type": "object",
+        "description": "409 proposal_exists: 同じ中身の別の開いた候補の番号。食い違いのある付け替えなら、食い違った部分も",
+        "required": ["number"],
+        "properties": { "number": { "type": "integer" }, "conflicts": { "$ref": "#/components/schemas/ProposalConflictDetails" } }
       },
       "ChangesetPage": {
         "type": "object",

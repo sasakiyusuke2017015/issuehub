@@ -538,6 +538,9 @@ func (s *Store) GetProposal(ctx context.Context, project string, number int) (Pr
 		if number < 1 || number > math.MaxInt32 {
 			return ProposalDoc{}, noProposal(number)
 		}
+		if betweenReads != nil {
+			betweenReads(strconv.Itoa(number))
+		}
 		out := ProposalDoc{Generation: p.Generation}
 		out.ProposalMeta, err = scanProposal(q.QueryRow(ctx, "SELECT "+proposalColumns+`, p.body, p.check_result FROM tool_proposals p
 			JOIN records r ON r.project = p.project AND r.id = p.tool WHERE p.project = $1 AND p.number = $2`, project, number), &out.Body, &out.Check)

@@ -8,6 +8,6 @@ func SetAfterFrozenCheckForTest(f func(project string)) { afterFrozenCheck = f }
 // 止めるためのもの。nil で外す。試験の外から呼ばない。
 func SetWebhookHookForTest(f func(project string)) { webhookHook = f }
 
-// SetBetweenPinsReadsForTest は、ほかのパッケージの試験 (/pins の読みと書き込みの競り合い) が、文書の読みと行の読みの間に
+// SetBetweenReadsForTest は、ほかのパッケージの試験 (/pins と候補の取得の、読みと書き込みの競り合い) が、1 つ目と 2 つ目の読みの間に
 // 止めるためのもの。nil で外す。試験の外から呼ばない。
-func SetBetweenPinsReadsForTest(f func(id string)) { betweenPinsReads = f }
+func SetBetweenReadsForTest(f func(id string)) { betweenReads = f }

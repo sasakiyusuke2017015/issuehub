@@ -178,11 +178,8 @@ func checkOpFields(op string, body []byte) error {
 	allowed := append([]string{"opId", "baseGeneration", "images"}, store.OpFields[op]...)
 	if !slices.Contains(store.CatalogOps, op) {
 		allowed = append(allowed, "base")
-	} else if path, ok := nullPath(body); ok {
-		if path == "" {
-			path = "要求の本文"
-		}
-		return badRequest("%s に null は使えない (既定にするなら欄を省く)", path)
+	} else if err := refuseNull(body); err != nil {
+		return err
 	}
 	for k := range fields {
 		// 構造体への復号は欄の名前の大文字と小文字を区別しないので、ここも同じに照らす
@@ -191,6 +188,18 @@ func checkOpFields(op string, body []byte) error {
 		}
 	}
 	return nil
+}
+
+// refuseNull は、要求のどこかに null があれば 400 にする (復号は null を欄の省略と同じに読む)。
+func refuseNull(body []byte) error {
+	path, ok := nullPath(body)
+	if !ok {
+		return nil
+	}
+	if path == "" {
+		path = "要求の本文"
+	}
+	return badRequest("%s に null は使えない (既定にするなら欄を省く)", path)
 }
 
 // unpairedSurrogate は JSON の文字列の中で、下位が続かない上位のサロゲートのエスケープ (\uD800〜\uDBFF) か、

@@ -64,7 +64,7 @@ type WriteResult struct {
 	Created    map[string]string `json:"created"`
 	Records    []string          `json:"records"`
 	DryRun     bool              `json:"dryRun"`
-	// Notices は書き込みを止めない知らせ (道具の、宣言して使っていない変数)
+	// Notices は書き込みを止めない知らせ (道具の、宣言して使っていない変数・前からある読めない行・前からある同じ鍵の登録)
 	Notices []string `json:"notices,omitempty"`
 	// Revisions は変えた (作った) 道具と構成の、書き込みの後の改訂。消したものは入らない。値の変わらない操作は、対象の、判定した時点の改訂
 	Revisions map[string]int `json:"revisions,omitempty"`

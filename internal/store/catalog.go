@@ -137,8 +137,8 @@ type RecordPins struct {
 	Pins []Pin `json:"pins"`
 }
 
-// betweenPinsReads は試験が、RecordPins の文書の読みと行の読みの間に止めるためのもの。
-var betweenPinsReads func(id string)
+// betweenReads は試験が、2 つに分けて読む口 (/pins と候補の取得) の、1 つ目と 2 つ目の読みの間に止めるためのもの。
+var betweenReads func(id string)
 
 // GetRecordPins は文書と版の遅れを 1 つのスナップショットで読む。at は道具の前の改訂の本文 (0 なら今の改訂。版の遅れはいつも今のもの)。
 // 構成に at は無い (前の改訂の本文の行と、今の行の遅れが食い違って読める)。
@@ -160,8 +160,8 @@ func (s *Store) GetRecordPins(ctx context.Context, project, id string, at int) (
 		if kit && at != 0 {
 			return out, invalid("invalid", "構成の版の遅れは今の改訂だけ (at を受けない。前の改訂の本文は記録の GET で読む): "+id, nil)
 		}
-		if betweenPinsReads != nil {
-			betweenPinsReads(id)
+		if betweenReads != nil {
+			betweenReads(id)
 		}
 		rows, err := q.Query(ctx, `SELECT k.record_id, k.tool, k.revision, t.current_revision FROM kit_rows k
 			JOIN records t ON t.project = k.project AND t.id = k.tool AND NOT t.deleted
