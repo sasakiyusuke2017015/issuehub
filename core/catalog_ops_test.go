@@ -2,7 +2,6 @@ package core
 
 import (
 	"errors"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -87,20 +86,12 @@ func TestKitOpsMakeSections(t *testing.T) {
 		t.Fatalf("新しい構成 = %+v %v\n%s", k, errs, bare)
 	}
 	for name, text := range map[string]string{
-		"節が無い":        bare,
-		"末尾に改行が無い":    strings.TrimRight(bare, "\n"),
-		"CRLF":        strings.ReplaceAll(bare, "\n", "\r\n"),
-		"見出しだけ":       bare + "\n## 道具\n\n## 値\n",
-		"表の代わりに段落":    bare + "\n## 値\nまだ無い\n\n## 道具\nまだ無い\n",
-		"見出しだけで終わる":   bare + "\n## 道具",
-		"閉じていないフェンス":  bare + "\n```\n## 道具\n\n",
-		"フェンスの頭で終わる":  bare + "\n前置き。\n\n~~~",
-		"ヘッダ表がフェンスの中": strings.Replace(bare, "\n\n", "\n\n```\n", 1),
-		// 改行の無い最後の行が CR で終わると、後ろに LF を足したときに初めてフェンスの行と読まれる
-		"CR で終わるフェンスの終わり":           bare + "\n```\n中\n```\r",
-		"CR で終わるフェンスの頭":             bare + "\n```\r",
-		"CRLF の本文の、CR で終わるフェンスの終わり": strings.ReplaceAll(bare, "\n", "\r\n") + "\r\n```\r\n中\r\n```\r",
-		"CRLF の本文の、CR で終わるフェンスの頭":   strings.ReplaceAll(bare, "\n", "\r\n") + "\r\n```\r",
+		"節が無い":      bare,
+		"末尾に改行が無い":  strings.TrimRight(bare, "\n"),
+		"CRLF":      strings.ReplaceAll(bare, "\n", "\r\n"),
+		"見出しだけ":     bare + "\n## 道具\n\n## 値\n",
+		"表の代わりに段落":  bare + "\n## 値\nまだ無い\n\n## 道具\nまだ無い\n",
+		"見出しだけで終わる": bare + "\n## 道具",
 	} {
 		out, err := AddKitRow(text, "T-0001", 1, "2026-12-23")
 		if err == nil {
@@ -123,10 +114,6 @@ func TestKitOpsMakeSections(t *testing.T) {
 			t.Errorf("入れ先 %q = %v", target, err)
 		}
 	}
-	// 閉じていないフェンスで終わる本文は、フェンスを閉じてから足す
-	if out, err := AddKitRow(bare+"\n~~~~ x\n中\n", "T-0001", 1, "2026-12-23"); err != nil || out != bare+"\n~~~~ x\n中\n~~~~\n\n## 道具\n\n| 道具 | 改訂 | 入れた日 | 備考 |\n|---|---|---|---|\n| T-0001 | 1 | 2026-12-23 |  |\n" {
-		t.Errorf("閉じていないフェンス = %v\n%s", err, out)
-	}
 	// 表の見出しが違う・足した行が書いたとおりに読めないときは書き換えない
 	if out, err := AddKitRow(bare+"\n## 道具\n\n| 道具 | 版 |\n|---|---|\n", "T-0001", 1, "2026-12-23"); !errors.As(err, &oe) {
 		t.Errorf("見出しが違う = %v\n%s", err, out)
@@ -136,56 +123,150 @@ func TestKitOpsMakeSections(t *testing.T) {
 	}
 }
 
-// 閉じていないフェンスで終わる構成に節を足しても、元の本文は末尾の空白の行までそのまま残り、フェンスの中の行は中のまま。
-func TestKitOpsKeepUnclosedFence(t *testing.T) {
+// 閉じていないフェンスで終わる構成には節を足さず、閉じてから行うことを伝えて断る。改行の無い最後の行が CR で終わり、後ろに行を
+// 足すとフェンスの開く行か閉じる行と読まれる本文も断る。フェンスを閉じれば足せる。
+func TestKitOpsRefuseUnclosedFence(t *testing.T) {
 	bare, err := NewKitText("K-0001", "issuehub")
 	if err != nil {
 		t.Fatal(err)
 	}
-	add := func(text string) (string, error) { return AddKitRow(text, "T-0001", 1, "2026-12-23") }
-	value := func(text string) (string, error) { return SetKitValue(text, "ROOT", "x") }
-	ops := map[string][]func(string) (string, error){"kit-add": {add}, "kit-value": {value}, "kit-add と kit-value": {add, value}, "kit-value と kit-add": {value, add}}
-	for _, head := range []string{bare + "\n~~~text\n控え", strings.ReplaceAll(bare+"\n~~~text\n控え", "\n", "\r\n"), bare + "\r\n```\r\n控え", bare + "\n~~~text"} {
-		for _, tail := range []string{"", "\n", "\n\n\n", "\n \t\n", "\n\u00a0\n", "\n\u00a0", "\n\u00a0\n\n", "\r", "\n\r", "\r\n\r\n", "\n\r\n \n\u00a0\r\n", "\r\n\n\u3000\r"} {
-			text := head + tail
-			for name, steps := range ops {
-				out, err := text, error(nil)
-				for _, op := range steps {
-					if err == nil {
-						out, err = op(out)
-					}
-				}
-				if err != nil || !strings.HasPrefix(out, text) {
-					t.Errorf("%s: %q = %v\n%q", name, text, err, out)
-					continue
-				}
-				// 元の本文に改行を付けて読んだ行が、足した後も同じ並びでフェンスの中にあり、次の行で閉じる
-				was := strings.Count(text, "\n") + 1
-				if strings.HasSuffix(text, "\n") {
-					was--
-				}
-				marks := computeFenceMarks(newLineDoc(out).lines)
-				open := slices.Index(marks, FenceOpen)
-				for i := open + 1; i < was; i++ {
-					if marks[i] != FenceInside {
-						t.Errorf("%s: %q の %d 行目がフェンスの外に出た:\n%q", name, text, i+1, out)
-					}
-				}
-				if marks[was] != FenceClose || slices.Contains(marks[was+1:], FenceOpen) {
-					t.Errorf("%s: %q の後ろでフェンスを閉じていない:\n%q", name, text, out)
-				}
-				if k, errs := ParseKit("K-0001", out); len(errs) != 1 || len(k.Rows)+len(k.Values) != len(steps) {
-					t.Errorf("%s: %q = %+v %v", name, text, k, errs)
-				}
+	ops := map[string]func(string) (string, error){
+		"kit-add":   func(text string) (string, error) { return AddKitRow(text, "T-0001", 1, "2026-12-23") },
+		"kit-value": func(text string) (string, error) { return SetKitValue(text, "ROOT", "x") },
+	}
+	refuse := func(text string) {
+		t.Helper()
+		for name, op := range ops {
+			var oe *OpError
+			if out, err := op(text); !errors.As(err, &oe) || !strings.Contains(oe.Error(), "フェンスが閉じていないので、閉じてから行う") || out != "" {
+				t.Errorf("%s: %q = %v\n%q", name, text, err, out)
 			}
 		}
 	}
-	// フェンスが閉じている本文は、末尾の空白の行の手前に足す
-	table := "\n## 道具\n\n| 道具 | 改訂 | 入れた日 | 備考 |\n|---|---|---|---|\n| T-0001 | 1 | 2026-12-23 |  |\n"
-	for _, tail := range []string{"", "\n", "\n \n\u00a0\n", "\u00a0"} {
-		text := bare + "\n~~~text\n控え\n~~~\n"
-		if out, err := add(text + tail); err != nil || out != text+table+tail {
-			t.Errorf("閉じたフェンスと %q = %v\n%q", tail, err, out)
+	for _, body := range []string{"\n~~~text\n控え", "\n~~~text", "\n~~~text\n控え\n~~", "\n~~~~\n控え\n~~~", "\n~~~text\n控え\n```", "\n```\n中\n```\n\n```\n控え", "\n```\n## 道具\n"} {
+		for _, tail := range []string{"", "\n", "\n\n\n", "\n \t\n", "\n\u00a0\n", "\n\u00a0", "\n\u00a0\n\n", "\r", "\n\r", "\r\n\r\n", "\n\r\n \n\u00a0\r\n", "\r\n\n\u3000\r"} {
+			refuse(bare + body + tail)
+			// CRLF の本文では後ろに付く改行も CRLF なので、CR で終わる開く行は行を足した後もフェンスでない (TestKitOpsBesideOpenFence)
+			if body+tail != "\n~~~text\r" {
+				refuse(strings.ReplaceAll(bare+body, "\n", "\r\n") + tail)
+			}
+		}
+	}
+	for _, text := range []string{
+		bare + "\n~~~text\n控え\n~~~\r",
+		bare + "\n~~~text\n控え\n~~~\r\r",
+		bare + "\n```\n中\n  ````` \r",
+		strings.ReplaceAll(bare+"\n```\n中\n```", "\n", "\r\n") + "\r",
+		bare + "\n前置き。\n\n~~~",
+		bare + "\n~~~\r",
+		strings.Replace(bare, "\n\n", "\n\n```\n", 1),
+	} {
+		refuse(text)
+	}
+	for _, text := range []string{bare + "\n~~~text\n控え\n\u00a0\n~~~\n", bare + "\n~~~text\n控え\n~~~"} {
+		for name, op := range ops {
+			if out, err := op(text); err != nil || !strings.HasPrefix(out, text) {
+				t.Errorf("%s: %q = %v\n%q", name, text, err, out)
+			}
+		}
+	}
+}
+
+// 閉じていないフェンスや、フェンスと関係のない CR で終わる構成でも、元の行の読みが変わらない操作は通り、指定の行だけを変える。
+func TestKitOpsBesideOpenFence(t *testing.T) {
+	const value, tool = "| ROOT | a \\| b |\n", "| T-0001 | 1 | 2026-12-01 | 理由 \\| x |\n"
+	const last, blank = "| T-0002 | 3 | 2026-12-02 |  |\n", "| EMPTY |  |\n"
+	ops := []struct {
+		name      string
+		op        func(string) (string, error)
+		was, want string
+	}{
+		{"kit-add", func(s string) (string, error) { return AddKitRow(s, "T-0003", 2, "2026-12-23") }, last, last + "| T-0003 | 2 | 2026-12-23 |  |\n"},
+		{"kit-pin", func(s string) (string, error) { return PinKitRow(s, "T-0001", 5) }, tool, strings.Replace(tool, "| 1 |", "| 5 |", 1)},
+		{"kit-remove", func(s string) (string, error) { return RemoveKitRow(s, "T-0001") }, tool, ""},
+		{"kit-value", func(s string) (string, error) { return SetKitValue(s, "ROOT", "c") }, value, "| ROOT | c |\n"},
+		{"kit-value で足す", func(s string) (string, error) { return SetKitValue(s, "NEW", "x") }, blank, blank + "| NEW | x |\n"},
+	}
+	tails := []string{"\n~~~text\n控え", "\n~~~text\n控え\n\u00a0\n\n", "\n~~~text\n控え\n~~~\r", "\n~~~\r", "\n~~~text\n控え\n~~~\n", "\n控え\r", "\n\r"}
+	for _, tail := range tails {
+		for _, c := range ops {
+			text := opsKit + tail
+			if out, err := c.op(text); err != nil || out != strings.Replace(text, c.was, c.want, 1) || out == text {
+				t.Errorf("%s: %q で終わる構成 = %v\n%q", c.name, tail, err, out)
+			}
+		}
+	}
+
+	// 節は `## 道具` の前に足すので、その後ろが閉じていなくても足せる
+	bare, err := NewKitText("K-0001", "issuehub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	values := "## 値\n\n| 名前 | 値 |\n|---|---|\n| ROOT | x |\n"
+	table := "| 道具 | 改訂 | 入れた日 | 備考 |\n|---|---|---|---|\n| T-0001 | 1 | 2026-12-23 |  |"
+	for _, tail := range tails {
+		if out, err := SetKitValue(bare+"\n## 道具\n"+tail, "ROOT", "x"); err != nil || out != bare+"\n"+values+"\n## 道具\n"+tail {
+			t.Errorf("%q で終わる構成に値の節 = %v\n%q", tail, err, out)
+		}
+		if out, err := AddKitRow(bare+"\n## 道具\n"+tail, "T-0001", 1, "2026-12-23"); err != nil || out != bare+"\n## 道具\n\n"+table+"\n"+tail {
+			t.Errorf("%q で終わる構成の、表の無い節に表 = %v\n%q", tail, err, out)
+		}
+	}
+	// 節の無い構成は、フェンスが閉じていれば最後の空白でない行の後ろに足す。末尾の改行の無い行には改行が付く
+	for _, c := range []struct{ body, blank, want string }{
+		{"\n~~~text\n控え\n~~~\n", "", "\n## 道具\n\n" + table + "\n"},
+		{"\n~~~text\n控え\n~~~\n", "\n", "\n## 道具\n\n" + table + "\n\n"},
+		{"\n~~~text\n控え\n~~~\n", "\n \n\u00a0\n", "\n## 道具\n\n" + table + "\n\n \n\u00a0\n"},
+		{"\n~~~text\n控え\n~~~\n", "\u00a0", "\n## 道具\n\n" + table + "\n\u00a0"},
+		{"\n~~~text\n控え\n~~~\n", "\r", "\n## 道具\n\n" + table + "\n\r"},
+		{"\n~~~text\n控え\n~~~", "", "\n\n## 道具\n\n" + table},
+		{"\n~~~text\n控え\n~~~\n後\r", "", "\n\n## 道具\n\n" + table},
+		{"\n控え\r", "", "\n\n## 道具\n\n" + table},
+		{"\n~~\r", "", "\n\n## 道具\n\n" + table},
+	} {
+		if out, err := AddKitRow(bare+c.body+c.blank, "T-0001", 1, "2026-12-23"); err != nil || out != bare+c.body+c.want {
+			t.Errorf("%q で終わる構成に節 = %v\n%q", c.body+c.blank, err, out)
+		}
+	}
+	crlf := func(s string) string { return strings.ReplaceAll(s, "\n", "\r\n") }
+	for _, tail := range []string{"\n控え", "\n~~~text", "\n```"} {
+		text := crlf(bare+tail) + "\r"
+		if out, err := AddKitRow(text, "T-0001", 1, "2026-12-23"); err != nil || out != text+crlf("\n\n## 道具\n\n"+table) {
+			t.Errorf("CRLF の本文が %q と CR で終わる構成に節 = %v\n%q", tail, err, out)
+		}
+	}
+}
+
+// 書き換えの後の照合は、ほかの行の中身・順・改行・フェンスの印のどれが変わっても見つけ、最後の行の改行の有無は問わない。
+func TestKeepsOtherLines(t *testing.T) {
+	read := func(text string) *catalogDoc { return readCatalogDoc("", text, kitHeader, kitSections) }
+	const was = "a\n~~~\nb\r\nc\n~~~\nd"
+	for _, c := range []struct {
+		name, was, now string
+		from, to       int
+		want           bool
+	}{
+		{"同じ本文", was, was, 0, 0, true},
+		{"行を足す", was, "a\nx\ny\n~~~\nb\r\nc\n~~~\nd", 1, 1, true},
+		{"行を変える", was, "x\n~~~\nb\r\nc\n~~~\nd", 0, 1, true},
+		{"行を外す", was, "~~~\nb\r\nc\n~~~\nd", 0, 1, true},
+		{"後ろに足す", was, was + "\nx", 6, 6, true},
+		{"後ろに CRLF で足す", was, was + "\r\nx", 6, 6, true},
+		{"最後の行を外す", was, "a\n~~~\nb\r\nc\n~~~", 5, 6, true},
+		{"CR で終わる行の後ろに足す", "a\r", "a\r\nx", 1, 1, true},
+		{"中身が違う", was, "a\n~~~\nb \r\nc\n~~~\nd", 0, 0, false},
+		{"改行が違う", was, "a\n~~~\nb\nc\n~~~\nd", 0, 0, false},
+		{"順が違う", was, "a\n~~~\nc\nb\r\n~~~\nd", 0, 0, false},
+		{"足した所の後ろの行が無い", was, "a\nx\n~~~\nb\r\nc\n~~~", 1, 1, false},
+		{"行が減る", was, "a", 6, 6, false},
+		{"最後の行の CR が無い", "a\r", "a\nx", 1, 1, false},
+		{"最後の行に CR が増える", "a", "a\r\r\nx", 1, 1, false},
+		{"足した行がフェンスを開く", was, "a\n~~~\n~~~\nb\r\nc\n~~~\nd", 1, 1, false},
+		{"最後の行が閉じる行に変わる", "~~~\na\n~~~\r", "~~~\na\n~~~\r\nx", 3, 3, false},
+		{"最後の行が開く行に変わる", "a\n~~~\r", "a\n~~~\r\nx", 2, 2, false},
+	} {
+		if got := keepsOtherLines(read(c.was), read(c.now), c.from, c.to); got != c.want {
+			t.Errorf("%s = %v", c.name, got)
 		}
 	}
 }

@@ -132,14 +132,14 @@ func SetKitValue(text, name, value string) (string, error) {
 
 // editCatalogRow は構成の節の表の、1 列目が key の行を書き換える。edit は今のセル (無ければ nil) から新しいセルを返す (nil なら行を外す)。
 // 見出しよりセルの少ない行は、足りないセルを空として edit に渡し、書くときは空のままのセルを足さない。
-// 節か表が無ければ作る。書いた後に読み直し、書いたとおりに読めなければ変えずに誤りにする。
+// 節か表が無ければ作る。書いた後に読み直し、書いたとおりに読めないか、ほかの行の読みが変わるなら、変えずに誤りにする。
 func editCatalogRow(text, section string, head []string, key string, edit func(old []string) ([]string, error)) (string, error) {
 	read := func(text string) (*catalogDoc, []int, []string, error) {
 		d := readCatalogDoc("", text, kitHeader, kitSections)
 		d.errs = nil
 		at, ok := d.rowLines(section, head)
 		if !ok {
-			return nil, nil, nil, &OpError{strings.Join(d.errs, "・")}
+			return d, nil, nil, &OpError{strings.Join(d.errs, "・")}
 		}
 		var cells []string
 		at = slices.DeleteFunc(slices.Clone(at), func(i int) bool { return cellAt(splitTableRow(d.lines[i]), 0) != key })
@@ -163,9 +163,11 @@ func editCatalogRow(text, section string, head []string, key string, edit func(o
 		return "", err
 	}
 	out := newLineDoc(text)
+	var from, to int // 書き換える元の行の範囲 (足すときは空)
 	switch {
 	case want == nil:
-		out.remove(at[0], at[0]+1)
+		from, to = at[0], at[0]+1
+		out.remove(from, to)
 	case old != nil:
 		if slices.Equal(old, want) {
 			return text, nil
@@ -174,64 +176,81 @@ func editCatalogRow(text, section string, head []string, key string, edit func(o
 		for n := len(splitTableRow(d.lines[at[0]])); len(cells) > n && cells[len(cells)-1] == ""; {
 			cells = cells[:len(cells)-1]
 		}
-		out.lines[at[0]] = tableRow(cells)
+		from, to = at[0], at[0]+1
+		out.lines[from] = tableRow(cells)
 	default:
-		insertCatalogRow(out, d, section, head, tableRow(want))
+		from = insertCatalogRow(out, d, section, head, tableRow(want))
+		to = from
 	}
 	next := out.String()
-	if _, _, got, err := read(next); err != nil || !slices.Equal(got, want) {
-		return "", &OpError{fmt.Sprintf("## %s の表に %s を書けない (本文の形を直してから行う)", section, key)}
+	now, _, got, err := read(next)
+	if err != nil || !slices.Equal(got, want) || !keepsOtherLines(d, now, from, to) {
+		how := "本文の形を直してから行う"
+		if d.endsInFence() || now.endsInFence() {
+			how = "本文のフェンスが閉じていないので、閉じてから行う"
+		}
+		return "", &OpError{fmt.Sprintf("## %s の表に %s を書けない (%s)", section, key, how)}
 	}
 	return next, nil
 }
 
-// insertCatalogRow は節の表の最後に行を足す。表が無ければ節の頭に、節が無ければ `## 道具` の前に作る。`## 道具` も無ければ、
-// 本文の最後の空白でない行の後ろに作る。本文が閉じていないフェンスで終わっていれば、空白の行も含めた本文の後ろで閉じてから作る。
-func insertCatalogRow(out *lineDoc, d *catalogDoc, section string, head []string, row string) {
+// keepsOtherLines は、was の [from, to) の行を書き換えた now が、ほかの行を同じ順とバイト列で持ち、フェンスの印も同じか。
+// 改行の有無だけの違いは見ない (改行が無いのは本文の最後の行だけで、後ろに行を足すと付き、最後の行を外すと手前の行から落ちる)。
+func keepsOtherLines(was, now *catalogDoc, from, to int) bool {
+	shift := len(now.lines) - len(was.lines)
+	if shift < from-to {
+		return false
+	}
+	for i := range was.lines {
+		j := i
+		if i >= to {
+			j += shift
+		} else if i >= from {
+			continue
+		}
+		a, b := was.lines[i]+was.ends[i], now.lines[j]+now.ends[j]
+		if len(a) > len(b) {
+			a, b = b, a
+		}
+		rest, ok := strings.CutPrefix(b, a)
+		if !ok || rest != "" && rest != "\n" && rest != "\r\n" || was.marks[i] != now.marks[j] {
+			return false
+		}
+	}
+	return true
+}
+
+// endsInFence は、本文が閉じていないフェンスで終わっているか。
+func (d *catalogDoc) endsInFence() bool {
+	last := d.marks[len(d.marks)-1]
+	return last == FenceOpen || last == FenceInside
+}
+
+// insertCatalogRow は節の表の最後に行を足し、足した所 (元の行の添字) を返す。表が無ければ節の頭に、節が無ければ `## 道具` の
+// 前 (`## 道具` も無ければ、本文の最後の空白でない行の後ろ) に作る。
+func insertCatalogRow(out *lineDoc, d *catalogDoc, section string, head []string, row string) int {
 	table := []string{tableRow(head), "|" + strings.Repeat("---|", len(head)), row}
 	if s := d.section(section); s != nil {
 		if first, end := d.table(s); first >= 0 {
 			out.insert(end, row)
-			return
+			return end
 		}
 		add := append([]string{""}, table...)
 		if s.start < s.end && jsTrim(d.lines[s.start]) != "" {
 			add = append(add, "")
 		}
 		out.insert(s.start, add...)
-		return
+		return s.start
 	}
 	block := append([]string{"## " + section, ""}, table...)
 	if next := d.section("道具"); next != nil {
 		out.insert(next.start-1, append(block, "")...)
-		return
+		return next.start - 1
 	}
 	at := len(out.lines)
-	if run := unclosedFence(out); run != "" {
-		if out.lines[at-1] == "" {
-			at-- // 本文の最後の改行の後ろ
-		}
-		out.insert(at, append([]string{run, ""}, block...)...)
-		return
-	}
 	for at > 0 && jsTrim(out.lines[at-1]) == "" {
 		at--
 	}
 	out.insert(at, append([]string{""}, block...)...)
-}
-
-// unclosedFence は、本文が閉じていないフェンスで終わっていればその記号 (閉じていれば空)。後ろに行を足した形で見る
-// (CR で終わる改行の無い最後の行は、LF を足すとフェンスの行と読まれうる)。
-func unclosedFence(d *lineDoc) string {
-	lines := newLineDoc(d.String() + d.firstEnd()).lines
-	marks := computeFenceMarks(lines)
-	at := len(lines) - 1
-	if marks[at] == FenceNone {
-		return ""
-	}
-	for marks[at] != FenceOpen {
-		at--
-	}
-	run, _, _ := fenceLine(lines[at])
-	return run
+	return at
 }

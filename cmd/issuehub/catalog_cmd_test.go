@@ -185,8 +185,13 @@ func TestCatalogCommands(t *testing.T) {
 	refused(t, tc, "generation_required", "kits", "add", "K-0001", "T-0003", "1")
 	refused(t, tc, "422 invalid", "tools", "state", "T-0001", "試用", "--generation", gen)
 	refused(t, tc, "422 invalid", "tools", "scope", "T-0001", "プロジェクト限定: ai_edu", "--generation", gen)
+	refused(t, tc, "422 invalid", "tools", "delete", "T-0001", "--generation", gen)
 	refused(t, tc, "409 tool_changed", "tools", "state", "T-0001", "試用", "--revision", "1", "--generation", gen)
 	refused(t, tc, "409 tool_changed", "tools", "scope", "T-0001", "プロジェクト限定: ai_edu", "--revision", "1", "--generation", gen)
+	refused(t, tc, "409 tool_changed", "tools", "delete", "T-0001", "--revision", "1", "--generation", gen)
+	for _, want := range []string{"422 check_failed", "構成 K-0001 が入れている道具は消さない", "構成に無い道具を入れている: T-0001"} {
+		refused(t, tc, want, "tools", "delete", "T-0001", "--revision", "2", "--generation", gen)
+	}
 	for _, args := range [][]string{
 		{"tools", "state", "T-0001", "試用", "--revision", "2"},
 		{"tools", "scope", "T-0001", "プロジェクト限定: ai_edu", "--revision", "2"},

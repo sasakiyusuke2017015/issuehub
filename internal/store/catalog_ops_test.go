@@ -451,16 +451,40 @@ func TestAdoptedToolExtraCells(t *testing.T) {
 	}
 }
 
-// 閉じていないフェンスで終わる構成 (作成の検査は通る) にも、元の本文を末尾の空白の行まで残して、節を足して道具と値を入れられる。
+// 閉じていないフェンスで終わる構成は作れるが、節を足す操作は 422 で断り、本文・改訂・版を変えない。フェンスを閉じればやり直せる。
 func TestKitOpsUnclosedFence(t *testing.T) {
 	s, who := toolsStore(t)
 	a := create(t, s, who, "tool", tdoc{name: "a"}.String())
-	kit := create(t, s, who, "kit", "# {{id}}: issuehub\n\n| 項目 | 値 |\n|---|---|\n| 入れ先 | issuehub |\n\n```\n控え\n\u00a0\n\n")
-	before := bodyOf(t, s, kit)
-	opOK(t, s, who, kit, "kit-add", OpInput{Tool: a})
-	opOK(t, s, who, kit, "kit-value", OpInput{Name: "ROOT", Value: str("x")})
-	k, errs := core.ParseKit(kit, bodyOf(t, s, kit))
-	if len(errs) > 0 || len(k.Rows) != 1 || k.Rows[0].Tool != a || !slices.Equal(k.Values, []core.KitValue{{Name: "ROOT", Value: "x"}}) || !strings.HasPrefix(bodyOf(t, s, kit), before) {
-		t.Errorf("構成 = %+v %v\n%s", k, errs, bodyOf(t, s, kit))
+	for i, tail := range []string{"```\n控え", "```\n控え\n\u00a0\n", "~~~text\n控え\n~~~\r", "~~~\r"} {
+		kit := create(t, s, who, "kit", fmt.Sprintf("# {{id}}: kit-%d\n\n| 項目 | 値 |\n|---|---|\n| 入れ先 | kit-%d |\n\n%s", i, i, tail))
+		if !strings.HasSuffix(bodyOf(t, s, kit), tail) {
+			t.Fatalf("%q で終わる構成の本文 = %q", tail, bodyOf(t, s, kit))
+		}
+		ops := map[string]OpInput{"kit-add": {Tool: a}, "kit-value": {Name: "ROOT", Value: str("x")}}
+		before := docsOf(t, s, a, kit)
+		unchanged(t, s, core.CatalogProject, func() {
+			for op, in := range ops {
+				_, err := s.Op(ctx, core.CatalogProject, kit, op, meta(who), in)
+				wantCode(t, fmt.Sprintf("%s: %q", op, tail), err, 422, "invalid")
+				if err != nil && !strings.Contains(err.Error(), "フェンスが閉じていないので、閉じてから行う") {
+					t.Errorf("%s: %q の断り = %v", op, tail, err)
+				}
+			}
+		})
+		if after := docsOf(t, s, a, kit); after != before {
+			t.Errorf("%q で終わる構成が、断った操作で変わった:\n%q\n前:\n%q", tail, after, before)
+		}
+		base, gen := readBase(t, s)
+		closed := strings.Replace(bodyOf(t, s, kit), tail, "```\n控え\n```\n", 1)
+		if _, err := update(s, who, kit, closed, base, gen); err != nil {
+			t.Fatal(err)
+		}
+		for op, in := range ops {
+			opOK(t, s, who, kit, op, in)
+		}
+		k, errs := core.ParseKit(kit, bodyOf(t, s, kit))
+		if len(errs) > 0 || len(k.Rows) != 1 || k.Rows[0].Tool != a || !slices.Equal(k.Values, []core.KitValue{{Name: "ROOT", Value: "x"}}) {
+			t.Errorf("フェンスを閉じた構成 = %+v %v\n%s", k, errs, bodyOf(t, s, kit))
+		}
 	}
 }
