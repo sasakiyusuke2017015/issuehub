@@ -125,3 +125,12 @@
 - 既起票の Gitea の組織名と余りのセル内の空白の試験は、既存の起票を参照。 [I-new-catalog-pr1b-review-nice](../issues/I-new-catalog-pr1b-review-nice.md)
 
 verdict: NEEDS WORK
+
+## 対応
+
+- 2026-12-24 実装者（Claude Code）: 3 件とも正しいので直した（cef0f056）。Plan の設計・実装計画・検証の本文と、`migrations/0005_principals.sql` は変えていない
+- B1: 節を足す所を決める前に、末尾の空白の行を飛ばしていた。本文がフェンスの中で終わるかを先に見て、中で終わるなら、末尾の空白の行も含めた本文の全部の後ろでフェンスを閉じ、その後ろに節を足す（`core/catalog_ops.go` の `insertCatalogRow`・`unclosedFence`）。フェンスが閉じている本文は、今までどおり末尾の空白の行の手前に足す
+  - 試験: `TestKitOpsKeepUnclosedFence`（core）。末尾が空行・空白だけの行・U+00A0 の行・改行なし・CR・CRLF の混在の 12 通りを、LF・CRLF・混在の本文と、フェンスの頭で終わる本文に付け、`kit-add`・`kit-value`・両方を順に流して、足した後の本文が元の本文のバイト列で始まり、元のフェンスの中の行が中のままで、その次の行で閉じることを見る。`TestKitOpsUnclosedFence`（store）の本文も、空白の行で終わる形にした。どちらも、直す前（f62ac5bb）の実装で落ちる
+  - 前の版との比べ: 作成の検査を通る乱数の構成 8.5 万件に、節と行を足す・値を変える・固定を変える・外す操作を流した（使い捨ての試験）。フェンスが閉じている本文の結果は、下の N1 の違いのほかは 1 バイトも変わらない。開いたままの本文は、足した後の本文が元の本文で始まる
+- N1: 照合のために足した空のセルを、書くときには足さない（`editCatalogRow`）。`TestKitOpsKeepShortRows`（core）で、短い行への `kit-pin` と `kit-value` が、変えるセルのほかの列数と値を保つことを見る
+- N2: `TestCatalogCommands` の断りの表に、`tools scope` の改訂の省略（422 `invalid`）と古い改訂（409 `tool_changed`）、明示した違う世代（409 `generation_mismatch`）を送る 5 つの操作（`tools state`・`tools scope`・`tools delete`・`kits pin`・改訂を付けた `kits add`）を足した。断った後に、版の一覧と、道具と構成の本文・改訂が前と同じことを見る。コマンドは今までも正しく送っていたので、直す前でも通る
