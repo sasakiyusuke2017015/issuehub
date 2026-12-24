@@ -32,3 +32,4 @@ P-0005 は、PR 2a で道具に足す検査（表として読まれない行・�
 ## 対応
 
 - 2026-12-25 実装者（Claude Code）: Codex の計画レビュー 21 回目の指摘を直すときに、3 つとも P-0005 に入れた。1 は「読み取れない文書」の理由（フェンスの行と中の要らない行を消す）と試験で、`~~~` を足して閉じた候補には案内を足さない（読めない行が増えた、という今の理由だけ）。2 は「前からある同じ鍵の登録」の試験、3 は「読めない行」の試験。残るものは無い（作るのは PR 2a）
+- 2026-12-25 実装者（Claude Code）: PR 2a の試験に入れた。1 の理由の文は store の `TestOldOpenFenceInDeps`、2 の「2 行とも別の鍵に変える」と「別の鍵の 2 行を足す」は store の `TestOldSameKeyRegistrations`（中核は `TestToolSameKeyRegistrations`）、3 は中核の `TestToolReadableForms`。残るものは無い

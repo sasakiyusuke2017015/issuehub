@@ -32,3 +32,4 @@
 ## 対応
 
 - 2026-12-25 実装者（Claude Code）: 登録の重なりの検査を直すときに、3 つとも P-0005 に入れた。1 は PR 2a の自動テストの「前からある読めない行」に 4 組と `試用` に外す手順、2 は「読み取れない文書」の理由と試験、3 は「前からある分は断らない」（見出しの直後の仕切り行は数えない・知らせは、できた文書から出す）。残るものは無い（作るのは PR 2a）
+- 2026-12-25 実装者（Claude Code）: PR 2a の試験に入れた。1 の 4 組は store の `TestOldUnreadRowsPerLine`（中核は `TestToolUnreadRowsCount`）、`試用` に外してから増やす全文の更新は `TestOldUnreadRows`、2 は `TestOldOpenFenceInDeps`。3 の見出しの直後の仕切り行は中核の `TestToolReadableForms`、知らせをできた文書から出すことは `TestOldUnreadRowsPerLine` で見る。残るものは無い
