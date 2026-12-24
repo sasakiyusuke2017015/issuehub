@@ -165,7 +165,16 @@ func TestCatalogCommands(t *testing.T) {
 	if r := mustRun(t, tc, "kits", "new", "wanonwan"); r.stdout != "K-0002\n" {
 		t.Errorf("kits new = %+v", r)
 	}
-	before := mustRun(t, tc, "changesets", "list", core.CatalogProject).stdout
+	// view は版の一覧と、断るコマンドが指す道具と構成の本文・改訂・世代
+	view := func() string {
+		out := mustRun(t, tc, "changesets", "list", core.CatalogProject).stdout
+		for _, args := range [][]string{{"tools", "get", "T-0001"}, {"tools", "get", "T-0003"}, {"kits", "get", "K-0001"}} {
+			r := mustRun(t, tc, args...)
+			out += r.stdout + r.stderr
+		}
+		return out
+	}
+	before := view()
 	refused(t, tc, "--slug <slug> を付ける", "kits", "new", "ai_edu")
 	refused(t, tc, "K-0001", "kits", "new", "issuehub")
 	refused(t, tc, "check_failed", "kits", "new", "issuehub", "--slug", "other")
@@ -175,7 +184,18 @@ func TestCatalogCommands(t *testing.T) {
 	refused(t, tc, "generation_required", "kits", "pin", "K-0001", "T-0001", "1")
 	refused(t, tc, "generation_required", "kits", "add", "K-0001", "T-0003", "1")
 	refused(t, tc, "422 invalid", "tools", "state", "T-0001", "試用", "--generation", gen)
-	refused(t, tc, "tool_changed", "tools", "state", "T-0001", "試用", "--revision", "1", "--generation", gen)
+	refused(t, tc, "422 invalid", "tools", "scope", "T-0001", "プロジェクト限定: ai_edu", "--generation", gen)
+	refused(t, tc, "409 tool_changed", "tools", "state", "T-0001", "試用", "--revision", "1", "--generation", gen)
+	refused(t, tc, "409 tool_changed", "tools", "scope", "T-0001", "プロジェクト限定: ai_edu", "--revision", "1", "--generation", gen)
+	for _, args := range [][]string{
+		{"tools", "state", "T-0001", "試用", "--revision", "2"},
+		{"tools", "scope", "T-0001", "プロジェクト限定: ai_edu", "--revision", "2"},
+		{"tools", "delete", "T-0001", "--revision", "2"},
+		{"kits", "pin", "K-0001", "T-0001", "1"},
+		{"kits", "add", "K-0001", "T-0003", "1"},
+	} {
+		refused(t, tc, "409 generation_mismatch", append(args, "--generation", "00000000-0000-4000-8000-000000000000")...)
+	}
 	refused(t, tc, "already_in_kit", "kits", "add", "K-0001", "T-0001")
 	refused(t, tc, "human_required", "tools", "state", "T-0001", "採用", "--revision", "2", "--generation", gen)
 	refused(t, tc, "404", "tools", "get", "T-0009")
@@ -184,8 +204,8 @@ func TestCatalogCommands(t *testing.T) {
 	refused(t, tc, "使い方", "kits", "get", "K-0001", "--revision", "1")
 	refused(t, tc, "使い方", "kits", "add", "K-0001", "T-0003", "--as", "github:someone")
 	refused(t, tc, "使い方", "kits", "new", "issuehub", "--as", "github:someone")
-	if after := mustRun(t, tc, "changesets", "list", core.CatalogProject).stdout; after != before {
-		t.Errorf("断ったコマンドで版が進んだ:\n%s", after)
+	if after := view(); after != before {
+		t.Errorf("断ったコマンドで記録か版が変わった:\n%s\n前:\n%s", after, before)
 	}
 	mustRun(t, tc, "kits", "new", core.CatalogProject, "ai_edu", "--slug", "ai-edu")
 

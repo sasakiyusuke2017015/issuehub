@@ -385,6 +385,8 @@ func TestCatalogAdoptedFieldRows(t *testing.T) {
 		"範囲 の余りのセルを消す":      {extra, swap(extra, "issuehub | 余り |  |", "issuehub |")},
 		"範囲 の空の余りのセルを消す":    {extra, swap(extra, "issuehub | 余り |  |", "issuehub | 余り |")},
 		"余りのセルを 範囲 から 状態 へ": {swap(plain, scope, "| 範囲 | プロジェクト限定: issuehub | 余り |\n"), swap(plain, state, "| 状態 | 採用 | 余り |\n")},
+		"余りのセルの中の空白を変える":    {swap(plain, state, "| 状態 | 採用 | 甲 乙 |\n"), swap(plain, state, "| 状態 | 採用 | 甲  乙 |\n")},
+		"余りのセルの中の空白を消す":     {swap(plain, scope, "| 範囲 | プロジェクト限定: issuehub | 甲 乙 |\n"), swap(plain, scope, "| 範囲 | プロジェクト限定: issuehub | 甲乙 |\n")},
 		"状態 の行の改行の種類":       {plain, swap(plain, state, "| 状態 | 採用 |\r\n")},
 		"ほかの行の改行の種類":        {plain, swap(plain, "一言。\n", "一言。\r\n")},
 		"全部の行の改行の種類":        {plain, strings.ReplaceAll(plain, "\n", "\r\n")},

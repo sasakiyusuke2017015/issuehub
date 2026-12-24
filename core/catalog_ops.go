@@ -131,6 +131,7 @@ func SetKitValue(text, name, value string) (string, error) {
 }
 
 // editCatalogRow は構成の節の表の、1 列目が key の行を書き換える。edit は今のセル (無ければ nil) から新しいセルを返す (nil なら行を外す)。
+// 見出しよりセルの少ない行は、足りないセルを空として edit に渡し、書くときは空のままのセルを足さない。
 // 節か表が無ければ作る。書いた後に読み直し、書いたとおりに読めなければ変えずに誤りにする。
 func editCatalogRow(text, section string, head []string, key string, edit func(old []string) ([]string, error)) (string, error) {
 	read := func(text string) (*catalogDoc, []int, []string, error) {
@@ -169,7 +170,11 @@ func editCatalogRow(text, section string, head []string, key string, edit func(o
 		if slices.Equal(old, want) {
 			return text, nil
 		}
-		out.lines[at[0]] = tableRow(want)
+		cells := want
+		for n := len(splitTableRow(d.lines[at[0]])); len(cells) > n && cells[len(cells)-1] == ""; {
+			cells = cells[:len(cells)-1]
+		}
+		out.lines[at[0]] = tableRow(cells)
 	default:
 		insertCatalogRow(out, d, section, head, tableRow(want))
 	}
@@ -180,8 +185,8 @@ func editCatalogRow(text, section string, head []string, key string, edit func(o
 	return next, nil
 }
 
-// insertCatalogRow は節の表の最後に行を足す。表が無ければ節の頭に、節が無ければ `## 道具` の前 (`## 道具` は本文の終わり。
-// 本文が閉じていないフェンスで終わっていれば、閉じてから) に作る。
+// insertCatalogRow は節の表の最後に行を足す。表が無ければ節の頭に、節が無ければ `## 道具` の前に作る。`## 道具` も無ければ、
+// 本文の最後の空白でない行の後ろに作る。本文が閉じていないフェンスで終わっていれば、空白の行も含めた本文の後ろで閉じてから作る。
 func insertCatalogRow(out *lineDoc, d *catalogDoc, section string, head []string, row string) {
 	table := []string{tableRow(head), "|" + strings.Repeat("---|", len(head)), row}
 	if s := d.section(section); s != nil {
@@ -202,20 +207,31 @@ func insertCatalogRow(out *lineDoc, d *catalogDoc, section string, head []string
 		return
 	}
 	at := len(out.lines)
+	if run := unclosedFence(out); run != "" {
+		if out.lines[at-1] == "" {
+			at-- // 本文の最後の改行の後ろ
+		}
+		out.insert(at, append([]string{run, ""}, block...)...)
+		return
+	}
 	for at > 0 && jsTrim(out.lines[at-1]) == "" {
 		at--
 	}
-	// 空行を足して読み直してから、そこが閉じていないフェンスの中かを見る (CR で終わる改行の無い最後の行は、LF を足すと読みが変わる)
-	out.insert(at, "")
-	*out = *newLineDoc(out.String())
-	if marks := computeFenceMarks(out.lines); marks[at] != FenceNone {
-		open := at
-		for marks[open] != FenceOpen {
-			open--
-		}
-		run, _, _ := fenceLine(out.lines[open])
-		out.insert(at, run)
-		at++
+	out.insert(at, append([]string{""}, block...)...)
+}
+
+// unclosedFence は、本文が閉じていないフェンスで終わっていればその記号 (閉じていれば空)。後ろに行を足した形で見る
+// (CR で終わる改行の無い最後の行は、LF を足すとフェンスの行と読まれうる)。
+func unclosedFence(d *lineDoc) string {
+	lines := newLineDoc(d.String() + d.firstEnd()).lines
+	marks := computeFenceMarks(lines)
+	at := len(lines) - 1
+	if marks[at] == FenceNone {
+		return ""
 	}
-	out.insert(at+1, block...)
+	for marks[at] != FenceOpen {
+		at--
+	}
+	run, _, _ := fenceLine(lines[at])
+	return run
 }

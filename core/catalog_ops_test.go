@@ -2,6 +2,7 @@ package core
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -135,6 +136,60 @@ func TestKitOpsMakeSections(t *testing.T) {
 	}
 }
 
+// 閉じていないフェンスで終わる構成に節を足しても、元の本文は末尾の空白の行までそのまま残り、フェンスの中の行は中のまま。
+func TestKitOpsKeepUnclosedFence(t *testing.T) {
+	bare, err := NewKitText("K-0001", "issuehub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	add := func(text string) (string, error) { return AddKitRow(text, "T-0001", 1, "2026-12-23") }
+	value := func(text string) (string, error) { return SetKitValue(text, "ROOT", "x") }
+	ops := map[string][]func(string) (string, error){"kit-add": {add}, "kit-value": {value}, "kit-add と kit-value": {add, value}, "kit-value と kit-add": {value, add}}
+	for _, head := range []string{bare + "\n~~~text\n控え", strings.ReplaceAll(bare+"\n~~~text\n控え", "\n", "\r\n"), bare + "\r\n```\r\n控え", bare + "\n~~~text"} {
+		for _, tail := range []string{"", "\n", "\n\n\n", "\n \t\n", "\n\u00a0\n", "\n\u00a0", "\n\u00a0\n\n", "\r", "\n\r", "\r\n\r\n", "\n\r\n \n\u00a0\r\n", "\r\n\n\u3000\r"} {
+			text := head + tail
+			for name, steps := range ops {
+				out, err := text, error(nil)
+				for _, op := range steps {
+					if err == nil {
+						out, err = op(out)
+					}
+				}
+				if err != nil || !strings.HasPrefix(out, text) {
+					t.Errorf("%s: %q = %v\n%q", name, text, err, out)
+					continue
+				}
+				// 元の本文に改行を付けて読んだ行が、足した後も同じ並びでフェンスの中にあり、次の行で閉じる
+				was := strings.Count(text, "\n") + 1
+				if strings.HasSuffix(text, "\n") {
+					was--
+				}
+				marks := computeFenceMarks(newLineDoc(out).lines)
+				open := slices.Index(marks, FenceOpen)
+				for i := open + 1; i < was; i++ {
+					if marks[i] != FenceInside {
+						t.Errorf("%s: %q の %d 行目がフェンスの外に出た:\n%q", name, text, i+1, out)
+					}
+				}
+				if marks[was] != FenceClose || slices.Contains(marks[was+1:], FenceOpen) {
+					t.Errorf("%s: %q の後ろでフェンスを閉じていない:\n%q", name, text, out)
+				}
+				if k, errs := ParseKit("K-0001", out); len(errs) != 1 || len(k.Rows)+len(k.Values) != len(steps) {
+					t.Errorf("%s: %q = %+v %v", name, text, k, errs)
+				}
+			}
+		}
+	}
+	// フェンスが閉じている本文は、末尾の空白の行の手前に足す
+	table := "\n## 道具\n\n| 道具 | 改訂 | 入れた日 | 備考 |\n|---|---|---|---|\n| T-0001 | 1 | 2026-12-23 |  |\n"
+	for _, tail := range []string{"", "\n", "\n \n\u00a0\n", "\u00a0"} {
+		text := bare + "\n~~~text\n控え\n~~~\n"
+		if out, err := add(text + tail); err != nil || out != text+table+tail {
+			t.Errorf("閉じたフェンスと %q = %v\n%q", tail, err, out)
+		}
+	}
+}
+
 func TestSetToolFields(t *testing.T) {
 	text := "# T-0001: x\n\n| 項目 | 値 |\n|---|---|\n| 種類 | command |\n| 状態 | 候補 |\n| 範囲 | プロジェクト限定: a |\n\n## 説明\n\n| 状態 | 候補 |\n"
 	if got, err := SetToolState(text, ToolAdopted); err != nil || got != strings.Replace(text, "| 状態 | 候補 |", "| 状態 | 採用 |", 1) {
@@ -235,6 +290,34 @@ func TestSetToolFieldsWritesTheReadRow(t *testing.T) {
 		if got, err := SetToolState(text, ToolAdopted); !errors.As(err, &oe) {
 			t.Errorf("%q = %v\n%s", text, err, got)
 		}
+	}
+}
+
+// 見出しよりセルの少ない行は、値を変えてもセルを増やさない。
+func TestKitOpsKeepShortRows(t *testing.T) {
+	for _, c := range []struct{ was, row, want string }{
+		{"| T-0001 | 1 | 2026-12-01 | 理由 \\| x |", "| T-0001 | 1 |", "| T-0001 | 5 |"},
+		{"| T-0001 | 1 | 2026-12-01 | 理由 \\| x |", "| T-0001 | 1 | 2026-12-01 |", "| T-0001 | 5 | 2026-12-01 |"},
+		{"| T-0001 | 1 | 2026-12-01 | 理由 \\| x |", "| T-0001 | 1 |  |", "| T-0001 | 5 |  |"},
+		{"| ROOT | a \\| b |", "| ROOT |", "| ROOT | c |"},
+		{"| ROOT | a \\| b |", "| ROOT | a |", "| ROOT | c |"},
+	} {
+		text := strings.Replace(opsKit, c.was, c.row, 1)
+		op := func(text string) (string, error) { return PinKitRow(text, "T-0001", 5) }
+		if strings.HasPrefix(c.row, "| ROOT") {
+			op = func(text string) (string, error) { return SetKitValue(text, "ROOT", "c") }
+		}
+		if got, err := op(text); err != nil || text == opsKit || got != strings.Replace(text, c.row+"\n", c.want+"\n", 1) {
+			t.Errorf("%s = %v\n%s", c.row, err, got)
+		}
+	}
+	// 値が同じなら、足りないセルがあっても本文は変わらない
+	text := strings.NewReplacer("| T-0001 | 1 | 2026-12-01 | 理由 \\| x |", "| T-0001 | 1 |", "| EMPTY |  |", "| EMPTY |").Replace(opsKit)
+	if got, err := PinKitRow(text, "T-0001", 1); err != nil || got != text {
+		t.Errorf("同じ改訂 = %v\n%s", err, got)
+	}
+	if got, err := SetKitValue(text, "EMPTY", ""); err != nil || got != text {
+		t.Errorf("同じ値 = %v\n%s", err, got)
 	}
 }
 

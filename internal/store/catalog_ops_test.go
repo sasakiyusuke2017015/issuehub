@@ -451,11 +451,11 @@ func TestAdoptedToolExtraCells(t *testing.T) {
 	}
 }
 
-// 閉じていないフェンスで終わる構成 (作成の検査は通る) にも、節を足して道具と値を入れられる。
+// 閉じていないフェンスで終わる構成 (作成の検査は通る) にも、元の本文を末尾の空白の行まで残して、節を足して道具と値を入れられる。
 func TestKitOpsUnclosedFence(t *testing.T) {
 	s, who := toolsStore(t)
 	a := create(t, s, who, "tool", tdoc{name: "a"}.String())
-	kit := create(t, s, who, "kit", "# {{id}}: issuehub\n\n| 項目 | 値 |\n|---|---|\n| 入れ先 | issuehub |\n\n```\n控え\n")
+	kit := create(t, s, who, "kit", "# {{id}}: issuehub\n\n| 項目 | 値 |\n|---|---|\n| 入れ先 | issuehub |\n\n```\n控え\n\u00a0\n\n")
 	before := bodyOf(t, s, kit)
 	opOK(t, s, who, kit, "kit-add", OpInput{Tool: a})
 	opOK(t, s, who, kit, "kit-value", OpInput{Name: "ROOT", Value: str("x")})
