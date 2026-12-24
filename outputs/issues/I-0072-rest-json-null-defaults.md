@@ -35,7 +35,7 @@ PR 3b の差分の外（REST の書き込みの口は PR 3 でマージ済み）
 
 ## 対応
 
-- 2026-12-23 P-0005 の PR 1b（53dee720）: 道具と構成の 7 つの操作（`tool-state`・`tool-scope`・`tool-delete`・`kit-add`・`kit-remove`・`kit-pin`・`kit-value`）は、REST でもどの欄の `null` も 400 にした（Codex のコードレビュー R-new2-agent-catalog-pr1b-code-review の B2。`internal/api/write.go` の `checkOpFields` が `nullPath` を掛ける）。道具と構成の作成の `title` の `null` も 400（`checkCatalogTitle`）
+- 2026-12-23 P-0005 の PR 1b（53dee720）: 道具と構成の 7 つの操作（`tool-state`・`tool-scope`・`tool-delete`・`kit-add`・`kit-remove`・`kit-pin`・`kit-value`）は、REST でもどの欄の `null` も 400 にした（Codex のコードレビュー R-0341 の B2。`internal/api/write.go` の `checkOpFields` が `nullPath` を掛ける）。道具と構成の作成の `title` の `null` も 400（`checkCatalogTitle`）
 - 残りの範囲: P-0001 の 13 の操作・changesets・records（道具と構成の `title` のほか）・notes・issues。前からある口の受け方を変えるので、次を一緒に決める
   - P-0001 の判断ログの「`images` の `null` は欄が無いのと同じに扱う」を変えるか
   - README の「API の本文の `null` は、欄を省いたのと同じに扱う」と、OpenAPI の説明
