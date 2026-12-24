@@ -3,7 +3,6 @@ package core
 import (
 	"encoding/json"
 	"fmt"
-	"reflect"
 	"regexp"
 	"sort"
 	"strconv"
@@ -91,6 +90,8 @@ type Tool struct {
 	Files                                         []ToolFile
 	// UnusedVars は宣言して使っていない変数 (知らせるだけ)
 	UnusedVars []string
+	// unread は `## 変数`・`## 依存`・`## 登録` の、値として読まれない行
+	unread map[string][]string
 	// carried は候補が持ち込む部分 (H1 の名前・パック・説明・変数・依存・登録・ファイル) を比べるための形
 	carried string
 	// fixed は `状態` と `範囲` の値を除いた文書 (`採用` の間に変わらない所)
@@ -144,6 +145,7 @@ type catalogDoc struct {
 	marks    []FenceMark
 	title    string
 	titleOK  bool
+	titleAt  int // H1 の行の添字 (titleOK のとき)
 	header   map[string]string
 	headRows map[int]string // ヘッダ表の行の添字 → 項目 (状態・範囲の値を除いた形を作る)
 	sections []catalogSection
@@ -169,7 +171,7 @@ func readCatalogDoc(id, text string, header, sections []string) *catalogDoc {
 			rest := jsTrim(l[1:])
 			tid, name, ok := strings.Cut(rest, ":")
 			if ok && jsTrim(tid) == id && jsTrim(name) != "" {
-				d.title, d.titleOK = jsTrim(name), true
+				d.title, d.titleOK, d.titleAt = jsTrim(name), true, i
 			}
 			break
 		}
@@ -287,6 +289,99 @@ func (d *catalogDoc) rows(name string, want []string) ([][]string, bool) {
 	return out, ok
 }
 
+// registrationHead は種類 typ の道具の `## 登録` の表の見出し (登録を持たない種類は nil)。
+func registrationHead(typ string) []string {
+	switch typ {
+	case "hook":
+		return hooksHead
+	case "mcp":
+		return mcpHead
+	}
+	return nil
+}
+
+// tableSections は表だけを値として読む節 (読めない行を見る節)。
+var tableSections = []string{"変数", "依存", "登録"}
+
+// tableHead は節の決まった表の見出し (種類 typ の道具が読まない節は nil)。
+func tableHead(section, typ string) []string {
+	switch section {
+	case "変数":
+		return varsHead
+	case "依存":
+		return depsHead
+	case "登録":
+		return registrationHead(typ)
+	}
+	return nil
+}
+
+// unreadIn は tableSections の節ごとの読めない行。
+func (d *catalogDoc) unreadIn(typ string) map[string][]string {
+	out := map[string][]string{}
+	for _, name := range tableSections {
+		if head := tableHead(name, typ); head != nil {
+			out[name] = d.unreadLines(name, head)
+		}
+	}
+	return out
+}
+
+// unreadLines は、節に書いてあるのに値として読まれない行 (前後の空白を除く)。決まった見出しの最初の表と空行のほかの全部と、表の中の、
+// 見出しよりセルの多い行 (後ろの空のセルは数えない) と、見出しの直後のほかの仕切りの行。
+func (d *catalogDoc) unreadLines(name string, want []string) []string {
+	s := d.section(name)
+	if s == nil {
+		return nil
+	}
+	head, end := d.table(s)
+	if head >= 0 && strings.Join(splitTableRow(d.lines[head]), "|") != strings.Join(want, "|") {
+		head = -1
+	}
+	var out []string
+	for i := s.start; i < s.end; i++ {
+		l := jsTrim(d.lines[i])
+		if l == "" {
+			continue
+		}
+		if head >= 0 && head <= i && i < end {
+			separator := isSeparatorRow(d.lines[i])
+			if i == head || separator && i == head+1 || !separator && usedCells(d.lines[i]) <= len(want) {
+				continue
+			}
+		}
+		out = append(out, l)
+	}
+	return out
+}
+
+// usedCells は表の行の、後ろの空のセルを除いたセルの数。
+func usedCells(line string) int {
+	cells := splitTableRow(line)
+	for len(cells) > 0 && cells[len(cells)-1] == "" {
+		cells = cells[:len(cells)-1]
+	}
+	return len(cells)
+}
+
+// grownLines は after の行を、同じ字の行の数が before より増えたもの (grown) と、増えていないもの (kept) に分ける。同じ字は 1 度だけ、after の順。
+func grownLines(before, after []string) (grown, kept []string) {
+	was, now := countOf(before), countOf(after)
+	seen := map[string]bool{}
+	for _, l := range after {
+		if seen[l] {
+			continue
+		}
+		seen[l] = true
+		if now[l] > was[l] {
+			grown = append(grown, l)
+		} else {
+			kept = append(kept, l)
+		}
+	}
+	return grown, kept
+}
+
 // ── 道具 ──
 
 // ParseTool は道具の文書を読み、文書だけで決まる検査 (ヘッダの語彙・節・フェンス・パス・変数・登録) に落ちた所を返す。
@@ -299,6 +394,7 @@ func ParseTool(id, text string) (*Tool, []string) {
 	t.readRegistrations(d)
 	t.readFiles(d)
 	t.checkVarUses(d)
+	t.unread = d.unreadIn(t.Type)
 	t.keepComparable(d)
 	return t, prefixAll(id, d.errs)
 }
@@ -368,7 +464,9 @@ func (t *Tool) readDeps(d *catalogDoc) {
 }
 
 func (t *Tool) readFiles(d *catalogDoc) {
-	t.Files = readToolFiles(d)
+	for _, b := range readToolFiles(d) {
+		t.Files = append(t.Files, b.ToolFile)
+	}
 	for _, f := range t.Files {
 		for _, msg := range pathProblems(f.Path, t.Type) {
 			d.bad("%s", msg)
@@ -496,15 +594,40 @@ func jsonObject(s string) bool {
 	return json.Valid([]byte(s)) && strings.HasPrefix(strings.TrimLeft(s, " \t\r\n"), "{")
 }
 
-// sameJSON はキーの並び・空白・数の書き方によらず同じ JSON の値か。数は丸めずに値で比べる (float64 に読むと
-// 2^53 を超える隣り合う整数が同じになる)。
-func sameJSON(a, b string) bool {
-	x, okA := exactJSON(a)
-	y, okB := exactJSON(b)
-	return okA && okB && reflect.DeepEqual(x, y)
+// registrationKey は登録を見分ける鍵: イベント・matcher・`command`・`args`。`command` と `args` は、キーの並び・空白・数の書き方に
+// よらない JSON の値で比べる (無いキーは、無いどうしだけが同じ)。項目が JSON のオブジェクトでなければ鍵は無い。
+func (h ToolHook) registrationKey() (string, bool) {
+	v, ok := exactJSON(h.Item)
+	item, isObject := v.(map[string]any)
+	if !ok || !isObject {
+		return "", false
+	}
+	key := map[string]any{}
+	for _, k := range []string{"command", "args"} {
+		if v, ok := item[k]; ok {
+			key[k] = v
+		}
+	}
+	text, err := json.Marshal(key)
+	if err != nil {
+		return "", false
+	}
+	return strings.Join([]string{h.Event, h.Matcher, string(text)}, " "), true
 }
 
-// exactJSON は JSON を読み、数を正規の形に置き換えた値を返す (1・1.0・1e0 は同じ値になる)。
+// registrationKeys は登録の行ごとの鍵 (鍵の無い行は除く)。
+func (t *Tool) registrationKeys() []string {
+	var out []string
+	for _, h := range t.Hooks {
+		if key, ok := h.registrationKey(); ok {
+			out = append(out, key)
+		}
+	}
+	return out
+}
+
+// exactJSON は JSON を読み、数を正規の形に置き換えた値を返す (1・1.0・1e0 は同じ値になる)。数は丸めない (float64 に読むと
+// 2^53 を超える隣り合う整数が同じになる)。
 func exactJSON(s string) (any, bool) {
 	// 全体の形を先に確かめる (Decoder は値の後ろの余りの `}`・`]` を見ない)
 	if !json.Valid([]byte(s)) {
@@ -546,6 +669,8 @@ func exactJSON(s string) (any, bool) {
 
 // jsonNumber は正規にした JSON の数 (文字列と取り違えないための型)。
 type jsonNumber string
+
+func (n jsonNumber) MarshalJSON() ([]byte, error) { return []byte(n), nil }
 
 // canonicalNumber は JSON の数を「符号・先頭と末尾の 0 を除いた数字の並び・10 の指数」の形にする。値を展開せず、指数は
 // 10 進の文字列のまま足し引きするので、指数の長い数 (1e100000000・1e-5000000000000000000) でも書かれた長さに比例する
@@ -629,14 +754,20 @@ func addDecimal(e string, d int) string {
 	return r
 }
 
+// toolFileBlock は `## ファイル` の 1 つ分と、その行の範囲 (見出しの行から、フェンスの閉じの次まで)。
+type toolFileBlock struct {
+	ToolFile
+	from, to int
+}
+
 // readToolFiles は `## ファイル` を読む: `### <パス>` ごとに、本文を `~` のフェンス 1 つで囲む。フェンスの外は見出しと空行だけ。
-func readToolFiles(d *catalogDoc) []ToolFile {
+func readToolFiles(d *catalogDoc) []toolFileBlock {
 	s := d.section("ファイル")
 	if s == nil {
 		return nil
 	}
-	out := []ToolFile{}
-	var cur *ToolFile
+	out := []toolFileBlock{}
+	var cur *toolFileBlock
 	noFinal, opened := false, false
 	var body []string
 	for i := s.start; i < s.end; i++ {
@@ -659,6 +790,7 @@ func readToolFiles(d *catalogDoc) []ToolFile {
 				if len(body) > 0 && !noFinal {
 					cur.Body += "\n"
 				}
+				cur.to = i + 1
 				out = append(out, *cur)
 			}
 			cur, opened = nil, false
@@ -670,9 +802,8 @@ func readToolFiles(d *catalogDoc) []ToolFile {
 				if cur != nil {
 					d.bad("%s: 見出しの後にフェンスが無い", cur.Path)
 				}
-				name := jsTrim(l[3:])
-				name, noFinal = strings.CutSuffix(name, noFinalNewline)
-				cur, opened = &ToolFile{Path: jsTrim(name)}, false
+				cur, opened = &toolFileBlock{from: i}, false
+				cur.Path, noFinal = toolFileHeading(l)
 			default:
 				d.bad("## ファイル のフェンスの外に、見出しと空行のほかの行がある: %s", l)
 			}
@@ -686,6 +817,12 @@ func readToolFiles(d *catalogDoc) []ToolFile {
 		}
 	}
 	return out
+}
+
+// toolFileHeading は `### <パス>` の見出しのパスと、末尾の改行なしの印があるか。
+func toolFileHeading(l string) (path string, noFinal bool) {
+	name, noFinal := strings.CutSuffix(jsTrim(l[3:]), noFinalNewline)
+	return jsTrim(name), noFinal
 }
 
 // RenderToolFile は `## ファイル` の 1 つ分 (見出しとフェンス) を書く。改行は LF にそろえ、フェンスは本文のどの `~` の
@@ -733,9 +870,7 @@ func pathProblems(p, toolType string) []string {
 		bad("パスは入れ先の根からの相対パス (`/` で区切る): %s", p)
 		return out
 	}
-	if !norm.NFC.IsNormalString(p) {
-		bad("パスの名前は NFC で書く: %s", p)
-	}
+	out = append(out, unstorablePath(p)...)
 	if p != "AGENTS.md" && !strings.HasPrefix(p, ".claude/") && !strings.HasPrefix(p, ".agents/") {
 		bad("パスは .claude/・.agents/ の下か AGENTS.md: %s", p)
 	}
@@ -745,10 +880,6 @@ func pathProblems(p, toolType string) []string {
 			bad("パスに空の名前・`.`・`..` がある: %s", p)
 		case len(name) > maxPathName:
 			bad("パスの名前は UTF-8 で %d バイトまで (%d バイト): %s", maxPathName, len(name), p)
-		case strings.EqualFold(name, ".git"):
-			bad("パスに名前 .git がある: %s", p)
-		case foldedSuffix(name, tempSuffix):
-			bad("パスに %s で終わる名前がある (書き出しの一時ファイルの名前): %s", tempSuffix, p)
 		}
 	}
 	if strings.HasSuffix(p, noFinalNewline) {
@@ -760,6 +891,23 @@ func pathProblems(p, toolType string) []string {
 		}
 		if PathsOverlap(p, f) {
 			bad("パスがファイルであるべき名前 %s と重なる: %s", f, p)
+		}
+	}
+	return out
+}
+
+// unstorablePath は、道具の本文にどの形でも持たせないパス (検査に落ちる文書も持てる改訂の候補でも断る) の理由。
+func unstorablePath(p string) []string {
+	var out []string
+	if !norm.NFC.IsNormalString(p) {
+		out = append(out, "パスの名前は NFC で書く: "+p)
+	}
+	for _, name := range strings.Split(p, "/") {
+		switch {
+		case strings.EqualFold(name, ".git"):
+			out = append(out, "パスに名前 .git がある: "+p)
+		case foldedSuffix(name, tempSuffix):
+			out = append(out, fmt.Sprintf("パスに %s で終わる名前がある (書き出しの一時ファイルの名前): %s", tempSuffix, p))
 		}
 	}
 	return out
@@ -848,6 +996,10 @@ type CatalogDoc struct {
 	Revision int
 	// Changed はこの書き込みで変える (作る・消すを含む)
 	Changed bool
+	// Proposal は改訂の候補を採る書き込みか (人は `採用` の道具の中身も変えられる)
+	Proposal bool
+	// OpenProposals は消す道具の、開いている改訂の候補の番号
+	OpenProposals []int
 }
 
 // CatalogSource は検査が書き込みの外から読むもの。
@@ -960,6 +1112,10 @@ func (c *catalogCheck) humanGate(human bool) *CatalogRefusal {
 			continue
 		}
 		g, direct := toolGate(c.toolsBefore[id], c.tools[id])
+		if c.docs[id].Proposal {
+			// 候補を採る・断るのは、中身によらず人だけ
+			g, direct = true, false
+		}
 		switch {
 		case !human && (g || direct):
 			gate = append(gate, id)
@@ -993,10 +1149,52 @@ func (c *catalogCheck) checkTools() {
 		for _, v := range t.UnusedVars {
 			c.notices = append(c.notices, fmt.Sprintf("%s: 変数 %s を宣言して使っていない", id, v))
 		}
+		c.checkGrown(id, c.toolsBefore[id], t)
 	}
 }
 
-// checkToolRemovals は、構成が入れている道具を消さないこと。
+// checkGrown は、値として読まれない行と同じ鍵の登録を、変える前 (作るときは nil) より増やさないこと。前からある分は知らせる:
+// 断ると、この形の道具は状態も範囲も変えられず、候補も採れなくなる。
+func (c *catalogCheck) checkGrown(id string, before, after *Tool) {
+	if before == nil {
+		before = &Tool{}
+	}
+	for _, section := range tableSections {
+		grown, kept := grownLines(before.unread[section], after.unread[section])
+		for _, l := range grown {
+			c.bad(id, "%s", unreadGrown(section, l))
+		}
+		for _, l := range kept {
+			c.notices = append(c.notices, fmt.Sprintf("%s: ## %s に表として読まない行がある: %s", id, section, l))
+		}
+	}
+	was, now := countOf(before.registrationKeys()), countOf(after.registrationKeys())
+	keys := []string{}
+	for key, n := range now {
+		if n >= 2 {
+			keys = append(keys, key)
+		}
+	}
+	sort.Strings(keys)
+	const same = "同じ鍵 (イベント・matcher・command・args) の行が"
+	for _, key := range keys {
+		if now[key] > was[key] {
+			c.bad(id, "## 登録 に%s増えた (%d つ): %s", same, now[key], key)
+		} else {
+			c.notices = append(c.notices, fmt.Sprintf("%s: ## 登録 に%s %d つある: %s", id, same, now[key], key))
+		}
+	}
+}
+
+func countOf(list []string) map[string]int {
+	out := map[string]int{}
+	for _, s := range list {
+		out[s]++
+	}
+	return out
+}
+
+// checkToolRemovals は、構成が入れている道具と、開いている改訂の候補がある道具を消さないこと。
 func (c *catalogCheck) checkToolRemovals() {
 	usedBy := map[string][]string{}
 	for _, kid := range c.ids {
@@ -1007,8 +1205,19 @@ func (c *catalogCheck) checkToolRemovals() {
 		}
 	}
 	for _, id := range c.ids {
-		if d := c.docs[id]; d.Changed && d.Kind == KindTool && d.After == nil && len(usedBy[id]) > 0 {
+		d := c.docs[id]
+		if !d.Changed || d.Kind != KindTool || d.After != nil {
+			continue
+		}
+		if len(usedBy[id]) > 0 {
 			c.bad(id, "構成 %s が入れている道具は消さない (先に構成から外す)", strings.Join(usedBy[id], "・"))
+		}
+		if len(d.OpenProposals) > 0 {
+			numbers := make([]string, len(d.OpenProposals))
+			for i, n := range d.OpenProposals {
+				numbers[i] = strconv.Itoa(n)
+			}
+			c.bad(id, "開いている改訂の候補 (%s) がある道具は消さない (先に採るか断る)", strings.Join(numbers, "・"))
 		}
 	}
 }
@@ -1192,12 +1401,12 @@ func filesOverlap(a, b *Tool) (string, string, bool) {
 	return "", "", false
 }
 
+// registrationsOverlap は 2 つの道具の登録の重なり: 同じ鍵のフックか、同じ名前の MCP。
 func registrationsOverlap(a, b *Tool) (string, bool) {
-	for _, x := range a.Hooks {
-		for _, y := range b.Hooks {
-			if x.Event == y.Event && x.Matcher == y.Matcher && sameJSON(x.Item, y.Item) {
-				return fmt.Sprintf("フック %s %s %s", x.Event, x.Matcher, x.Item), true
-			}
+	keys := b.registrationKeys()
+	for _, key := range a.registrationKeys() {
+		if contains(keys, key) {
+			return "フック " + key, true
 		}
 	}
 	for _, x := range a.MCPs {

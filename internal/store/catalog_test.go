@@ -726,8 +726,8 @@ func TestCatalogRegistrationNumbersOnWrite(t *testing.T) {
 	if !strings.Contains(bodyOf(t, s, huge), "1e400") {
 		t.Fatalf("大きな数の項目:\n%s", bodyOf(t, s, huge))
 	}
-	a := create(t, s, who, "tool", hook("a", `{"type":"command","command":"y","n":1e-5000000000000000000}`))
-	b := create(t, s, who, "tool", hook("b", `{"type":"command","command":"y","n":10e-5000000000000000001}`))
+	a := create(t, s, who, "tool", hook("a", `{"type":"command","command":"y","args":[1e-5000000000000000000]}`))
+	b := create(t, s, who, "tool", hook("b", `{"type":"command","command":"y","args":[10e-5000000000000000001]}`))
 	create(t, s, who, "kit", kdoc("", "issuehub", "", krow(huge, 1), krow(a, 1)))
 	before := version(t, s, core.CatalogProject)
 	_, err := s.Submit(ctx, core.CatalogProject, meta(who), ChangesetInput{Changes: []Change{{Op: "create", Kind: "kit", Body: str(kdoc("", "other", "", krow(a, 1), krow(b, 1)))}}})

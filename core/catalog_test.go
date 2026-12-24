@@ -720,7 +720,7 @@ func TestAddDecimal(t *testing.T) {
 	}
 }
 
-// 登録の項目の JSON は精度を落とさずに比べる。キーの並び・空白・同じ数の別の書き方だけが違うものは同じ。
+// 登録の鍵の JSON は精度を落とさずに比べる。キーの並び・空白・同じ数の別の書き方だけが違うものは同じ。数は、鍵に入る `args` の中に置く。
 func TestRegistrationJSONNumbers(t *testing.T) {
 	reg := func(item string) string {
 		return "| イベント | matcher | 項目（JSON 1 行） |\n|---|---|---|\n| PreToolUse | Bash | " + item + " |\n"
@@ -731,21 +731,24 @@ func TestRegistrationJSONNumbers(t *testing.T) {
 		return catalog("T-0001", toolAt(ta, 1, false), "T-0002", toolAt(tb, 1, false),
 			"K-0001", kitAt(nil, kitText("K-0001", "issuehub", "", "| T-0001 | 1 |  |  |\n| T-0002 | 1 |  |  |\n")))
 	}
-	if r := checkOf(t, kit(`{"type":"command","command":"x","n":9007199254740992}`, `{"type":"command","command":"x","n":9007199254740993}`), false, nil); r != nil {
-		t.Errorf("隣り合う大きな整数だけが違う項目 = %+v", r)
+	args := func(n string) string { return `{"type":"command","command":"x","args":[` + n + `]}` }
+	for name, c := range map[string][2]string{
+		"隣り合う大きな整数":    {"9007199254740992", "9007199254740993"},
+		"小数の別の値":       {"0.1", "0.10000000000000001"},
+		"指数だけが違う大きな数":  {"1e100000000", "1e100000001"}, // 値を展開せずに比べる
+		"指数の極端に小さな別の数": {"1e-5000000000000000000", "1e-5000000000000000001"},
+		"数と同じ字の文字列":    {"1", `"1e0"`},
+	} {
+		if r := checkOf(t, kit(args(c[0]), args(c[1])), false, nil); r != nil {
+			t.Errorf("%s = %+v", name, r)
+		}
 	}
-	if r := checkOf(t, kit(`{"n":0.1}`, `{"n":0.10000000000000001}`), false, nil); r != nil {
-		t.Errorf("小数の別の値 = %+v", r)
-	}
-	// 指数の大きな数も値を展開せずに比べる
-	if r := checkOf(t, kit(`{"n":1e100000000}`, `{"n":1e100000001}`), false, nil); r != nil {
-		t.Errorf("指数だけが違う大きな数 = %+v", r)
-	}
-	wantRefusal(t, "指数の書き方だけが違う大きな数", checkOf(t, kit(`{"n":1e100000000}`, `{"n":10e99999999}`), false, nil), 422, "check_failed", "登録が重なる")
-	wantRefusal(t, "-0 と 0", checkOf(t, kit(`{"n":-0}`, `{"n":0.0}`), false, nil), 422, "check_failed", "登録が重なる")
-	wantRefusal(t, "指数の極端に小さな等しい数", checkOf(t, kit(`{"n":1e-5000000000000000000}`, `{"n":10e-5000000000000000001}`), false, nil), 422, "check_failed", "登録が重なる")
-	if r := checkOf(t, kit(`{"n":1e-5000000000000000000}`, `{"n":1e-5000000000000000001}`), false, nil); r != nil {
-		t.Errorf("指数の極端に小さな別の数 = %+v", r)
+	for name, c := range map[string][2]string{
+		"指数の書き方だけが違う大きな数": {"1e100000000", "10e99999999"},
+		"-0 と 0": {"-0", "0.0"},
+		"指数の極端に小さな等しい数": {"1e-5000000000000000000", "10e-5000000000000000001"},
+	} {
+		wantRefusal(t, name, checkOf(t, kit(args(c[0]), args(c[1])), false, nil), 422, "check_failed", "登録が重なる")
 	}
 	// 入口の検査も数を float64 に読まない
 	for _, item := range []string{`{"type":"command","n":1e400}`, `{"type":"command","n":-1e-400}`} {
@@ -755,12 +758,12 @@ func TestRegistrationJSONNumbers(t *testing.T) {
 		wantToolError(t, "オブジェクトでない項目 "+item, toolSpec{typ: "hook", reg: reg(item), files: []ToolFile{{Path: ".claude/hooks/a.mjs", Body: "a\n"}}}.text(), "1 行の JSON のオブジェクト")
 	}
 	for name, b := range map[string]string{
-		"キーの並びと空白": `{ "n": 1, "command": "x", "type": "command" }`,
-		"1.0":      `{"type":"command","command":"x","n":1.0}`,
-		"1e0":      `{"type":"command","command":"x","n":1e0}`,
-		"10E-1":    `{"type":"command","command":"x","n":10E-1}`,
+		"キーの並びと空白": `{ "args": [ {"b":2, "a": 1} ], "command": "x", "type": "command" }`,
+		"1.0":      `{"type":"command","command":"x","args":[{"a":1.0,"b":2}]}`,
+		"1e0":      `{"type":"command","command":"x","args":[{"a":1e0,"b":2}]}`,
+		"10E-1":    `{"type":"command","command":"x","args":[{"a":10E-1,"b":2}]}`,
 	} {
-		wantRefusal(t, name, checkOf(t, kit(`{"type":"command","command":"x","n":1}`, b), false, nil), 422, "check_failed", "登録が重なる")
+		wantRefusal(t, name, checkOf(t, kit(args(`{"a":1,"b":2}`), b), false, nil), 422, "check_failed", "登録が重なる")
 	}
 }
 
