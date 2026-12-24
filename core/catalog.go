@@ -92,6 +92,8 @@ type Tool struct {
 	UnusedVars []string
 	// unread は `## 変数`・`## 依存`・`## 登録` の、値として読まれない行
 	unread map[string][]string
+	// registrationKeys は登録の行ごとの鍵 (鍵の無い行は除く)
+	registrationKeys []string
 	// carried は候補が持ち込む部分 (H1 の名前・パック・説明・変数・依存・登録・ファイル) を比べるための形
 	carried string
 	// fixed は `状態` と `範囲` の値を除いた文書 (`採用` の間に変わらない所)
@@ -395,6 +397,11 @@ func ParseTool(id, text string) (*Tool, []string) {
 	t.readFiles(d)
 	t.checkVarUses(d)
 	t.unread = d.unreadIn(t.Type)
+	for _, h := range t.Hooks {
+		if key, ok := h.registrationKey(); ok {
+			t.registrationKeys = append(t.registrationKeys, key)
+		}
+	}
 	t.keepComparable(d)
 	return t, prefixAll(id, d.errs)
 }
@@ -613,17 +620,6 @@ func (h ToolHook) registrationKey() (string, bool) {
 		return "", false
 	}
 	return strings.Join([]string{h.Event, h.Matcher, string(text)}, " "), true
-}
-
-// registrationKeys は登録の行ごとの鍵 (鍵の無い行は除く)。
-func (t *Tool) registrationKeys() []string {
-	var out []string
-	for _, h := range t.Hooks {
-		if key, ok := h.registrationKey(); ok {
-			out = append(out, key)
-		}
-	}
-	return out
 }
 
 // exactJSON は JSON を読み、数を正規の形に置き換えた値を返す (1・1.0・1e0 は同じ値になる)。数は丸めない (float64 に読むと
@@ -1000,6 +996,25 @@ type CatalogDoc struct {
 	Proposal bool
 	// OpenProposals は消す道具の、開いている改訂の候補の番号
 	OpenProposals []int
+	// tool・kit・errs は本文 parsed を読んだもの (同じ文書を何度もの検査に渡すとき、読むのは 1 度だけにする)
+	parsed string
+	tool   *Tool
+	kit    *Kit
+	errs   []string
+}
+
+// parse は After を読む (前に読んだ本文と同じなら読み直さない)。
+func (d *CatalogDoc) parse(id string) {
+	if (d.tool != nil || d.kit != nil) && d.parsed == *d.After {
+		return
+	}
+	d.parsed, d.tool, d.kit, d.errs = *d.After, nil, nil, nil
+	switch d.Kind {
+	case KindTool:
+		d.tool, d.errs = ParseTool(id, *d.After)
+	case KindKit:
+		d.kit, d.errs = ParseKit(id, *d.After)
+	}
 }
 
 // CatalogSource は検査が書き込みの外から読むもの。
@@ -1080,20 +1095,20 @@ func CheckCatalog(docs map[string]*CatalogDoc, human bool, src CatalogSource) (n
 // read は文書を読む。文書だけで決まる断りは、変える記録のものだけを集める。
 func (c *catalogCheck) read(id string) {
 	d := c.docs[id]
-	var errs []string
 	if d.After != nil {
-		switch d.Kind {
-		case KindTool:
-			c.tools[id], errs = ParseTool(id, *d.After)
-		case KindKit:
-			c.kits[id], errs = ParseKit(id, *d.After)
+		d.parse(id)
+		if d.tool != nil {
+			c.tools[id] = d.tool
+		}
+		if d.kit != nil {
+			c.kits[id] = d.kit
 		}
 	}
 	if !d.Changed {
 		return
 	}
 	if d.After != nil {
-		c.errs = append(append(c.errs, errs...), secretProblems(id, *d.After)...)
+		c.errs = append(append(c.errs, d.errs...), secretProblems(id, *d.After)...)
 	}
 	if d.Before != nil {
 		switch d.Kind {
@@ -1168,7 +1183,7 @@ func (c *catalogCheck) checkGrown(id string, before, after *Tool) {
 			c.notices = append(c.notices, fmt.Sprintf("%s: ## %s に表として読まない行がある: %s", id, section, l))
 		}
 	}
-	was, now := countOf(before.registrationKeys()), countOf(after.registrationKeys())
+	was, now := countOf(before.registrationKeys), countOf(after.registrationKeys)
 	keys := []string{}
 	for key, n := range now {
 		if n >= 2 {
@@ -1403,9 +1418,8 @@ func filesOverlap(a, b *Tool) (string, string, bool) {
 
 // registrationsOverlap は 2 つの道具の登録の重なり: 同じ鍵のフックか、同じ名前の MCP。
 func registrationsOverlap(a, b *Tool) (string, bool) {
-	keys := b.registrationKeys()
-	for _, key := range a.registrationKeys() {
-		if contains(keys, key) {
+	for _, key := range a.registrationKeys {
+		if contains(b.registrationKeys, key) {
 			return "フック " + key, true
 		}
 	}

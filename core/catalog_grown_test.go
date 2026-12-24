@@ -261,3 +261,23 @@ func TestCheckCatalogOpenProposals(t *testing.T) {
 		t.Errorf("開いた候補が無い = %+v", r)
 	}
 }
+
+// 同じ文書の集まりを何度検査に渡しても、断りも知らせも同じ (読んだ結果を使い回しても、変える記録の誤りを落とさない)。
+func TestCheckCatalogTwice(t *testing.T) {
+	before := pdoc{pack: "汎用", desc: "一言。", vars: varsTable + "| BASE | 基準 | main |"}.text()
+	after := before + "\n## 備考\n"
+	kit := kitText("K-0001", "issuehub", "", "| T-0001 | 1 |  |  |\n")
+	docs := map[string]*CatalogDoc{"T-0001": {Kind: KindTool, Before: &before, After: &after, Revision: 1, Changed: true}, "K-0001": kitAt(nil, kit)}
+	var last string
+	for i := range 2 {
+		notices, refusal, err := CheckCatalog(docs, false, fakeSource{})
+		if err != nil || refusal == nil || len(notices) == 0 {
+			t.Fatalf("検査 = %q %+v %v", notices, refusal, err)
+		}
+		if now := fmt.Sprint(notices, refusal.Details); i > 0 && now != last {
+			t.Errorf("2 度目の検査 = %s\n1 度目 = %s", now, last)
+		} else {
+			last = now
+		}
+	}
+}
