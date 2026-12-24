@@ -34,7 +34,7 @@ P-0001 の PR 1〜PR 3b は main にマージ済み。残りのコード行と�
 - PR 5（棚の画面と API・保存・forge の OAuth のログイン・自動の更新）は P-0001 の行で未着手。マージの前に人の確認（Gitea に OAuth2 のアプリ、GitHub に OAuth App を登録する）
 - PR 6（Dockerfile・compose・バックアップと復元・stg に立てる）は [P-0004](outputs/plans/P-0004-issuehub-deploy-backup.md) に統合した。P-0004 は計画レビューの前。検証 1a・1b・1e は PR 6 の compose ができた後
 - 切り替え（PR 7・PR 8）は [P-0002](outputs/plans/P-0002-issuehub-cutover.md)。計画レビューの前
-- 道具の棚（[P-0005](outputs/plans/P-0005-agent-catalog.md)）は PR 1a・PR 1b が main にマージ済み。次は PR 2a（改訂の候補。DB の migration を含む）で、その次が PR 2b（取り込み）。着手の前に決めることは Plan の本文に書いた（判断ログの D146・D147・D154）。着手は、直した本文の計画レビュー（最後は Codex）が APPROVE になってから
+- 道具の棚（[P-0005](outputs/plans/P-0005-agent-catalog.md)）は PR 1a・PR 1b が main にマージ済み。PR 2a（改訂の候補を作る・読む・直す・付け替える・採る・断る API とコマンド。DB の migration を含む）は `feature/agent-catalog-pr-2a` にあり、コードレビューの前。その次が PR 2b（取り込み）。着手の前に決めることは Plan の本文に書いてあり（判断ログの D146・D147・D154）、その本文の計画レビュー（最後は Codex）は APPROVE 済み
 - 確認待ちの行: フローの `## 実施の対応` の #12 の 2 本（F-0202・F-0204）と #14 の 7 本（F-0202・F-0205・F-0212〜F-0214・F-0217・F-0218）は、条件を人が確かめたら `行` に確認の印を付ける
 
 ### 2. PR 3b（マージ済み）

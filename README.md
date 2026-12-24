@@ -114,9 +114,9 @@ export ISSUEHUB_TOKEN=<tokens create が出した値>
 | 口 | 要る環境変数 | 主なコマンド |
 |---|---|---|
 | バイナリ自身 | `ISSUEHUB_DATABASE_URL` | `serve`・`migrate`・`version` |
-| API を引く（読む） | `ISSUEHUB_URL` | `records list / get / line / checkout / status`・`plans / issues / audits / flows / reviews list`・`backlog list`・`turn list`・`audit list`・`changesets list`・`reviews kit`・`tools list / get / history`・`kits get` |
-| API に書く | `ISSUEHUB_URL`・`ISSUEHUB_TOKEN` | `issues / plans / audits / flows / reviews new`・`records push`・`records row / step / decide / …`（記録への操作）・`notes add / promote / rm`・`tools new / state / scope / delete`・`kits new / add / remove / pin / value` |
-| 管理（DB に直接） | `ISSUEHUB_DATABASE_URL` | `projects create / import / export / parity / freeze / unfreeze / drop`・`tokens create / revoke / list`・`users grant / revoke`・`tools new / state / scope / delete --as <人>`・`prs sync`（PR の状態とマージ済みの PR の変更ファイルを forge から読み直す。forge の環境変数は `serve` と同じ） |
+| API を引く（読む） | `ISSUEHUB_URL` | `records list / get / line / checkout / status`・`plans / issues / audits / flows / reviews list`・`backlog list`・`turn list`・`audit list`・`changesets list`・`reviews kit`・`tools list / get / history`・`tools proposals list / get`・`kits get` |
+| API に書く | `ISSUEHUB_URL`・`ISSUEHUB_TOKEN` | `issues / plans / audits / flows / reviews new`・`records push`・`records row / step / decide / …`（記録への操作）・`notes add / promote / rm`・`tools new / state / scope / delete`・`tools propose / proposal-update / proposal-rebase`・`kits new / add / remove / pin / value` |
+| 管理（DB に直接） | `ISSUEHUB_DATABASE_URL` | `projects create / import / export / parity / freeze / unfreeze / drop`・`tokens create / revoke / list`・`users grant / revoke`・`tools new / state / scope / delete --as <人>`・`tools accept / reject --as <人>`・`prs sync`（PR の状態とマージ済みの PR の変更ファイルを forge から読み直す。forge の環境変数は `serve` と同じ） |
 
 記録の本文を編集する流れは、取り出して直して送る:
 
@@ -143,6 +143,19 @@ export ISSUEHUB_TOKEN=<tokens create が出した値>
 - `tools state / scope`・`kits pin / value` に今と同じ値を渡すと、改訂を足さずに、変わらなかったことと今の改訂を出して終わる
 - `採用`・`廃止`・`共通` に触る変更は人だけが行える。token（エージェントの token も）では 403 になり、`users grant` した人が、サーバの中で `--as <forge>:<ユーザー名>` を付けて行う
 
+道具の本文への変更案は、道具を変えずに**改訂の候補**として送り、人が採ると道具の新しい改訂になる。`採用` のままの道具の中身は、この道でだけ変えられる:
+
+```bash
+./issuehub tools propose T-0001 --revision 2 --generation <読んだ世代> --from code-reviewer.md -m "観点を足す"   # 候補の ID を出す
+./issuehub tools proposals get 1                     # 文書と、候補の版・世代・検査の結果・触れた部分
+./issuehub tools proposal-rebase 1 --version 1 --generation <読んだ世代>
+./issuehub tools accept 1 --version 2 --generation <読んだ世代> --as github:alice   # サーバの中で、人だけ
+```
+
+- 候補を作る・直す（`tools proposal-update`）・付け替えるは token でもできる。採る・断る（`tools accept / reject`）は人だけで、サーバの中で `--as` を付けて行う
+- 元の改訂の後に道具が変わっていても、候補と道具が違う部分（名前・`パック`・節・ファイル 1 つずつ）を変えていれば、そのまま採れる。両方が同じ部分を変えていれば 409 で止まるので、`tools proposal-rebase` で最新の改訂に付け替え、両方の行が並んだ所を `tools proposal-update` で直してから採る
+- 開いた候補がある道具は消せない（先に採るか断る）
+
 `dev parity`・`dev readmodel` は DB を使わない開発用（clone の 1 つの commit の記録を中核で導く）。`dev sign-webhook --project <id> <file>` は、今のディレクトリの `./.env` の `ISSUEHUB_WEBHOOK_SECRET_<ID>` で webhook の本文の署名（`X-Gitea-Signature` の値）だけを出す。
 
 ## API
@@ -153,10 +166,11 @@ export ISSUEHUB_TOKEN=<tokens create が出した値>
 - 書く口（POST）は `Authorization: Bearer <token>`。token はプロジェクトごとで、範囲は `read` か `write`。人を代理する token は、その人の権限が外されていれば書けない。token ごとに 1 分 600 回まで
 - 一覧は `limit`（既定 50・上限 100）と `cursor` でページ分けする
 - 誤りはどの状態の番号でも同じ形（`Error`）で返す
+- 道具の改訂の候補（`/api/v1/projects/tools/proposals`）を読み書きする口は API だけで、MCP には無い
 
 MCP（`/mcp`）は Streamable HTTP でセッションを持たない（POST だけ。まとめた要求（配列）は受けない）。受ける版は `2025-06-18` と `2025-11-25` で、`MCP-Protocol-Version` は付けなくてよく、付けたら値が 1 つでこの 2 つのどちらかのときだけ受ける（ほかと空・複数の値は 400）。`Origin` の付いた要求は、`ISSUEHUB_MCP_ORIGINS` に並べた `Origin` からだけ受ける（要求の `Host` とは照らさない。一覧に無ければ 403、一覧が空なら `Origin` の付いた要求はすべて 403）。`Origin` を送らない要求（curl・コマンド・MCP のクライアント）は受ける。JSON-RPC の `id` は文字列か整数で、`id` の無い要求は `notifications/` の知らせだけを 202 で受ける（ほかは 400）。認証は API と同じ token で、読む道具は `read`、書く道具は `write` の範囲が要り、回数の上限は API と合わせて数える。道具の入力の形は openapi.json の定義から作り、保存のときの検査と誤りの `code` は API と同じ。入口の検査は次が API と違う:
 
-- MCP は引数のどこかに `null` があれば 400 にする（既定にするなら欄を省く）。API の本文の `null` は、欄を省いたのと同じに扱う。道具と構成の操作（`tool-*`・`kit-*`）と、道具と構成の作成の `title` は、API でも `null` を 400 にする
+- MCP は引数のどこかに `null` があれば 400 にする（既定にするなら欄を省く）。API の本文の `null` は、欄を省いたのと同じに扱う。道具と構成の操作（`tool-*`・`kit-*`）・改訂の候補の操作（`proposal-*`）と、道具と構成の作成の `title` は、API でも `null` を 400 にする
 - 記録を作るときに `id` を入れると、MCP は 422（`id_assigned_by_server`）、API は 400 を返す
 
 Gitea の webhook（`/hooks/gitea`）は署名（`X-Gitea-Signature`）を確かめ、pull request の出来事（`X-Gitea-Event` が `pull_request` か `pull_request_sync`。ヘッダが無ければ本文に `pull_request.number` があるもの）を受けたら PR を forge から読み直して表を直す。同じ配信の ID（`X-Gitea-Delivery`）は 2 回目に何もしない。確認待ち・`audit list` の「済んでいる疑い」とずれは、PR の状態の写しと取った時刻（`fetchedAt`）を返す（forge が止まっていても最後に取った値で返す）。
