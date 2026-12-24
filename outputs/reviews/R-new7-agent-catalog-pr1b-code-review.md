@@ -134,3 +134,4 @@ APPROVE
 ## 対応
 
 - 2026-12-24 実装者（Claude Code）: N1 は見送り、起票した（I-new-catalog-gate-extra-cells。PR 2 に着手する前）。前後の比べ方は main（PR 1a）から同じで、この PR の直しが作ったものではなく、値・ファイル・登録・書き出しは変えられない。対象版は変えない
+- 2026-12-24 実装者（Claude Code）: 人の決定 D139 = b で、N1 も PR 1b で直した（f62ac5bb。I-new-catalog-gate-extra-cells の対応）。対象版が変わったので、コードレビューを取り直す

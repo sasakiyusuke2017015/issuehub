@@ -34,3 +34,12 @@ P-0005 の「人の門」は、`採用` の道具の `状態` と `範囲` の�
 ## いつまでに
 
 PR 2（取り込みと改訂の候補）に着手する前。候補を採る操作が、同じ前後の比べ方に乗る。
+
+## 対応
+
+- 2026-12-24 人の決定 D139 = b: PR 2 の前まで待たずに、PR 1b で直す
+- 2026-12-24 実装者（Claude Code）: 直した（f62ac5bb）。`keepComparable` は、`状態` と `範囲` の行の値だけを除き、項目の名前と余りのセルを読んだ形で比べる。空白と揃え方と、2 行の置き場所の違いは、今までどおり差に数えない
+  - 試験: `TestCatalogAdoptedFieldRows`（core）・`TestAdoptedToolExtraCells`（store。素の token・代理の token・人）・`TestCatalogGateTableViaAPI`（REST と MCP）・`TestManagerAs`（コマンド）
+  - 同じ種類の抜けを探して、改行の種類（LF と CRLF）だけを変える更新も token で通ることが分かったので、一緒に直した。前後の比べが行の中身だけを見ていた。P-0005 の「リスク」の `採用` の本文は改訂の候補を採る操作でしか変わらないという決まりに合わせた
+  - `TestCatalogAdoptedOneEdit`（core）: 本文のすべての位置で、文字を足すか 1 文字消した更新のうち、token で通るのは `状態` と `範囲` の行の空白と揃え方だけが違うもの。ほかに、形を崩した乱数の本文でも同じことを確かめた（使い捨ての試験）
+  - 本文のほかでは、slug だけの更新が token で通る。Plan に決まりが無いので直さず、I-new-catalog-gate-adopted-slug に起票した
