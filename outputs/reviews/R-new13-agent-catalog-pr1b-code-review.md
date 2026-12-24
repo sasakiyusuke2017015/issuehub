@@ -3,7 +3,7 @@
 | 項目 | 値 |
 |---|---|
 | レビュー ID | agent-catalog-pr1b-codex-code-review-5-701ca87b |
-| 作成日時 | 2026-12-24 15:28 JST |
+| 作成日時 | 2026-12-24 15:35 JST |
 | レビュアー | Codex |
 | ブランチ | `feature/agent-catalog-pr-1b` |
 | 対象版 | 701ca87b1962fc802c2e9ebe16ac99e433d7335d |
@@ -67,3 +67,63 @@
 - 当 PR で変更されていない既存コードの bad practice は指摘しない。
 - Review file 末尾に verdict (APPROVE / NEEDS WORK / BLOCKED) を 1 行で明示すること。
 ```
+
+## 判定
+
+| 項目 | 判定 | スコープ / 意味 |
+|---|---|---|
+| 最終判定 | APPROVE | P-0005 PR 1b、Codex 5 回目（Claude Code 実装） |
+| Plan 判定 | N/A | 承認済み Plan を実装の照合に使用 |
+| 実装判定 | APPROVE | 対象版 `701ca87b1962fc802c2e9ebe16ac99e433d7335d` |
+| 記録整理 | OK | 対象版・判断ログ・前回指摘の対応を照合 |
+
+## 指摘事項
+
+| 重大度 | ファイル / 領域 | 指摘 | 推奨修正 |
+|---|---|---|---|
+| — | — | なし（BLOCKER 0、NICE-TO-HAVE 0） | — |
+
+## Plan レビュー
+
+PR 1b の範囲と自動テスト、主体 ID、人の門、操作、migration を照合した。書き込み順は P-0001、閉じていないフェンスの後ろへの節追加は D141 に従う。 [PR 1b](../plans/P-0005-agent-catalog.md#実装計画)・[D141](../plans/P-0005-agent-catalog.md#L772)・[書き込み](../plans/P-0001-extract-issueflow.md#書き込み)
+
+## 実装レビュー
+
+### 前回の指摘
+
+- **B1 残りは解消。** `NewKitText("K-0001", "issuehub") + "\n~~~text\n控え\n~~~\r"` に `AddKitRow(text, "T-0001", 1, "2026-12-23")` または `SetKitValue(text, "ROOT", "x")` を適用した場合を確認した。`\r` は U+000D、`\n` は U+000A。元の末尾の `~~~\r` は `FenceInside`。LF を継ぐと U+000D が CRLF の一部になり、元の本文がバイト列の接頭辞として残っていてもその行は `FenceClose` になる。前版は両操作を通す。対象版は対象セルを読み直した後に印の違いを検出し、空の結果と `OpError` を返す。store では 422 `invalid` になり、書き込みは確定しない。印の照合を外したモデルでは両操作とも再び通った。 [行分割](../../core/jsstr.go#L54)・[フェンス判定](../../core/table.go#L50)・[追加後の照合](../../core/catalog_ops.go#L185)・[422 への変換](../../internal/store/ops.go#L77)
+- **N3 は解消。** CLI の素の token で、候補の `T-0001`（改訂 2、`K-0001` が固定）を削除する 3 組を確認した。現世代で改訂なしは 422 `invalid`、改訂 1 は 409 `tool_changed`、改訂 2 は 422 `check_failed` で道具側と構成側の両方の理由が出る。試験は終了コード 2、空の標準出力、所定の診断と、前後で版一覧・本文・改訂・世代が一致することを要求する。前版にも同じ判定経路がある。改訂照合を飛ばす変更や参照の診断を片方だけ返す変更は期待値を満たさない。 [前後比較](../../cmd/issuehub/catalog_cmd_test.go#L168)・[追加した 3 組](../../cmd/issuehub/catalog_cmd_test.go#L186)・[終了コードの照合](../../cmd/issuehub/users_test.go#L26)・[入力と改訂の検査](../../internal/store/catalog_ops.go#L54)・[参照の検査](../../internal/store/catalog.go#L16)
+
+### 末尾と編集位置の照合
+
+LF・CRLF・単独 CR・終端文字なしを、フェンスなし・閉じ済み・閉じ忘れ・閉じに見えるデータ行と交差させた。最初と途中の改行を LF/CRLF で独立に選び、表の有無、値と道具の節順、末尾の空行・U+00A0・U+3000 も振った。行分割、フェンス、節と表、行の編集、読み直しをメモリ上で再現して比較した。 [表の範囲](../../core/catalog.go#L243)・[挿入位置](../../core/catalog_ops.go#L229)
+
+| 操作 | 両版で同じ本文を返す | 前版だけ成功 |
+|---|---:|---:|
+| `kit-add` | 7,048 | 2,312 |
+| `kit-pin` | 3,120 | 0 |
+| `kit-remove` | 3,120 | 0 |
+| `kit-value`（既存名を指定。節なしの場合は追加） | 8,782 | 578 |
+| `kit-value`（新しい名前を指定） | 8,782 | 578 |
+
+両版で断る 12,480 件を含めて 46,800 件。新たに断る 3,468 件はすべて、本文の終端側で節を作ると、その節が閉じていないフェンスに入るか、元の末尾行のフェンスの読みが変わる組だった。既存の節や表への追加と `## 道具` の手前への値の節の追加は、後ろに閉じ忘れがあっても通る。行の交換・削除の対象はフェンス外の表の行で、残る行を元の順に照合する。末尾の表の行を外すと直前の行から終端の改行が落ちる。通常行の末尾の単独 CR に LF を継ぐ場合は、CR のバイトと表・節・フェンスの読みが保たれる。ほかの行の読みが変わる操作が通る再現例は見つからなかった。 [追加・削除](../../core/jsstr.go#L103)・[元の行の照合](../../core/catalog_ops.go#L197)・[通す側の回帰試験](../../core/catalog_ops_test.go#L175)
+
+### 書き込みと試験
+
+- 同値は編集前に元の本文を返す。store は権限・世代・再送・凍結・道具の改訂を照らし、同値なら今の版・世代・改訂を返す。実行時は指定された `opId` の応答を保存する。変更があれば共通の検査に進む。人の門と D139 の比較に重点差分はなく、短い行の空セル補完と保存時の列数、余りのセルの扱いも従来の分岐を通る。 [行の同値・列数](../../core/catalog_ops.go#L145)・[短い行と余りのセル](../../core/catalog_ops_test.go#L378)・[操作と本文比較](../../internal/store/catalog_ops.go#L24)・[書き込み順](../../internal/store/write.go#L313)・[人の門の試験](../../internal/store/catalog_ops_test.go#L381)
+- `TestKitOpsRefuseUnclosedFence` は B1 の入力を両操作で試し、空の結果、エラーの型、閉じてからやり直す旨を要求する。B1 の入力を通す前版や印の照合を除いた実装では失敗する。`TestKeepsOtherLines` は行の中身・順・改行・印が変わる各組を直接検査する。`TestKitOpsBesideOpenFence` は閉じ忘れを一律拒否する変更や、通る組の挿入位置・末尾を変える変更を本文の完全一致で検出する。`TestKitOpsMakeSections` の通常の成功ケースは両版で成立する。store の試験では 422、本文・改訂・版の不変、閉じた後の両操作の成功まで要求する。追加した否定条件は D141 と現在の入力・参照・保存の仕様を固定している。 [拒否](../../core/catalog_ops_test.go#L128)・[通常の節作成](../../core/catalog_ops_test.go#L79)・[通す側](../../core/catalog_ops_test.go#L176)・[行照合](../../core/catalog_ops_test.go#L241)・[store](../../internal/store/catalog_ops_test.go#L455)
+- PR 1b の自動テストの列挙を、世代・改訂・再作成・削除・固定・対象外プロジェクト・`base` と `null`、同値と再送・予行、`/pins` の単一要求と単一スナップショット、記録作成と OpenAPI、主体・人の門・入れ先の重複と競合、drop の各ケースと照合した。今回の N3 の追加を含め、列挙に対する試験の抜けは見つからなかった。 [専用操作](../../internal/store/catalog_ops_test.go#L70)・[同値](../../internal/store/catalog_same_test.go#L59)・[CLI](../../cmd/issuehub/catalog_cmd_test.go#L70)・[応答と再送](../../cmd/issuehub/write_test.go#L500)・[pins と操作](../../internal/api/catalog_pins_test.go#L95)・[作成と人の門](../../internal/api/catalog_test.go#L186)・[OpenAPI](../../internal/api/api_test.go#L230)・[主体](../../cmd/issuehub/users_test.go#L36)・[入れ先](../../internal/store/catalog_test.go#L867)・[drop](../../internal/store/principal_test.go#L191)
+- migration 0005 は主体の列と制約を足し、既存 token と版に NULL を許容する。第 1 回の対象版からの差分は空。既存行への適用と drop の試験がある。 [migration](../../migrations/0005_principals.sql)・[既存行](../../internal/store/catalog_test.go#L265)・[drop](../../internal/store/principal_test.go#L191)
+
+## 検証
+
+- [x] 読む前に対象版と HEAD の差分 6 パスがすべて `outputs/` 配下にあることを確認。指定の PR 比較元と分岐元の tree は一致。重点差分は 4 ファイル、PR 全体差分は 40 ファイル。
+- [x] PR 全体の `git diff --check`、変更 Go ファイルの `gofmt -l`、OpenAPI JSON の構文と、追加・変更した試験の否定条件を確認。
+- [x] ファイルを作らず、重点差分の行編集をメモリ上のモデルで前版と比較。B1 の再現例は印の照合を外した場合も比較した。N3 と store の永続化は試験と呼び出し経路を読んで確認した。
+- [ ] Go の build・vet・テストは再実行していない。書き込み先がこの Review に限られ、Go の実行には一時ファイルやキャッシュが要る。DB 接続用の `ISSUEHUB_TEST_DATABASE_URL` は未設定。実装者の検査結果は依頼欄に記載。
+
+## フォローアップ
+
+追加の指摘なし。
+
+verdict: APPROVE
