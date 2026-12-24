@@ -66,6 +66,10 @@ type WriteResult struct {
 	DryRun     bool              `json:"dryRun"`
 	// Notices は書き込みを止めない知らせ (道具の、宣言して使っていない変数)
 	Notices []string `json:"notices,omitempty"`
+	// Revisions は変えた (作った) 道具と構成の、書き込みの後の改訂。消したものは入らない。値の変わらない操作は、対象の、判定した時点の改訂
+	Revisions map[string]int `json:"revisions,omitempty"`
+	// Pinned は kit-add が構成に固定した道具の改訂
+	Pinned int `json:"pinned,omitempty"`
 }
 
 // WriteMeta は書き込みの要求の外側 (誰が・どの口から・要求の指紋・dryRun)。
@@ -206,6 +210,8 @@ type writeOp struct {
 	build   func(m *model) ([]Change, map[string]string, error)
 	// generic は汎用の書く口 (変更のまとまり) の要求の変更 (ほかの口は nil)。道具と構成の base_required を見る
 	generic []Change
+	// finish は、組み上げた結果に操作だけが返す値を足す (opId の結果として残す前)
+	finish func(res *WriteResult)
 }
 
 // beforeWriteLock はテストが、1 の認証の後・2 のロックの前に書き込みを止めるためのもの。
@@ -232,6 +238,12 @@ func (storedResult) Error() string { return "保存済みの結果" }
 type dryRunResult struct{ result WriteResult }
 
 func (dryRunResult) Error() string { return "dryRun" }
+
+// unchangedRecord は build が、送られた値が今と同じで変えるものが無いときに返す印。版も改訂も足さずに、今の版と記録の今の改訂を
+// 結果にする。何も入らないので、人の門と書き込みの検査は流さない。
+type unchangedRecord struct{ rec *modelRec }
+
+func (u unchangedRecord) Error() string { return u.rec.id + " は変わらない" }
 
 func (s *Store) write(ctx context.Context, project string, op writeOp) (WriteResult, error) {
 	g := s.gate()
@@ -362,6 +374,16 @@ func (s *Store) writeTx(ctx context.Context, tx pgx.Tx, project string, op write
 		}
 	}
 	changes, images, err := op.build(m)
+	var same unchangedRecord
+	if errors.As(err, &same) {
+		res := WriteResult{Version: p.Version, Generation: p.Generation, Created: map[string]string{}, Records: []string{}, DryRun: op.meta.DryRun,
+			Revisions: map[string]int{same.rec.id: same.rec.revision}}
+		if op.meta.DryRun {
+			return WriteResult{}, nil, dryRunResult{res}
+		}
+		// 保存しないと、応答が届かずに送り直した要求が、間に入ったほかの書き込みを元の値に戻す
+		return res, m, saveOpResult(ctx, tx, project, op, res)
+	}
 	if err != nil {
 		return WriteResult{}, nil, err
 	}
@@ -1103,9 +1125,18 @@ func (w *writer) commit() (WriteResult, *model, error) {
 	for _, id := range w.order {
 		if pd := w.pend[id]; pd.touched || pd.deleted {
 			res.Records = append(res.Records, id)
+			if catalogKind(pd.rec.kind) && !pd.deleted {
+				if res.Revisions == nil {
+					res.Revisions = map[string]int{}
+				}
+				res.Revisions[id] = pd.rec.revision + 1
+			}
 		}
 	}
 	sort.Strings(res.Records)
+	if w.op.finish != nil {
+		w.op.finish(&res)
+	}
 	if w.op.meta.DryRun {
 		return WriteResult{}, nil, dryRunResult{res}
 	}
@@ -1114,8 +1145,8 @@ func (w *writer) commit() (WriteResult, *model, error) {
 		message = "変更"
 	}
 	ctx, tx, project := w.ctx, w.tx, w.p.ID
-	if _, err := tx.Exec(ctx, `INSERT INTO changesets (project, version, author, channel, message, record_ids) VALUES ($1, $2, $3, $4, $5, $6)`,
-		project, version, w.op.meta.Who.Name, w.op.meta.Channel, message, res.Records); err != nil {
+	if _, err := tx.Exec(ctx, `INSERT INTO changesets (project, version, author, channel, message, record_ids, principal) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		project, version, w.op.meta.Who.author(), w.op.meta.Channel, message, res.Records, w.op.meta.Who.record()); err != nil {
 		return WriteResult{}, nil, err
 	}
 	next := &model{forge: w.p.Forge, generation: w.p.Generation, version: version, recs: maps.Clone(w.m.recs)}
@@ -1157,22 +1188,27 @@ func (w *writer) commit() (WriteResult, *model, error) {
 	if _, err := tx.Exec(ctx, "UPDATE projects SET version = $2 WHERE id = $1", project, version); err != nil {
 		return WriteResult{}, nil, err
 	}
-	if w.op.opID != "" {
-		stored := res
-		stored.Generation = ""
-		raw, err := json.Marshal(stored)
-		if err != nil {
-			return WriteResult{}, nil, err
-		}
-		if _, err := tx.Exec(ctx, "DELETE FROM op_results WHERE created_at <= clock_timestamp() - make_interval(days => $1)", opResultDays); err != nil {
-			return WriteResult{}, nil, err
-		}
-		if _, err := tx.Exec(ctx, "INSERT INTO op_results (project, op_id, fingerprint, result) VALUES ($1, $2, $3, $4)",
-			project, w.op.opID, w.op.meta.Fingerprint, raw); err != nil {
-			return WriteResult{}, nil, err
-		}
+	if err := saveOpResult(ctx, tx, project, w.op, res); err != nil {
+		return WriteResult{}, nil, err
 	}
 	return res, next, nil
+}
+
+// saveOpResult は opId の付いた要求の結果を、送り直しに返すために残す (世代は返すときに今のものを付ける)。
+func saveOpResult(ctx context.Context, tx pgx.Tx, project string, op writeOp, res WriteResult) error {
+	if op.opID == "" {
+		return nil
+	}
+	res.Generation = ""
+	raw, err := json.Marshal(res)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, "DELETE FROM op_results WHERE created_at <= clock_timestamp() - make_interval(days => $1)", opResultDays); err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, "INSERT INTO op_results (project, op_id, fingerprint, result) VALUES ($1, $2, $3, $4)", project, op.opID, op.meta.Fingerprint, raw)
+	return err
 }
 
 // checkReview は Review の対象版と固定の項目を見る。作るときは対象版の改訂に本文があること、

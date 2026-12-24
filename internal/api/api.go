@@ -59,6 +59,7 @@ var routes = []route{
 	{"POST", "/api/v1/projects/{project}/issues", (*server).createIssue, writeKeys},
 	{"POST", "/api/v1/projects/{project}/notes", (*server).createNote, writeKeys},
 	{"GET", "/api/v1/projects/{project}/records/{id}/line", (*server).line, nil},
+	{"GET", "/api/v1/projects/{project}/records/{id}/pins", (*server).pins, []string{"at"}},
 	{"GET", "/api/v1/projects/{project}/records/{id}/kit", (*server).kit, nil},
 	{"POST", "/api/v1/projects/{project}/records/{id}/ops/{op}", (*server).recordOp, writeKeys},
 	{"GET", "/api/v1/projects/{project}/backlog", (*server).backlog, []string{"by"}},
@@ -354,20 +355,42 @@ func (s *server) records(w http.ResponseWriter, req *http.Request) error {
 	return nil
 }
 
-func (s *server) record(w http.ResponseWriter, req *http.Request) error {
+// atOf は query の at (1 以上の改訂の番号。無ければ 0)。
+func atOf(req *http.Request) (int, error) {
 	q, err := query(req)
+	if err != nil {
+		return 0, err
+	}
+	v := q.Get("at")
+	if v == "" {
+		return 0, nil
+	}
+	n, err := strconv.ParseInt(v, 10, 32)
+	if err != nil || n < 1 {
+		return 0, badRequest("at は 1 以上の改訂の番号: %q", v)
+	}
+	return int(n), nil
+}
+
+func (s *server) record(w http.ResponseWriter, req *http.Request) error {
+	at, err := atOf(req)
 	if err != nil {
 		return err
 	}
-	at := 0
-	if v := q.Get("at"); v != "" {
-		n, err := strconv.ParseInt(v, 10, 32)
-		if err != nil || n < 1 {
-			return badRequest("at は 1 以上の改訂の番号: %q", v)
-		}
-		at = int(n)
-	}
 	doc, err := s.store.GetRecord(req.Context(), req.PathValue("project"), req.PathValue("id"), at)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 200, doc)
+	return nil
+}
+
+func (s *server) pins(w http.ResponseWriter, req *http.Request) error {
+	at, err := atOf(req)
+	if err != nil {
+		return err
+	}
+	doc, err := s.store.GetRecordPins(req.Context(), req.PathValue("project"), req.PathValue("id"), at)
 	if err != nil {
 		return err
 	}

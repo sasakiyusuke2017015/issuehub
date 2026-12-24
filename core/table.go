@@ -267,12 +267,17 @@ func setRowCell(d *lineDoc, at int, id string, column int, value string) error {
 		return nil
 	}
 	cells[column] = value
+	d.lines[at] = tableRow(cells)
+	return nil
+}
+
+// tableRow はセルを表の 1 行にする。
+func tableRow(cells []string) string {
 	esc := make([]string, len(cells))
 	for i, c := range cells {
 		esc[i] = escCell(c)
 	}
-	d.lines[at] = "| " + strings.Join(esc, " | ") + " |"
-	return nil
+	return "| " + strings.Join(esc, " | ") + " |"
 }
 
 func cellAt(cells []string, i int) string {

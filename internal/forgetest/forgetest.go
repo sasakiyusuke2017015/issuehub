@@ -50,6 +50,7 @@ type Server struct {
 
 	mu         sync.Mutex
 	pulls      map[string]map[int]*PR // repo → 番号 → PR
+	users      map[string]user        // 小文字の名前 → 利用者
 	calls      []string
 	fails      map[string]int      // パスの断片 → 残りの失敗の回数
 	holds      map[string]chan any // パスの断片 → 応答を止める (close で返す)
@@ -68,7 +69,7 @@ type rewrite struct {
 // New は偽の forge を立てる (試験の終わりに止める)。
 func New(t testing.TB, kind string) *Server {
 	t.Helper()
-	s := &Server{Kind: kind, pulls: map[string]map[int]*PR{}, fails: map[string]int{}, holds: map[string]chan any{}, replyHolds: map[string]chan any{}, held: make(chan string, 16)}
+	s := &Server{Kind: kind, pulls: map[string]map[int]*PR{}, users: map[string]user{}, fails: map[string]int{}, holds: map[string]chan any{}, replyHolds: map[string]chan any{}, held: make(chan string, 16)}
 	srv := httptest.NewServer(http.HandlerFunc(s.serve))
 	t.Cleanup(srv.Close)
 	s.URL = srv.URL
@@ -93,6 +94,25 @@ func (s *Server) Put(repo string, pr PR) {
 	}
 	cp := pr
 	s.pulls[repo][pr.Number] = &cp
+}
+
+type user struct {
+	id    int64
+	login string
+}
+
+// PutUser は利用者を置く (名前は大文字と小文字を区別しない)。
+func (s *Server) PutUser(login string, id int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.users[strings.ToLower(login)] = user{id, login}
+}
+
+// DropUser は利用者を消す (改名・退会)。
+func (s *Server) DropUser(login string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.users, strings.ToLower(login))
 }
 
 // Merge は PR をマージ済みにする。
@@ -283,6 +303,21 @@ func (s *Server) reply(w http.ResponseWriter, req *http.Request, path string) {
 		}
 	}
 	parts := strings.Split(strings.Trim(path, "/"), "/")
+	if len(parts) == 2 && parts[0] == "users" {
+		s.mu.Lock()
+		u, ok := s.users[strings.ToLower(parts[1])]
+		s.mu.Unlock()
+		if !ok {
+			http.NotFound(w, req)
+			return
+		}
+		out := map[string]any{"id": u.id, "login": u.login}
+		if s.Kind == "github" {
+			out["type"] = "User"
+		}
+		writeJSON(w, out)
+		return
+	}
 	if len(parts) < 4 || parts[0] != "repos" || parts[3] != "pulls" {
 		http.NotFound(w, req)
 		return

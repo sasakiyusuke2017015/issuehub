@@ -106,29 +106,66 @@ func (c catalogSource) AdoptedRevision(id string) (int, error) {
 	return adopted, rows.Err()
 }
 
-// ToolPin は道具を入れている構成 1 つと、固定した改訂・道具の最新の改訂・その差 (版の遅れ)。
-type ToolPin struct {
-	Kit      string `json:"kit"`
+// Pin は構成の道具の行 1 つの、固定した改訂・道具の最新の改訂・その差 (版の遅れ。道具の状態によらない)。
+// 道具から引いたときは Kit に構成の ID、構成から引いたときは Tool に道具の ID が入る。
+type Pin struct {
+	Kit      string `json:"kit,omitempty"`
+	Tool     string `json:"tool,omitempty"`
 	Revision int    `json:"revision"`
 	Latest   int    `json:"latest"`
 	Lag      int    `json:"lag"`
 }
 
-// ToolPins は道具を入れている構成と版の遅れを、読むときに導く (状態によらず最新の改訂と比べる)。
-func (s *Store) ToolPins(ctx context.Context, project, id string) ([]ToolPin, error) {
-	return readTx(ctx, s, func(q Querier) ([]ToolPin, error) {
-		rows, err := q.Query(ctx, `SELECT k.record_id, k.revision, t.current_revision FROM kit_rows k
+// RecordPins は道具か構成の文書と、版の遅れ (道具は入れている構成ごと、構成は行ごと)。
+type RecordPins struct {
+	RecordDoc
+	Pins []Pin `json:"pins"`
+}
+
+// betweenPinsReads は試験が、RecordPins の文書の読みと行の読みの間に止めるためのもの。
+var betweenPinsReads func(id string)
+
+// GetRecordPins は文書と版の遅れを 1 つのスナップショットで読む。at は道具の前の改訂の本文 (0 なら今の改訂。版の遅れはいつも今のもの)。
+// 構成に at は無い (前の改訂の本文の行と、今の行の遅れが食い違って読める)。
+func (s *Store) GetRecordPins(ctx context.Context, project, id string, at int) (RecordPins, error) {
+	return readTx(ctx, s, func(q Querier) (RecordPins, error) {
+		var out RecordPins
+		kit := core.IsKitID(id)
+		if project != core.CatalogProject || (!kit && !core.IsToolID(id)) {
+			return out, notFound("道具か構成の記録が無い: %s/%q", project, id)
+		}
+		revision := at
+		if kit {
+			revision = 0
+		}
+		var err error
+		if out.RecordDoc, err = getRecord(ctx, q, project, id, revision); err != nil {
+			return out, err
+		}
+		if kit && at != 0 {
+			return out, invalid("invalid", "構成の版の遅れは今の改訂だけ (at を受けない。前の改訂の本文は記録の GET で読む): "+id, nil)
+		}
+		if betweenPinsReads != nil {
+			betweenPinsReads(id)
+		}
+		rows, err := q.Query(ctx, `SELECT k.record_id, k.tool, k.revision, t.current_revision FROM kit_rows k
 			JOIN records t ON t.project = k.project AND t.id = k.tool AND NOT t.deleted
 			JOIN records r ON r.project = k.project AND r.id = k.record_id AND NOT r.deleted
-			WHERE k.project = $1 AND k.tool = $2 ORDER BY k.record_id`, project, id)
+			WHERE k.project = $1 AND CASE WHEN $3 THEN k.record_id ELSE k.tool END = $2 ORDER BY r.number, t.number`, project, id, kit)
 		if err != nil {
-			return nil, err
+			return out, err
 		}
-		return pgx.CollectRows(rows, func(row pgx.CollectableRow) (ToolPin, error) {
-			var p ToolPin
-			err := row.Scan(&p.Kit, &p.Revision, &p.Latest)
+		out.Pins, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (Pin, error) {
+			var p Pin
+			err := row.Scan(&p.Kit, &p.Tool, &p.Revision, &p.Latest)
+			if kit {
+				p.Kit = ""
+			} else {
+				p.Tool = ""
+			}
 			p.Lag = p.Latest - p.Revision
 			return p, err
 		})
+		return out, err
 	})
 }

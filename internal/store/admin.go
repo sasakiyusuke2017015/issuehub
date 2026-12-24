@@ -23,7 +23,11 @@ type Principal struct {
 	Project string
 	Name    string
 	Scope   string
-	// human は人の主体 (道具の棚の人の門を通る)。store の外からは作れない。token の主体は人にならない
+	// subject は人 (human) か、代理の token が代わりをする人の主体 (<forge>#<ユーザー ID>)。素の token は空
+	subject string
+	// product は代理の token の製品。素の token と人は空
+	product string
+	// human は人の主体 (道具の棚の人の門を通る)。作るのは ManagerPrincipal だけで、token の主体は人にならない
 	human bool
 }
 
@@ -34,6 +38,9 @@ type TokenInfo struct {
 	ExpiresAt  *time.Time `json:"expiresAt"`
 	LastUsedAt *time.Time `json:"lastUsedAt"`
 	CreatedAt  time.Time  `json:"createdAt"`
+	// OnBehalfOf と Agent は代理の token の人と製品 (素の token は空)
+	OnBehalfOf string `json:"onBehalfOf,omitempty"`
+	Agent      string `json:"agent,omitempty"`
 }
 
 func unauthorized(msg string) *Error { return &Error{Status: 401, Code: "unauthorized", Message: msg} }
@@ -41,8 +48,12 @@ func unauthorized(msg string) *Error { return &Error{Status: 401, Code: "unautho
 // maxTokenDays は token の期限の日数の上限 (約 100 年。日数を時間に直す計算があふれない範囲に収める)。
 const maxTokenDays = 36500
 
-// CreateToken は token を作り、値を返す (DB にはハッシュだけを置く)。expiresDays が 0 なら期限なし。
+// CreateToken は主体を付けない token (素の token) を作り、値を返す (DB にはハッシュだけを置く)。expiresDays が 0 なら期限なし。
 func (s *Store) CreateToken(ctx context.Context, project, name, scope string, expiresDays int) (string, error) {
+	return s.createToken(ctx, project, name, scope, expiresDays, "", "")
+}
+
+func (s *Store) createToken(ctx context.Context, project, name, scope string, expiresDays int, product, subject string) (string, error) {
 	if !twoPart(name) {
 		return "", &Error{Status: 422, Code: "invalid", Message: fmt.Sprintf("token の名前は <人>/<エージェント>: %q", name)}
 	}
@@ -66,8 +77,14 @@ func (s *Store) CreateToken(ctx context.Context, project, name, scope string, ex
 		if _, err := loadProject(ctx, tx, project, true); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, "INSERT INTO api_tokens (project, name, hash, scope, expires_at) VALUES ($1, $2, $3, $4, $5)",
-			project, name, sha256Hex(value), scope, expires)
+		if subject != "" {
+			if err := checkGrant(ctx, tx, project, subject, scope); err != nil {
+				return err
+			}
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO api_tokens (project, name, hash, scope, expires_at, on_behalf_of, agent_product)
+			VALUES ($1, $2, $3, $4, $5, nullif($6, ''), nullif($7, ''))`,
+			project, name, sha256Hex(value), scope, expires, subject, product)
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 			return &Error{Status: 409, Code: "exists", Message: fmt.Sprintf("プロジェクト %s に同じ名前の token がある: %s", project, name)}
@@ -80,19 +97,19 @@ func (s *Store) CreateToken(ctx context.Context, project, name, scope string, ex
 	return value, nil
 }
 
-// RevokeToken は取り消していない同じ名前の token を取り消す。
+// RevokeToken は取り消していない同じ名前の token を取り消す。プロジェクトの行をロックするので、取り消し終えた後にコミットする
+// 書き込みは無い。時刻はロックを取った後のもの (待った書き込みより前にならない)。
 func (s *Store) RevokeToken(ctx context.Context, project, name string) error {
-	if _, err := loadProject(ctx, s.Pool, project, false); err != nil {
+	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		if _, err := loadProject(ctx, tx, project, true); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, "UPDATE api_tokens SET revoked_at = clock_timestamp() WHERE project = $1 AND name = $2 AND revoked_at IS NULL", project, name)
+		if err == nil && tag.RowsAffected() == 0 {
+			return notFound("取り消していない token が無い: %s %s", project, name)
+		}
 		return err
-	}
-	tag, err := s.Pool.Exec(ctx, "UPDATE api_tokens SET revoked_at = now() WHERE project = $1 AND name = $2 AND revoked_at IS NULL", project, name)
-	if err != nil {
-		return err
-	}
-	if tag.RowsAffected() == 0 {
-		return notFound("取り消していない token が無い: %s %s", project, name)
-	}
-	return nil
+	})
 }
 
 // ListTokens は取り消していない token の一覧 (名前の順)。
@@ -100,7 +117,7 @@ func (s *Store) ListTokens(ctx context.Context, project string) ([]TokenInfo, er
 	if _, err := loadProject(ctx, s.Pool, project, false); err != nil {
 		return nil, err
 	}
-	rows, err := s.Pool.Query(ctx, `SELECT name, scope, expires_at, last_used_at, created_at FROM api_tokens
+	rows, err := s.Pool.Query(ctx, `SELECT name, scope, expires_at, last_used_at, created_at, coalesce(on_behalf_of, ''), coalesce(agent_product, '') FROM api_tokens
 		WHERE project = $1 AND revoked_at IS NULL ORDER BY name`, project)
 	if err != nil {
 		return nil, err
@@ -109,7 +126,7 @@ func (s *Store) ListTokens(ctx context.Context, project string) ([]TokenInfo, er
 	out := []TokenInfo{}
 	for rows.Next() {
 		var t TokenInfo
-		if err := rows.Scan(&t.Name, &t.Scope, &t.ExpiresAt, &t.LastUsedAt, &t.CreatedAt); err != nil {
+		if err := rows.Scan(&t.Name, &t.Scope, &t.ExpiresAt, &t.LastUsedAt, &t.CreatedAt, &t.OnBehalfOf, &t.Agent); err != nil {
 			return nil, err
 		}
 		out = append(out, t)
@@ -122,31 +139,34 @@ func (s *Store) Authenticate(ctx context.Context, value string) (Principal, erro
 	var p Principal
 	err := s.Pool.QueryRow(ctx, `UPDATE api_tokens SET last_used_at = now()
 		WHERE hash = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())
-		RETURNING id, project, name, scope`, sha256Hex(value)).Scan(&p.TokenID, &p.Project, &p.Name, &p.Scope)
+		RETURNING id, project, name, scope, coalesce(on_behalf_of, ''), coalesce(agent_product, '')`, sha256Hex(value)).
+		Scan(&p.TokenID, &p.Project, &p.Name, &p.Scope, &p.subject, &p.product)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return p, unauthorized("token が無いか、取り消されたか、期限が切れている")
 	}
 	return p, err
 }
 
-// recheck は、ロックを取ったトランザクションの中で、token が今もこのプロジェクト (今の世代) に書けるかを確かめ直す。
+// recheck は、ロックを取ったトランザクションの中で、書き手が今もこのプロジェクト (今の世代) に書けるかを確かめ直す。
 // drop で消えた token・取り消した token・期限の切れた token は 401、別のプロジェクトの token と read は 403。
+// 人と代理の token は、その人の権限 (user_grants) が外されていても 403。
 // 期限はロックを取った後の時刻 (clock_timestamp) で見る。now() はトランザクションの始まりの時刻で、ロックを待つ間に過ぎた期限を見逃す。
 func (p Principal) recheck(ctx context.Context, q Querier, project string) error {
-	if p.human {
-		// 人の主体は token を持たない (grant の確かめは主体の列と一緒に足す)
-		return allowed(p.Project, p.Scope, project)
+	owner, scope := p.Project, p.Scope
+	if !p.human {
+		err := q.QueryRow(ctx, `SELECT project, scope FROM api_tokens
+			WHERE id = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > clock_timestamp())`, p.TokenID).Scan(&owner, &scope)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return unauthorized("token が無いか、取り消されたか、期限が切れている")
+		}
+		if err != nil {
+			return err
+		}
 	}
-	var owner, scope string
-	err := q.QueryRow(ctx, `SELECT project, scope FROM api_tokens
-		WHERE id = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > clock_timestamp())`, p.TokenID).Scan(&owner, &scope)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return unauthorized("token が無いか、取り消されたか、期限が切れている")
-	}
-	if err != nil {
+	if err := allowed(owner, scope, project); err != nil || p.subject == "" {
 		return err
 	}
-	return allowed(owner, scope, project)
+	return checkGrant(ctx, q, project, p.subject, "write")
 }
 
 // Allows は token がプロジェクトに書けるか (ロックの前の 1 の確かめ)。

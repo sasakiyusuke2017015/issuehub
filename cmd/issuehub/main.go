@@ -69,6 +69,26 @@ const usage = `使い方:
     issuehub records skip <project> <Plan の ID か V> <検証の ID> <理由>
     issuehub records due <project> <Plan の ID か V> <検証の ID> <YYYY-MM-DD>
 
+  道具の棚 (P-0005。<project> は省くと tools。読むものは ISSUEHUB_URL、書くものは ISSUEHUB_URL・ISSUEHUB_TOKEN。--json で JSON):
+    issuehub tools new [<project>] <slug> --from <ファイル> [--as <人>]
+    issuehub tools list [<project>]
+    issuehub tools get [<project>] <T-ID> [--revision <改訂>]
+                                       本文を標準出力に、改訂・版・世代と、入れている構成ごとの版の遅れを標準エラーに出す
+    issuehub tools history [<project>] <T-ID か K-ID>   改訂ごとの日時・書いた人
+    issuehub tools state [<project>] <T-ID> <候補|試用|採用|廃止> --revision <読んだ改訂> --generation <読んだ世代> [--as <人>]
+    issuehub tools scope [<project>] <T-ID> <範囲> --revision <読んだ改訂> --generation <読んだ世代> [--as <人>]
+                                       範囲は 共通 か 'プロジェクト限定: <プロジェクト名>'
+    issuehub tools delete [<project>] <T-ID> --revision <読んだ改訂> --generation <読んだ世代> [--as <人>]
+                                       --as <forge>:<ユーザー名> は、コンテナの中で (ISSUEHUB_DATABASE_URL・serve と同じ forge の設定) その人として
+                                       DB に直接書く (users grant した人だけ)。採用・廃止・共通に触る変更は token では 403 で、--as なら通る
+    issuehub kits new [<project>] <入れ先の名前> [--slug <slug>]   slug を省くと入れ先の名前
+    issuehub kits get [<project>] <K-ID>   本文を標準出力に、改訂・版・世代と、道具ごとの版の遅れを標準エラーに出す
+    issuehub kits add [<project>] <K-ID> <T-ID> [<改訂>] [--generation <読んだ世代>]   改訂を省くと最新を入れる。改訂を付けるなら世代も要る
+    issuehub kits remove [<project>] <K-ID> <T-ID> [--generation <読んだ世代>]
+    issuehub kits pin [<project>] <K-ID> <T-ID> <改訂> --generation <読んだ世代>
+    issuehub kits value [<project>] <K-ID> <名前> <値> [--generation <読んだ世代>]   ハイフンで始まる値は、値の前に -- を置く
+                                       tools state・tools scope・kits pin・kits value は、値が今と同じなら改訂を足さずに今の改訂を出す
+
   コンテナの中でだけ (ISSUEHUB_DATABASE_URL):
     issuehub projects create <id> [--name <名前>] [--forge gitea|github --repo <owner>/<name>] [--base-branch <名前>]
     issuehub projects import <project> <git のディレクトリ> <sha> [--forge gitea|github --repo <owner>/<name>]
@@ -79,8 +99,15 @@ const usage = `使い方:
     issuehub projects unfreeze <id>
     issuehub projects drop <id> --confirm <id>
                                        プロジェクトの全部を消す (凍結中は消さない)
+    issuehub users grant <forge>:<ユーザー名> <project>
+                                       人にプロジェクトへ書く権限を付ける (<forge> は gitea か github。名前は forge の API でユーザー ID に引き、
+                                       権限は ID に結ぶ。引けなければ止まる。forge の設定は serve と同じ)
+    issuehub users revoke (<forge>:<ユーザー名> | <forge>#<ユーザー ID>) <project>
     issuehub tokens create --project <id> --scope read|write --name <人>/<エージェント> [--expires <日数>]
-                                       値を標準出力に 1 回だけ出す (--expires は 1〜36500。省くか 0 なら期限なし)
+                         [--for <forge>:<ユーザー名> --agent claude-code|codex|other]
+                                       値を標準出力に 1 回だけ出す (--expires は 1〜36500。省くか 0 なら期限なし)。
+                                       --for と --agent は、権限のある人の代わりにその製品が書く token にする (両方付けるか両方省く。
+                                       その人の権限を外すと書けなくなる)
     issuehub tokens revoke --project <id> <名前>
     issuehub tokens list --project <id> [--json]
     issuehub prs sync <project> [--json]
@@ -142,6 +169,8 @@ var commands = map[string]command{
 	"tokens create":     cmdTokensCreate,
 	"tokens revoke":     cmdTokensRevoke,
 	"tokens list":       cmdTokensList,
+	"users grant":       cmdUsersGrant,
+	"users revoke":      cmdUsersRevoke,
 	"dev parity":        cmdDevParity,
 	"dev readmodel":     cmdDevReadmodel,
 	"prs sync":          cmdPrsSync,

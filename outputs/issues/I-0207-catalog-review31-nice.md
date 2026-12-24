@@ -18,3 +18,9 @@ PR 1b の作り直しの試験（`projects drop` で作り直した後に同じ 
 
 - 作り直した後（新しい token と `grant` を作る）、同じ T-ID・同じ改訂の別の本文の道具に、前に読んだ改訂と前の世代で `tools delete` を token と `--as` の両方から送ると 409（`generation_mismatch`）で、記録と版が変わらない
 - 構成が入れている道具の削除の 422 を、門を通れる主体（`--as`）でも確かめる（門の 403 で止まらずに参照の検査に届く組）
+
+## 対応
+
+- 2026-12-23 実装者（Claude Code）: 2 つとも Plan に書いた（D129 a）。PR 1b の自動テストに、作り直した後の前の世代で `tools delete` を token と `--as` から送ると 409（`generation_mismatch`）で記録と版が変わらない組と、構成が入れている道具の削除の 422 を素の token（`候補` か `試用` の `プロジェクト限定` の道具）と `--as`（門に当たる `採用` の道具）の両方で見る組を足した
+- 2026-12-23 実装者（Claude Code）: 削除の 422 の組は、今の検査が返す 2 つの断り（道具の「構成 K-… が入れている道具は消さない」と、構成の「構成に無い道具を入れている」）を理由まで見る形に直した（R-0333 の N2 (a)）
+- 2026-12-23 実装者（Claude Code）: 2 つの試験を PR 1b に置いた（`internal/store/catalog_ops_test.go` の `TestCatalogOpsAfterRecreate`・`TestToolOps`・`TestCatalogOpsHumanGate`）

@@ -12,7 +12,7 @@ import (
 	"issuehub/core"
 )
 
-// 道具の棚 (P-0005 の PR 1a): T と K は置き場 tools/・kits/ に取り出し、records push で本文の更新を送れる。
+// 道具の棚 (P-0005): T と K は置き場 tools/・kits/ に取り出し、records push で本文の更新を送れる。
 // 門に当たるヘッダの書き換えは 403、作り直した後の前の世代の控えは送れない。書き出しは tools/・kits/ に置き、--legacy には出さない。
 
 func catalogToolText(name string) string {
@@ -107,6 +107,45 @@ func TestCatalogCheckoutPushExport(t *testing.T) {
 			t.Errorf("--legacy に %s がある: %v", sub, err)
 		}
 	}
+}
+
+// records push で構成の入れ先を変えるとき、ほかの構成と同じなら 422 で何も変わらず、違えば通る。代理の token の門の変更は 403。
+func TestCatalogPushTargetAndAgent(t *testing.T) {
+	client, vars, _ := clientFixture(t)
+	tc := toolsProject(t, client, vars)
+	mustRun(t, tc, "kits", "new", "wanonwan")
+	dir := t.TempDir()
+	mustRun(t, tc, "records", "checkout", core.CatalogProject, "T-0001", "K-0002", "--dir", dir)
+	kit := filepath.Join(dir, "kits", "K-0002-wanonwan.md")
+	was := readFile(t, kit)
+	turn := func(target string) {
+		writeFile(t, kit, strings.Replace(was, "| 入れ先 | wanonwan |", "| 入れ先 | "+target+" |", 1))
+	}
+	turn("issuehub")
+	r := runWith(tc, "records", "push", dir, "-m", "重なる入れ先")
+	if r.code == 0 || !strings.Contains(r.stderr, "check_failed") || !strings.Contains(r.stderr, "(K-0001)") {
+		t.Errorf("ほかの構成と同じ入れ先の push = %+v", r)
+	}
+	if got := mustRun(t, tc, "records", "get", core.CatalogProject, "K-0002").stdout; !strings.Contains(got, "| 入れ先 | wanonwan |") {
+		t.Errorf("断った push の後の K-0002:\n%s", got)
+	}
+	turn("ai_edu")
+	mustRun(t, tc, "records", "push", dir, "-m", "違う入れ先")
+
+	mgr, _, _ := forgeVars(t, vars)
+	mustRun(t, mgr, "users", "grant", "github:someone", core.CatalogProject)
+	token := mustRun(t, mgr, "tokens", "create", "--project", core.CatalogProject, "--scope", "write", "--name", "someone/codex", "--for", "github:someone", "--agent", "codex")
+	agent := map[string]string{"ISSUEHUB_URL": tc["ISSUEHUB_URL"], "ISSUEHUB_TOKEN": strings.TrimSpace(token.stdout)}
+	tool := filepath.Join(dir, "tools", "T-0001-chk.md")
+	text := readFile(t, tool)
+	for _, edit := range [][2]string{{"| 状態 | 試用 |", "| 状態 | 採用 |"}, {"プロジェクト限定: issuehub", "共通"}} {
+		writeFile(t, tool, strings.Replace(text, edit[0], edit[1], 1))
+		if r := runWith(agent, "records", "push", dir, "-m", "門"); r.code == 0 || !strings.Contains(r.stderr, "human_required") {
+			t.Errorf("代理の token の push (%s) = %+v", edit[1], r)
+		}
+	}
+	writeFile(t, tool, strings.Replace(text, "一言。", "二言。", 1))
+	mustRun(t, agent, "records", "push", dir, "-m", "本文")
 }
 
 // 道具の改訂 2 を取り出した後に tools を作り直し、同じ ID の道具を改訂 2 まで進めても、前の世代の控えの push は通らない。

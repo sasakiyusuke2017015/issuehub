@@ -506,6 +506,13 @@ func TestWriteRejectsSuccessNotForTheRequest(t *testing.T) {
 	issue := []string{"issues", "new", "sample", "x", "--title", "起票"}
 	rm := []string{"notes", "rm", "sample", "N-0001"}
 	ng := []string{"records", "ng-issue", "sample", "P-0001", "検証 1", "2", "--title", "保存できない"}
+	gen := []string{"--generation", "00000000-0000-0000-0000-000000000001"}
+	read := append([]string{"--revision", "2"}, gen...)
+	state := append([]string{"tools", "state", "T-0001", "試用"}, read...)
+	scope := append([]string{"tools", "scope", "T-0001", "プロジェクト限定: x"}, read...)
+	pin := append([]string{"kits", "pin", "K-0001", "T-0001", "2"}, gen...)
+	value := []string{"kits", "value", "K-0001", "ROOT", "x"}
+	const empty = `{"version":3,` + g + `,"records":[],"created":{},"dryRun":false`
 	for _, c := range []struct {
 		name   string
 		args   []string
@@ -530,6 +537,24 @@ func TestWriteRejectsSuccessNotForTheRequest(t *testing.T) {
 		{"操作で作った起票が records に無い", ng, 201, `{"version":3,` + g + `,"records":["P-0001"],"created":{"issue":"I-0003"},"dryRun":false}`},
 		{"世代が要求と違う", []string{"records", "row", "sample", "P-0001", "PR 1", "--state", "実装中", "--base-generation", "00000000-0000-0000-0000-000000000002"},
 			201, `{"version":3,` + g + `,"records":["P-0001"],"created":{},"dryRun":false}`},
+		// 空の records を受けるのは、道具と構成の操作では値の変わらない 4 つだけで、対象が revisions にあるときだけ
+		{"kit-add の records が空", []string{"kits", "add", "K-0001", "T-0001"}, 201, empty + `,"revisions":{"K-0001":3}}`},
+		{"kit-remove の records が空", []string{"kits", "remove", "K-0001", "T-0001"}, 201, empty + `,"revisions":{"K-0001":3}}`},
+		{"tool-delete の records が空", append([]string{"tools", "delete", "T-0001"}, read...), 201, empty + `,"revisions":{"T-0001":2}}`},
+		{"tool-state の revisions が無い", state, 201, empty + `}`},
+		{"tool-state の revisions が別の道具", state, 201, empty + `,"revisions":{"T-0002":2}}`},
+		{"tool-scope の revisions が無い", scope, 201, empty + `}`},
+		{"tool-scope の revisions が別の道具", scope, 201, empty + `,"revisions":{"T-0002":2}}`},
+		{"kit-pin の revisions が無い", pin, 201, empty + `}`},
+		{"kit-pin の revisions が道具だけ", pin, 201, empty + `,"revisions":{"T-0001":2}}`},
+		{"kit-value の revisions が無い", value, 201, empty + `}`},
+		{"kit-value の revisions が別の構成", value, 201, empty + `,"revisions":{"K-0002":2}}`},
+		{"tool-state の改訂が 0", state, 201, empty + `,"revisions":{"T-0001":0}}`},
+		// 値の変わらない道具の操作の改訂は、要求の --revision と同じ
+		{"tool-state の改訂が要求より前", state, 201, empty + `,"revisions":{"T-0001":1}}`},
+		{"tool-state の改訂が要求より後", state, 201, empty + `,"revisions":{"T-0001":3}}`},
+		{"tool-scope の改訂が要求より前", scope, 201, empty + `,"revisions":{"T-0001":1}}`},
+		{"tool-scope の改訂が要求より後", scope, 201, empty + `,"revisions":{"T-0001":3}}`},
 		{"後ろに余りがある", issue, 201, `{` + ok + `,"created":{"issue":"I-0003"},"dryRun":false}<html></html>`},
 		{"dryRun が 2 つ (後ろが要求どおり)", issue, 201, `{` + ok + `,"created":{"issue":"I-0003"},"dryRun":true,"dryRun":false}`},
 		{"records が 2 つ", issue, 201, `{` + ok + `,"created":{"issue":"I-0003"},"dryRun":false,"records":["I-0003"]}`},
