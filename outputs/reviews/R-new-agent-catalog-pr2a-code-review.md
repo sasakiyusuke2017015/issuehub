@@ -15,6 +15,8 @@
 | 関係 | 相手 | 備考 |
 |---|---|---|
 | 対象 | P-0005 | PR 2a |
+| 派生先 | I-new-catalog-file-overlap-quadratic | 生成 |
+| 派生先 | I-new-catalog-proposal-message-secret | 生成 |
 
 ## 依頼
 
@@ -231,3 +233,23 @@ verdict・BLOCKER と NICE-TO-HAVE の一覧（それぞれファイル:行・�
 - [ ] N1〜N5 を取り込むか、見送って起票する
 
 verdict: APPROVE
+
+## 対応
+
+2026-12-25 Claude Code（実装者）: N1・N2・N4・N5 は 3450eb1a で直し、N3 は起票した。Plan の設計・実装計画・検証の本文と migration 0006 は変えていない。N1・N2・N4 の試験は、直す前の版で落ちることを確かめた。
+
+- N1: 登録の鍵を、イベント・matcher・`command` と `args` の 3 つの値の組（`registrationKey`）で比べる。理由に出す文は今までと同じ、空白でつないだ形。試験は `core/catalog_grown_test.go` の `TestToolSameKeyRegistrations`・`TestKitRegistrationOverlapByKey` に、空白の位置だけが違う登録の組を足した
+- N2: 秘密らしい文字列のある文書は、理由をそれを言う 1 行だけにする（`ToolBodyProblems` も同じ）。秘密のある文書が 1 つでもあれば、人の門の後、文書どうしの検査（パック・構成・登録の重なり）を流さずに返す。ほかの文書の理由にも、その文書から写した字が並ぶため。秘密の無いほかの文書の、その文書だけで決まる誤りは一緒に出る。試験は `core/catalog_test.go` の `TestCatalogSecretsNotQuoted`、`core/proposal_test.go` の `TestToolBodyProblems`、`internal/store/proposal_ops_test.go` の `TestSecretNotQuoted`（道具を作る・全文の更新・構成を作る・全文の更新・`kit-value`・道具と構成を一緒に・候補を作る・直す）
+- N3: [I-new-catalog-proposal-message-secret](../issues/I-new-catalog-proposal-message-secret.md) に起票した。版のメッセージと一緒に決める
+- N4: 断りと知らせは、同じ種類（書式と記録の ID。読めない行は節ごと）の先頭 20 件と「ほか M 行」か「ほか M 件」にし、文書から写す行・パス・鍵・名前は 200 字で切る（`core/reasons.go`）。食い違った部分・戻らない部分・消せない道具の構成と候補の番号を 1 つの文に並べる所も、先頭 20 件と残りの数にした。断るかどうかは今までどおり全部の行で決める。触れた部分・食い違い・付け替えの差分の一覧は切らない。試験は `core/reasons_test.go`。約 5.24MB の文書で測った値:
+
+  | 候補の文書 | 直す前（作成 / 取得 / 検査の結果） | 直した後 |
+  |---|---|---|
+  | 短い別々の読めない行（約 76 万行） | 60.9 秒 / 4.9 秒 / 4,041 万字 | 2.4 秒 / 0.09 秒 / 1,116 字 |
+  | 長い読めない行 1 つ | 0.72 秒 / 0.20 秒 / 524 万字 | 0.36 秒 / 0.06 秒 / 336 字 |
+  | 種類の違う依存の行（約 59 万行） | 8.0 秒 / 2.8 秒 / 3,260 万字 | 4.9 秒 / 0.06 秒 / 1,234 字 |
+
+  残りの時間は、数十万行を何度か読む分（行の分割・表の読み・秘密の照らし）で、行の数に比例する。大きな結果を作って保存する時間は無くなった
+- N5: `core/proposal_test.go` の `TestProposalRegistrationsReadByLatestType`（①）と、`internal/store/proposal_ops_test.go` の `TestProposalAcceptTooLarge`（②。採ると 413 になることも見る）を足した。この Review の壊し方をした写しで、どちらも落ちる
+- N4 を直すときに見つけた、入力の大きさの 2 乗で時間が増える所（1 つの道具の中のパスの重なり。main から同じ）は、[I-new-catalog-file-overlap-quadratic](../issues/I-new-catalog-file-overlap-quadratic.md) に起票した
+- 検査（3450eb1a）: `gofmt -l`・`go build ./...`・`go vet ./...`・DB ありの全 package の試験（587 本成功・失敗 0。飛ばしたのは、ai_edu の clone の環境変数が要る store の 2 本と、別の試験が子のプロセスとして起こす 1 本）。直した所を 1 つずつ壊した写し 16 個（うち 15 個は、知らせが無いときの返し方を直す直前の版から作った）は、どれも試験が落ちる

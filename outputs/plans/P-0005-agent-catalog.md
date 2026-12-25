@@ -51,6 +51,7 @@
 | 派生先 | I-0222 | 生成 |
 | 派生先 | I-0223 | 生成 |
 | 派生先 | I-new-catalog-extra-cells-row-detached | 生成 |
+| 派生先 | I-new-catalog-file-overlap-quadratic | 生成 |
 | 派生先 | I-new-catalog-header-unread-rows | 生成 |
 | 派生先 | I-new-catalog-hook-key-no-command | 生成 |
 | 派生先 | I-new-catalog-kit-unread-rows | 生成 |
@@ -66,6 +67,7 @@
 | 派生先 | I-new-catalog-pr2a-review50-nice | 生成 |
 | 派生先 | I-new-catalog-pr2a-review51-nice | 生成 |
 | 派生先 | I-new-catalog-proposal-diff-view | 生成 |
+| 派生先 | I-new-catalog-proposal-message-secret | 生成 |
 | 派生先 | I-new-catalog-proposal-view | 生成 |
 | 派生先 | I-new-catalog-registration-key-old-tools | 生成 |
 | 派生先 | I-new-catalog-tool-section-in-text | 生成 |
