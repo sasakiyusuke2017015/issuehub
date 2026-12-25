@@ -503,6 +503,7 @@ func TestProposalResponseChecks(t *testing.T) {
 		{"直す (今と同じ文書)", "/proposals/4/ops/proposal-update", op, 201, "false", proposal(item()), true},
 		{"直す (前の版)", "/proposals/4/ops/proposal-update", op, 201, "false", proposal(item("version", "1")), false},
 		{"直す (2 つ先の版)", "/proposals/4/ops/proposal-update", op, 201, "false", proposal(item("version", "4")), false},
+		{"直す (既にある候補という 2 つ先の版)", "/proposals/4/ops/proposal-update", op, 201, "false", proposal(item("version", "4", "existing", "true")), false},
 		{"直す (閉じた候補)", "/proposals/4/ops/proposal-update", op, 201, "false", proposal(item("version", "3", "state", rejected)), false},
 		{"付け替える", "/proposals/4/ops/proposal-rebase", op, 201, "false", proposal(item("version", "3")), true},
 		{"付け替える (元の改訂が最新)", "/proposals/4/ops/proposal-rebase", op, 201, "false", proposal(item()), true},

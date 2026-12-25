@@ -908,6 +908,11 @@ func TestProposalDoubledEndingMark(t *testing.T) {
 	if len(got.Refusals) != 1 || !strings.Contains(got.Refusals[0], "末尾の改行なし") || !strings.Contains(got.Refusals[0], path) || got.Contents == nil || len(got.Touched) != 1 {
 		t.Errorf("検査の結果 = %+v", got)
 	}
+	// 候補だけが触れたファイルは行を写すので、見出しを書き直せない名前でも付け替えられる
+	latest := strings.Replace(base, "一言。", "二言。", 1)
+	if out, sides, err := readable(t, "印の重なり", base, latest, body).Rebase(); err != nil || len(sides) != 0 || out != strings.Replace(body, "一言。", "二言。", 1)+"\n" {
+		t.Errorf("付け替え = %q (%+v・%v)", out, sides, err)
+	}
 }
 
 // 候補の `種類` は持ち込まれないので、`## 登録` は最新の種類の表として読む。

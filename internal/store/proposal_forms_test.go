@@ -98,7 +98,8 @@ func TestProposalAnyDocument(t *testing.T) {
 		return err == nil
 	}
 	// T-0001 はどの改訂も崩れた形、T-0002 は崩さずに少しずつ変えた形
-	calm := []string{"x", "x\r", "", "~~~", "一言。"}
+	file := func(heading string) string { return "\n### " + heading + "\n\n~~~\nB\n~~~\n" }
+	calm := []string{"x", "x\r", "", "~~~", "一言。", file(".claude/skills/x/a.md（末尾の改行なし）（末尾の改行なし）"), file(".claude/skills/x/（末尾の改行なし）/a.md"), file("（末尾の改行なし）"), file("/etc/passwd"), file("a/../b")}
 	for _, c := range []struct {
 		id   string
 		pool []string

@@ -751,22 +751,27 @@ func TestCatalogSecretsInReadValues(t *testing.T) {
 // 前の改訂や、変えない道具に既にある値も、秘密の形なら断る理由に写さない。
 func TestCatalogSecretsOfOtherDocuments(t *testing.T) {
 	token, key := strings.Repeat("A", 43), "-----BEGIN "+"PRIVATE KEY-----"
-	doc := func(id, typ, reg string) string {
-		return toolSpec{id: id, typ: typ, reg: reg, files: []ToolFile{{".claude/hooks/" + id, "x\n"}}}.text()
+	doc := func(id, typ, reg, file string) string {
+		if file == "" {
+			file = ".claude/hooks/" + id
+		}
+		return toolSpec{id: id, typ: typ, reg: reg, files: []ToolFile{{file, "x\n"}}}.text()
 	}
 	kit := kitText("K-0001", "issuehub", "", "| T-0001 | 1 |  |  |\n| T-0002 | 1 |  |  |\n")
 	const mcp = "| 名前 | 定義（JSON 1 行） |\n|---|---|\n"
-	for name, c := range map[string]struct{ typ, reg, want string }{
-		"エスケープした args":    {"hook", hookTable + `| PreToolUse | Bash | {"command":"node","args":["\u0069h_` + token + `"]} |` + "\n", "入れる道具の登録が重なる: フック PreToolUse Bash "},
-		"command の先頭の鍵の形": {"hook", hookTable + `| PreToolUse | Bash | {"command":"` + key + `"} |` + "\n", "入れる道具の登録が重なる: フック PreToolUse Bash "},
-		"matcher":         {"hook", hookTable + "| PreToolUse | " + key + ` | {"command":"x"} |` + "\n", "入れる道具の登録が重なる: フック PreToolUse "},
-		"mcp の名前":         {"mcp", mcp + "| " + key + " | {} |\n", "入れる道具の登録が重なる: MCP "},
+	for name, c := range map[string]struct{ typ, reg, file, want string }{
+		"エスケープした args":    {"hook", hookTable + `| PreToolUse | Bash | {"command":"node","args":["\u0069h_` + token + `"]} |` + "\n", "", "入れる道具の登録が重なる: フック PreToolUse Bash "},
+		"command の先頭の鍵の形": {"hook", hookTable + `| PreToolUse | Bash | {"command":"` + key + `"} |` + "\n", "", "入れる道具の登録が重なる: フック PreToolUse Bash "},
+		"イベント":            {"hook", hookTable + "| " + key + ` | Bash | {"command":"x"} |` + "\n", "", "入れる道具の登録が重なる: フック "},
+		"ファイルのパス":         {"hook", "", "-----BEGIN/x", "入れる道具のパスが重なる: "},
+		"matcher":         {"hook", hookTable + "| PreToolUse | " + key + ` | {"command":"x"} |` + "\n", "", "入れる道具の登録が重なる: フック PreToolUse "},
+		"mcp の名前":         {"mcp", mcp + "| " + key + " | {} |\n", "", "入れる道具の登録が重なる: MCP "},
 	} {
-		// 構成は、T-0001 の登録のある改訂 1 を固定したまま、T-0001 の登録の無い改訂 2 を書く
-		src := fakeSource{revisions: map[string]map[int]string{"T-0001": {1: doc("T-0001", c.typ, c.reg)}}}
-		r := checkOf(t, catalog("T-0001", toolAt(doc("T-0001", c.typ, ""), 2, true), "T-0002", toolAt(doc("T-0002", c.typ, c.reg), 1, false),
+		// 構成は、登録かパスの重なる T-0001 の改訂 1 を固定したまま、重ならない改訂 2 を書く
+		src := fakeSource{revisions: map[string]map[int]string{"T-0001": {1: doc("T-0001", c.typ, c.reg, c.file)}}}
+		r := checkOf(t, catalog("T-0001", toolAt(doc("T-0001", c.typ, "", ""), 2, true), "T-0002", toolAt(doc("T-0002", c.typ, c.reg, c.file), 1, false),
 			"K-0001", &CatalogDoc{Kind: KindKit, After: &kit, Revision: 1}), true, src)
-		if r == nil || len(r.Details) != 1 || !strings.Contains(r.Details[0], c.want) || !strings.Contains(r.Details[0], "(T-0001 と T-0002)") {
+		if r == nil || len(r.Details) != 1 || !strings.Contains(r.Details[0], c.want) || !strings.Contains(r.Details[0], "T-0001") || !strings.Contains(r.Details[0], "T-0002") {
 			t.Fatalf("%s = %+v", name, r)
 		}
 		if strings.Contains(r.Details[0], token) || strings.Contains(r.Details[0], "-----BEGIN") {
