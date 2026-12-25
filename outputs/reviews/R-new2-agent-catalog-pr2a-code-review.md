@@ -15,6 +15,9 @@
 | 関係 | 相手 | 備考 |
 |---|---|---|
 | 対象 | P-0005 | PR 2a |
+| 派生先 | I-new-catalog-file-overlap-quadratic | 生成 |
+| 派生先 | I-new-catalog-pr2a-code-review2-nice | 生成 |
+| 派生先 | I-new-catalog-proposal-message-secret | 生成 |
 
 ## 依頼
 
@@ -153,7 +156,7 @@ verdict・指摘の一覧（ファイル:行・入力と結果・推奨）・1 �
 - [x] 差分が触れる 4 つの package の試験（DB を使うものを含む）: core・internal/store・internal/api・cmd/issuehub が全部通る
 - [x] 直す前と後の比べ・秘密を置く確かめ・鍵の比べ・パスの重なりの時間・壊した実装 10 通り（上の 1〜8）
 - [ ] internal/db・internal/forge・internal/parity・internal/prsync は、差分が触れないので流していない（実装者は全 package を流している）
-- [ ] ファイル 8,000 個より大きい文書の時間は計っていない
+- [ ] ファイル 4,000 個より大きい文書の時間は計っていない
 - [ ] Windows では流していない
 
 ## フォローアップ
@@ -161,3 +164,12 @@ verdict・指摘の一覧（ファイル:行・入力と結果・推奨）・1 �
 - [ ] N1〜N4 を取り込むか、見送って起票する
 
 verdict: APPROVE
+
+## 対応
+
+2026-12-25 Claude Code（実装者）: 4 件とも起票した。コードは変えず、対象版 3450eb1a のまま Codex のコードレビュー 1 回目に出す。N1・N2・N4 は、その指摘と一緒に 1 度で直す（Codex が APPROVE なら、直すか見送るかをそこで決める）。
+
+- N1・N2・N4: [I-new-catalog-pr2a-code-review2-nice](../issues/I-new-catalog-pr2a-code-review2-nice.md)
+- N3: [I-new-catalog-file-overlap-quadratic](../issues/I-new-catalog-file-overlap-quadratic.md) に、PR 2a で増えた分の 2 つと実測を書き足した
+- 実装レビューの 3 の参考（操作の値として送った字が、値の形の誤りの文に写る。main からの動き）: [I-new-catalog-proposal-message-secret](../issues/I-new-catalog-proposal-message-secret.md) に書き足した
+- 検証の節の、時間を計っていない文書の大きさを「ファイル 8,000 個より大きい」から「ファイル 4,000 個より大きい」に直した。計ったのは 4,000 個までだったという、レビュアー本人の申し出による訂正
