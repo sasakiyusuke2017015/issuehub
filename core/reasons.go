@@ -1,0 +1,92 @@
+package core
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+)
+
+// 道具と構成の検査の、断りと知らせに並べる量の上限: 同じ種類の文の数と、文書から写す値 1 つの字の数。
+const (
+	reasonItems = 20
+	reasonRunes = 200
+)
+
+// reasons は断りか知らせの文を集める。文書から写す行・パス・鍵・名前は文書の大きさだけ増え、候補の検査の結果は保存して取得のたびに
+// 返すので、同じ種類の文は先頭の reasonItems 件だけを持ち、残りは数だけを持つ。
+type reasons struct {
+	lines []reason
+	count map[string]int
+}
+
+// reason は 1 件の文。rest と unit は、出さなかった残りの数を言う文の頭と、数の後の語。
+type reason struct{ kind, text, rest, unit string }
+
+// room は種類 kind の文を 1 件数え、まだ並べられるかを返す。
+func (r *reasons) room(kind string) bool {
+	if r.count == nil {
+		r.count = map[string]int{}
+	}
+	r.count[kind]++
+	return r.count[kind] <= reasonItems
+}
+
+// add は head に書式の文を続けて足す。種類は head と書式で決める。
+func (r *reasons) add(head, format string, a ...any) {
+	kind := head + format
+	if !r.room(kind) {
+		return
+	}
+	args := slices.Clone(a)
+	for i, v := range args {
+		if s, ok := v.(string); ok {
+			args[i] = clip(s)
+		}
+	}
+	r.lines = append(r.lines, reason{kind, head + fmt.Sprintf(format, args...), head + "上と同じ種類の理由が", "件"})
+}
+
+// quote は、決まった文 kind に文書の行 line を続けて足す。
+func (r *reasons) quote(kind, line string) {
+	if r.room(kind) {
+		r.lines = append(r.lines, reason{kind, kind + ": " + clip(line), kind + ": ", "行"})
+	}
+}
+
+// list は集めた文 (無ければ nil)。並べきれなかった種類は、並べた最後の文の次に残りの数を言う。
+func (r *reasons) list() []string {
+	var out []string
+	shown := map[string]int{}
+	for _, l := range r.lines {
+		out = append(out, l.text)
+		shown[l.kind]++
+		if left := r.count[l.kind] - reasonItems; left > 0 && shown[l.kind] == reasonItems {
+			out = append(out, fmt.Sprintf("%sほか %d %s", l.rest, left, l.unit))
+		}
+	}
+	return out
+}
+
+// nameList は名前を 1 つの文に並べる (先頭の reasonItems 件と残りの数)。
+func nameList(names []string) string {
+	out := []string{}
+	for _, name := range names[:min(len(names), reasonItems)] {
+		out = append(out, clip(name))
+	}
+	if left := len(names) - reasonItems; left > 0 {
+		out = append(out, fmt.Sprintf("ほか %d 件", left))
+	}
+	return strings.Join(out, "・")
+}
+
+// clip は長い値を途中で切る。
+func clip(s string) string {
+	n := 0
+	for i := range s {
+		if n == reasonRunes {
+			return s[:i] + "…"
+		}
+		n++
+	}
+	return s
+}

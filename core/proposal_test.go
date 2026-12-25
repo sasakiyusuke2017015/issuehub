@@ -788,6 +788,18 @@ func TestProposalTouchedAndContents(t *testing.T) {
 	}
 }
 
+// 候補の `種類` は持ち込まれないので、`## 登録` は最新の種類の表として読む。
+func TestProposalRegistrationsReadByLatestType(t *testing.T) {
+	const row = `| PreToolUse | Bash | {"command":"a"} |` + "\n"
+	d := pdoc{typ: "hook", desc: "一言。", reg: hookTable + row, files: []ToolFile{{".claude/hooks/a.mjs", "a\n"}}}
+	base := d.text()
+	p := readable(t, "種類を変えて登録を足した", base, base, d.with(func(d *pdoc) { d.typ, d.reg = "mcp", d.reg+strings.Replace(row, "Bash", "Edit", 1) }).text())
+	wantStrings(t, "触れた部分", touchedNames(p.Touched()), "## 登録 changed")
+	if got := p.Contents().Registrations; got != 2 {
+		t.Errorf("読み取った登録 = %d", got)
+	}
+}
+
 // 読み取れない文書: 骨組みが違うものは、比べずに理由を言う。
 func TestProposalUnreadable(t *testing.T) {
 	d := pdoc{pack: "汎用", desc: "一言。", vars: varsTable, deps: depsTable + "| env | HOME |  |", files: []ToolFile{{skillFile, "a\n"}}}
@@ -864,6 +876,9 @@ func TestToolBodyProblems(t *testing.T) {
 		if got := ToolBodyProblems("T-0001", text); len(got) != 1 {
 			t.Errorf("%s = %q", name, got)
 		}
+	}
+	if got := ToolBodyProblems("T-0001", file(".claude/"+secret+"/.git/x")); !reflect.DeepEqual(got, []string{"T-0001: 秘密らしい文字列 (token か鍵の形) がある"}) {
+		t.Errorf("秘密らしい文字列のあるパス = %q", got)
 	}
 	for name, text := range map[string]string{
 		"範囲の外のパス":   file("docs/x.md"),

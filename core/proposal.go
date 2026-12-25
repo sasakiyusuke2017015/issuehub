@@ -2,7 +2,6 @@ package core
 
 import (
 	"errors"
-	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -122,7 +121,7 @@ func (e *NotRestored) Error() string {
 	for i, p := range e.Parts {
 		names[i] = p.String()
 	}
-	return "できた文書が、置いた中身に戻らない: " + strings.Join(names, "・") + "。" + way
+	return "できた文書が、置いた中身に戻らない: " + nameList(names) + "。" + way
 }
 
 // partsDoc は道具の文書を部分に分けたもの。contents は中身のある部分だけを持つ (無い節と空の節は同じ。空のファイルは持つ)。
@@ -234,38 +233,38 @@ func ReadProposal(id, base, latest, body string) *Proposal {
 
 // unreadable は候補の骨組みを見る。読める所だけで比べると、読まれない所にある変更が「最新と変わらない」に見えるため、比べる前に断る。
 func (p *Proposal) unreadable() []string {
-	out := slices.Clone(p.doc.errs)
+	var out reasons
 	for _, s := range p.base.sections {
 		if p.doc.section(s.name) == nil {
-			out = append(out, fmt.Sprintf("元の改訂にある節が無い: ## %s (中身を空にするときも見出しは残す)", s.name))
+			out.add("", "元の改訂にある節が無い: ## %s (中身を空にするときも見出しは残す)", s.name)
 		}
 	}
 	if p.doc.endsInFence() {
 		if last := p.doc.lastSection(); contains(tableSections, last) {
-			out = append(out, fmt.Sprintf("## %s の中の閉じていないフェンスで終わる (閉じずに、フェンスの行と中の要らない行を消す)", last))
+			out.add("", "## %s の中の閉じていないフェンスで終わる (閉じずに、フェンスの行と中の要らない行を消す)", last)
 		} else {
-			out = append(out, "閉じていないフェンスで終わる (フェンスを閉じるか、フェンスの行を消す)")
+			out.add("", "閉じていないフェンスで終わる (フェンスを閉じるか、フェンスの行を消す)")
 		}
 	}
 	was, now := p.base.unreadIn(p.typ), p.doc.unreadIn(p.typ)
 	for _, name := range tableSections {
 		grown, _ := grownLines(was[name], now[name])
 		for _, l := range grown {
-			out = append(out, unreadGrown(name, l))
+			out.quote(unreadGrown(name), l)
 		}
 	}
 	seen := map[string]bool{}
 	for _, f := range p.doc.files {
 		if seen[f.Path] {
-			out = append(out, "同じパスのファイルが 2 つある: "+f.Path)
+			out.add("", "同じパスのファイルが 2 つある: %s", f.Path)
 		}
 		seen[f.Path] = true
 	}
-	return out
+	return append(p.doc.errs.list(), out.list()...)
 }
 
-func unreadGrown(section, line string) string {
-	return fmt.Sprintf("## %s に、表として読まない行が増えた (決まった見出しの表 1 つにまとめる): %s", section, line)
+func unreadGrown(section string) string {
+	return "## " + section + " に、表として読まない行が増えた (決まった見出しの表 1 つにまとめる)"
 }
 
 // lastSection は最後の節の名前 (節が無ければ空)。
@@ -322,13 +321,18 @@ func (p *Proposal) Blocked(unresolved, accept bool) []string {
 	return append(out, p.Unreadable...)
 }
 
-// ConflictMessage は食い違いの断りの文。
-func ConflictMessage(conflicts []PartConflict) string {
+// ConflictNames は食い違った部分の名前を文に並べる形 (多ければ先頭だけ。全部は Conflicts が持つ)。
+func ConflictNames(conflicts []PartConflict) string {
 	names := make([]string, len(conflicts))
 	for i, c := range conflicts {
 		names[i] = c.String()
 	}
-	return "最新の改訂と候補の両方が変えた部分がある (付け替えてから直す): " + strings.Join(names, "・")
+	return nameList(names)
+}
+
+// ConflictMessage は食い違いの断りの文。
+func ConflictMessage(conflicts []PartConflict) string {
+	return "最新の改訂と候補の両方が変えた部分がある (付け替えてから直す): " + ConflictNames(conflicts)
 }
 
 // Check は検査の結果を作る。write は、最新に合わせた文書を書き込みの検査に通し、断りと知らせを返す。
@@ -338,7 +342,7 @@ func (p *Proposal) Check(unresolved bool, rebased []RebasedParts, write func(tex
 		return out, nil
 	}
 	contents := p.Contents()
-	out.Notices, out.Conflicts, out.Touched, out.Contents = p.Notices(), p.Conflicts(), p.Touched(), &contents
+	out.Notices, out.Conflicts, out.Touched, out.Contents = append(out.Notices, p.Notices()...), p.Conflicts(), p.Touched(), &contents
 	switch {
 	case p.Unchanged():
 		return out, nil
@@ -379,9 +383,9 @@ func (p *Proposal) Contents() ProposalContents {
 
 // Notices は候補の文書から決まる知らせ: 変数を使う所が減った・採っても最新と変わらない・採っても入らない所を変えている。
 func (p *Proposal) Notices() []string {
-	out := []string{}
+	var out reasons
 	if p.Unchanged() {
-		out = append(out, "採っても最新と変わらない (改訂を足さない)")
+		out.add("", "採っても最新と変わらない (改訂を足さない)")
 	}
 	was, now := p.base.varUses(), p.doc.varUses()
 	names := []string{}
@@ -391,13 +395,13 @@ func (p *Proposal) Notices() []string {
 	slices.Sort(names)
 	for _, name := range names {
 		if now[name] < was[name] {
-			out = append(out, fmt.Sprintf("変数 %s を使う所が元の改訂より減った (元は %d・今は %d。値のままの行を持ち込んでいないか見る)", name, was[name], now[name]))
+			out.add("", "変数 %s を使う所が元の改訂より減った (元は %d・今は %d。値のままの行を持ち込んでいないか見る)", name, was[name], now[name])
 		}
 	}
 	if lost := p.notCarried(); len(lost) > 0 {
-		out = append(out, "採っても入らない所を元の改訂から変えている: "+strings.Join(lost, "・"))
+		out.add("", "採っても入らない所を元の改訂から変えている: %s", strings.Join(lost, "・"))
 	}
-	return out
+	return out.list()
 }
 
 // varUses は変数ごとの、ファイルの本文と `## 登録` で使っている所の数。
@@ -771,16 +775,22 @@ func fileLines(path, content string) ([]string, error) {
 }
 
 // ToolBodyProblems は、検査に落ちる文書も持てる改訂の候補でも本文に持たせない中身の理由: 秘密らしい文字列と、道具の本文に持たせないパス。
+// 秘密らしい文字列があれば理由はそれだけにする (パスの理由は、パスを写す)。
 func ToolBodyProblems(id, text string) []string {
+	if problems := secretProblems(id, text); len(problems) > 0 {
+		return problems
+	}
 	d := readCatalogDoc(id, text, toolHeader, toolSections)
-	out := []string{}
+	var out reasons
 	for _, s := range d.sections {
 		for i := s.start; s.name == partFiles && i < s.end; i++ {
 			if d.marks[i] == FenceNone && isHeadingLine(d.lines[i], 3, 3) {
 				path, _ := toolFileHeading(d.lines[i])
-				out = append(out, prefixAll(id, unstorablePath(path))...)
+				for _, problem := range unstorablePath(path) {
+					out.add(id+": ", "%s", problem)
+				}
 			}
 		}
 	}
-	return append(out, secretProblems(id, text)...)
+	return out.list()
 }

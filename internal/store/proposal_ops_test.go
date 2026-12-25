@@ -757,6 +757,73 @@ func TestProposalRebaseTooLarge(t *testing.T) {
 	p.refusedOp("大きすぎる付け替え", 413, "too_large", p.who, n, "proposal-rebase")
 }
 
+// 候補の文書は収まっても、最新に合わせると大きさの上限を超える組は、検査の結果に断りが出て、採ると 413 で何も変わらない。
+func TestProposalAcceptTooLarge(t *testing.T) {
+	p := proposalStore(t)
+	tool, body := p.tool(skill("a\n"))
+	big := strings.Repeat("a", MaxChangeBytes*3/5)
+	n := p.propose(tool, 1, swap(t, body, "\na\n", "\n"+big+"\n"))
+	lacks(t, "合わせる前の断り", p.get(n).Check.Refusals, "バイトまで")
+	p.write(tool, swap(t, body, "一言。", big))
+	p.ok(n, "proposal-update", p.get(n).Body+"\n")
+	check := p.get(n).Check
+	if len(check.Conflicts) != 0 || len(check.Refusals) != 1 {
+		t.Errorf("検査の結果 = %.600q・食い違い %v", check.Refusals, check.Conflicts)
+	}
+	has(t, "断り", check.Refusals, fmt.Sprintf("1 回の変更の本文は合わせて %d バイトまで", MaxChangeBytes))
+	p.refusedOp("大きすぎる採用", 413, "too_large", p.human, n, "proposal-accept")
+}
+
+// 秘密らしい文字列のある文書は、どの口で断っても、理由に文字列が出ない (読めない行・パス・値の名前のように、文書の字を写す誤りも一緒にあるとき)。
+func TestSecretNotQuoted(t *testing.T) {
+	p := proposalStore(t)
+	tool, body := p.tool(skill("a\n"))
+	kit := create(t, p.s, p.who, "kit", kdoc("", "issuehub", ""))
+	number := p.propose(tool, 1, swap(t, body, "一言。", "二言。"))
+	secret := "ih_" + strings.Repeat("a", 43)
+	bad := func(d tdoc) string {
+		d.deps = "| env | HOME |  |\n\n" + secret + "\n"
+		d.files = []core.ToolFile{{Path: ".claude/" + secret + "/.git/x", Body: "x\n"}}
+		return d.String()
+	}
+	sent, again := bad(skill()), bad(tdoc{id: tool, name: "x", typ: "skill"})
+	badKit := func(id, target string) string {
+		return kdoc(id, target, "| "+secret+" | x |\n", "| "+secret+" | 1 |  |  |\n")
+	}
+	submit := func(changes ...Change) (WriteResult, error) {
+		base, gen := readBase(t, p.s)
+		return p.s.Submit(ctx, core.CatalogProject, meta(p.human), ChangesetInput{Base: base, BaseGeneration: gen, Changes: changes})
+	}
+	for name, f := range map[string]func() (WriteResult, error){
+		"道具を作る":    func() (WriteResult, error) { return submit(Change{Op: "create", Kind: "tool", Body: &sent}) },
+		"道具の全文の更新": func() (WriteResult, error) { return submit(Change{Op: "update", ID: tool, Body: &again}) },
+		"構成を作る": func() (WriteResult, error) {
+			return submit(Change{Op: "create", Kind: "kit", Body: str(badKit("", "ai_edu"))})
+		},
+		"構成の全文の更新": func() (WriteResult, error) {
+			return submit(Change{Op: "update", ID: kit, Body: str(badKit(kit, "issuehub"))})
+		},
+		"構成の値": func() (WriteResult, error) {
+			return p.s.Op(ctx, core.CatalogProject, kit, "kit-value", meta(p.who), OpInput{BaseGeneration: p.gen, Name: "X", Value: &secret})
+		},
+		"道具と構成を一緒に": func() (WriteResult, error) {
+			return submit(Change{Op: "update", ID: tool, Body: &again}, Change{Op: "update", ID: kit, Body: str(bodyOf(t, p.s, kit) + krow(tool, 2))})
+		},
+		"候補を作る": func() (WriteResult, error) {
+			return p.send(p.who, ProposalInput{Tool: tool, Revision: intp(1), Body: &again})
+		},
+		"候補を直す": func() (WriteResult, error) { return p.op(p.who, number, "proposal-update", 1, again) },
+	} {
+		e := p.refused(name, 422, "check_failed", f)
+		if lines, ok := e.Details.([]string); !ok || len(lines) != 1 || !strings.HasSuffix(lines[0], ": 秘密らしい文字列 (token か鍵の形) がある") {
+			t.Errorf("%s: 詳細 = %q", name, e.Details)
+		}
+		if all := fmt.Sprintf("%s %v", e.Message, e.Details); strings.Contains(all, secret) {
+			t.Errorf("%s: 理由に文字列が写る: %s", name, all)
+		}
+	}
+}
+
 // 採る: 道具の新しい改訂になり、版の「書いた人」は採った人。ほかの構成の固定と、候補の持ち込まない所は変わらない。
 func TestProposalAccept(t *testing.T) {
 	p := proposalStore(t)

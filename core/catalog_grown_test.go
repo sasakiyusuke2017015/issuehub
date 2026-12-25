@@ -197,6 +197,8 @@ func TestToolSameKeyRegistrations(t *testing.T) {
 		_, r := writeOf(t, c.before, c.after)
 		wantRefusal(t, name, r, 422, "check_failed", grown)
 	}
+	_, r := writeOf(t, "", two)
+	wantRefusal(t, "理由に出る鍵", r, 422, "check_failed", `の行が増えた (2 つ): PreToolUse Bash {"args":[1e0],"command":"a"}`)
 	for name, after := range map[string]string{
 		"片方の timeout だけを変える": doc(item("a", 1), item("a", 9)),
 		"別の鍵を 1 行足す":         doc(item("a", 1), item("a", 2), item("b", 1)),
@@ -210,10 +212,12 @@ func TestToolSameKeyRegistrations(t *testing.T) {
 		t.Errorf("1 行に直す = %+v %v", r, notices)
 	}
 	for name, rows := range map[string][2]string{
-		"matcher の違う 2 行": {item("a", 1), strings.Replace(item("a", 1), "Bash", "Edit", 1)},
-		"イベントの違う 2 行":     {item("a", 1), strings.Replace(item("a", 1), "PreToolUse", "Stop", 1)},
-		"args の違う 2 行":    {item("a", 1), strings.Replace(item("a", 1), "[1]", "[2]", 1)},
-		"args の無い行":       {item("a", 1), strings.Replace(item("a", 1), `"args":[1],`, "", 1)},
+		"matcher の違う 2 行":         {item("a", 1), strings.Replace(item("a", 1), "Bash", "Edit", 1)},
+		"イベントの違う 2 行":             {item("a", 1), strings.Replace(item("a", 1), "PreToolUse", "Stop", 1)},
+		"args の違う 2 行":            {item("a", 1), strings.Replace(item("a", 1), "[1]", "[2]", 1)},
+		"args の無い行":               {item("a", 1), strings.Replace(item("a", 1), `"args":[1],`, "", 1)},
+		"イベントと matcher の間の違う 2 行": {strings.Replace(item("a", 1), "PreToolUse | Bash", "A B | C", 1), strings.Replace(item("a", 1), "PreToolUse | Bash", "A | B C", 1)},
+		"matcher が項目の頭に見える 2 行":   {strings.Replace(item("a", 1), "PreToolUse | Bash", "A |  B", 1), strings.Replace(item("a", 1), "PreToolUse | Bash", "A B |", 1)},
 	} {
 		if notices, r := writeOf(t, "", doc(rows[0], rows[1])); r != nil || len(notices) != 0 {
 			t.Errorf("%s = %+v %v", name, r, notices)
@@ -223,16 +227,22 @@ func TestToolSameKeyRegistrations(t *testing.T) {
 
 // 構成が入れる道具どうしは、鍵が同じなら `timeout` などが違っても重なる。前からあっても断る。
 func TestKitRegistrationOverlapByKey(t *testing.T) {
-	doc := func(id, item string) string {
-		return strings.ReplaceAll(pdoc{typ: "hook", reg: hookTable + "| PreToolUse | Bash | " + item + " |\n", files: []ToolFile{{".claude/hooks/" + id + ".mjs", "a\n"}}}.text(), "T-0001", id)
+	doc := func(id, row string) string {
+		return strings.ReplaceAll(pdoc{typ: "hook", reg: hookTable + "| " + row + " |\n", files: []ToolFile{{".claude/hooks/" + id + ".mjs", "a\n"}}}.text(), "T-0001", id)
 	}
 	kit := kitText("K-0001", "issuehub", "", "| T-0001 | 1 |  |  |\n| T-0002 | 1 |  |  |\n")
 	check := func(a, b string) *CatalogRefusal {
 		return checkOf(t, catalog("T-0001", toolAt(doc("T-0001", a), 1, false), "T-0002", toolAt(doc("T-0002", b), 1, false), "K-0001", kitAt(&kit, kit)), false, nil)
 	}
-	wantRefusal(t, "timeout だけが違う", check(`{"command":"x","timeout":1}`, `{"command":"x","timeout":2}`), 422, "check_failed", "登録が重なる")
-	if r := check(`{"command":"x"}`, `{"command":"y"}`); r != nil {
-		t.Errorf("command の違う登録 = %+v", r)
+	wantRefusal(t, "timeout だけが違う", check(`PreToolUse | Bash | {"command":"x","timeout":1}`, `PreToolUse | Bash | {"command":"x","timeout":2}`), 422, "check_failed",
+		`登録が重なる: フック PreToolUse Bash {"command":"x"} (T-0001 と T-0002)`)
+	for name, rows := range map[string][2]string{
+		"command の違う登録":         {`PreToolUse | Bash | {"command":"x"}`, `PreToolUse | Bash | {"command":"y"}`},
+		"イベントと matcher の間の違う登録": {`A B | C | {"command":"x"}`, `A | B C | {"command":"x"}`},
+	} {
+		if r := check(rows[0], rows[1]); r != nil {
+			t.Errorf("%s = %+v", name, r)
+		}
 	}
 }
 

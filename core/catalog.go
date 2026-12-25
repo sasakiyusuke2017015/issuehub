@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -93,7 +94,7 @@ type Tool struct {
 	// unread は `## 変数`・`## 依存`・`## 登録` の、値として読まれない行
 	unread map[string][]string
 	// registrationKeys は登録の行ごとの鍵 (鍵の無い行は除く)
-	registrationKeys []string
+	registrationKeys []registrationKey
 	// carried は候補が持ち込む部分 (H1 の名前・パック・説明・変数・依存・登録・ファイル) を比べるための形
 	carried string
 	// fixed は `状態` と `範囲` の値を除いた文書 (`採用` の間に変わらない所)
@@ -151,10 +152,10 @@ type catalogDoc struct {
 	header   map[string]string
 	headRows map[int]string // ヘッダ表の行の添字 → 項目 (状態・範囲の値を除いた形を作る)
 	sections []catalogSection
-	errs     []string
+	errs     reasons
 }
 
-func (d *catalogDoc) bad(format string, a ...any) { d.errs = append(d.errs, fmt.Sprintf(format, a...)) }
+func (d *catalogDoc) bad(format string, a ...any) { d.errs.add("", format, a...) }
 
 // readCatalogDoc は H1・ヘッダ表・`## ` の節を読む (フェンスの中の見出しは数えない)。
 func readCatalogDoc(id, text string, header, sections []string) *catalogDoc {
@@ -403,7 +404,7 @@ func ParseTool(id, text string) (*Tool, []string) {
 		}
 	}
 	t.keepComparable(d)
-	return t, prefixAll(id, d.errs)
+	return t, prefixAll(id, d.errs.list())
 }
 
 func (t *Tool) readHeader(d *catalogDoc) {
@@ -601,13 +602,19 @@ func jsonObject(s string) bool {
 	return json.Valid([]byte(s)) && strings.HasPrefix(strings.TrimLeft(s, " \t\r\n"), "{")
 }
 
-// registrationKey は登録を見分ける鍵: イベント・matcher・`command`・`args`。`command` と `args` は、キーの並び・空白・数の書き方に
-// よらない JSON の値で比べる (無いキーは、無いどうしだけが同じ)。項目が JSON のオブジェクトでなければ鍵は無い。
-func (h ToolHook) registrationKey() (string, bool) {
+// registrationKey は登録を見分ける鍵: イベント・matcher・`command`・`args`。run は `command` と `args` の、キーの並び・空白・数の書き方に
+// よらない形の JSON (無いキーは、無いどうしだけが同じ)。
+type registrationKey struct{ event, matcher, run string }
+
+// String は理由に出す形 (イベントと matcher の空白は区切りと見分けられないので、比べるのには使わない)。
+func (k registrationKey) String() string { return k.event + " " + k.matcher + " " + k.run }
+
+// registrationKey は登録の鍵。項目が JSON のオブジェクトでなければ鍵は無い。
+func (h ToolHook) registrationKey() (registrationKey, bool) {
 	v, ok := exactJSON(h.Item)
 	item, isObject := v.(map[string]any)
 	if !ok || !isObject {
-		return "", false
+		return registrationKey{}, false
 	}
 	key := map[string]any{}
 	for _, k := range []string{"command", "args"} {
@@ -616,10 +623,7 @@ func (h ToolHook) registrationKey() (string, bool) {
 		}
 	}
 	text, err := json.Marshal(key)
-	if err != nil {
-		return "", false
-	}
-	return strings.Join([]string{h.Event, h.Matcher, string(text)}, " "), true
+	return registrationKey{h.Event, h.Matcher, string(text)}, err == nil
 }
 
 // exactJSON は JSON を読み、数を正規の形に置き換えた値を返す (1・1.0・1e0 は同じ値になる)。数は丸めない (float64 に読むと
@@ -979,7 +983,7 @@ func ParseKit(id, text string) (*Kit, []string) {
 		row.Revision = n
 		k.Rows = append(k.Rows, row)
 	}
-	return k, prefixAll(id, d.errs)
+	return k, prefixAll(id, d.errs.list())
 }
 
 // ── 書き込みの検査 (道具と構成の集まり) ──
@@ -1058,11 +1062,21 @@ type catalogCheck struct {
 	// tools・kits は書き込みの後、toolsBefore・kitsBefore は変える前のもの (変える記録だけ)
 	tools, toolsBefore map[string]*Tool
 	kits, kitsBefore   map[string]*Kit
-	errs, notices      []string
+	// docErrs は文書だけで決まる断り、errs はほかの検査の断り
+	docErrs       []string
+	secret        bool // 秘密らしい文字列のある文書がある
+	errs, notices reasons
 }
 
-func (c *catalogCheck) bad(id, format string, a ...any) {
-	c.errs = append(c.errs, id+": "+fmt.Sprintf(format, a...))
+func (c *catalogCheck) bad(id, format string, a ...any) { c.errs.add(id+": ", format, a...) }
+
+// refusal は集めた断り (無ければ nil)。
+func (c *catalogCheck) refusal() *CatalogRefusal {
+	details := append(c.docErrs, c.errs.list()...)
+	if len(details) == 0 {
+		return nil
+	}
+	return &CatalogRefusal{Status: 422, Code: "check_failed", Message: fmt.Sprintf("道具と構成の検査に落ちた (%d 件)", len(details)), Details: details}
 }
 
 // CheckCatalog は道具と構成の書き込みを検査する。docs は書き込みの後のすべての道具と構成と、消すもの (After が nil)。
@@ -1079,6 +1093,10 @@ func CheckCatalog(docs map[string]*CatalogDoc, human bool, src CatalogSource) (n
 	if refusal := c.humanGate(human); refusal != nil {
 		return nil, refusal, nil
 	}
+	if c.secret {
+		// 残りの検査は、ほかの文書の理由にもこの文書から写した字を並べる
+		return nil, c.refusal(), nil
+	}
 	c.checkTools()
 	c.checkToolRemovals()
 	c.checkPacks()
@@ -1086,10 +1104,7 @@ func CheckCatalog(docs map[string]*CatalogDoc, human bool, src CatalogSource) (n
 	if err := c.checkKits(); err != nil {
 		return nil, nil, err
 	}
-	if len(c.errs) > 0 {
-		return c.notices, &CatalogRefusal{Status: 422, Code: "check_failed", Message: fmt.Sprintf("道具と構成の検査に落ちた (%d 件)", len(c.errs)), Details: c.errs}, nil
-	}
-	return c.notices, nil, nil
+	return c.notices.list(), c.refusal(), nil
 }
 
 // read は文書を読む。文書だけで決まる断りは、変える記録のものだけを集める。
@@ -1108,7 +1123,11 @@ func (c *catalogCheck) read(id string) {
 		return
 	}
 	if d.After != nil {
-		c.errs = append(append(c.errs, d.errs...), secretProblems(id, *d.After)...)
+		if problems := secretProblems(id, *d.After); len(problems) > 0 {
+			c.docErrs, c.secret = append(c.docErrs, problems...), true
+		} else {
+			c.docErrs = append(c.docErrs, d.errs...)
+		}
 	}
 	if d.Before != nil {
 		switch d.Kind {
@@ -1162,7 +1181,7 @@ func (c *catalogCheck) checkTools() {
 			c.bad(id, "`採用` の道具はパックが空でない")
 		}
 		for _, v := range t.UnusedVars {
-			c.notices = append(c.notices, fmt.Sprintf("%s: 変数 %s を宣言して使っていない", id, v))
+			c.notices.add(id+": ", "変数 %s を宣言して使っていない", v)
 		}
 		c.checkGrown(id, c.toolsBefore[id], t)
 	}
@@ -1177,32 +1196,30 @@ func (c *catalogCheck) checkGrown(id string, before, after *Tool) {
 	for _, section := range tableSections {
 		grown, kept := grownLines(before.unread[section], after.unread[section])
 		for _, l := range grown {
-			c.bad(id, "%s", unreadGrown(section, l))
+			c.errs.quote(id+": "+unreadGrown(section), l)
 		}
 		for _, l := range kept {
-			c.notices = append(c.notices, fmt.Sprintf("%s: ## %s に表として読まない行がある: %s", id, section, l))
+			c.notices.quote(fmt.Sprintf("%s: ## %s に表として読まない行がある", id, section), l)
 		}
 	}
 	was, now := countOf(before.registrationKeys), countOf(after.registrationKeys)
-	keys := []string{}
-	for key, n := range now {
-		if n >= 2 {
-			keys = append(keys, key)
-		}
-	}
-	sort.Strings(keys)
 	const same = "同じ鍵 (イベント・matcher・command・args) の行が"
-	for _, key := range keys {
+	seen := map[registrationKey]bool{}
+	for _, key := range after.registrationKeys {
+		if now[key] < 2 || seen[key] {
+			continue
+		}
+		seen[key] = true
 		if now[key] > was[key] {
-			c.bad(id, "## 登録 に%s増えた (%d つ): %s", same, now[key], key)
+			c.bad(id, "## 登録 に"+same+"増えた (%d つ): %s", now[key], key.String())
 		} else {
-			c.notices = append(c.notices, fmt.Sprintf("%s: ## 登録 に%s %d つある: %s", id, same, now[key], key))
+			c.notices.add(id+": ", "## 登録 に"+same+" %d つある: %s", now[key], key.String())
 		}
 	}
 }
 
-func countOf(list []string) map[string]int {
-	out := map[string]int{}
+func countOf[K comparable](list []K) map[K]int {
+	out := map[K]int{}
 	for _, s := range list {
 		out[s]++
 	}
@@ -1225,14 +1242,14 @@ func (c *catalogCheck) checkToolRemovals() {
 			continue
 		}
 		if len(usedBy[id]) > 0 {
-			c.bad(id, "構成 %s が入れている道具は消さない (先に構成から外す)", strings.Join(usedBy[id], "・"))
+			c.bad(id, "構成 %s が入れている道具は消さない (先に構成から外す)", nameList(usedBy[id]))
 		}
 		if len(d.OpenProposals) > 0 {
 			numbers := make([]string, len(d.OpenProposals))
 			for i, n := range d.OpenProposals {
 				numbers[i] = strconv.Itoa(n)
 			}
-			c.bad(id, "開いている改訂の候補 (%s) がある道具は消さない (先に採るか断る)", strings.Join(numbers, "・"))
+			c.bad(id, "開いている改訂の候補 (%s) がある道具は消さない (先に採るか断る)", nameList(numbers))
 		}
 	}
 }
@@ -1419,8 +1436,8 @@ func filesOverlap(a, b *Tool) (string, string, bool) {
 // registrationsOverlap は 2 つの道具の登録の重なり: 同じ鍵のフックか、同じ名前の MCP。
 func registrationsOverlap(a, b *Tool) (string, bool) {
 	for _, key := range a.registrationKeys {
-		if contains(b.registrationKeys, key) {
-			return "フック " + key, true
+		if slices.Contains(b.registrationKeys, key) {
+			return "フック " + key.String(), true
 		}
 	}
 	for _, x := range a.MCPs {

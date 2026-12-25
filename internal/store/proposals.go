@@ -8,7 +8,6 @@ import (
 	"math"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -459,11 +458,7 @@ func (p *proposalRow) exists(other int, conflicts []core.PartConflict) error {
 	if len(conflicts) == 0 {
 		message += " (どちらかを断る)"
 	} else {
-		names := make([]string, len(conflicts))
-		for i, c := range conflicts {
-			names[i] = c.String()
-		}
-		message += fmt.Sprintf("。付け替えで %s が食い違う。候補 %d を先に直すか断ってから付け替える", strings.Join(names, "・"), other)
+		message += fmt.Sprintf("。付け替えで %s が食い違う。候補 %d を先に直すか断ってから付け替える", core.ConflictNames(conflicts), other)
 		details["conflicts"] = conflicts
 	}
 	return &Error{Status: 409, Code: "proposal_exists", Message: message, Details: details}
