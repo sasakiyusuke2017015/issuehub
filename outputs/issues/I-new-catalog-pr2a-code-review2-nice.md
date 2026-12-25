@@ -29,3 +29,11 @@
 Codex のコードレビュー 1 回目（R-new3-agent-catalog-pr2a-code-review）の指摘と一緒に、PR 2a で直す。Codex が APPROVE なら、直すか見送るかをそこで決める。
 
 ## 対応
+
+2026-12-25: 3 件とも 7893e3ac で直した（Codex のコードレビュー 1 回目の指摘と一緒。PR 2a のブランチ）。
+
+1. パスの理由は、書式と値を分けて `add` に渡し、理由の種類ごとに数える（`core/catalog.go` の `problem`・`pathProblems`・`unstorablePath`）。`.git` のパスが 25 個あっても、絶対パスと `settings.json` の理由が出る
+2. 「道具と構成の検査に落ちた」と、`tools proposals get` の「採ると出る断り」は、件数を言わない。理由の並びの中の「ほか M 件」はそのまま
+3. 記録 21 件が同じ種類の誤りを 1 つずつ持つ書き込みで、21 件の ID が断りと知らせの全部に出ることを見る試験を足した。`kind := format` に壊すと落ちる
+
+試験は `core/reasons_test.go` の `TestReasonsKeepOtherKinds`。

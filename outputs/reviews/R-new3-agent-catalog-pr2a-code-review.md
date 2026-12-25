@@ -206,3 +206,26 @@ B
 - [ ] マージ前に人が migration 0006 を確認する。
 
 BLOCKED
+
+## 対応
+
+2026-12-25 Claude Code（実装者）: B1〜B5 と N1〜N3 は 7893e3ac で、N4 は 2d359596 で直した。写しで見つけた試験の抜けは 47193ae3 で埋めた。どの指摘も手元で再現した（B5 は、直した所を戻した写しで見た）。Claude Code の 2 回目（R-new2-agent-catalog-pr2a-code-review）の N1・N2・N4 も 7893e3ac で直した。Plan の設計・実装計画・検証の本文は変えていない。
+
+- B1: 秘密の照らしを、文書の字面に加えて、読んだ値（見出し・表のセル・`## 登録` の JSON の中のキーと値を復号した文字列）にも掛ける（`core/catalog.go` の `readValues`・`secretProblems`）。当たれば、今の「秘密のある文書」と同じ扱いになる。登録の比べる鍵は値の組のまま、理由に出す形だけを分け、復号した値に秘密があれば `(秘密らしい文字列があるので出さない)` と書く（前の改訂に既にある登録が、構成の固定した改訂どうしの重なりで出る経路）。文書から写す値を切る `clip` も、先に同じ照らしを掛ける
+  - 試験: `core/catalog_test.go` の `TestCatalogSecretsInReadValues`・`TestCatalogSecretsOfOtherDocuments`、`internal/store/proposal_forms_test.go` の `TestSecretInRegistrationNotQuoted`
+  - 同じ種類を洗った範囲: JSON のエスケープ（キー・値・入れ子・同じキーの前の値）・表のセルの `\|` の逃がし・前後の空白の除去・見出し（H1 の名前・節の名前・ファイルのパス）・`{{var:}}` と `{{!var:`・構成の値。見つけたのは次の 1 種類: 表のセルと見出しの中の `-----BEGIN` は、字面では行の頭に無いので通り、値としては秘密の形になって断りか知らせに出た（イベント・matcher・パック・変数の名前・依存・構成の値と備考・MCP の名前・H1 の名前・節の名前・ファイルのパス）。行の頭の空白が U+00A0 などのときも同じ。どちらも秘密のある文書として断る。`\|` の逃がしと変数の書き方は、token の字の集合に入らないので token の形を作らない。変数を値に置き換えるコードは、PR 2a にはまだ無い
+- B2: 組み立てで、行の並びと末尾の改行の有無の組が、保存した文書から同じに読み戻せるかを照らす。戻らなければ 422 で、理由に「付け替えた中身の最後が空行で末尾の改行が無い (か、行が無いのに末尾の改行がある) 形になり、本文に書けない」と書く。候補だけが触れたファイルは、組み立て直さずに候補の行を写す（改行の種類は最新に合わせる）。行の末尾に CR が残る行は、文書の中で改行の一部に読まれないよう、その行だけ `\r\n` で終わらせる。表の 5 組のうち、上の 3 組は付け替えが 422、下の 2 組はそのまま採れて、本文に CR が残る
+  - 試験: `core/proposal_test.go` の `TestProposalRebaseUnwritableEnding`・`TestProposalKeepsCarriageReturn`・`TestProposalLatestEndsInCarriageReturn`、`core/proposal_model_test.go` の `TestProposalMatchesModel`
+  - 同じ種類を洗った範囲: `TestProposalMatchesModel` が、部分の全種類（名前・パック・4 つの節・ファイル）× 中身（無い・空・空行だけ・末尾の空行・CR・CRLF・フェンスの行）× 3 つの版の組を無作為に 12,000 回作り、別に書いた模型と比べて、模型と同じか 422 のどちらかになることを見る（約 12 秒）。半分は、書けない形のほかで断らないことも見る。起票の I-new-catalog-lineage-end-cr（最新の系譜の末尾が LF の無い CR で終わる組）も、同じ直しで閉じた
+- B3: 検査の中の組み立ての誤りは、種類によらず検査の結果の断りに入れる。印の重なった見出しのファイルのある候補は作れて、直せて、検査の結果に断りが出る。採ると、書き込みの検査の断り（パスの名前が印で終わる）で 422。片方だけが触れたファイルの付け替えは、候補の行を写すので通る
+  - 試験: `core/proposal_test.go` と `internal/store/proposal_forms_test.go` の `TestProposalDoubledEndingMark`、`internal/store/proposal_forms_test.go` の `TestProposalAnyDocument`
+  - 同じ種類を洗った範囲: `TestProposalAnyDocument` が、無作為の文書で作る・直す・付け替える・採るを流し、4xx のほかの誤りが 0 であることを見る
+- B4: コマンドは、応答の候補 1 件ずつの番号・道具・元の改訂・状態・版を、操作ごとに要求と照らす（`cmd/issuehub/write.go` の `proposalWant`）。採る = `accepted` で版は同じ、断る = `rejected` で版は同じ、直す・付け替える = `open` で版は同じか + 1、作る = 送った順の道具と元の改訂・番号 1 以上・`open`・版 1（既にある候補なら 1 以上）。欄が無いか `null` なら断る。候補 1 つへの操作は、要求が道具と元の改訂を言わないので、道具の ID の形と 1 以上の改訂だけを見る。採る操作に `open` を返して通していた試験の行は直した
+  - 試験: `cmd/issuehub/proposals_cmd_test.go` の `TestProposalResponseChecks`・`TestProposalRetryAfterOthersChange`（応答の前に接続が切れ、送り直すまでの間にほかの人が候補を直すか断っても、初めの結果を受けて成功する）、`cmd/issuehub/write_test.go` の `TestExpectedResult`・`TestWriteRejectsSuccessNotForTheRequest`
+- B5: 4 つの操作の 1 未満の `version` を、ほかの引数と同じ段（世代・凍結・404 より前）で 422 `invalid` にした。作る操作の `revision`・道具の ID・メッセージ・件数・世代の無い組・本文の無い組・`opId` は、store と API の順の試験で段が合っていることを見た
+  - 試験: `internal/store/proposal_ops_test.go` の `TestProposalRefusalOrder`、`internal/api/proposals_test.go` の `TestProposalRefusalOrderViaAPI`
+- N1: migration 0006 に、道具の ID の形・閉じた主体は人だけ・採った候補に直していない印が付かないことを足した。主体の値の欠落は、migration 0005 の `changesets` と同じ形のまま。改訂への外部キーは足さない（理由は Plan の判断ログ）。試験は `internal/store/proposals_test.go` の `TestProposalTableConstraints`
+- N2: 作る操作は、同じ道具と改訂の元の本文を 1 度だけ読んで使い回す。試験は `internal/store/proposal_forms_test.go` の `TestProposalCreateReadsEachBaseOnce`
+- N3: 大きさの計数で、本文の欄の名前を復号と同じに大文字と小文字を区別せずに読む（書く口の全部に効く）。試験は `internal/api/proposals_test.go` の `TestProposalBodyKeySpelling`
+- N4: README の例を、世代を変数に入れて貼れる形にし、付け替えの後に `tools proposals get` で今の版を確かめてから採る形にした
+- 検査（47193ae3）: `gofmt -l`・`go build ./...`・`go vet ./...`・DB ありの全 package の試験（601 本成功・失敗 0。飛ばしたのは、ai_edu の clone の環境変数が要る store の 2 本と、別の試験が子のプロセスとして起こす 1 本）。直した所を壊した写し 43 個は、どれも試験が落ちる（B3 の 1 個だけは 2 か所を同時に壊した。検査が組み立ての誤りをそのまま返す所だけを壊しても落ちない。候補の行を写すようにしたので、今の採る組み立ては、読み戻せない断りのほかの誤りを返さない）。B1・B3・N2 の store の試験は、1 回目の対象版 3450eb1a のコードに当てると落ちる。5.24MB の候補の作成の時間は、1 回目の対象版と大きくは変わらない（2.8 秒 → 2.6 秒・0.4 秒 → 0.2 秒・5.2 秒 → 6.3 秒）
