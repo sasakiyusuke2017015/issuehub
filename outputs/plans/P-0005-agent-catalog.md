@@ -159,6 +159,7 @@
 | レビュー | R-new18-agent-catalog-plan-review | 生成 |
 | レビュー | R-new19-agent-catalog-plan-review | 生成 |
 | レビュー | R-new2-agent-catalog-plan-review | 生成 |
+| レビュー | R-new2-agent-catalog-pr2a-code-review | 生成 |
 | レビュー | R-new20-agent-catalog-plan-review | 生成 |
 | レビュー | R-new3-agent-catalog-plan-review | 生成 |
 | レビュー | R-new3-agent-catalog-pr2a-code-review | 生成 |
