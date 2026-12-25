@@ -1,7 +1,6 @@
 package core
 
 import (
-	"errors"
 	"maps"
 	"slices"
 	"strings"
@@ -106,10 +105,12 @@ type ProposalCheck struct {
 }
 
 // NotRestored は、組み立てた文書を道具として読み直すと、置いた中身に戻らない断り。CloseFence は、最新の改訂が候補の持ち込まない所の
-// 閉じていないフェンスで終わっていて、候補を作り直しても抜けられないとき。
+// 閉じていないフェンスで終わっていて、候補を作り直しても抜けられないとき。Unwritable は Parts のうち、並べた行と選んだ末尾の改行の有無の
+// 組を本文に書けないファイル。
 type NotRestored struct {
 	Parts      []ToolPart
 	CloseFence bool
+	Unwritable []ToolPart
 }
 
 func (e *NotRestored) Error() string {
@@ -117,11 +118,19 @@ func (e *NotRestored) Error() string {
 	if e.CloseFence {
 		way = "最新の改訂が閉じていないフェンスで終わっているので、道具の本文のフェンスを先に閉じる (`採用` なら、人が状態を外してから)"
 	}
-	names := make([]string, len(e.Parts))
-	for i, p := range e.Parts {
+	unwritable := ""
+	if len(e.Unwritable) > 0 {
+		unwritable = partNames(e.Unwritable) + " は、付け替えた中身の最後が空行で末尾の改行が無い (か、行が無いのに末尾の改行がある) 形になり、本文に書けない。"
+	}
+	return "できた文書が、置いた中身に戻らない: " + partNames(e.Parts) + "。" + unwritable + way
+}
+
+func partNames(parts []ToolPart) string {
+	names := make([]string, len(parts))
+	for i, p := range parts {
 		names[i] = p.String()
 	}
-	return "できた文書が、置いた中身に戻らない: " + nameList(names) + "。" + way
+	return nameList(names)
 }
 
 // partsDoc は道具の文書を部分に分けたもの。contents は中身のある部分だけを持つ (無い節と空の節は同じ。空のファイルは持つ)。
@@ -129,10 +138,11 @@ type partsDoc struct {
 	*catalogDoc
 	contents map[ToolPart]string
 	files    []toolFileBlock
+	blocks   map[ToolPart][]string // ファイルの行 (見出しからフェンスの閉じまで)
 }
 
 func readParts(id, text string) *partsDoc {
-	d := &partsDoc{catalogDoc: readCatalogDoc(id, text, toolHeader, toolSections), contents: map[ToolPart]string{}}
+	d := &partsDoc{catalogDoc: readCatalogDoc(id, text, toolHeader, toolSections), contents: map[ToolPart]string{}, blocks: map[ToolPart][]string{}}
 	d.files = readToolFiles(d.catalogDoc)
 	put := func(part, content string) {
 		if content != "" {
@@ -148,7 +158,8 @@ func readParts(id, text string) *partsDoc {
 		}
 	}
 	for _, f := range d.files {
-		d.contents[filePart(f.Path)] = f.Body
+		part := filePart(f.Path)
+		d.contents[part], d.blocks[part] = f.Body, d.lines[f.from:f.to]
 	}
 	return d
 }
@@ -351,13 +362,9 @@ func (p *Proposal) Check(unresolved bool, rebased []RebasedParts, write func(tex
 		return out, nil
 	}
 	text, err := p.Apply()
-	var lost *NotRestored
-	if errors.As(err, &lost) {
-		out.Refusals = append(out.Refusals, lost.Error())
-		return out, nil
-	}
 	if err != nil {
-		return out, err
+		out.Refusals = append(out.Refusals, err.Error())
+		return out, nil
 	}
 	refusals, notices, err := write(text)
 	out.Refusals, out.Notices = append(out.Refusals, refusals...), append(out.Notices, notices...)
@@ -503,20 +510,35 @@ func (d *partsDoc) outside() []string {
 
 // Apply は食い違いの無い候補を最新の文書に組み立てる。読み直して置いた中身に戻らなければ *NotRestored。
 func (p *Proposal) Apply() (string, error) {
-	want := maps.Clone(p.latest.contents)
+	want := p.keepLatest()
 	for _, c := range p.Touched() {
-		content, keep := p.doc.contents[c.ToolPart]
-		place(want, c.ToolPart, content, keep)
+		want.takeDoc(p, c.ToolPart)
 	}
 	return p.compose(want)
 }
 
-// place は部分の中身を置く (keep が偽なら外す)。
-func place(contents map[ToolPart]string, part ToolPart, content string, keep bool) {
-	if keep {
-		contents[part] = content
-	} else {
-		delete(contents, part)
+// placing は組み立てる文書に置くもの: 部分ごとの中身と、最新から替えるファイルを書く行 (見出しからフェンスの閉じまで)。
+type placing struct {
+	contents   map[ToolPart]string
+	files      map[ToolPart][]string
+	unwritable []ToolPart
+}
+
+func (p *Proposal) keepLatest() *placing {
+	return &placing{contents: maps.Clone(p.latest.contents), files: map[ToolPart][]string{}}
+}
+
+// takeDoc は候補の部分をそのまま置く (候補に無ければ外す)。ファイルは候補の行を写す: 書き直すと、検査で断る名前や行の末尾の CR のような、
+// 書き直せない形の候補を最新に当てられない。
+func (w *placing) takeDoc(p *Proposal, part ToolPart) {
+	content, ok := p.doc.contents[part]
+	if !ok {
+		delete(w.contents, part)
+		return
+	}
+	w.contents[part] = content
+	if part.Part == partFiles {
+		w.files[part] = p.doc.blocks[part]
 	}
 }
 
@@ -526,20 +548,22 @@ func (p *Proposal) Rebase() (string, []PartSides, error) {
 	if p.Unchanged() {
 		return p.latestText, nil, nil
 	}
-	want := maps.Clone(p.latest.contents)
+	want := p.keepLatest()
 	conflicts := map[ToolPart]PartConflict{}
 	for _, c := range p.Conflicts() {
 		conflicts[c.ToolPart] = c
 	}
 	sides := []PartSides{}
 	for _, t := range p.Touched() {
-		part := t.ToolPart
-		content, keep := p.doc.contents[part]
-		if c, ok := conflicts[part]; ok {
-			sides = append(sides, p.sidesOf(c))
-			content, keep = p.merged(part)
+		c, ok := conflicts[t.ToolPart]
+		if !ok {
+			want.takeDoc(p, t.ToolPart)
+			continue
 		}
-		place(want, part, content, keep)
+		sides = append(sides, p.sidesOf(c))
+		if err := p.merge(want, c); err != nil {
+			return "", nil, err
+		}
 	}
 	text, err := p.compose(want)
 	return text, sides, err
@@ -556,36 +580,51 @@ func partLines(part ToolPart, content string) (lines []string, newline bool) {
 	return strings.Split(content, "\n"), newline
 }
 
-// merged は食い違った部分の、付け替えた後の中身 (残らなければ keep が偽)。
-func (p *Proposal) merged(part ToolPart) (content string, keep bool) {
-	base, had := p.base.contents[part]
-	latest, inLatest := p.latest.contents[part]
-	doc, inDoc := p.doc.contents[part]
-	if part.Part == partName || part.Part == partPack {
-		return doc, inDoc
-	}
-	if part.Part == partFiles && had && (!inLatest || !inDoc) {
-		if inLatest {
-			return latest, true
-		}
-		return doc, inDoc
-	}
-	lb, nb := partLines(part, base)
-	ll, nl := partLines(part, latest)
-	ld, nd := partLines(part, doc)
-	lines := mergeLines(lb, ll, ld)
-	if part.Part != partFiles {
-		return strings.Join(lines, "\n"), len(lines) > 0
-	}
-	newline := nd
-	if had && nd == nb {
-		newline = nl
-	}
-	content = strings.Join(lines, "\n")
+// partText は行と末尾の改行の有無を並べた中身 (節の newline は偽)。partLines が同じ組に戻さないことがある。
+func partText(lines []string, newline bool) string {
+	content := strings.Join(lines, "\n")
 	if len(lines) > 0 && newline {
 		content += "\n"
 	}
-	return content, true
+	return content
+}
+
+// merge は食い違った部分の、付け替えた後の中身を置く。
+func (p *Proposal) merge(want *placing, c PartConflict) error {
+	part := c.ToolPart
+	switch {
+	case part.Part == partName, part.Part == partPack, part.Part == partFiles && c.Latest == ChangeRemoved:
+		want.takeDoc(p, part)
+		return nil
+	case part.Part == partFiles && c.Proposal == ChangeRemoved:
+		return nil // 候補だけが消したファイルは、最新の中身で残す
+	}
+	base, nb := partLines(part, p.base.contents[part])
+	latest, nl := partLines(part, p.latest.contents[part])
+	doc, nd := partLines(part, p.doc.contents[part])
+	lines := mergeLines(base, latest, doc)
+	if part.Part != partFiles {
+		if len(lines) == 0 {
+			delete(want.contents, part)
+		} else {
+			want.contents[part] = partText(lines, false)
+		}
+		return nil
+	}
+	newline := nd
+	if c.Proposal != ChangeAdded && nd == nb {
+		newline = nl
+	}
+	block, err := toolFileLines(part.Path, lines, newline)
+	if err != nil {
+		return &OpError{err.Error()}
+	}
+	content := partText(lines, newline)
+	want.contents[part], want.files[part] = content, block
+	if back, n := partLines(part, content); n != newline || !slices.Equal(back, lines) {
+		want.unwritable = append(want.unwritable, part)
+	}
+	return nil
 }
 
 // mergeLines は 3 つの行の並びを、latest にも doc にも残る base の行で区切り、間ごとに、片方だけが base と違えばその側、両方が違えば
@@ -640,21 +679,18 @@ func (p *Proposal) sideChange(part ToolPart, side *partsDoc, change string) Side
 }
 
 // compose は最新の文書の、want と中身の違う部分だけを書き換え、読み直して、どの部分も置いた中身に戻るかを確かめる。
-func (p *Proposal) compose(want map[ToolPart]string) (string, error) {
-	text, err := p.write(want)
-	if err != nil {
-		return "", err
-	}
+func (p *Proposal) compose(want *placing) (string, error) {
+	text := p.write(want)
 	got := readParts(p.id, text).contents
 	lost := []ToolPart{}
-	for _, part := range sortedParts(want, got) {
-		if changeOf(want, got, part) != "" {
+	for _, part := range sortedParts(want.contents, got) {
+		if changeOf(want.contents, got, part) != "" || slices.Contains(want.unwritable, part) {
 			lost = append(lost, part)
 		}
 	}
 	if len(lost) > 0 {
 		last := p.latest.lastSection()
-		return "", &NotRestored{lost, p.latest.endsInFence() && (last == "" || last == "系譜")}
+		return "", &NotRestored{lost, p.latest.endsInFence() && (last == "" || last == "系譜"), want.unwritable}
 	}
 	return text, nil
 }
@@ -666,13 +702,13 @@ type lineEdit struct {
 }
 
 // write は、最新の文書の、want と中身の違う部分だけを書き換えた文書。
-func (p *Proposal) write(want map[ToolPart]string) (string, error) {
+func (p *Proposal) write(want *placing) string {
 	d := p.latest
-	differs := func(part ToolPart) bool { return changeOf(d.contents, want, part) != "" }
+	differs := func(part ToolPart) bool { return changeOf(d.contents, want.contents, part) != "" }
 	edits, missing := []lineEdit{}, []lineEdit{}
 	if name := (ToolPart{Part: partName}); differs(name) {
 		l := d.lines[d.titleAt]
-		edits = append(edits, lineEdit{d.titleAt, d.titleAt + 1, []string{l[:strings.Index(l, ":")+1] + " " + want[name]}})
+		edits = append(edits, lineEdit{d.titleAt, d.titleAt + 1, []string{l[:strings.Index(l, ":")+1] + " " + want.contents[name]}})
 	}
 	if pack := (ToolPart{Part: partPack}); differs(pack) {
 		for i := range d.lines {
@@ -683,7 +719,7 @@ func (p *Proposal) write(want map[ToolPart]string) (string, error) {
 			for len(cells) < 2 {
 				cells = append(cells, "")
 			}
-			cells[1] = want[pack]
+			cells[1] = want.contents[pack]
 			edits = append(edits, lineEdit{i, i + 1, []string{tableRow(cells)}})
 		}
 	}
@@ -705,39 +741,25 @@ func (p *Proposal) write(want map[ToolPart]string) (string, error) {
 		if !differs(part) {
 			continue
 		}
-		lines, _ := partLines(part, want[part])
+		lines, _ := partLines(part, want.contents[part])
 		section(name, lines)
 	}
 	added := []string{}
 	for _, f := range p.doc.files {
 		part := filePart(f.Path)
-		content, ok := want[part]
-		if _, had := d.contents[part]; had || !ok {
+		if _, had := d.contents[part]; had {
 			continue
-		}
-		block, err := fileLines(f.Path, content)
-		if err != nil {
-			return "", err
 		}
 		if len(added) > 0 {
 			added = append(added, "")
 		}
-		added = append(added, block...)
+		added = append(added, want.files[part]...)
 	}
 	for _, f := range d.files {
 		part := filePart(f.Path)
-		if !differs(part) {
-			continue
+		if differs(part) {
+			edits = append(edits, lineEdit{f.from, f.to, want.files[part]})
 		}
-		edit := lineEdit{from: f.from, to: f.to}
-		if content, ok := want[part]; ok {
-			block, err := fileLines(f.Path, content)
-			if err != nil {
-				return "", err
-			}
-			edit.lines = block
-		}
-		edits = append(edits, edit)
 	}
 	if len(added) > 0 {
 		s := d.section(partFiles)
@@ -750,6 +772,7 @@ func (p *Proposal) write(want map[ToolPart]string) (string, error) {
 		}
 	}
 	out := &lineDoc{slices.Clone(d.lines), slices.Clone(d.ends)}
+	out.plainEnds()
 	slices.SortStableFunc(edits, func(a, b lineEdit) int { return b.from - a.from })
 	for _, e := range edits {
 		out.insert(e.to, e.lines...)
@@ -762,16 +785,36 @@ func (p *Proposal) write(want map[ToolPart]string) (string, error) {
 	for i := len(missing) - 1; i >= 0; i-- {
 		out.insert(at, missing[i].lines...)
 	}
-	return out.String(), nil
+	out.keepCR()
+	return out.String()
 }
 
-// fileLines は `## ファイル` の 1 つ分の行。
-func fileLines(path, content string) ([]string, error) {
-	text, err := RenderToolFile(ToolFile{path, content})
-	if err != nil {
-		return nil, &OpError{err.Error()}
+// plainEnds は、CR で終わる行の改行を前の行 (無ければ後ろの行) の改行にする。CR で終わる行の改行は、文書の改行の種類によらず `\r\n` なので、
+// 後ろに足す行が継がないようにする。書き出す前に keepCR で戻す。
+func (d *lineDoc) plainEnds() {
+	at := slices.IndexFunc(d.lines, func(l string) bool { return !strings.HasSuffix(l, "\r") })
+	end := "\n"
+	if at >= 0 && d.ends[at] != "" {
+		end = d.ends[at]
 	}
-	return strings.Split(strings.TrimSuffix(text, "\n"), "\n"), nil
+	for i, l := range d.lines {
+		switch {
+		case d.ends[i] == "":
+		case strings.HasSuffix(l, "\r"):
+			d.ends[i] = end
+		default:
+			end = d.ends[i]
+		}
+	}
+}
+
+// keepCR は、CR で終わる行の改行を `\r\n` にする。`\n` だと、行の CR が改行の一部に読まれて消える。
+func (d *lineDoc) keepCR() {
+	for i, l := range d.lines {
+		if strings.HasSuffix(l, "\r") && d.ends[i] == "\n" {
+			d.ends[i] = "\r\n"
+		}
+	}
 }
 
 // ToolBodyProblems は、検査に落ちる文書も持てる改訂の候補でも本文に持たせない中身の理由: 秘密らしい文字列と、道具の本文に持たせないパス。
@@ -786,8 +829,8 @@ func ToolBodyProblems(id, text string) []string {
 		for i := s.start; s.name == partFiles && i < s.end; i++ {
 			if d.marks[i] == FenceNone && isHeadingLine(d.lines[i], 3, 3) {
 				path, _ := toolFileHeading(d.lines[i])
-				for _, problem := range unstorablePath(path) {
-					out.add(id+": ", "%s", problem)
+				for _, p := range unstorablePath(path) {
+					out.add(id+": ", p.format, p.args...)
 				}
 			}
 		}

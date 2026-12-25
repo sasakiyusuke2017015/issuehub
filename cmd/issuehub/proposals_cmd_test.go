@@ -5,6 +5,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -150,7 +152,7 @@ func TestProposalCommands(t *testing.T) {
 		t.Errorf("tools proposal-rebase = %+v", r)
 	}
 	r = mustRun(t, c.plain, "tools", "proposals", "get", "1")
-	for _, want := range []string{"直していない印", "採ると出る断り: 1 件", "改訂 1 から 2 への付け替えで食い違った部分", "最新: 変えた", "候補: 変えた", "三言。", "四言。"} {
+	for _, want := range []string{"直していない印", "採ると出る断り:\n  付け替えで食い違った部分を直していない", "改訂 1 から 2 への付け替えで食い違った部分", "最新: 変えた", "候補: 変えた", "三言。", "四言。"} {
 		if !strings.Contains(r.stderr, want) {
 			t.Errorf("付け替えた候補の tools proposals get に %q が無い:\n%s", want, r.stderr)
 		}
@@ -284,6 +286,55 @@ func TestProposalCommandsNeedWhatWasRead(t *testing.T) {
 	}
 }
 
+// 応答の前に接続が切れ、送り直すまでの間にほかの人が候補を直しても断っても、送り直しは初めの結果 (そのときの版と開いた状態) を受けて成功する。
+func TestProposalRetryAfterOthersChange(t *testing.T) {
+	c, client, _ := newProposalClient(t)
+	target, err := url.Parse(client["ISSUEHUB_URL"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	sent := 0
+	var between func()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if sent++; sent == 1 {
+			// 書き込みは入れ、ほかの人の操作の後に、応答を返さずに接続を切る
+			proxy.ServeHTTP(httptest.NewRecorder(), req)
+			between()
+			conn, _, _ := w.(http.Hijacker).Hijack()
+			conn.Close()
+			return
+		}
+		proxy.ServeHTTP(w, req)
+	}))
+	defer srv.Close()
+	prev := postRetryWait
+	postRetryWait = 0
+	defer func() { postRetryWait = prev }()
+	via := map[string]string{"ISSUEHUB_URL": srv.URL, "ISSUEHUB_TOKEN": c.plain["ISSUEHUB_TOKEN"]}
+	retried := func(want string, others func(), args ...string) {
+		t.Helper()
+		sent, between = 0, others
+		if r := mustRun(t, via, args...); sent != 2 || !strings.Contains(r.stderr, want) {
+			t.Errorf("%v = %+v (%d 回送った)", args, r, sent)
+		}
+	}
+	update := func(word, version string) []string {
+		return append([]string{"tools", "proposal-update", "1", "--from", c.file(word)}, c.read(version)...)
+	}
+	reject := func(version string) func() {
+		return func() { mustRun(t, c.mgr, c.as(append([]string{"tools", "reject", "1"}, c.read(version)...)...)...) }
+	}
+	retried("候補 1 (T-0001) は版 1・元の改訂 1・open", func() { mustRun(t, c.plain, update("二言。", "1")...) },
+		append([]string{"tools", "propose", "T-0001", "--from", c.file("一。")}, c.base("1")...)...)
+	retried("候補 1 (T-0001) は版 3・元の改訂 1・open", func() { mustRun(t, c.plain, update("四言。", "3")...) }, update("三言。", "2")...)
+	mustRun(t, c.plain, "tools", "state", "T-0001", "候補", "--revision", "1", "--generation", c.gen)
+	retried("候補 1 (T-0001) は版 5・元の改訂 2・open", reject("5"), append([]string{"tools", "proposal-rebase", "1"}, c.read("4")...)...)
+	if r := mustRun(t, c.plain, "tools", "proposals", "get", "1"); !strings.Contains(r.stderr, "版 5・rejected") {
+		t.Errorf("断られた候補 = %+v", r)
+	}
+}
+
 // 作り直した後は、同じ番号・同じ版の候補でも、前に読んだ世代では採れない。
 func TestProposalAcceptAfterRecreate(t *testing.T) {
 	c, client, vars := newProposalClient(t)
@@ -378,23 +429,34 @@ func TestUnreadRowsCommands(t *testing.T) {
 	}
 }
 
-// 成功の応答は、候補の操作では、要求の dryRun に合う状態 (dryRun は 200・ほかは 201) と、proposals に送った番号 (作る操作は送った件数) がある
-// ときだけ受ける。候補のコマンドは dryRun を送らないので、dryRun の要求は送る関数で見る。
+// 成功の応答は、候補の操作では、要求の dryRun に合う状態 (dryRun は 200・ほかは 201) と、proposals の件数・番号・道具・元の改訂・版・状態が
+// 要求した操作の結果に合うときだけ受ける。候補のコマンドは dryRun を送らないので、dryRun の要求は送る関数で見る。
 func TestProposalResponseChecks(t *testing.T) {
 	prev := postRetryWait
 	postRetryWait = 0
 	defer func() { postRetryWait = prev }()
 	const g = "00000000-0000-0000-0000-000000000001"
-	body, one := "# x", 1
-	create := store.ProposalsInput{BaseGeneration: g, Proposals: []store.ProposalInput{{Tool: "T-0001", Revision: &one, Body: &body}}}
-	op := store.ProposalOpInput{BaseGeneration: g, Version: &one}
-	proposal := func(numbers ...string) string {
-		items := []string{}
-		for _, n := range numbers {
-			items = append(items, `{"number":`+n+`,"tool":"T-0001","version":1,"baseRevision":1,"state":"open","existing":false}`)
+	body, one, two, three := "# x", 1, 2, 3
+	create := store.ProposalsInput{BaseGeneration: g, Proposals: []store.ProposalInput{{Tool: "T-0001", Revision: &three, Body: &body}}}
+	both := store.ProposalsInput{BaseGeneration: g, Proposals: append(slices.Clone(create.Proposals), store.ProposalInput{Tool: "T-0002", Revision: &one, Body: &body})}
+	op := store.ProposalOpInput{BaseGeneration: g, Version: &two}
+	const first = `{"number":4,"tool":"T-0001","version":1,"baseRevision":3,"state":"open","existing":false}`
+	// item は番号 4 の候補の応答の、欄を替えたもの (値が空なら欄を消す)
+	item := func(change ...string) string {
+		fields := map[string]string{"number": "4", "tool": `"T-0001"`, "version": "2", "baseRevision": "3", "state": `"open"`, "existing": "false"}
+		for i := 0; i < len(change); i += 2 {
+			fields[change[i]] = change[i+1]
 		}
-		return `,"proposals":[` + strings.Join(items, ",") + `]`
+		out := []string{}
+		for k, v := range fields {
+			if v != "" {
+				out = append(out, `"`+k+`":`+v)
+			}
+		}
+		return "{" + strings.Join(out, ",") + "}"
 	}
+	proposal := func(items ...string) string { return `,"proposals":[` + strings.Join(items, ",") + `]` }
+	const accepted, rejected = `"accepted"`, `"rejected"`
 	for _, c := range []struct {
 		name, path string
 		in         any
@@ -403,20 +465,59 @@ func TestProposalResponseChecks(t *testing.T) {
 		tail       string
 		ok         bool
 	}{
-		{"作る", "/proposals", create, 201, "false", proposal("4"), true},
-		{"作る (200)", "/proposals", create, 200, "false", proposal("4"), false},
+		{"作る", "/proposals", create, 201, "false", proposal(first), true},
+		{"作る (200)", "/proposals", create, 200, "false", proposal(first), false},
 		{"作る (proposals が無い)", "/proposals", create, 201, "false", "", false},
 		{"作る (proposals が空)", "/proposals", create, 201, "false", proposal(), false},
-		{"作る (proposals が多い)", "/proposals", create, 201, "false", proposal("4", "5"), false},
-		{"作る dryRun", "/proposals?dryRun=1", create, 200, "true", proposal("4"), true},
-		{"作る dryRun (201)", "/proposals?dryRun=1", create, 201, "true", proposal("4"), false},
-		{"採る", "/proposals/4/ops/proposal-accept", op, 201, "false", proposal("4"), true},
-		{"採る (200)", "/proposals/4/ops/proposal-accept", op, 200, "false", proposal("4"), false},
+		{"作る (proposals が null)", "/proposals", create, 201, "false", `,"proposals":null`, false},
+		{"作る (proposals が多い)", "/proposals", create, 201, "false", proposal(first, first), false},
+		{"作る dryRun", "/proposals?dryRun=1", create, 200, "true", proposal(first), true},
+		{"作る dryRun (201)", "/proposals?dryRun=1", create, 201, "true", proposal(first), false},
+		{"作る (既にある候補の進んだ版)", "/proposals", create, 201, "false", proposal(item("existing", "true")), true},
+		{"作る (作った候補の進んだ版)", "/proposals", create, 201, "false", proposal(item()), false},
+		{"作る (既にある候補の版 0)", "/proposals", create, 201, "false", proposal(item("existing", "true", "version", "0")), false},
+		{"作る (null)", "/proposals", create, 201, "false", proposal("null"), false},
+		{"作る (番号 0)", "/proposals", create, 201, "false", proposal(item("version", "1", "number", "0")), false},
+		{"作る (別の道具)", "/proposals", create, 201, "false", proposal(item("version", "1", "tool", `"T-0002"`)), false},
+		{"作る (別の元の改訂)", "/proposals", create, 201, "false", proposal(item("version", "1", "baseRevision", "2")), false},
+		{"作る (採った候補)", "/proposals", create, 201, "false", proposal(item("version", "1", "state", accepted)), false},
+		{"作る (断った候補)", "/proposals", create, 201, "false", proposal(item("existing", "true", "state", rejected)), false},
+		{"2 件を作る", "/proposals", both, 201, "false", proposal(first, item("number", "5", "tool", `"T-0002"`, "version", "1", "baseRevision", "1")), true},
+		{"2 件を作る (順が違う)", "/proposals", both, 201, "false", proposal(item("number", "5", "tool", `"T-0002"`, "version", "1", "baseRevision", "1"), first), false},
+		{"2 件を作る (2 件目が null)", "/proposals", both, 201, "false", proposal(first, "null"), false},
+		{"採る", "/proposals/4/ops/proposal-accept", op, 201, "false", proposal(item("state", accepted)), true},
+		{"採る (200)", "/proposals/4/ops/proposal-accept", op, 200, "false", proposal(item("state", accepted)), false},
 		{"採る (proposals が無い)", "/proposals/4/ops/proposal-accept", op, 201, "false", `,"revisions":{"T-0001":2}`, false},
-		{"採る (別の番号)", "/proposals/4/ops/proposal-accept", op, 201, "false", proposal("5"), false},
-		{"付け替える dryRun", "/proposals/4/ops/proposal-rebase?dryRun=1", op, 200, "true", proposal("4"), true},
-		{"付け替える dryRun (201)", "/proposals/4/ops/proposal-rebase?dryRun=1", op, 201, "true", proposal("4"), false},
-		{"付け替える dryRun (入れた応答)", "/proposals/4/ops/proposal-rebase?dryRun=1", op, 200, "false", proposal("4"), false},
+		{"採る (null)", "/proposals/4/ops/proposal-accept", op, 201, "false", proposal("null"), false},
+		{"採る (別の番号)", "/proposals/4/ops/proposal-accept", op, 201, "false", proposal(item("state", accepted, "number", "5")), false},
+		{"採る (開いたまま)", "/proposals/4/ops/proposal-accept", op, 201, "false", proposal(item()), false},
+		{"採る (断った応答)", "/proposals/4/ops/proposal-accept", op, 201, "false", proposal(item("state", rejected)), false},
+		{"採る (前の版)", "/proposals/4/ops/proposal-accept", op, 201, "false", proposal(item("state", accepted, "version", "1")), false},
+		{"採る (次の版)", "/proposals/4/ops/proposal-accept", op, 201, "false", proposal(item("state", accepted, "version", "3")), false},
+		{"採る (道具の ID でない)", "/proposals/4/ops/proposal-accept", op, 201, "false", proposal(item("state", accepted, "tool", `"x"`)), false},
+		{"採る (元の改訂 0)", "/proposals/4/ops/proposal-accept", op, 201, "false", proposal(item("state", accepted, "baseRevision", "0")), false},
+		{"断る", "/proposals/4/ops/proposal-reject", op, 201, "false", proposal(item("state", rejected)), true},
+		{"断る (採った応答)", "/proposals/4/ops/proposal-reject", op, 201, "false", proposal(item("state", accepted)), false},
+		{"断る (次の版)", "/proposals/4/ops/proposal-reject", op, 201, "false", proposal(item("state", rejected, "version", "3")), false},
+		{"直す", "/proposals/4/ops/proposal-update", op, 201, "false", proposal(item("version", "3")), true},
+		{"直す (今と同じ文書)", "/proposals/4/ops/proposal-update", op, 201, "false", proposal(item()), true},
+		{"直す (前の版)", "/proposals/4/ops/proposal-update", op, 201, "false", proposal(item("version", "1")), false},
+		{"直す (2 つ先の版)", "/proposals/4/ops/proposal-update", op, 201, "false", proposal(item("version", "4")), false},
+		{"直す (閉じた候補)", "/proposals/4/ops/proposal-update", op, 201, "false", proposal(item("version", "3", "state", rejected)), false},
+		{"付け替える", "/proposals/4/ops/proposal-rebase", op, 201, "false", proposal(item("version", "3")), true},
+		{"付け替える (元の改訂が最新)", "/proposals/4/ops/proposal-rebase", op, 201, "false", proposal(item()), true},
+		{"付け替える (2 つ先の版)", "/proposals/4/ops/proposal-rebase", op, 201, "false", proposal(item("version", "4")), false},
+		{"付け替える (採った応答)", "/proposals/4/ops/proposal-rebase", op, 201, "false", proposal(item("version", "3", "state", accepted)), false},
+		{"付け替える dryRun", "/proposals/4/ops/proposal-rebase?dryRun=1", op, 200, "true", proposal(item("version", "3")), true},
+		{"付け替える dryRun (201)", "/proposals/4/ops/proposal-rebase?dryRun=1", op, 201, "true", proposal(item("version", "3")), false},
+		{"付け替える dryRun (入れた応答)", "/proposals/4/ops/proposal-rebase?dryRun=1", op, 200, "false", proposal(item("version", "3")), false},
+		{"欄が 1 つ無い (番号)", "/proposals/4/ops/proposal-update", op, 201, "false", proposal(item("number", "")), false},
+		{"欄が 1 つ無い (道具)", "/proposals/4/ops/proposal-update", op, 201, "false", proposal(item("tool", "")), false},
+		{"欄が 1 つ無い (版)", "/proposals/4/ops/proposal-update", op, 201, "false", proposal(item("version", "")), false},
+		{"欄が 1 つ無い (元の改訂)", "/proposals/4/ops/proposal-update", op, 201, "false", proposal(item("baseRevision", "")), false},
+		{"欄が 1 つ無い (状態)", "/proposals/4/ops/proposal-update", op, 201, "false", proposal(item("state", "")), false},
+		{"欄が 1 つ無い (既にあるか)", "/proposals/4/ops/proposal-update", op, 201, "false", proposal(item("existing", "")), false},
+		{"欄の値が null", "/proposals/4/ops/proposal-update", op, 201, "false", proposal(item("existing", "null")), false},
 	} {
 		calls := 0
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -427,7 +528,7 @@ func TestProposalResponseChecks(t *testing.T) {
 		e := env{io.Discard, io.Discard, func(k string) string { return map[string]string{"ISSUEHUB_TOKEN": "ih_test"}[k] }}
 		res, err := postJSON(e, srv.URL+"/api/v1/projects/tools"+c.path, c.in)
 		srv.Close()
-		if c.ok && (err != nil || calls != 1 || len(res.Proposals) != 1 || res.Proposals[0].Number != 4) {
+		if c.ok && (err != nil || calls != 1 || len(res.Proposals) == 0 || res.Proposals[0].Number != 4 || res.Proposals[0].Tool != "T-0001" || res.Proposals[0].BaseRevision != 3) {
 			t.Errorf("%s = %+v %v (%d 回送った)", c.name, res, err, calls)
 		}
 		if !c.ok && (err == nil || calls != 3 || !strings.Contains(err.Error(), "入っているかもしれない")) {

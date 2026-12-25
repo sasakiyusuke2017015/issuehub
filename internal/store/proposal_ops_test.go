@@ -1151,6 +1151,9 @@ func TestProposalRefusalOrder(t *testing.T) {
 	for _, op := range ProposalOps {
 		p.refused(op+": 世代が無い", 422, "generation_required", send(p.who, 99, op, ProposalOpInput{Version: intp(9), Body: &body}))
 		p.refused(op+": 版が無い", 422, "invalid", send(p.who, 99, op, ProposalOpInput{BaseGeneration: old, Body: &body}))
+		for _, version := range []int{0, -1} {
+			p.refused(fmt.Sprintf("%s: 版 %d と前の世代", op, version), 422, "invalid", send(p.who, 99, op, ProposalOpInput{BaseGeneration: old, Version: intp(version), Body: &body}))
+		}
 		p.refused(op+": 前の世代", 409, "generation_mismatch", send(p.who, 99, op, ProposalOpInput{BaseGeneration: old, Version: intp(9), Body: &body}))
 		p.refused(op+": 無い候補", 404, "not_found", send(p.who, 99, op, ProposalOpInput{BaseGeneration: p.gen, Version: intp(9), Body: &body}))
 		p.refused(op+": 違う版", 409, "proposal_changed", send(p.who, n, op, ProposalOpInput{BaseGeneration: p.gen, Version: intp(9), Body: &body}))
@@ -1174,6 +1177,7 @@ func TestProposalRefusalOrder(t *testing.T) {
 		t.Errorf("凍結した後の送り直し = %+v %v", got, err)
 	}
 	for _, op := range ProposalOps {
+		p.refused(op+": 凍結中の版 0", 422, "invalid", send(p.who, 99, op, ProposalOpInput{BaseGeneration: p.gen, Version: intp(0), Body: &body}))
 		p.refused(op+": 凍結", 423, "frozen", send(p.who, 99, op, ProposalOpInput{BaseGeneration: p.gen, Version: intp(9), Body: &body}))
 	}
 	p.refused("凍結中に作る", 423, "frozen", func() (WriteResult, error) {

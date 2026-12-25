@@ -144,6 +144,8 @@ func (s *Store) ProposalOp(ctx context.Context, project string, number int, op s
 		return WriteResult{}, invalid("generation_required", op+" には読んだときの世代 (baseGeneration) を付ける", nil)
 	case in.Version == nil:
 		return WriteResult{}, invalid("invalid", op+" には読んだ候補の版 (version) を付ける", nil)
+	case *in.Version < 1:
+		return WriteResult{}, invalid("invalid", fmt.Sprintf("%s の候補の版は 1 以上の番号: %d", op, *in.Version), nil)
 	case op == "proposal-update" && in.Body == nil:
 		return WriteResult{}, invalid("invalid", op+" には文書 (body) が要る", nil)
 	}
@@ -258,7 +260,7 @@ func checkProposalBody(name, tool, body string) error {
 }
 
 func proposalRefused(message string, details []string) error {
-	return invalid("check_failed", fmt.Sprintf("%s (%d 件)", message, len(details)), details)
+	return invalid("check_failed", message, details)
 }
 
 // same は、同じ道具・元の改訂・文書の、number のほかの開いた候補 (無ければ nil)。
@@ -279,11 +281,19 @@ func (w *proposalWriter) create(in []ProposalInput) error {
 			return notFound("%s: 道具が無い", proposalName(i, c.Tool))
 		}
 	}
-	total, bases := 0, make([]string, len(in))
+	type baseOf struct {
+		tool     string
+		revision int
+	}
+	total, bases := 0, map[baseOf]string{}
 	for i, c := range in {
-		var err error
-		if bases[i], err = w.revisionBody(w.m.recs[c.Tool], *c.Revision); err != nil {
-			return err
+		key := baseOf{c.Tool, *c.Revision}
+		if _, ok := bases[key]; !ok {
+			body, err := w.revisionBody(w.m.recs[c.Tool], *c.Revision)
+			if err != nil {
+				return err
+			}
+			bases[key] = body
 		}
 		if err := checkProposalBody(proposalName(i, c.Tool), c.Tool, *c.Body); err != nil {
 			return err
@@ -297,7 +307,7 @@ func (w *proposalWriter) create(in []ProposalInput) error {
 	if err := w.q.QueryRow(w.ctx, "SELECT coalesce(max(number), 0) FROM tool_proposals WHERE project = $1", core.CatalogProject).Scan(&last); err != nil {
 		return err
 	}
-	for i, c := range in {
+	for _, c := range in {
 		p := &proposalRow{tool: c.Tool, base: *c.Revision, version: 1, body: *c.Body, state: proposalOpen}
 		found, err := w.same(p)
 		if err != nil {
@@ -309,7 +319,7 @@ func (w *proposalWriter) create(in []ProposalInput) error {
 		}
 		last++
 		p.number = last
-		if err := w.inspect(p, bases[i]); err != nil {
+		if err := w.inspect(p, bases[baseOf{c.Tool, *c.Revision}]); err != nil {
 			return err
 		}
 		if _, err := w.q.Exec(w.ctx, `INSERT INTO tool_proposals (project, number, tool, base_revision, version, body, check_result, checked_revision, unresolved, state, message, created_by, created_principal)

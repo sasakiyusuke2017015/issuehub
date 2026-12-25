@@ -530,6 +530,8 @@ func TestProposalRefusalOrderViaAPI(t *testing.T) {
 			{"tools のほか", p.sampleWrite, inSample(opPath(99, op)), missing, true, 422, "tools_project_only"},
 			{"世代が無い", p.plain, opPath(99, op), missing, true, 422, "generation_required"},
 			{"版が無い", p.plain, opPath(99, op), with(stale, "version", nil), true, 422, "invalid"},
+			{"版が 0", p.plain, opPath(99, op), with(stale, "version", 0), true, 422, "invalid"},
+			{"版が負", p.plain, opPath(99, op), with(stale, "version", -1), true, 422, "invalid"},
 			{"前の世代", p.plain, opPath(99, op), stale, true, 409, "generation_mismatch"},
 			{"凍結", p.plain, opPath(99, op), with(in, "version", 9), true, 423, "frozen"},
 			{"無い候補", p.plain, opPath(99, op), with(in, "version", 9), false, 404, "not_found"},
@@ -570,6 +572,34 @@ func TestProposalRefusalOrderViaAPI(t *testing.T) {
 			t.Errorf("GET %s = %d %s", path, r.status, r.raw)
 		}
 	}
+}
+
+// 文書の欄の名前は大文字と小文字を区別せずに読むので、大きさも同じに数える: 1MiB を超える文書を、本文でない欄に数えて断らない。
+func TestProposalBodyKeySpelling(t *testing.T) {
+	p := newProposalEnv(t)
+	big := strings.Replace(p.body, "本文\n", strings.Repeat("a", maxFieldBytes+1)+"\n", 1)
+	number := 0
+	for _, k := range []string{"body", "Body", "BODY"} {
+		in := p.createPayload(1, "")
+		item := in["proposals"].([]any)[0].(map[string]any)
+		delete(item, "body")
+		item[k] = big + k + "\n"
+		r := p.post(p.plain, proposalsPath, in)
+		if r.status != 201 || p.read(r.result.Proposals[0].Number).Body != big+k+"\n" {
+			t.Fatalf("%s で作る = %d %.300s", k, r.status, r.raw)
+		}
+		number = r.result.Proposals[0].Number
+	}
+	for i, k := range []string{"body", "Body", "BODY"} {
+		in := p.opPayload(i + 1)
+		in[k] = big + k + "2\n"
+		if r := p.post(p.plain, opPath(number, "proposal-update"), in); r.status != 201 || p.read(number).Body != big+k+"2\n" {
+			t.Errorf("%s で直す = %d %.300s", k, r.status, r.raw)
+		}
+	}
+	in := p.createPayload(1, p.body)
+	in["proposals"].([]any)[0].(map[string]any)["Message"] = strings.Repeat("a", maxFieldBytes)
+	p.refused("大きいメッセージ", 413, "too_large", func() proposalReply { return p.post(p.plain, proposalsPath, in) })
 }
 
 // 成功の応答: dryRun は 200 で何も残さず、入れた・何も変えなかった・送り直しは 201。送り直しは、凍結した後でも初めの応答と 1 字も違わない。

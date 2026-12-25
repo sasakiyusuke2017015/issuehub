@@ -788,6 +788,128 @@ func TestProposalTouchedAndContents(t *testing.T) {
 	}
 }
 
+// 並べた行と、選んだ末尾の改行の有無の組が本文に書けない付け替え (最後が空行で末尾の改行なし・行が無くて末尾の改行あり) は、その理由を言って断る。
+func TestProposalRebaseUnwritableEnding(t *testing.T) {
+	const f, gone = ".claude/skills/example/f.md", "\x00"
+	doc := func(body string) string {
+		if body == gone {
+			return pdoc{desc: "A"}.text()
+		}
+		return pdoc{desc: "A", files: []ToolFile{{f, body}}}.text()
+	}
+	for name, c := range map[string]struct{ base, latest, body string }{
+		"最新が末尾の改行を外し、候補が空行を足した":      {"A\nB\n", "A\nB", "A\nB\n\n"},
+		"最新が空行を足し、候補が末尾の改行を外した":      {"A\nB\n", "A\nB\n\n", "A\nB"},
+		"最新が空行で終わるファイルを足し、候補が空のファイル": {gone, "A\n\n", ""},
+		"最新が末尾の改行を付け、候補が空にした":        {"A", "A\n", ""},
+	} {
+		p := readable(t, name, doc(c.base), doc(c.latest), doc(c.body))
+		out, _, err := p.Rebase()
+		var e *NotRestored
+		if !errors.As(err, &e) || len(e.Parts) != 1 || e.Parts[0] != filePart(f) || e.CloseFence {
+			t.Errorf("%s: 断り = %v (付け替えた文書 %q)", name, err, out)
+			continue
+		}
+		for _, want := range []string{"ファイル " + f, "空行", "末尾の改行", "候補を作り直す"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("%s: 理由に %q が無い: %v", name, want, err)
+			}
+		}
+	}
+}
+
+// 行の末尾の CR (改行の `\r\n` の前にもう 1 つある CR) は、採っても付け替えても、どの部分でも残る。足す行の改行は最新の文書の種類になる。
+func TestProposalKeepsCarriageReturn(t *testing.T) {
+	const f = ".claude/skills/example/f.md"
+	base := pdoc{desc: "一言。", files: []ToolFile{{f, "A\n"}, {skillFile, "a\n"}}}
+	edit := func(edit func(d *pdoc)) string { return base.with(edit).text() }
+	fileBody := func(text, path string) string {
+		for _, file := range mustTool(t, text).Files {
+			if file.Path == path {
+				return file.Body
+			}
+		}
+		return "無い"
+	}
+	body := edit(func(d *pdoc) { d.desc, d.files[0].Body = "一言。\nX\nY", "X\nY\n" })
+	cr := strings.ReplaceAll(body, "X\n", "X\r\r\n")
+	noFinal := strings.Replace(edit(func(d *pdoc) { d.files[0].Body = "X" }), "X\n", "X\r\r\n", 1)
+	added := strings.Replace(edit(func(d *pdoc) { d.files = append(d.files, ToolFile{".claude/skills/example/g.md", "X\n"}) }), "X\n", "X\r\r\n", 1)
+	moved := edit(func(d *pdoc) { d.files[1].Body = "b\n" })
+	for name, c := range map[string]struct{ body, path, want string }{
+		"行の末尾の CR": {cr, f, "X\r\nY\n"},
+		"末尾の改行なしのファイルの最後の CR": {noFinal, f, "X\r"},
+		"足したファイル":             {added, ".claude/skills/example/g.md", "X\r\n"},
+	} {
+		for _, crlf := range []bool{false, true} {
+			latest, old := moved, base.text()
+			if crlf {
+				latest, old = strings.ReplaceAll(latest, "\n", "\r\n"), strings.ReplaceAll(old, "\n", "\r\n")
+			}
+			name := fmt.Sprintf("%s (CRLF %v)", name, crlf)
+			p := readable(t, name, old, latest, c.body)
+			out, parts, err := p.Rebase()
+			if err != nil || len(parts) > 0 {
+				t.Errorf("%s: 付け替え = %+v %v", name, parts, err)
+				continue
+			}
+			for what, text := range map[string]string{"付け替えた": out, "採った": applied(t, name, old, latest, c.body)} {
+				if got := fileBody(text, c.path); got != c.want || fileBody(text, skillFile) != "b\n" {
+					t.Errorf("%s: %sファイル = %q, want %q", name, what, got, c.want)
+				}
+				rest := strings.ReplaceAll(text, "X\r\r\n", "")
+				if n := strings.Count(rest, "\r\n"); crlf && n != strings.Count(rest, "\n") || !crlf && n > 0 {
+					t.Errorf("%s: %s文書の改行の種類が最新と違う: %q", name, what, text)
+				}
+			}
+		}
+	}
+	// 食い違ったファイルを並べても残る
+	p := readable(t, "食い違い", base.text(), edit(func(d *pdoc) { d.files[0].Body = "A\nM\n" }), strings.Replace(edit(func(d *pdoc) { d.files[0].Body = "A\nX\n" }), "X\n", "X\r\r\n", 1))
+	if out, parts, err := p.Rebase(); err != nil || len(parts) != 1 || fileBody(out, f) != "A\nM\nX\r\n" {
+		t.Errorf("食い違い: 付け替え = %+v %v %q", parts, err, out)
+	}
+}
+
+// 最新の最後の行が LF の無い CR で終わっていても、後ろに節を足して、その行の読まれ方は変わらない (`~~~` と CR はフェンスの行でない)。
+func TestProposalLatestEndsInCarriageReturn(t *testing.T) {
+	last := "\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n\n控え\n~~~\r"
+	latest := "# T-0001: 甲\n\n| 項目 | 値 |\n|---|---|\n| 種類 | skill |\n| パック |  |\n| 状態 | 試用 |\n| 範囲 | 共通 |\n| 作成日時 | 2026-12-23 10:00 JST |\n\n## 説明\n\n一言。\n" + last
+	out := applied(t, "節を足す", latest, latest, latest+"\r\n\n## 依存\n\n"+depsTable+"| env | HOME |  |\n")
+	if tool := mustTool(t, out); len(tool.Deps) != 1 || !strings.HasPrefix(out, latest) {
+		t.Errorf("足した後の道具 = %+v\n%q", tool.Deps, out)
+	}
+	// 閉じていないフェンスの中の `~~~` と CR も閉じの行にならないので、足した節は飲まれる。フェンスを先に閉じる道を言う
+	open := strings.Replace(latest, "控え\n", "~~~\n控え\n", 1)
+	_, err := readable(t, "閉じないフェンス", open, open, strings.TrimSuffix(open, "\r")+"\n\n## 依存\n\n"+depsTable+"| env | HOME |  |\n").Apply()
+	var e *NotRestored
+	if !errors.As(err, &e) || !e.CloseFence {
+		t.Errorf("閉じないフェンスの断り = %v", err)
+	}
+}
+
+// 見出しの末尾の改行なしの印が重なったファイル (印で終わる名前) のある候補: 検査の結果に断りが出て、読み取った所は出る。
+func TestProposalDoubledEndingMark(t *testing.T) {
+	const path = ".claude/skills/example/other.md（末尾の改行なし）"
+	base := pdoc{desc: "一言。", files: []ToolFile{{skillFile, "A\n"}}}.text()
+	body := base + "### " + path + "（末尾の改行なし）\n\n~~~\nB\n~~~\n"
+	src := fakeSource{}
+	got, err := readable(t, "印の重なり", base, base, body).Check(false, nil, func(text string) ([]string, []string, error) {
+		docs := map[string]*CatalogDoc{"T-0001": {Kind: KindTool, Before: &base, After: &text, Revision: 2, Changed: true, Proposal: true}}
+		notices, refusal, err := CheckCatalog(docs, true, src)
+		if refusal == nil {
+			return nil, notices, err
+		}
+		return refusal.Details, notices, err
+	})
+	if err != nil {
+		t.Fatalf("検査の結果 = %v", err)
+	}
+	if len(got.Refusals) != 1 || !strings.Contains(got.Refusals[0], "末尾の改行なし") || !strings.Contains(got.Refusals[0], path) || got.Contents == nil || len(got.Touched) != 1 {
+		t.Errorf("検査の結果 = %+v", got)
+	}
+}
+
 // 候補の `種類` は持ち込まれないので、`## 登録` は最新の種類の表として読む。
 func TestProposalRegistrationsReadByLatestType(t *testing.T) {
 	const row = `| PreToolUse | Bash | {"command":"a"} |` + "\n"

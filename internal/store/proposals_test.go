@@ -115,6 +115,7 @@ func TestProposalMigrationOnExistingRows(t *testing.T) {
 func TestProposalTableConstraints(t *testing.T) {
 	s, who := toolsStore(t)
 	tool := create(t, s, who, "tool", tdoc{name: "x"}.String())
+	kit := create(t, s, who, "kit", kdoc("", "issuehub", ""))
 	if err := s.CreateProject(ctx, ProjectSpec{ID: "other"}); err != nil {
 		t.Fatal(err)
 	}
@@ -147,24 +148,32 @@ func TestProposalTableConstraints(t *testing.T) {
 		}
 		return out
 	}
+	rejected := with(with(closed, "state", "'rejected'"), "accepted_revision", "NULL")
 	for name, c := range map[string]struct {
 		row   map[string]string
 		state string
 	}{
-		"tools の外":      {map[string]string{"project": "'other'"}, "23514"},
-		"無い道具":          {map[string]string{"tool": "'T-0099'"}, "23503"},
-		"番号 0":          {map[string]string{"number": "0"}, "23514"},
-		"元の改訂 0":        {map[string]string{"base_revision": "0"}, "23514"},
-		"候補の版 0":        {map[string]string{"version": "0"}, "23514"},
-		"検査したときの改訂 0":   {map[string]string{"checked_revision": "0"}, "23514"},
-		"検査したときの改訂が無い":  {map[string]string{"checked_revision": "NULL"}, "23502"},
-		"知らない状態":        {map[string]string{"state": "'closed'"}, "23514"},
-		"主体の別が無い":       {map[string]string{"created_principal": "'{}'"}, "23514"},
-		"開いているのに閉じた時刻":  {map[string]string{"closed_by": "'h'", "closed_principal": `'{"kind": "human"}'`, "closed_at": "now()"}, "23514"},
-		"採ったのに改訂が無い":    {with(closed, "accepted_revision", "NULL"), "23514"},
-		"断ったのに改訂がある":    {with(closed, "state", "'rejected'"), "23514"},
-		"閉じたのに主体が無い":    {with(closed, "closed_by", "NULL"), "23514"},
-		"直した主体だけで時刻が無い": {map[string]string{"updated_by": "'w'", "updated_principal": `'{"kind": "token"}'`}, "23514"},
+		"tools の外":       {map[string]string{"project": "'other'"}, "23514"},
+		"無い道具":           {map[string]string{"tool": "'T-0099'"}, "23503"},
+		"構成":             {map[string]string{"tool": "'" + kit + "'"}, "23514"},
+		"道具の ID でない":     {map[string]string{"tool": "'T-1'"}, "23514"},
+		"番号 0":           {map[string]string{"number": "0"}, "23514"},
+		"元の改訂 0":         {map[string]string{"base_revision": "0"}, "23514"},
+		"候補の版 0":         {map[string]string{"version": "0"}, "23514"},
+		"検査したときの改訂 0":    {map[string]string{"checked_revision": "0"}, "23514"},
+		"検査したときの改訂が無い":   {map[string]string{"checked_revision": "NULL"}, "23502"},
+		"知らない状態":         {map[string]string{"state": "'closed'"}, "23514"},
+		"主体の別が無い":        {map[string]string{"created_principal": "'{}'"}, "23514"},
+		"開いているのに閉じた時刻":   {map[string]string{"closed_by": "'h'", "closed_principal": `'{"kind": "human"}'`, "closed_at": "now()"}, "23514"},
+		"採ったのに改訂が無い":     {with(closed, "accepted_revision", "NULL"), "23514"},
+		"断ったのに改訂がある":     {with(closed, "state", "'rejected'"), "23514"},
+		"閉じたのに主体が無い":     {with(closed, "closed_by", "NULL"), "23514"},
+		"token が採った":     {with(closed, "closed_principal", `'{"kind": "token"}'`), "23514"},
+		"代理の token が採った": {with(closed, "closed_principal", `'{"kind": "agent"}'`), "23514"},
+		"token が断った":     {with(rejected, "closed_principal", `'{"kind": "token"}'`), "23514"},
+		"閉じた主体の別が無い":     {with(closed, "closed_principal", "'{}'"), "23514"},
+		"直していない候補を採った":   {with(closed, "unresolved", "true"), "23514"},
+		"直した主体だけで時刻が無い":  {map[string]string{"updated_by": "'w'", "updated_principal": `'{"kind": "token"}'`}, "23514"},
 	} {
 		err := insert(c.row)
 		var pgErr interface{ SQLState() string }
@@ -177,6 +186,9 @@ func TestProposalTableConstraints(t *testing.T) {
 	}
 	if err := insert(closed); err != nil {
 		t.Fatalf("採った行: %v", err)
+	}
+	if err := insert(with(with(rejected, "number", "3"), "unresolved", "true")); err != nil {
+		t.Fatalf("直していない印のまま断った行: %v", err)
 	}
 	var pgErr interface{ SQLState() string }
 	if err := insert(nil); !errors.As(err, &pgErr) || pgErr.SQLState() != "23505" {

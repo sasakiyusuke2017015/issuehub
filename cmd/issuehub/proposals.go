@@ -245,7 +245,7 @@ func printProposal(w io.Writer, doc store.ProposalDoc) {
 	if len(doc.Check.Refusals) == 0 {
 		fmt.Fprintln(w, "採ると出る断り: 無し")
 	} else {
-		fmt.Fprintf(w, "採ると出る断り: %d 件\n", len(doc.Check.Refusals))
+		fmt.Fprintln(w, "採ると出る断り:")
 		for _, r := range doc.Check.Refusals {
 			fmt.Fprintf(w, "  %s\n", r)
 		}

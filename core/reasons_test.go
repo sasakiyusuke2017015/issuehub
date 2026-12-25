@@ -2,6 +2,7 @@ package core
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -147,6 +148,50 @@ func TestReasonsOfOneKind(t *testing.T) {
 	}
 	wantCut(t, "構成に無い値", kit("| T-0001 | 1 |  |  |\n"), "K-0001: T-0001@1 の変数 V0 の値が ## 値 に無い", "K-0001: "+rest+"80 件")
 	wantCut(t, "構成に無い道具", kit(many(100, func(i int) string { return fmt.Sprintf("| T-%04d | 1 |  |  |\n", i+2) })), "K-0001: 構成に無い道具を入れている: T-0002", "K-0001: "+rest+"80 件")
+}
+
+// 同じ種類に数えるのは、書式と記録の両方が同じ理由だけ: 数の多い理由も、ほかの理由とほかの記録の理由を隠さない。
+func TestReasonsKeepOtherKinds(t *testing.T) {
+	const tail = ".claude/d.issuehub-tmp/x"
+	paths := []ToolFile{}
+	for i := range 25 {
+		paths = append(paths, ToolFile{fmt.Sprintf(".claude/%d/.git/x", i), "x\n"})
+	}
+	for _, p := range []string{"/etc/passwd", ".claude/settings.json", "docs/x.md", ".claude/a/../b", tail, ".claude/か\u3099.md"} {
+		paths = append(paths, ToolFile{p, "x\n"})
+	}
+	text := pdoc{files: paths}.text()
+	_, r := writeOf(t, "", text)
+	for name, c := range map[string]struct{ got, want []string }{
+		"道具を作る": {r.Details, []string{"上と同じ種類の理由がほか 5 件", "相対パス (`/` で区切る): /etc/passwd", "settings.json と重なる: .claude/settings.json",
+			".claude/・.agents/ の下か AGENTS.md: docs/x.md", "`..` がある: .claude/a/../b", "一時ファイルの名前): " + tail, "NFC で書く: "}},
+		"候補を作る": {ToolBodyProblems("T-0001", text), []string{"上と同じ種類の理由がほか 5 件", "一時ファイルの名前): " + tail, "NFC で書く: "}},
+	} {
+		if all := strings.Join(c.got, "\n"); len(c.got) != 20+len(c.want) {
+			t.Errorf("%s = %d 件 %q", name, len(c.got), c.got)
+		} else {
+			for _, want := range c.want {
+				if !strings.Contains(all, want) {
+					t.Errorf("%s: 理由に %q が無い: %q", name, want, c.got)
+				}
+			}
+		}
+	}
+
+	docs := map[string]*CatalogDoc{}
+	for i := range 21 {
+		id := fmt.Sprintf("T-%04d", i+1)
+		docs[id] = toolAt(strings.Replace(pdoc{state: ToolAdopted, vars: varsTable + "| BASE | x | y |\n"}.text(), "T-0001", id, 1), 1, true)
+	}
+	notices, r, err := CheckCatalog(docs, true, fakeSource{})
+	if err != nil || r == nil || len(r.Details) != 21 || len(notices) != 21 {
+		t.Fatalf("21 件の道具 = %+v %q %v", r, notices, err)
+	}
+	for id := range docs {
+		if !slices.Contains(r.Details, id+": `採用` の道具はパックが空でない") || !slices.Contains(notices, id+": 変数 BASE を宣言して使っていない") {
+			t.Errorf("%s の理由か知らせが無い: %q %q", id, r.Details, notices)
+		}
+	}
 }
 
 // 食い違いの文に並べる部分の名前も先頭だけ。部分の一覧 (Conflicts・Touched・Contents) は全部を持つ。

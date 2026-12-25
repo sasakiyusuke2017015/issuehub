@@ -54,7 +54,8 @@ var (
 	varNameRe  = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
 	varUseRe   = regexp.MustCompile(`\{\{var:([^{}]*)\}\}`)
 	toolIDRe   = regexp.MustCompile(`^T-(?:\d{4}|[1-9]\d{4,})$`)
-	secretRes  = []*regexp.Regexp{regexp.MustCompile(`ih_[A-Za-z0-9_-]{43}`), regexp.MustCompile(`(?m)^[ \t]*-----BEGIN`)}
+	tokenRe    = regexp.MustCompile(`ih_[A-Za-z0-9_-]{43}`)
+	keyLineRe  = regexp.MustCompile(`(?m)^` + reS + `*-----BEGIN`)
 	varsHead   = []string{"名前", "意味", "例"}
 	depsHead   = []string{"種類", "相手", "備考"}
 	hooksHead  = []string{"イベント", "matcher", "項目（JSON 1 行）"}
@@ -476,8 +477,8 @@ func (t *Tool) readFiles(d *catalogDoc) {
 		t.Files = append(t.Files, b.ToolFile)
 	}
 	for _, f := range t.Files {
-		for _, msg := range pathProblems(f.Path, t.Type) {
-			d.bad("%s", msg)
+		for _, p := range pathProblems(f.Path, t.Type) {
+			d.bad(p.format, p.args...)
 		}
 	}
 	if t.Type == "agents-md" && (len(t.Files) != 1 || t.Files[0].Path != "AGENTS.md") {
@@ -606,8 +607,15 @@ func jsonObject(s string) bool {
 // よらない形の JSON (無いキーは、無いどうしだけが同じ)。
 type registrationKey struct{ event, matcher, run string }
 
-// String は理由に出す形 (イベントと matcher の空白は区切りと見分けられないので、比べるのには使わない)。
-func (k registrationKey) String() string { return k.event + " " + k.matcher + " " + k.run }
+// String は理由に出す形 (イベントと matcher の空白は区切りと見分けられないので、比べるのには使わない)。run は JSON を復号して書き直した
+// ものなので、本文の字面には無い秘密の形に戻ることがある。
+func (k registrationKey) String() string {
+	run := k.run
+	if hasSecret(strings.Join(jsonStrings(run), "\n")) {
+		run = hiddenSecret
+	}
+	return hideSecret(k.event) + " " + hideSecret(k.matcher) + " " + run
+}
 
 // registrationKey は登録の鍵。項目が JSON のオブジェクトでなければ鍵は無い。
 func (h ToolHook) registrationKey() (registrationKey, bool) {
@@ -624,6 +632,25 @@ func (h ToolHook) registrationKey() (registrationKey, bool) {
 	}
 	text, err := json.Marshal(key)
 	return registrationKey{h.Event, h.Matcher, string(text)}, err == nil
+}
+
+// jsonStrings は JSON の中の文字列 (キーと値の全部。同じキーが 2 つあれば、読むと残らない前の値も) を復号したもの。JSON でなければ無い。
+func jsonStrings(s string) []string {
+	if !json.Valid([]byte(s)) {
+		return nil
+	}
+	dec := json.NewDecoder(strings.NewReader(s))
+	dec.UseNumber()
+	var out []string
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			return out
+		}
+		if v, ok := tok.(string); ok {
+			out = append(out, v)
+		}
+	}
 }
 
 // exactJSON は JSON を読み、数を正規の形に置き換えた値を返す (1・1.0・1e0 は同じ値になる)。数は丸めない (float64 に読むと
@@ -825,46 +852,50 @@ func toolFileHeading(l string) (path string, noFinal bool) {
 	return jsTrim(name), noFinal
 }
 
-// RenderToolFile は `## ファイル` の 1 つ分 (見出しとフェンス) を書く。改行は LF にそろえ、フェンスは本文のどの `~` の
-// フェンスより長くする。名前が末尾の改行なしの印で終わるパスは、見出しで印と区別できないので書かない。
+// RenderToolFile は `## ファイル` の 1 つ分 (見出しとフェンス) を書く。改行は LF にそろえる (行の末尾の CR は、改行の一部に読まれないよう
+// CRLF の前に置く)。
 func RenderToolFile(f ToolFile) (string, error) {
-	if strings.HasSuffix(f.Path, noFinalNewline) {
-		return "", fmt.Errorf("パスの名前が %s で終わる (見出しの印と区別できない): %s", noFinalNewline, f.Path)
+	lines, newline := partLines(filePart(f.Path), strings.ReplaceAll(f.Body, "\r\n", "\n"))
+	block, err := toolFileLines(f.Path, lines, newline)
+	if err != nil {
+		return "", err
 	}
-	body := strings.ReplaceAll(f.Body, "\r\n", "\n")
-	heading := "### " + f.Path
-	content := body
-	if strings.HasSuffix(body, "\n") {
-		content = strings.TrimSuffix(body, "\n")
-	} else {
+	return strings.ReplaceAll(strings.Join(block, "\n")+"\n", "\r\n", "\r\r\n"), nil
+}
+
+// toolFileLines は `## ファイル` の 1 つ分の行。フェンスは本文のどの `~` のフェンスより長くする。名前が末尾の改行なしの印で終わるパスは、
+// 見出しで印と区別できないので書かない。
+func toolFileLines(path string, lines []string, newline bool) ([]string, error) {
+	if strings.HasSuffix(path, noFinalNewline) {
+		return nil, fmt.Errorf("パスの名前が %s で終わる (見出しの印と区別できない): %s", noFinalNewline, clip(path))
+	}
+	heading := "### " + path
+	if !newline {
 		heading += noFinalNewline
 	}
 	fence := 3
-	var lines []string
-	if body != "" {
-		lines = strings.Split(content, "\n")
-	}
 	for _, l := range lines {
 		if run, _, ok := fenceLine(l); ok && run[0] == '~' && len(run) >= fence {
 			fence = len(run) + 1
 		}
 	}
 	mark := strings.Repeat("~", fence)
-	var b strings.Builder
-	b.WriteString(heading + "\n\n" + mark + "\n")
-	for _, l := range lines {
-		b.WriteString(l + "\n")
-	}
-	b.WriteString(mark + "\n")
-	return b.String(), nil
+	return slices.Concat([]string{heading, "", mark}, lines, []string{mark}), nil
+}
+
+// problem は断る理由 1 つの、書式と値 (同じ種類の理由は書式で数える)。
+type problem struct {
+	format string
+	args   []any
 }
 
 // pathProblems は入れ先のパス 1 つの検査 (範囲・名前・ファイルであるべき名前)。
-func pathProblems(p, toolType string) []string {
-	var out []string
-	bad := func(format string, a ...any) { out = append(out, fmt.Sprintf(format, a...)) }
+func pathProblems(p, toolType string) []problem {
+	var out []problem
+	bad := func(format string, a ...any) { out = append(out, problem{format, a}) }
 	if !utf8.ValidString(p) {
-		return []string{fmt.Sprintf("パスが UTF-8 でない: %q", p)}
+		bad("パスが UTF-8 でない: %q", p)
+		return out
 	}
 	if strings.HasPrefix(p, "/") || strings.Contains(p, `\`) || (len(p) >= 2 && p[1] == ':') {
 		bad("パスは入れ先の根からの相対パス (`/` で区切る): %s", p)
@@ -897,17 +928,18 @@ func pathProblems(p, toolType string) []string {
 }
 
 // unstorablePath は、道具の本文にどの形でも持たせないパス (検査に落ちる文書も持てる改訂の候補でも断る) の理由。
-func unstorablePath(p string) []string {
-	var out []string
+func unstorablePath(p string) []problem {
+	var out []problem
+	bad := func(format string, a ...any) { out = append(out, problem{format, a}) }
 	if !norm.NFC.IsNormalString(p) {
-		out = append(out, "パスの名前は NFC で書く: "+p)
+		bad("パスの名前は NFC で書く: %s", p)
 	}
 	for _, name := range strings.Split(p, "/") {
 		switch {
 		case strings.EqualFold(name, ".git"):
-			out = append(out, "パスに名前 .git がある: "+p)
+			bad("パスに名前 .git がある: %s", p)
 		case foldedSuffix(name, tempSuffix):
-			out = append(out, fmt.Sprintf("パスに %s で終わる名前がある (書き出しの一時ファイルの名前): %s", tempSuffix, p))
+			bad("パスに %s で終わる名前がある (書き出しの一時ファイルの名前): %s", tempSuffix, p)
 		}
 	}
 	return out
@@ -1076,7 +1108,7 @@ func (c *catalogCheck) refusal() *CatalogRefusal {
 	if len(details) == 0 {
 		return nil
 	}
-	return &CatalogRefusal{Status: 422, Code: "check_failed", Message: fmt.Sprintf("道具と構成の検査に落ちた (%d 件)", len(details)), Details: details}
+	return &CatalogRefusal{Status: 422, Code: "check_failed", Message: "道具と構成の検査に落ちた", Details: details}
 }
 
 // CheckCatalog は道具と構成の書き込みを検査する。docs は書き込みの後のすべての道具と構成と、消すもの (After が nil)。
@@ -1443,21 +1475,67 @@ func registrationsOverlap(a, b *Tool) (string, bool) {
 	for _, x := range a.MCPs {
 		for _, y := range b.MCPs {
 			if x.Name == y.Name {
-				return "MCP " + x.Name, true
+				return "MCP " + hideSecret(x.Name), true
 			}
 		}
 	}
 	return "", false
 }
 
-// secretProblems は秘密らしい文字列 (issuehub の token の形・`-----BEGIN` で始まる行) を探す。
+// hiddenSecret は、理由に写さない値の代わりに出す文。
+const hiddenSecret = "(秘密らしい文字列があるので出さない)"
+
+// hasSecret は秘密らしい文字列 (issuehub の token の形・`-----BEGIN` で始まる行) があるか。行の頭の空白は、文書を読むときに除く字の全部を見る。
+func hasSecret(s string) bool {
+	return strings.Contains(s, "ih_") && tokenRe.MatchString(s) || strings.Contains(s, "-----BEGIN") && keyLineRe.MatchString(s)
+}
+
+// hideSecret は理由に出す値。前の改訂や変えない文書の値は、この書き込みで本文を照らしていないので、出す所でも見る。
+func hideSecret(s string) string {
+	if hasSecret(s) {
+		return hiddenSecret
+	}
+	return s
+}
+
+// secretProblems は道具か構成の文書の秘密らしい文字列を探す。文書を読んだ値は字面と違う形になる (セルと見出しの値は行の頭に無く、登録の
+// JSON はエスケープが解ける) ので、読んだ値にも同じ照らしを掛ける。
 func secretProblems(id, text string) []string {
-	for _, re := range secretRes {
-		if re.MatchString(text) {
-			return []string{id + ": 秘密らしい文字列 (token か鍵の形) がある"}
-		}
+	if hasSecret(text) || hasSecret(strings.Join(readValues(text), "\n")) {
+		return []string{id + ": 秘密らしい文字列 (token か鍵の形) がある"}
 	}
 	return nil
+}
+
+// readValues はフェンスの外の、見出しの値 (H1 は ID の後ろの名前)・表のセル・`## 登録` のセルの JSON の中の文字列。
+func readValues(text string) []string {
+	lines := splitLineBreaks(text)
+	marks := computeFenceMarks(lines)
+	section := ""
+	var out []string
+	for i, l := range lines {
+		switch {
+		case marks[i] != FenceNone:
+		case startsWithPipe(l):
+			cells := splitTableRow(l)
+			out = append(out, cells...)
+			for _, c := range cells {
+				if section == "登録" {
+					out = append(out, jsonStrings(c)...)
+				}
+			}
+		case isHeadingLine(l, 1, 6):
+			value := jsTrim(strings.TrimLeft(l, "#"))
+			out = append(out, value)
+			if isHeadingLine(l, 1, 1) {
+				_, name, _ := strings.Cut(value, ":")
+				out = append(out, name)
+			} else if isHeadingLine(l, 2, 2) {
+				section = value
+			}
+		}
+	}
+	return out
 }
 
 // ToolState は道具の文書の `状態` (読めなければ空)。

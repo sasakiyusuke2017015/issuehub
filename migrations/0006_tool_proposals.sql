@@ -4,7 +4,7 @@ CREATE TABLE tool_proposals (
     project           text NOT NULL REFERENCES projects (id) ON DELETE CASCADE CHECK (project = 'tools'),
     -- number は候補の ID (プロジェクトの通し番号)
     number            integer NOT NULL CHECK (number >= 1),
-    tool              text NOT NULL,
+    tool              text NOT NULL CHECK (tool ~ '^T-([0-9]{4}|[1-9][0-9]{4,})$'),
     base_revision     integer NOT NULL CHECK (base_revision >= 1),
     -- version は候補の版 (文書か元の改訂が変わるたびに 1 進む)
     version           integer NOT NULL CHECK (version >= 1),
@@ -24,7 +24,8 @@ CREATE TABLE tool_proposals (
     updated_principal jsonb CHECK (updated_principal IS NULL OR coalesce(updated_principal ->> 'kind', '') IN ('human', 'agent', 'token')),
     updated_at        timestamptz,
     closed_by         text,
-    closed_principal  jsonb CHECK (closed_principal IS NULL OR coalesce(closed_principal ->> 'kind', '') IN ('human', 'agent', 'token')),
+    -- 採る・断るのは人だけ
+    closed_principal  jsonb CHECK (closed_principal IS NULL OR coalesce(closed_principal ->> 'kind', '') = 'human'),
     closed_at         timestamptz,
     -- accepted_revision は採った後の道具の改訂 (改訂を足さずに採ったときは、道具の今の改訂)
     accepted_revision integer CHECK (accepted_revision >= 1),
@@ -32,6 +33,7 @@ CREATE TABLE tool_proposals (
     FOREIGN KEY (project, tool) REFERENCES records (project, id) ON DELETE CASCADE,
     CONSTRAINT tool_proposals_updated CHECK (num_nulls(updated_by, updated_principal, updated_at) IN (0, 3)),
     CONSTRAINT tool_proposals_closed CHECK (num_nulls(closed_by, closed_principal, closed_at) = CASE WHEN state = 'open' THEN 3 ELSE 0 END),
-    CONSTRAINT tool_proposals_accepted CHECK ((accepted_revision IS NOT NULL) = (state = 'accepted'))
+    CONSTRAINT tool_proposals_accepted CHECK ((accepted_revision IS NOT NULL) = (state = 'accepted')),
+    CONSTRAINT tool_proposals_resolved CHECK (NOT (unresolved AND state = 'accepted'))
 );
 CREATE INDEX tool_proposals_open ON tool_proposals (project, tool) WHERE state = 'open';

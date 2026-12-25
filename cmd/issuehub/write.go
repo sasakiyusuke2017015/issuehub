@@ -22,6 +22,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"issuehub/core"
 	"issuehub/internal/api"
 	"issuehub/internal/store"
 )
@@ -209,8 +210,47 @@ type resultWant struct {
 	reusable   bool              // ng-issue: 既にある起票を返すときは何も書かず、records は空
 	unchanged  bool              // 道具と構成の、値の変わらないことがある操作: 変わらなければ records は空で、revisions に対象の改訂がある
 	revision   int               // tool-state・tool-scope: 要求の、読んだ道具の改訂。変わらなければ応答の改訂と同じ (0 なら照らさない)
-	proposals  int               // 改訂の候補の操作: 応答の proposals の件数 (0 ならほかの書き込みで、照らさない)
-	proposal   int               // 候補 1 つへの操作: 応答の proposals にある候補の番号 (0 なら照らさない)
+	proposals  []proposalWant    // 改訂の候補の操作: 応答の proposals の 1 件ずつ (空ならほかの書き込みで、照らさない)
+}
+
+// proposalWant は改訂の候補の操作の応答 1 件の条件。作る操作は number が 0 で、道具と元の改訂を送った順に照らす。
+// 候補 1 つへの操作は、要求が道具と元の改訂を言わない (tool は空・base は 0) ので、形だけを見る。
+type proposalWant struct {
+	number, base int
+	tool, state  string
+	version      int  // 応答の候補の版 (作る操作が既にある候補を返したときは、1 以上ならよい)
+	advances     bool // 版が 1 つ進むことがある操作 (直す・付け替える。何も変えなければ進まない)
+}
+
+// check は応答の 1 件を読み、条件に合うかを見る。欄は決まった綴りで全部あること (サーバはどの欄も省かない)。
+func (w proposalWant) check(raw json.RawMessage) (store.ProposalResult, error) {
+	var got store.ProposalResult
+	fields, err := jsonObject(raw)
+	if err != nil {
+		return got, err
+	}
+	for name, dst := range map[string]any{"number": &got.Number, "tool": &got.Tool, "version": &got.Version, "baseRevision": &got.BaseRevision, "state": &got.State, "existing": &got.Existing} {
+		v, ok := fields[name]
+		if !ok || string(v) == "null" {
+			return got, fmt.Errorf("%s が無い", name)
+		}
+		if err := json.Unmarshal(v, dst); err != nil {
+			return got, fmt.Errorf("%s が読めない: %v", name, err)
+		}
+	}
+	switch {
+	case got.Number < 1 || w.number > 0 && got.Number != w.number:
+		return got, fmt.Errorf("番号 (%d) が要求と合わない", got.Number)
+	case !core.IsToolID(got.Tool) || w.tool != "" && got.Tool != w.tool:
+		return got, fmt.Errorf("道具 (%s) が要求と合わない", got.Tool)
+	case got.BaseRevision < 1 || w.base > 0 && got.BaseRevision != w.base:
+		return got, fmt.Errorf("元の改訂 (%d) が要求と合わない", got.BaseRevision)
+	case got.State != w.state:
+		return got, fmt.Errorf("状態 (%s) が %s でない", got.State, w.state)
+	case got.Version != w.version && !(w.advances && got.Version == w.version+1) && !(w.number == 0 && got.Existing && got.Version > 1):
+		return got, fmt.Errorf("候補の版 (%d) が要求と合わない", got.Version)
+	}
+	return got, nil
 }
 
 // expectedResult は送る要求から resultWant を組む。サーバは作る記録の key だけを created に返す
@@ -241,17 +281,30 @@ func expectedResult(endpoint string, in any) (resultWant, error) {
 			}
 		}
 	case store.ProposalsInput:
-		w.generation, w.proposals = x.BaseGeneration, len(x.Proposals)
+		w.generation = x.BaseGeneration
+		for _, p := range x.Proposals {
+			w.proposals = append(w.proposals, proposalWant{tool: p.Tool, base: *p.Revision, version: 1, state: "open"})
+		}
 	case store.ProposalOpInput:
-		w.generation, w.proposals = x.BaseGeneration, 1
+		w.generation = x.BaseGeneration
 		segs := strings.Split(u.EscapedPath(), "/")
 		n := len(segs)
 		if n < 4 || segs[n-4] != "proposals" || segs[n-2] != "ops" {
 			return resultWant{}, fmt.Errorf("候補の操作の口でない: %s", endpoint)
 		}
-		if w.proposal, err = strconv.Atoi(segs[n-3]); err != nil {
+		p := proposalWant{version: *x.Version, state: "open"}
+		if p.number, err = strconv.Atoi(segs[n-3]); err != nil {
 			return resultWant{}, err
 		}
+		switch segs[n-1] {
+		case "proposal-accept":
+			p.state = "accepted"
+		case "proposal-reject":
+			p.state = "rejected"
+		default:
+			p.advances = true
+		}
+		w.proposals = []proposalWant{p}
 	case store.OpInput:
 		w.generation = x.BaseGeneration
 		segs := strings.Split(u.EscapedPath(), "/")
@@ -282,8 +335,8 @@ func expectedResult(endpoint string, in any) (resultWant, error) {
 
 // checkResult は成功の応答の本文を WriteResult として読み、公開している形 (必須の欄・版は 1 以上・世代がある) と
 // 状態 (入れたら 201・dryRun なら 200)・要求の dryRun・作った記録の key と ID の形・records に対象と作った記録があること・
-// 要求の baseGeneration・proposals に操作した候補 (作る操作は送った件数) があることが、この要求の結果に合うかを確かめる。合わなければ、代理や別の口の応答か、送り直しの間に
-// 入った別の要求の応答を受けたかもしれず、入ったかが分からない。
+// 要求の baseGeneration・proposals の件数と 1 件ずつの中身が、この要求の結果に合うかを確かめる。合わなければ、代理や別の口の応答か、
+// 送り直しの間に入った別の要求の応答を受けたかもしれず、入ったかが分からない。
 func checkResult(status int, raw []byte, want resultWant) (store.WriteResult, error) {
 	var res store.WriteResult
 	var wire struct {
@@ -296,7 +349,7 @@ func checkResult(status int, raw []byte, want resultWant) (store.WriteResult, er
 		Revisions  map[string]int     `json:"revisions"`
 		Pinned     int                `json:"pinned"`
 
-		Proposals []store.ProposalResult `json:"proposals"`
+		Proposals []json.RawMessage `json:"proposals"`
 	}
 	// 欄は決まった綴りでだけ読む (同じ欄が 2 つ・名前の大文字小文字の違う欄を、どれかに決めて読まない)
 	fields, err := jsonObject(raw)
@@ -313,7 +366,7 @@ func checkResult(status int, raw []byte, want resultWant) (store.WriteResult, er
 	if wire.Version == nil || wire.Generation == nil || wire.Created == nil || *wire.Created == nil || wire.Records == nil || *wire.Records == nil || wire.DryRun == nil {
 		return res, fmt.Errorf("書き込みの応答に version・generation・created・records・dryRun のどれかが無い")
 	}
-	res = store.WriteResult{Version: *wire.Version, Generation: *wire.Generation, Created: *wire.Created, Records: *wire.Records, DryRun: *wire.DryRun, Notices: wire.Notices, Revisions: wire.Revisions, Pinned: wire.Pinned, Proposals: wire.Proposals}
+	res = store.WriteResult{Version: *wire.Version, Generation: *wire.Generation, Created: *wire.Created, Records: *wire.Records, DryRun: *wire.DryRun, Notices: wire.Notices, Revisions: wire.Revisions, Pinned: wire.Pinned}
 	switch {
 	case res.Version < 1 || res.Generation == "":
 		return res, fmt.Errorf("書き込みの応答の版 (%d) か世代 (%q) が無い", res.Version, res.Generation)
@@ -325,10 +378,15 @@ func checkResult(status int, raw []byte, want resultWant) (store.WriteResult, er
 		return res, fmt.Errorf("書き込みの応答の状態 (%d) が要求 (dryRun %v) と合わない", status, want.dryRun)
 	case len(res.Created) != len(want.created):
 		return res, fmt.Errorf("書き込みの応答の created が要求と合わない: %v", res.Created)
-	case want.proposals > 0 && len(res.Proposals) != want.proposals:
-		return res, fmt.Errorf("書き込みの応答の proposals の件数 (%d) が要求 (%d) と違う", len(res.Proposals), want.proposals)
-	case want.proposal > 0 && res.Proposals[0].Number != want.proposal:
-		return res, fmt.Errorf("書き込みの応答の候補の番号 (%d) が要求 (%d) と違う", res.Proposals[0].Number, want.proposal)
+	case len(want.proposals) > 0 && len(wire.Proposals) != len(want.proposals):
+		return res, fmt.Errorf("書き込みの応答の proposals の件数 (%d) が要求 (%d) と違う", len(wire.Proposals), len(want.proposals))
+	}
+	for i, w := range want.proposals {
+		p, err := w.check(wire.Proposals[i])
+		if err != nil {
+			return res, fmt.Errorf("書き込みの応答の proposals の %d 件目: %v", i+1, err)
+		}
+		res.Proposals = append(res.Proposals, p)
 	}
 	need := slices.Clone(want.records)
 	for k, kind := range want.created {
