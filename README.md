@@ -133,9 +133,10 @@ export ISSUEHUB_TOKEN=<tokens create が出した値>
 ```bash
 ./issuehub tools new code-reviewer --from code-reviewer.md
 ./issuehub tools get T-0001                          # 本文と、改訂・世代・入れている構成ごとの版の遅れ
+gen=00000000-0000-0000-0000-000000000000             # 上で読んだ「世代」の値に置き換える
 ./issuehub kits new demo
 ./issuehub kits add K-0001 T-0001                    # 最新の改訂を固定して入れる
-./issuehub kits pin K-0001 T-0001 2 --generation <読んだ世代>
+./issuehub kits pin K-0001 T-0001 2 --generation "$gen"
 ./issuehub kits value K-0001 BASE_BRANCH main
 ```
 
@@ -146,10 +147,12 @@ export ISSUEHUB_TOKEN=<tokens create が出した値>
 道具の本文への変更案は、道具を変えずに**改訂の候補**として送り、人が採ると道具の新しい改訂になる。`採用` のままの道具の中身は、この道でだけ変えられる:
 
 ```bash
-./issuehub tools propose T-0001 --revision 2 --generation <読んだ世代> --from code-reviewer.md -m "観点を足す"   # 候補の ID を出す
+gen=00000000-0000-0000-0000-000000000000             # tools get T-0001 の「世代」の値に置き換える
+./issuehub tools propose T-0001 --revision 2 --generation "$gen" --from code-reviewer.md -m "観点を足す"   # 候補の ID を出す
 ./issuehub tools proposals get 1                     # 文書と、候補の版・世代・検査の結果・触れた部分
-./issuehub tools proposal-rebase 1 --version 1 --generation <読んだ世代>
-./issuehub tools accept 1 --version 2 --generation <読んだ世代> --as github:alice   # サーバの中で、人だけ
+./issuehub tools proposal-rebase 1 --version 1 --generation "$gen"   # --version は上で読んだ版
+./issuehub tools proposals get 1                     # 付け替えた文書と、今の版 (最新の改訂が元のままなら進まない) を確かめる
+./issuehub tools accept 1 --version 2 --generation "$gen" --as github:alice   # --version は直前に読んだ版。サーバの中で、人だけ
 ```
 
 - 候補を作る・直す（`tools proposal-update`）・付け替えるは token でもできる。採る・断る（`tools accept / reject`）は人だけで、サーバの中で `--as` を付けて行う
