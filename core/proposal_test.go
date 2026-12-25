@@ -664,6 +664,19 @@ func TestProposalApplyKeepsTheRest(t *testing.T) {
 		paths = append(paths, strings.TrimPrefix(f.Path, ".claude/skills/example/")+"="+strings.TrimSpace(f.Body))
 	}
 	wantStrings(t, "ファイルの並び", paths, "z.md=z", "a.md=A", "n2.md=2", "n1.md=1")
+	// 最新だけが消したファイル (b) を候補が残していても、足したファイルの前後の空行は 1 行ずつ
+	files := func(names string) string {
+		d := pdoc{desc: "一言。", files: []ToolFile{}}
+		for _, n := range strings.Fields(names) {
+			d.files = append(d.files, ToolFile{".claude/skills/example/" + n + ".md", n + "\n"})
+		}
+		return d.text()
+	}
+	for doc, want := range map[string]string{"a n b c": "a c n", "a b n c": "a c n", "n b m a c": "a c n m", "a b c n": "a c n", "b a n m c": "a c n m", "a c n b": "a c n"} {
+		if got := applied(t, doc, files("a b c"), files("a c"), files(doc)); got != files(want) {
+			t.Errorf("最新がファイルを消した道具に %q を当てた文書:\n%q\nwant\n%q", doc, got, files(want))
+		}
+	}
 	// 改行の種類は最新のまま
 	crlf := strings.ReplaceAll(base.text(), "\n", "\r\n")
 	if got := applied(t, "CRLF", base.text(), crlf, edit(base, func(d *pdoc) { d.desc = "二言。\n三言。" })); got != strings.Replace(crlf, "一言。", "二言。\r\n三言。", 1) {
@@ -1000,11 +1013,11 @@ func TestToolBodyProblems(t *testing.T) {
 		"NFC でない":      file(".claude/か\u3099.md"),
 		"フェンスの無い見出しのパス": pdoc{}.text() + "### .claude/.git/config\n",
 	} {
-		if got := ToolBodyProblems("T-0001", text); len(got) != 1 {
+		if got := ToolBodyProblems("T-0001", text, nil); len(got) != 1 {
 			t.Errorf("%s = %q", name, got)
 		}
 	}
-	if got := ToolBodyProblems("T-0001", file(".claude/"+secret+"/.git/x")); !reflect.DeepEqual(got, []string{"T-0001: 秘密らしい文字列 (token か鍵の形) がある"}) {
+	if got := ToolBodyProblems("T-0001", file(".claude/"+secret+"/.git/x"), nil); !reflect.DeepEqual(got, []string{"T-0001: 秘密らしい文字列 (token か鍵の形) がある: ## ファイル"}) {
 		t.Errorf("秘密らしい文字列のあるパス = %q", got)
 	}
 	for name, text := range map[string]string{
@@ -1017,7 +1030,7 @@ func TestToolBodyProblems(t *testing.T) {
 		"名前が長いだけ":   file(".claude/" + strings.Repeat("a", 243)),
 		"設定のファイルの名": file(".claude/settings.json"),
 	} {
-		if got := ToolBodyProblems("T-0001", text); len(got) != 0 {
+		if got := ToolBodyProblems("T-0001", text, nil); len(got) != 0 {
 			t.Errorf("%s = %q", name, got)
 		}
 	}

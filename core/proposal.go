@@ -30,9 +30,15 @@ func (p ToolPart) String() string {
 	case partPack:
 		return p.Part
 	case partFiles:
-		return "ファイル " + p.Path
+		return "ファイル " + hideSecret(p.Path)
 	}
 	return "## " + p.Part
+}
+
+// shown は結果に出す形。パスは文書から写す値なので、秘密らしい文字列なら隠す。
+func (p ToolPart) shown() ToolPart {
+	p.Path = hideSecret(p.Path)
+	return p
 }
 
 // 部分に起きた変更。
@@ -286,8 +292,16 @@ func (d *catalogDoc) lastSection() string {
 	return d.sections[len(d.sections)-1].name
 }
 
-// Touched は候補が触れた部分 (元の改訂から足した・変えた・消した)。
+// Touched は候補が触れた部分 (元の改訂から足した・変えた・消した) の、結果に出す形。
 func (p *Proposal) Touched() []PartChange {
+	out := p.touched()
+	for i, c := range out {
+		out[i].ToolPart = c.shown()
+	}
+	return out
+}
+
+func (p *Proposal) touched() []PartChange {
 	out := []PartChange{}
 	for _, part := range sortedParts(p.base.contents, p.doc.contents) {
 		if c := changeOf(p.base.contents, p.doc.contents, part); c != "" {
@@ -305,14 +319,23 @@ func (p *Proposal) Unchanged() bool {
 	return same(p.latest.contents) || same(p.base.contents)
 }
 
-// Conflicts は最新と候補の両方が触れた部分 (Unchanged なら無い)。変えた中身が同じでも、変えた行が離れていても数える: 片方が消した処理を
-// もう片方が別の所へ移したような組は行を比べても見分けられないので、人が見てから採る。
+// Conflicts は最新と候補の両方が触れた部分の、結果に出す形。
 func (p *Proposal) Conflicts() []PartConflict {
+	out := p.conflicts()
+	for i, c := range out {
+		out[i].ToolPart = c.shown()
+	}
+	return out
+}
+
+// conflicts は最新と候補の両方が触れた部分 (Unchanged なら無い)。変えた中身が同じでも、変えた行が離れていても数える: 片方が消した処理を
+// もう片方が別の所へ移したような組は行を比べても見分けられないので、人が見てから採る。
+func (p *Proposal) conflicts() []PartConflict {
 	out := []PartConflict{}
 	if p.Unchanged() {
 		return out
 	}
-	for _, c := range p.Touched() {
+	for _, c := range p.touched() {
 		if l := changeOf(p.base.contents, p.latest.contents, c.ToolPart); l != "" {
 			out = append(out, PartConflict{c.ToolPart, l, c.Change})
 		}
@@ -383,7 +406,7 @@ func (p *Proposal) Contents() ProposalContents {
 	}
 	out := ProposalContents{Vars: count("変数"), Deps: count("依存"), Registrations: count("登録"), Files: []string{}}
 	for _, f := range p.doc.files {
-		out.Files = append(out.Files, f.Path)
+		out.Files = append(out.Files, hideSecret(f.Path))
 	}
 	return out
 }
@@ -511,7 +534,7 @@ func (d *partsDoc) outside() []string {
 // Apply は食い違いの無い候補を最新の文書に組み立てる。読み直して置いた中身に戻らなければ *NotRestored。
 func (p *Proposal) Apply() (string, error) {
 	want := p.keepLatest()
-	for _, c := range p.Touched() {
+	for _, c := range p.touched() {
 		want.takeDoc(p, c.ToolPart)
 	}
 	return p.compose(want)
@@ -550,11 +573,11 @@ func (p *Proposal) Rebase() (string, []PartSides, error) {
 	}
 	want := p.keepLatest()
 	conflicts := map[ToolPart]PartConflict{}
-	for _, c := range p.Conflicts() {
+	for _, c := range p.conflicts() {
 		conflicts[c.ToolPart] = c
 	}
 	sides := []PartSides{}
-	for _, t := range p.Touched() {
+	for _, t := range p.touched() {
 		c, ok := conflicts[t.ToolPart]
 		if !ok {
 			want.takeDoc(p, t.ToolPart)
@@ -657,9 +680,10 @@ func mergeLines(base, latest, doc []string) []string {
 }
 
 func (p *Proposal) sidesOf(c PartConflict) PartSides {
-	out := PartSides{ToolPart: c.ToolPart, Latest: p.sideChange(c.ToolPart, p.latest, c.Latest), Proposal: p.sideChange(c.ToolPart, p.doc, c.Proposal)}
+	out := PartSides{ToolPart: c.shown(), Latest: p.sideChange(c.ToolPart, p.latest, c.Latest), Proposal: p.sideChange(c.ToolPart, p.doc, c.Proposal)}
 	if c.Part == partName || c.Part == partPack {
-		out.Values = &PartValues{p.base.contents[c.ToolPart], p.latest.contents[c.ToolPart], p.doc.contents[c.ToolPart]}
+		value := func(side *partsDoc) string { return hideSecret(side.contents[c.ToolPart]) }
+		out.Values = &PartValues{value(p.base), value(p.latest), value(p.doc)}
 	}
 	return out
 }
@@ -747,13 +771,14 @@ func (p *Proposal) write(want *placing) string {
 	added := []string{}
 	for _, f := range p.doc.files {
 		part := filePart(f.Path)
-		if _, had := d.contents[part]; had {
+		block, ok := want.files[part]
+		if _, had := d.contents[part]; had || !ok {
 			continue
 		}
 		if len(added) > 0 {
 			added = append(added, "")
 		}
-		added = append(added, want.files[part]...)
+		added = append(added, block...)
 	}
 	for _, f := range d.files {
 		part := filePart(f.Path)
@@ -817,10 +842,11 @@ func (d *lineDoc) keepCR() {
 	}
 }
 
-// ToolBodyProblems は、検査に落ちる文書も持てる改訂の候補でも本文に持たせない中身の理由: 秘密らしい文字列と、道具の本文に持たせないパス。
-// 秘密らしい文字列があれば理由はそれだけにする (パスの理由は、パスを写す)。
-func ToolBodyProblems(id, text string) []string {
-	if problems := secretProblems(id, text); len(problems) > 0 {
+// ToolBodyProblems は、検査に落ちる文書も持てる改訂の候補でも本文に持たせない中身の理由: 秘密らしい文字列 (付け替えた文書は、最新の改訂
+// before より増えた分。送られた文書は before が nil で、全部) と、道具の本文に持たせないパス。秘密らしい文字列があれば理由はそれだけにする
+// (パスの理由は、パスを写す)。
+func ToolBodyProblems(id, text string, before *string) []string {
+	if problems, _ := secretProblems(id, text, before); len(problems) > 0 {
 		return problems
 	}
 	d := readCatalogDoc(id, text, toolHeader, toolSections)

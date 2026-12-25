@@ -246,14 +246,15 @@ func (w *proposalWriter) revisionBody(tool *modelRec, revision int) (string, err
 }
 
 // checkProposalBody は候補に持たせない文書を断る: 本文の入口の検査と、道具の本文にできない中身。ほかの誤りは検査の結果に出す。
-func checkProposalBody(name, tool, body string) error {
+// latest は付け替えた先の改訂の本文 (送られた文書は nil): 付け替えは最新の文書に候補の部分を置くので、最新に前からある分は断らない。
+func checkProposalBody(name, tool, body string, latest *string) error {
 	if err := checkText(name, body); err != nil {
 		return err
 	}
 	if err := checkBytes(len(body)); err != nil {
 		return err
 	}
-	if problems := core.ToolBodyProblems(tool, body); len(problems) > 0 {
+	if problems := core.ToolBodyProblems(tool, body, latest); len(problems) > 0 {
 		return proposalRefused(name+": 道具の本文にできない中身がある", problems)
 	}
 	return nil
@@ -295,7 +296,7 @@ func (w *proposalWriter) create(in []ProposalInput) error {
 			}
 			bases[key] = body
 		}
-		if err := checkProposalBody(proposalName(i, c.Tool), c.Tool, *c.Body); err != nil {
+		if err := checkProposalBody(proposalName(i, c.Tool), c.Tool, *c.Body, nil); err != nil {
 			return err
 		}
 		total += len(*c.Body)
@@ -399,7 +400,7 @@ func (w *proposalWriter) update(p *proposalRow, base, body string) error {
 		w.done = append(w.done, p.result(false))
 		return nil
 	}
-	if err := checkProposalBody(fmt.Sprintf("候補 %d", p.number), p.tool, body); err != nil {
+	if err := checkProposalBody(fmt.Sprintf("候補 %d", p.number), p.tool, body, nil); err != nil {
 		return err
 	}
 	p.body, p.unresolved = body, false
@@ -419,7 +420,7 @@ func (w *proposalWriter) rebase(p *proposalRow, tool *modelRec, base string) err
 	if err != nil {
 		return p.composeError(err)
 	}
-	if err := checkProposalBody(fmt.Sprintf("付け替えた候補 %d", p.number), p.tool, body); err != nil {
+	if err := checkProposalBody(fmt.Sprintf("付け替えた候補 %d", p.number), p.tool, body, &tool.stored); err != nil {
 		return err
 	}
 	if len(sides) > 0 {

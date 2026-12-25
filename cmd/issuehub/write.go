@@ -335,7 +335,7 @@ func expectedResult(endpoint string, in any) (resultWant, error) {
 
 // checkResult は成功の応答の本文を WriteResult として読み、公開している形 (必須の欄・版は 1 以上・世代がある) と
 // 状態 (入れたら 201・dryRun なら 200)・要求の dryRun・作った記録の key と ID の形・records に対象と作った記録があること・
-// 要求の baseGeneration・proposals の件数と 1 件ずつの中身が、この要求の結果に合うかを確かめる。合わなければ、代理や別の口の応答か、
+// 要求の baseGeneration・proposals の件数と 1 件ずつの中身・採った候補の道具の改訂が、この要求の結果に合うかを確かめる。合わなければ、代理や別の口の応答か、
 // 送り直しの間に入った別の要求の応答を受けたかもしれず、入ったかが分からない。
 func checkResult(status int, raw []byte, want resultWant) (store.WriteResult, error) {
 	var res store.WriteResult
@@ -385,6 +385,10 @@ func checkResult(status int, raw []byte, want resultWant) (store.WriteResult, er
 		p, err := w.check(wire.Proposals[i])
 		if err != nil {
 			return res, fmt.Errorf("書き込みの応答の proposals の %d 件目: %v", i+1, err)
+		}
+		// 改訂を足さずに採ったときも、revisions に道具の今の改訂が入る
+		if w.state == "accepted" && res.Revisions[p.Tool] < 1 {
+			return res, fmt.Errorf("書き込みの応答の revisions に、採った候補の道具 %s の改訂が無い", p.Tool)
 		}
 		res.Proposals = append(res.Proposals, p)
 	}

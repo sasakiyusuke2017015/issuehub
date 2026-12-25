@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -14,6 +17,7 @@ import (
 	"testing"
 
 	"issuehub/core"
+	"issuehub/internal/api"
 	"issuehub/internal/store"
 )
 
@@ -429,6 +433,80 @@ func TestUnreadRowsCommands(t *testing.T) {
 	}
 }
 
+// 前からある秘密らしい文字列 (セルの頭の鍵の形) のある道具と構成のコマンドは、値を標準エラーにもサーバのログにも出さずに通る。道具と候補の
+// 本文を標準出力に出すのは、読むコマンドだけ。
+func TestOldSecretCommands(t *testing.T) {
+	c, _, vars := newProposalClient(t)
+	st, err := store.Open(t.Context(), vars["ISSUEHUB_DATABASE_URL"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	var logged bytes.Buffer
+	srv := httptest.NewServer(api.New(st, slog.New(slog.NewTextHandler(&logged, nil))))
+	t.Cleanup(srv.Close)
+	mustRun(t, c.plain, "kits", "value", "K-0001", "OLD", "x")
+	c.plain["ISSUEHUB_URL"] = srv.URL
+	key, token := "-----BEGIN "+"OLD KEY-----", "ih_"+strings.Repeat("o", 43)
+	for id, swap := range map[string][2]string{"T-0001": {"一言。\n", "一言。\n\n### " + key + "\n"}, "K-0001": {"| OLD | x |", "| OLD | " + key + " |"}} {
+		tag, err := st.Pool.Exec(t.Context(), `UPDATE record_revisions v SET body = replace(v.body, $2, $3) FROM records r
+			WHERE r.project = 'tools' AND r.id = $1 AND v.project = r.project AND v.record_id = r.id AND v.revision = r.current_revision AND strpos(v.body, $2) > 0`, id, swap[0], swap[1])
+		if err != nil || tag.RowsAffected() != 1 {
+			t.Fatalf("%s に入れる: %v %v", id, tag, err)
+		}
+	}
+	// quiet は、出す文に値が無いこと (読むコマンドの標準出力のほか)
+	quiet := func(args []string, texts ...string) {
+		t.Helper()
+		if text := strings.Join(texts, "\n"); strings.Contains(text, "-----BEGIN") || strings.Contains(text, token) {
+			t.Errorf("%v に値が出る:\n%s", args, text)
+		}
+	}
+	const kept = "知らせ: %s: 秘密らしい文字列 (token か鍵の形) が前からある: %s"
+	pass := func(vars map[string]string, id, place string, args ...string) result {
+		t.Helper()
+		r := mustRun(t, vars, args...)
+		quiet(args, r.stdout, r.stderr)
+		if place != "" && !strings.Contains(r.stderr, fmt.Sprintf(kept, id, place)) {
+			t.Errorf("%v の知らせ:\n%s", args, r.stderr)
+		}
+		return r
+	}
+	refuse := func(place string, args ...string) {
+		t.Helper()
+		r := runWith(c.plain, args...)
+		quiet(args, r.stdout, r.stderr)
+		if r.code != 2 || !strings.Contains(r.stderr, "422 check_failed") || !strings.Contains(r.stderr, "秘密らしい文字列 (token か鍵の形) がある: "+place) {
+			t.Errorf("%v = %+v", args, r)
+		}
+	}
+	pass(c.plain, "K-0001", "## 値", "kits", "value", "K-0001", "NEXT", "x")
+	refuse("## 値", "kits", "value", "K-0001", "NEXT", token)
+	pass(c.mgr, "T-0001", "## 説明", c.as(join([]string{"tools", "scope", "T-0001", "共通"}, c.base("1")...)...)...)
+	pass(c.mgr, "T-0001", "## 説明", c.as(join([]string{"tools", "state", "T-0001", "採用"}, c.base("2")...)...)...)
+
+	clean := c.body
+	c.body = mustRun(t, c.plain, "tools", "get", "T-0001").stdout
+	refuse("## 説明", join([]string{"tools", "propose", "T-0001", "--from", c.file("二言。")}, c.base("3")...)...)
+	c.body = clean
+	pass(c.plain, "", "", join([]string{"tools", "propose", "T-0001", "--from", c.file("二言。")}, c.base("3")...)...)
+	pass(c.mgr, "", "", c.as(join([]string{"tools", "accept", "1"}, c.read("1")...)...)...)
+	for _, args := range [][]string{{"tools", "list"}, {"tools", "proposals", "list", "--state", "all"}} {
+		pass(c.plain, "", "", args...)
+	}
+	get := []string{"tools", "proposals", "get", "1"}
+	quiet(get, mustRun(t, c.plain, get...).stderr)
+	var doc store.ProposalDoc
+	if err := json.Unmarshal([]byte(mustRun(t, c.plain, append(get, "--json")...).stdout), &doc); err != nil {
+		t.Fatal(err)
+	}
+	check, err := json.Marshal(doc.Check)
+	if err != nil {
+		t.Fatal(err)
+	}
+	quiet(get, string(check), logged.String())
+}
+
 // 成功の応答は、候補の操作では、要求の dryRun に合う状態 (dryRun は 200・ほかは 201) と、proposals の件数・番号・道具・元の改訂・版・状態が
 // 要求した操作の結果に合うときだけ受ける。候補のコマンドは dryRun を送らないので、dryRun の要求は送る関数で見る。
 func TestProposalResponseChecks(t *testing.T) {
@@ -457,6 +535,7 @@ func TestProposalResponseChecks(t *testing.T) {
 	}
 	proposal := func(items ...string) string { return `,"proposals":[` + strings.Join(items, ",") + `]` }
 	const accepted, rejected = `"accepted"`, `"rejected"`
+	const revised = `,"revisions":{"T-0001":4}`
 	for _, c := range []struct {
 		name, path string
 		in         any
@@ -485,17 +564,23 @@ func TestProposalResponseChecks(t *testing.T) {
 		{"2 件を作る", "/proposals", both, 201, "false", proposal(first, item("number", "5", "tool", `"T-0002"`, "version", "1", "baseRevision", "1")), true},
 		{"2 件を作る (順が違う)", "/proposals", both, 201, "false", proposal(item("number", "5", "tool", `"T-0002"`, "version", "1", "baseRevision", "1"), first), false},
 		{"2 件を作る (2 件目が null)", "/proposals", both, 201, "false", proposal(first, "null"), false},
-		{"採る", "/proposals/4/ops/proposal-accept", op, 201, "false", proposal(item("state", accepted)), true},
-		{"採る (200)", "/proposals/4/ops/proposal-accept", op, 200, "false", proposal(item("state", accepted)), false},
+		{"採る", "/proposals/4/ops/proposal-accept", op, 201, "false", revised + proposal(item("state", accepted)), true},
+		{"採る (200)", "/proposals/4/ops/proposal-accept", op, 200, "false", revised + proposal(item("state", accepted)), false},
 		{"採る (proposals が無い)", "/proposals/4/ops/proposal-accept", op, 201, "false", `,"revisions":{"T-0001":2}`, false},
-		{"採る (null)", "/proposals/4/ops/proposal-accept", op, 201, "false", proposal("null"), false},
-		{"採る (別の番号)", "/proposals/4/ops/proposal-accept", op, 201, "false", proposal(item("state", accepted, "number", "5")), false},
-		{"採る (開いたまま)", "/proposals/4/ops/proposal-accept", op, 201, "false", proposal(item()), false},
-		{"採る (断った応答)", "/proposals/4/ops/proposal-accept", op, 201, "false", proposal(item("state", rejected)), false},
-		{"採る (前の版)", "/proposals/4/ops/proposal-accept", op, 201, "false", proposal(item("state", accepted, "version", "1")), false},
-		{"採る (次の版)", "/proposals/4/ops/proposal-accept", op, 201, "false", proposal(item("state", accepted, "version", "3")), false},
-		{"採る (道具の ID でない)", "/proposals/4/ops/proposal-accept", op, 201, "false", proposal(item("state", accepted, "tool", `"x"`)), false},
-		{"採る (元の改訂 0)", "/proposals/4/ops/proposal-accept", op, 201, "false", proposal(item("state", accepted, "baseRevision", "0")), false},
+		{"採る (null)", "/proposals/4/ops/proposal-accept", op, 201, "false", revised + proposal("null"), false},
+		{"採る (別の番号)", "/proposals/4/ops/proposal-accept", op, 201, "false", revised + proposal(item("state", accepted, "number", "5")), false},
+		{"採る (開いたまま)", "/proposals/4/ops/proposal-accept", op, 201, "false", revised + proposal(item()), false},
+		{"採る (断った応答)", "/proposals/4/ops/proposal-accept", op, 201, "false", revised + proposal(item("state", rejected)), false},
+		{"採る (前の版)", "/proposals/4/ops/proposal-accept", op, 201, "false", revised + proposal(item("state", accepted, "version", "1")), false},
+		{"採る (次の版)", "/proposals/4/ops/proposal-accept", op, 201, "false", revised + proposal(item("state", accepted, "version", "3")), false},
+		{"採る (道具の ID でない)", "/proposals/4/ops/proposal-accept", op, 201, "false", revised + proposal(item("state", accepted, "tool", `"x"`)), false},
+		{"採る (元の改訂 0)", "/proposals/4/ops/proposal-accept", op, 201, "false", revised + proposal(item("state", accepted, "baseRevision", "0")), false},
+		{"採る dryRun", "/proposals/4/ops/proposal-accept?dryRun=1", op, 200, "true", revised + proposal(item("state", accepted)), true},
+		{"採る (revisions が無い)", "/proposals/4/ops/proposal-accept", op, 201, "false", proposal(item("state", accepted)), false},
+		{"採る (revisions が空)", "/proposals/4/ops/proposal-accept", op, 201, "false", `,"revisions":{}` + proposal(item("state", accepted)), false},
+		{"採る (別の道具の改訂)", "/proposals/4/ops/proposal-accept", op, 201, "false", `,"revisions":{"T-0002":4}` + proposal(item("state", accepted)), false},
+		{"採る (改訂 0)", "/proposals/4/ops/proposal-accept", op, 201, "false", `,"revisions":{"T-0001":0}` + proposal(item("state", accepted)), false},
+		{"採る dryRun (revisions が無い)", "/proposals/4/ops/proposal-accept?dryRun=1", op, 200, "true", proposal(item("state", accepted)), false},
 		{"断る", "/proposals/4/ops/proposal-reject", op, 201, "false", proposal(item("state", rejected)), true},
 		{"断る (採った応答)", "/proposals/4/ops/proposal-reject", op, 201, "false", proposal(item("state", accepted)), false},
 		{"断る (次の版)", "/proposals/4/ops/proposal-reject", op, 201, "false", proposal(item("state", rejected, "version", "3")), false},

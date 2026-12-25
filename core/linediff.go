@@ -12,12 +12,12 @@ import (
 // (internal/parity の LineDiff と同じ取り方)。残る長さの表は a と b の行の数の積の大きさになるので持たない: 隣の列との差は
 // 0 か 1 なので 1 ビットで持ち、a の行を区切って、区切りの行の列だけを残して計算し直す。メモリは行の数に比例する。
 
-// lineDiff は a から b への行の差分 (`-<a の行の番号>: <行>`・`+<b の行の番号>: <行>`)。同じなら空。
+// lineDiff は a から b への行の差分 (`-<a の行の番号>: <行>`・`+<b の行の番号>: <行>`)。同じなら空。秘密らしい文字列のある行は中身を隠す。
 func lineDiff(a, b []string) []string {
 	out := []string{}
 	walkLines(a, b, lineSteps{
-		onlyA: func(i int) { out = append(out, fmt.Sprintf("-%d: %s", i+1, a[i])) },
-		onlyB: func(j int) { out = append(out, fmt.Sprintf("+%d: %s", j+1, b[j])) },
+		onlyA: func(i int) { out = append(out, fmt.Sprintf("-%d: %s", i+1, hideSecret(a[i]))) },
+		onlyB: func(j int) { out = append(out, fmt.Sprintf("+%d: %s", j+1, hideSecret(b[j]))) },
 	})
 	return out
 }

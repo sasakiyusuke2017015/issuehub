@@ -815,7 +815,7 @@ func TestSecretNotQuoted(t *testing.T) {
 		"候補を直す": func() (WriteResult, error) { return p.op(p.who, number, "proposal-update", 1, again) },
 	} {
 		e := p.refused(name, 422, "check_failed", f)
-		if lines, ok := e.Details.([]string); !ok || len(lines) != 1 || !strings.HasSuffix(lines[0], ": 秘密らしい文字列 (token か鍵の形) がある") {
+		if lines, ok := e.Details.([]string); !ok || len(lines) != 1 || !strings.Contains(lines[0], ": "+secretGrown+"## ") {
 			t.Errorf("%s: 詳細 = %q", name, e.Details)
 		}
 		if all := fmt.Sprintf("%s %v", e.Message, e.Details); strings.Contains(all, secret) {

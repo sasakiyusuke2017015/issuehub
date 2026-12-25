@@ -55,7 +55,7 @@ var (
 	varUseRe   = regexp.MustCompile(`\{\{var:([^{}]*)\}\}`)
 	toolIDRe   = regexp.MustCompile(`^T-(?:\d{4}|[1-9]\d{4,})$`)
 	tokenRe    = regexp.MustCompile(`ih_[A-Za-z0-9_-]{43}`)
-	keyLineRe  = regexp.MustCompile(`(?m)^` + reS + `*-----BEGIN`)
+	keyValueRe = regexp.MustCompile(`(?m)^` + reS + `*-----BEGIN`)
 	varsHead   = []string{"名前", "意味", "例"}
 	depsHead   = []string{"種類", "相手", "備考"}
 	hooksHead  = []string{"イベント", "matcher", "項目（JSON 1 行）"}
@@ -430,14 +430,14 @@ func toolStateProblem(state string) string {
 	if contains(toolStates, state) {
 		return ""
 	}
-	return fmt.Sprintf("状態は %s のどれか: %q", strings.Join(toolStates, "・"), state)
+	return fmt.Sprintf("状態は %s のどれか: %q", strings.Join(toolStates, "・"), clip(state))
 }
 
 func toolScopeProblem(scope string) string {
 	if name, limited := limitedOf(scope); scope == ScopeShared || limited && name != "" {
 		return ""
 	}
-	return fmt.Sprintf("範囲は `共通` か `プロジェクト限定: <プロジェクト名>`: %q", scope)
+	return fmt.Sprintf("範囲は `共通` か `プロジェクト限定: <プロジェクト名>`: %q", clip(scope))
 }
 
 func (t *Tool) readVars(d *catalogDoc) {
@@ -607,14 +607,9 @@ func jsonObject(s string) bool {
 // よらない形の JSON (無いキーは、無いどうしだけが同じ)。
 type registrationKey struct{ event, matcher, run string }
 
-// String は理由に出す形 (イベントと matcher の空白は区切りと見分けられないので、比べるのには使わない)。run は JSON を復号して書き直した
-// ものなので、本文の字面には無い秘密の形に戻ることがある。
+// String は理由に出す形 (イベントと matcher の空白は区切りと見分けられないので、比べるのには使わない)。
 func (k registrationKey) String() string {
-	run := k.run
-	if hasSecret(strings.Join(jsonStrings(run), "\n")) {
-		run = hiddenSecret
-	}
-	return hideSecret(k.event) + " " + hideSecret(k.matcher) + " " + run
+	return hideSecret(k.event) + " " + hideSecret(k.matcher) + " " + hideSecret(k.run)
 }
 
 // registrationKey は登録の鍵。項目が JSON のオブジェクトでなければ鍵は無い。
@@ -1155,10 +1150,14 @@ func (c *catalogCheck) read(id string) {
 		return
 	}
 	if d.After != nil {
-		if problems := secretProblems(id, *d.After); len(problems) > 0 {
+		problems, kept := secretProblems(id, *d.After, d.Before)
+		if len(problems) > 0 {
 			c.docErrs, c.secret = append(c.docErrs, problems...), true
 		} else {
 			c.docErrs = append(c.docErrs, d.errs...)
+		}
+		if len(kept) > 0 {
+			c.notices.add(id+": ", secretReason+"が前からある: %s", nameList(kept))
 		}
 	}
 	if d.Before != nil {
@@ -1485,57 +1484,119 @@ func registrationsOverlap(a, b *Tool) (string, bool) {
 // hiddenSecret は、理由に写さない値の代わりに出す文。
 const hiddenSecret = "(秘密らしい文字列があるので出さない)"
 
-// hasSecret は秘密らしい文字列 (issuehub の token の形・`-----BEGIN` で始まる行) があるか。行の頭の空白は、文書を読むときに除く字の全部を見る。
+// secretReason は秘密らしい文字列の断りと知らせの頭。後ろに言うのは文書の中の場所だけで、値は写さない。
+const secretReason = "秘密らしい文字列 (token か鍵の形) "
+
+// hasSecret は、読んだ値に秘密らしい文字列 (issuehub の token の形・`-----BEGIN` で始まる行) があるか。行の頭の空白は、文書を読むときに
+// 除く字の全部を見る。
 func hasSecret(s string) bool {
-	return strings.Contains(s, "ih_") && tokenRe.MatchString(s) || strings.Contains(s, "-----BEGIN") && keyLineRe.MatchString(s)
+	return strings.Contains(s, "ih_") && tokenRe.MatchString(s) || strings.Contains(s, "-----BEGIN") && keyValueRe.MatchString(s)
 }
 
-// hideSecret は理由に出す値。前の改訂や変えない文書の値は、この書き込みで本文を照らしていないので、出す所でも見る。
+// secretInLine は、読む前の行の字面に秘密らしい文字列があるか。
+func secretInLine(l string) bool {
+	return strings.Contains(l, "ih_") && tokenRe.MatchString(l) || strings.HasPrefix(strings.TrimLeft(l, " \t"), "-----BEGIN")
+}
+
+// hideSecret は理由と検査の結果に出す値。前の改訂や変えない文書の値と、前からある分は断っていないので、出す所で見る。表の行と見出しを
+// そのまま出すことがあるので、行を読んだ値も見る。
 func hideSecret(s string) string {
-	if hasSecret(s) {
+	if hasSecret(s) || slices.ContainsFunc(lineValues(s, true), hasSecret) || slices.ContainsFunc(jsonStrings(s), hasSecret) {
 		return hiddenSecret
 	}
 	return s
 }
 
-// secretProblems は道具か構成の文書の秘密らしい文字列を探す。文書を読んだ値は字面と違う形になる (セルと見出しの値は行の頭に無く、登録の
-// JSON はエスケープが解ける) ので、読んだ値にも同じ照らしを掛ける。
-func secretProblems(id, text string) []string {
-	if hasSecret(text) || hasSecret(strings.Join(readValues(text), "\n")) {
-		return []string{id + ": 秘密らしい文字列 (token か鍵の形) がある"}
+// foundSecret は文書の中の秘密らしい文字列 1 つ: 場所と、読んだ値 (行の字面に当たったものは空)。
+type foundSecret struct{ place, value string }
+
+// secretProblems は道具か構成の文書の秘密らしい文字列の断りと、断らない分の場所 (kept)。行の字面に当たるものは全部断る。読んだ値だけに
+// 当たるものは、変える前の文書 before (作るときと候補の文書は nil) より増えた分だけを断る: 前からある分まで断ると、その道具は状態も範囲も
+// 変えられず、候補も採れなくなる。
+func secretProblems(id, text string, before *string) (problems, kept []string) {
+	found := findSecrets(text)
+	if len(found) == 0 {
+		return nil, nil
 	}
-	return nil
+	was, now := map[foundSecret]int{}, countOf(found)
+	if before != nil {
+		was = countOf(findSecrets(*before))
+	}
+	var refused []string
+	for _, f := range found {
+		places := &kept
+		if f.value == "" || now[f] > was[f] {
+			places = &refused
+		}
+		if !slices.Contains(*places, f.place) {
+			*places = append(*places, f.place)
+		}
+	}
+	if len(refused) > 0 {
+		problems = []string{id + ": " + secretReason + "がある: " + nameList(refused)}
+	}
+	return problems, kept
 }
 
-// readValues はフェンスの外の、見出しの値 (H1 は ID の後ろの名前)・表のセル・`## 登録` のセルの JSON の中の文字列。
-func readValues(text string) []string {
+// findSecrets は文書の秘密らしい文字列を前から並べる。文書を読んだ値は字面と違う形になる (セルと見出しの値は行の頭に無く、登録の JSON は
+// エスケープが解ける) ので、行の字面と読んだ値の両方を照らす。
+func findSecrets(text string) []foundSecret {
 	lines := splitLineBreaks(text)
 	marks := computeFenceMarks(lines)
 	section := ""
-	var out []string
+	var out []foundSecret
 	for i, l := range lines {
-		switch {
-		case marks[i] != FenceNone:
-		case startsWithPipe(l):
-			cells := splitTableRow(l)
-			out = append(out, cells...)
-			for _, c := range cells {
-				if section == "登録" {
-					out = append(out, jsonStrings(c)...)
-				}
+		values := []string{jsTrim(l)}
+		if marks[i] == FenceNone {
+			if isHeadingLine(l, 2, 2) {
+				section = jsTrim(strings.TrimLeft(l, "#"))
 			}
-		case isHeadingLine(l, 1, 6):
-			value := jsTrim(strings.TrimLeft(l, "#"))
-			out = append(out, value)
-			if isHeadingLine(l, 1, 1) {
-				_, name, _ := strings.Cut(value, ":")
-				out = append(out, name)
-			} else if isHeadingLine(l, 2, 2) {
-				section = value
+			values = append(values, lineValues(l, section == "登録")...)
+		}
+		if secretInLine(l) {
+			out = append(out, foundSecret{place: secretPlace(section, l)})
+		}
+		for _, v := range values {
+			if hasSecret(v) {
+				out = append(out, foundSecret{secretPlace(section, l), v})
 			}
 		}
 	}
 	return out
+}
+
+// secretPlace は行 l のある場所の名前。
+func secretPlace(section, l string) string {
+	switch {
+	case section != "":
+		return "## " + hideSecret(section)
+	case isHeadingLine(l, 1, 1):
+		return "H1 の名前"
+	case startsWithPipe(l):
+		return "ヘッダ表"
+	}
+	return "節の外の文"
+}
+
+// lineValues はフェンスの外の行を読んだ値: 見出しの値 (H1 は ID の後ろの名前も) か、表のセル (withJSON なら、セルの JSON の中の文字列も)。
+func lineValues(l string, withJSON bool) []string {
+	switch {
+	case startsWithPipe(l):
+		out := splitTableRow(l)
+		if withJSON {
+			for _, c := range out[:len(out):len(out)] {
+				out = append(out, jsonStrings(c)...)
+			}
+		}
+		return out
+	case isHeadingLine(l, 1, 6):
+		value := jsTrim(strings.TrimLeft(l, "#"))
+		if _, name, ok := strings.Cut(value, ":"); ok && isHeadingLine(l, 1, 1) {
+			return []string{value, jsTrim(name)}
+		}
+		return []string{value}
+	}
+	return nil
 }
 
 // ToolState は道具の文書の `状態` (読めなければ空)。

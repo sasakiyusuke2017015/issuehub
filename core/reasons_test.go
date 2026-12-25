@@ -85,7 +85,7 @@ func TestReasonsLongText(t *testing.T) {
 		"同じ鍵の登録":    same.Details,
 		"入れ先の外のパス":  path.Details,
 		"宣言に無い変数":   variable.Details,
-		"本文にできないパス": ToolBodyProblems("T-0001", pdoc{files: []ToolFile{{".git/" + long, "x\n"}}}.text()),
+		"本文にできないパス": ToolBodyProblems("T-0001", pdoc{files: []ToolFile{{".git/" + long, "x\n"}}}.text(), nil),
 	} {
 		if len(got) == 0 {
 			t.Errorf("%s を断らない", name)
@@ -137,7 +137,7 @@ func TestReasonsOfOneKind(t *testing.T) {
 	wantCut(t, "表の行の誤り", details("", pdoc{deps: depsTable + many(100, func(i int) string { return fmt.Sprintf("| x%d | y |  |\n", i) })}.text()), `T-0001: 依存の種類は`, "T-0001: "+rest+"80 件")
 	wantCut(t, "重なるパスの組", details("", pdoc{files: files(100, func(i int) string { return fmt.Sprintf(".claude/%s/%d", []string{"a", "A"}[i%2], i) })}.text()), "T-0001: ファイルのパスが重なる", "T-0001: "+rest+"2480 件")
 	wantCut(t, "使っていない変数の知らせ", notices(uses.text(), unused), "T-0001: 変数 V0 を宣言して使っていない", "T-0001: "+rest+"80 件")
-	wantCut(t, "本文にできないパス", ToolBodyProblems("T-0001", git), "T-0001: パスに名前 .git がある", "T-0001: "+rest+"80 件")
+	wantCut(t, "本文にできないパス", ToolBodyProblems("T-0001", git, nil), "T-0001: パスに名前 .git がある", "T-0001: "+rest+"80 件")
 	wantCut(t, "候補の同じパス", ReadProposal("T-0001", pdoc{}.text(), pdoc{}.text(), pdoc{files: files(101, func(int) string { return skillFile })}.text()).Unreadable, "同じパスのファイルが 2 つある: "+skillFile, rest+"80 件")
 	p := readable(t, "変数を使う所の減った候補", uses.text(), uses.text(), unused)
 	wantCut(t, "変数を使う所の減った知らせ", p.Notices(), "変数 V0 を使う所が元の改訂より減った", rest+"80 件")
@@ -165,7 +165,7 @@ func TestReasonsKeepOtherKinds(t *testing.T) {
 	for name, c := range map[string]struct{ got, want []string }{
 		"道具を作る": {r.Details, []string{"上と同じ種類の理由がほか 5 件", "相対パス (`/` で区切る): /etc/passwd", "settings.json と重なる: .claude/settings.json",
 			".claude/・.agents/ の下か AGENTS.md: docs/x.md", "`..` がある: .claude/a/../b", "一時ファイルの名前): " + tail, "NFC で書く: "}},
-		"候補を作る": {ToolBodyProblems("T-0001", text), []string{"上と同じ種類の理由がほか 5 件", "一時ファイルの名前): " + tail, "NFC で書く: "}},
+		"候補を作る": {ToolBodyProblems("T-0001", text, nil), []string{"上と同じ種類の理由がほか 5 件", "一時ファイルの名前): " + tail, "NFC で書く: "}},
 	} {
 		if all := strings.Join(c.got, "\n"); len(c.got) != 20+len(c.want) {
 			t.Errorf("%s = %d 件 %q", name, len(c.got), c.got)

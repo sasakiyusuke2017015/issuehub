@@ -1,6 +1,7 @@
 package core
 
 import (
+	"encoding/json"
 	"fmt"
 	"math/big"
 	"slices"
@@ -631,28 +632,32 @@ func TestCatalogSecretsNotQuoted(t *testing.T) {
 	secret := "ih_" + strings.Repeat("A", 43)
 	hook := func(rows string) string { return hookTable + rows }
 	item := "| " + secret + " | Bash | {\"command\":\"x\"} |\n"
-	tools := map[string]toolSpec{
-		"名前とパックと範囲":     {name: secret, pack: secret, scope: secret},
-		"種類と状態":         {typ: secret, state: secret},
-		"変数の名前":         {vars: "| " + secret + " | x | y |\n"},
-		"宣言に無い変数":       {files: []ToolFile{{".claude/commands/x.md", "{{var:" + secret + "}}\n"}}},
-		"依存の種類":         {deps: "| " + secret + " | x |  |\n"},
-		"依存の tool の相手":  {deps: "| tool | " + secret + " |  |\n"},
-		"依存の読めない行":      {deps: "| env | HOME |  |\n\n" + secret + "\n"},
-		"登録の項目":         {typ: "hook", reg: hook("| PreToolUse | Bash | " + secret + " |\n")},
-		"同じ鍵の登録":        {typ: "hook", reg: hook(item + item)},
-		"知らない節":         {extra: "## " + secret + "\n\n"},
-		"入れ先の外のパス":      {files: []ToolFile{{secret, "x\n"}}},
-		"本文にできないパス":     {files: []ToolFile{{".claude/" + secret + "/.git/x", "x\n"}}},
-		"ファイルの節の余分な行":   {extra: "## ファイル\n\n" + secret + "\n\n"},
-		"使っていない変数と、鍵の形": {vars: "| UNUSED | x | y |\n", deps: "| env | HOME |  |\n\n-----BEGIN " + "PRIVATE KEY-----\n"},
+	tools := map[string]struct {
+		spec  toolSpec
+		place string
+	}{
+		"名前とパックと範囲":     {toolSpec{name: secret, pack: secret, scope: secret}, "H1 の名前・ヘッダ表"},
+		"種類と状態":         {toolSpec{typ: secret, state: secret}, "ヘッダ表"},
+		"変数の名前":         {toolSpec{vars: "| " + secret + " | x | y |\n"}, "## 変数"},
+		"宣言に無い変数":       {toolSpec{files: []ToolFile{{".claude/commands/x.md", "{{var:" + secret + "}}\n"}}}, "## ファイル"},
+		"依存の種類":         {toolSpec{deps: "| " + secret + " | x |  |\n"}, "## 依存"},
+		"依存の tool の相手":  {toolSpec{deps: "| tool | " + secret + " |  |\n"}, "## 依存"},
+		"依存の読めない行":      {toolSpec{deps: "| env | HOME |  |\n\n" + secret + "\n"}, "## 依存"},
+		"登録の項目":         {toolSpec{typ: "hook", reg: hook("| PreToolUse | Bash | " + secret + " |\n")}, "## 登録"},
+		"同じ鍵の登録":        {toolSpec{typ: "hook", reg: hook(item + item)}, "## 登録"},
+		"知らない節":         {toolSpec{extra: "## " + secret + "\n\n"}, "## (秘密らしい文字列があるので出さない)"},
+		"入れ先の外のパス":      {toolSpec{files: []ToolFile{{secret, "x\n"}}}, "## ファイル"},
+		"本文にできないパス":     {toolSpec{files: []ToolFile{{".claude/" + secret + "/.git/x", "x\n"}}}, "## ファイル"},
+		"ファイルの節の余分な行":   {toolSpec{extra: "## ファイル\n\n" + secret + "\n\n"}, "## ファイル"},
+		"使っていない変数と、鍵の形": {toolSpec{vars: "| UNUSED | x | y |\n", deps: "| env | HOME |  |\n\n-----BEGIN " + "PRIVATE KEY-----\n"}, "## 依存"},
 	}
 	good := toolSpec{}.text()
-	for name, spec := range tools {
-		text := spec.text()
+	const reason = ": 秘密らしい文字列 (token か鍵の形) がある: "
+	for name, c := range tools {
+		text := c.spec.text()
 		for how, before := range map[string]*string{"作る": nil, "更新": &good} {
 			notices, r, err := CheckCatalog(catalog("T-0001", &CatalogDoc{Kind: KindTool, Before: before, After: &text, Revision: 1, Changed: true}), true, fakeSource{})
-			if err != nil || r == nil || r.Code != "check_failed" || !slices.Equal(r.Details, []string{"T-0001: 秘密らしい文字列 (token か鍵の形) がある"}) ||
+			if err != nil || r == nil || r.Code != "check_failed" || !slices.Equal(r.Details, []string{"T-0001" + reason + c.place}) ||
 				len(notices) != 0 || strings.Contains(r.Message, secret) {
 				t.Errorf("%s (%s) = %q %+v %v", name, how, notices, r, err)
 			}
@@ -662,17 +667,17 @@ func TestCatalogSecretsNotQuoted(t *testing.T) {
 		docs map[string]*CatalogDoc
 		want []string
 	}{
-		"構成の値の名前": {catalog("K-0001", kitAt(nil, kitText("K-0001", "a", "| "+secret+" | x |\n", ""))), []string{"K-0001: 秘密らしい文字列 (token か鍵の形) がある"}},
-		"構成の道具の列": {catalog("K-0001", kitAt(nil, kitText("K-0001", "a", "", "| "+secret+" | 1 |  |  |\n"))), []string{"K-0001: 秘密らしい文字列 (token か鍵の形) がある"}},
+		"構成の値の名前": {catalog("K-0001", kitAt(nil, kitText("K-0001", "a", "| "+secret+" | x |\n", ""))), []string{"K-0001" + reason + "## 値"}},
+		"構成の道具の列": {catalog("K-0001", kitAt(nil, kitText("K-0001", "a", "", "| "+secret+" | 1 |  |  |\n"))), []string{"K-0001" + reason + "## 道具"}},
 		"構成の入れ先": {catalog("K-0001", kitAt(nil, kitText("K-0001", secret, "", "")), "K-0002", kitAt(nil, kitText("K-0002", secret, "", ""))),
-			[]string{"K-0001: 秘密らしい文字列 (token か鍵の形) がある", "K-0002: 秘密らしい文字列 (token か鍵の形) がある"}},
+			[]string{"K-0001" + reason + "H1 の名前・ヘッダ表", "K-0002" + reason + "H1 の名前・ヘッダ表"}},
 		"一緒に書く構成の中の重なり": {catalog(
 			"T-0001", toolAt(toolSpec{id: "T-0001", pack: "汎用", typ: "hook", reg: hook(item), files: []ToolFile{{".claude/hooks/" + secret, "x\n"}}}.text(), 1, true),
 			"T-0002", toolAt(toolSpec{id: "T-0002", pack: "汎用", typ: "hook", reg: hook(item), files: []ToolFile{{".claude/hooks/" + secret, "x\n"}}}.text(), 1, true),
 			"K-0001", kitAt(nil, kitText("K-0001", "a", "", "| T-0001 | 1 |  |  |\n| T-0002 | 1 |  |  |\n"))),
-			[]string{"T-0001: 秘密らしい文字列 (token か鍵の形) がある", "T-0002: 秘密らしい文字列 (token か鍵の形) がある"}},
+			[]string{"T-0001" + reason + "## 登録・## ファイル", "T-0002" + reason + "## 登録・## ファイル"}},
 		"秘密の無い文書の理由は残る": {catalog("T-0001", toolAt(toolSpec{deps: "| x | y |  |\n"}.text(), 1, true), "K-0001", kitAt(nil, kitText("K-0001", "a", "| X | "+secret+" |\n", ""))),
-			[]string{"K-0001: 秘密らしい文字列 (token か鍵の形) がある", `T-0001: 依存の種類は tool・file・script・env のどれか: "x"`}},
+			[]string{"K-0001" + reason + "## 値", `T-0001: 依存の種類は tool・file・script・env のどれか: "x"`}},
 	} {
 		if r := checkOf(t, c.docs, true, nil); r == nil || !slices.Equal(r.Details, c.want) {
 			t.Errorf("%s = %+v, want %q", name, r, c.want)
@@ -682,7 +687,7 @@ func TestCatalogSecretsNotQuoted(t *testing.T) {
 
 // 字面には無くても、読んだ値で秘密の形になる文書は、秘密らしい文字列のある文書と同じに断る: 登録の JSON のエスケープと、行の途中にあるセル・見出しの値。
 func TestCatalogSecretsInReadValues(t *testing.T) {
-	const reason = ": 秘密らしい文字列 (token か鍵の形) がある"
+	const reason = ": 秘密らしい文字列 (token か鍵の形) がある: "
 	token, key := `\u0069h_`+strings.Repeat("A", 43), "-----BEGIN "+"PRIVATE KEY-----"
 	hook := func(item string) toolSpec {
 		return toolSpec{typ: "hook", reg: hookTable + "| PreToolUse | Bash | " + item + " |\n"}
@@ -691,59 +696,179 @@ func TestCatalogSecretsInReadValues(t *testing.T) {
 	args := func(v string, timeout int) string {
 		return fmt.Sprintf(`| PreToolUse | Bash | {"command":"node","args":["%s"],"timeout":%d} |`, v, timeout) + "\n"
 	}
-	tools := map[string]toolSpec{
-		"同じ鍵の 2 行":      {typ: "hook", reg: hookTable + args(token, 1) + args(token, 2)},
-		"args の値":       hook(`{"command":"node","args":["` + token + `"]}`),
-		"command":       hook(`{"command":"` + token + `"}`),
-		"鍵に入らない値":       hook(`{"command":"x","env":{"X":["` + token + `"]}}`),
-		"キー":            hook(`{"command":"x","` + token + `":1}`),
-		"後ろの同じキーが隠す値":   hook(`{"command":"` + token + `","command":"x"}`),
-		"値の先頭の鍵の形":      hook(`{"command":"` + key + `"}`),
-		"値の中の行の先頭の鍵の形":  hook(`{"command":"x\n` + key + `"}`),
-		"字の一部を書き換えた鍵の形": hook(`{"command":"\u002d` + key[1:] + `"}`),
-		"表として読まない行":     {typ: "hook", reg: hookTable + "\n" + args(token, 1)},
-		"登録を持たない種類":     {reg: hookTable + args(token, 1)},
-		"mcp の定義":       {typ: "mcp", reg: mcp + `| a | {"env":{"X":"` + token + `"}} |` + "\n"},
-		"mcp の名前":       {typ: "mcp", reg: mcp + "| " + key + " | {} |\n"},
-		"イベント":          {typ: "hook", reg: hookTable + "| " + key + " | Bash | {} |\n"},
-		"matcher":       {typ: "hook", reg: hookTable + "| Stop | " + key + " | {} |\n"},
-		"H1 の名前":        {name: key},
-		"パック":           {pack: key},
-		"変数の名前":         {vars: "| " + key + " | x | y |\n"},
-		"依存の相手":         {deps: "| tool | " + key + " |  |\n"},
-		"パス":            {files: []ToolFile{{key, "x\n"}}},
-		"節の名前":          {extra: "## " + key + "\n\n"},
-		"空白とみなす字の後の行":   {extra: "\u00a0\u3000\ufeff" + key + "\n\n"},
-		"字下げした見出しでない見出しの行": {extra: "### " + key + "\n\n"},
+	tools := map[string]struct {
+		spec  toolSpec
+		place string
+	}{
+		"同じ鍵の 2 行":      {toolSpec{typ: "hook", reg: hookTable + args(token, 1) + args(token, 2)}, "## 登録"},
+		"args の値":       {hook(`{"command":"node","args":["` + token + `"]}`), "## 登録"},
+		"command":       {hook(`{"command":"` + token + `"}`), "## 登録"},
+		"鍵に入らない値":       {hook(`{"command":"x","env":{"X":["` + token + `"]}}`), "## 登録"},
+		"キー":            {hook(`{"command":"x","` + token + `":1}`), "## 登録"},
+		"後ろの同じキーが隠す値":   {hook(`{"command":"` + token + `","command":"x"}`), "## 登録"},
+		"値の先頭の鍵の形":      {hook(`{"command":"` + key + `"}`), "## 登録"},
+		"値の中の行の先頭の鍵の形":  {hook(`{"command":"x\n` + key + `"}`), "## 登録"},
+		"字の一部を書き換えた鍵の形": {hook(`{"command":"\u002d` + key[1:] + `"}`), "## 登録"},
+		"表として読まない行":     {toolSpec{typ: "hook", reg: hookTable + "\n" + args(token, 1)}, "## 登録"},
+		"登録を持たない種類":     {toolSpec{reg: hookTable + args(token, 1)}, "## 登録"},
+		"mcp の定義":       {toolSpec{typ: "mcp", reg: mcp + `| a | {"env":{"X":"` + token + `"}} |` + "\n"}, "## 登録"},
+		"mcp の名前":       {toolSpec{typ: "mcp", reg: mcp + "| " + key + " | {} |\n"}, "## 登録"},
+		"イベント":          {toolSpec{typ: "hook", reg: hookTable + "| " + key + " | Bash | {} |\n"}, "## 登録"},
+		"matcher":       {toolSpec{typ: "hook", reg: hookTable + "| Stop | " + key + " | {} |\n"}, "## 登録"},
+		"H1 の名前":        {toolSpec{name: key}, "H1 の名前"},
+		"パック":           {toolSpec{pack: key}, "ヘッダ表"},
+		"変数の名前":         {toolSpec{vars: "| " + key + " | x | y |\n"}, "## 変数"},
+		"依存の相手":         {toolSpec{deps: "| tool | " + key + " |  |\n"}, "## 依存"},
+		"パス":            {toolSpec{files: []ToolFile{{key, "x\n"}}}, "## ファイル"},
+		"節の名前":          {toolSpec{extra: "## " + key + "\n\n"}, "## (秘密らしい文字列があるので出さない)"},
+		"空白とみなす字の後の行":   {toolSpec{extra: "\u00a0\u3000\ufeff" + key + "\n\n"}, "## 依存"},
+		"字下げした見出しでない見出しの行": {toolSpec{extra: "### " + key + "\n\n"}, "## 依存"},
 	}
-	for name, spec := range tools {
-		text := spec.text()
+	for name, c := range tools {
+		text := c.spec.text()
 		for how, before := range map[string]*string{"作る": nil, "更新": ptr(toolSpec{}.text())} {
 			notices, r, err := CheckCatalog(catalog("T-0001", &CatalogDoc{Kind: KindTool, Before: before, After: &text, Revision: 1, Changed: true}), true, fakeSource{})
-			if err != nil || r == nil || !slices.Equal(r.Details, []string{"T-0001" + reason}) || len(notices) != 0 {
+			if err != nil || r == nil || !slices.Equal(r.Details, []string{"T-0001" + reason + c.place}) || len(notices) != 0 {
 				t.Errorf("%s (%s) = %q %+v %v", name, how, notices, r, err)
 			}
 		}
-		if got := ToolBodyProblems("T-0001", text); !slices.Equal(got, []string{"T-0001" + reason}) {
+		if got := ToolBodyProblems("T-0001", text, nil); !slices.Equal(got, []string{"T-0001" + reason + c.place}) {
 			t.Errorf("候補の%s = %q", name, got)
 		}
 	}
-	for name, text := range map[string]string{
-		"構成の値":  kitText("K-0001", "a", "| X | "+key+" |\n", ""),
-		"構成の備考": kitText("K-0001", "a", "", "| T-0001 | 1 |  | "+key+" |\n"),
+	for place, text := range map[string]string{
+		"## 値":  kitText("K-0001", "a", "| X | "+key+" |\n", ""),
+		"## 道具": kitText("K-0001", "a", "", "| T-0001 | 1 |  | "+key+" |\n"),
 	} {
-		if r := checkOf(t, catalog("T-0001", toolAt(toolSpec{}.text(), 1, false), "K-0001", kitAt(nil, text)), true, nil); r == nil || !slices.Equal(r.Details, []string{"K-0001" + reason}) {
-			t.Errorf("%s = %+v", name, r)
+		if r := checkOf(t, catalog("T-0001", toolAt(toolSpec{}.text(), 1, false), "K-0001", kitAt(nil, text)), true, nil); r == nil || !slices.Equal(r.Details, []string{"K-0001" + reason + place}) {
+			t.Errorf("構成の %s = %+v", place, r)
 		}
 	}
 	for name, spec := range map[string]toolSpec{
 		"値の途中の鍵の形":        hook(`{"command":"cat ` + key + `"}`),
 		"セルの途中の鍵の形":       {deps: "| env | HOME | 先頭が " + key + " の行 |\n"},
 		"ファイルの本文の中の表":     {files: []ToolFile{{".claude/commands/x.md", "| " + key + " |\n### " + key + "\n"}}},
+		"登録のほかの節の JSON":   {vars: `| V1 | {"command":"` + token + `"} | x |` + "\n"},
 		"ファイルの本文の中の JSON": {files: []ToolFile{{".claude/commands/x.md", args(token, 1)}}},
 	} {
-		if got := ToolBodyProblems("T-0001", spec.text()); len(got) != 0 {
+		if got := ToolBodyProblems("T-0001", spec.text(), nil); len(got) != 0 {
 			t.Errorf("%s = %q", name, got)
+		}
+	}
+}
+
+// 読んだ値だけに当たるものは、読めない行と同じに、変える前より増えた分だけを断り、前からある分は場所だけを知らせる。行の字面に当たるものは、前からあっても断る。
+func TestCatalogSecretsGrown(t *testing.T) {
+	token, key := "\\u0069h_"+strings.Repeat("A", 43), "-----BEGIN "+"PRIVATE KEY-----"
+	vars := func(cells ...string) toolSpec {
+		var d toolSpec
+		for i, c := range cells {
+			d.vars += fmt.Sprintf("| V%d | %s | x |\n", i, c)
+		}
+		return d
+	}
+	args := func(values ...string) toolSpec {
+		d := toolSpec{typ: "hook", reg: hookTable}
+		for i, v := range values {
+			d.reg += fmt.Sprintf(`| Stop | %d | {"command":"x","args":["%s"]} |`, i, v) + "\n"
+		}
+		return d
+	}
+	extra := func(text string) toolSpec { return toolSpec{extra: text + "\n\n"} }
+	both := vars(key)
+	both.deps = "| env | HOME | " + key + " |\n"
+	const refused, kept = "T-0001: 秘密らしい文字列 (token か鍵の形) がある: ", "T-0001: 秘密らしい文字列 (token か鍵の形) が前からある: "
+	for name, c := range map[string]struct {
+		before, after toolSpec
+		want          string
+	}{
+		"そのまま":          {vars(key), vars(key), kept + "## 変数"},
+		"同じ値を足す":        {vars(key), vars(key, key), refused + "## 変数"},
+		"別の値を足す":        {vars(key), vars(key, key+"2"), refused + "## 変数"},
+		"別の値に替える":       {vars(key), vars(key + "2"), refused + "## 変数"},
+		"同じ節の中で動かす":     {vars(key, "x"), vars("x", key), kept + "## 変数"},
+		"2 つを 1 つに減らす":  {vars(key, key), vars(key), kept + "## 変数"},
+		"別の節に足す":        {vars(key), both, refused + "## 依存"},
+		"2 つの節にある":      {both, both, kept + "## 変数・## 依存"},
+		"片方の節から消す":      {both, vars(key), kept + "## 変数"},
+		"消す":            {vars(key), vars("x"), ""},
+		"JSON":          {args(token), args(token), kept + "## 登録"},
+		"JSON の値を足す":    {args(token), args(token, token), refused + "## 登録"},
+		"JSON の書き方を替える": {args(token), args("ih\\u005f" + token[8:]), kept + "## 登録"},
+		"見出し":           {extra("### " + key), extra("#### " + key), kept + "## 依存"},
+		"広い空白の後の行":      {extra("\u3000" + key), extra("\u00a0" + key), kept + "## 依存"},
+		"字面にある行":        {extra(key), extra(key), refused + "## 依存"},
+		"字面にある token":   {vars("ih_" + strings.Repeat("A", 43)), vars("ih_" + strings.Repeat("A", 43)), refused + "## 変数"},
+		"字面の側だけを消す":     {extra(key + "\n\u3000" + key), extra("\u3000" + key), kept + "## 依存"},
+		"字面の側だけを消す行":    {vars(key + " | ih_" + strings.Repeat("A", 43)), vars(key), kept + "## 変数"},
+		"種類と状態と範囲":      {toolSpec{typ: key, state: key, scope: key}, toolSpec{typ: key, state: key, scope: key}, kept + "ヘッダ表"},
+		"H1 の名前":        {toolSpec{name: key}, toolSpec{name: key}, kept + "H1 の名前"},
+		"パック":           {toolSpec{pack: key}, toolSpec{pack: key}, kept + "ヘッダ表"},
+	} {
+		before, after := c.before.text(), c.after.text()
+		notices, r, err := CheckCatalog(catalog("T-0001", &CatalogDoc{Kind: KindTool, Before: &before, After: &after, Revision: 2, Changed: true}), true, fakeSource{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := notices
+		if r != nil {
+			lines = append(lines, r.Details...)
+		}
+		var got []string
+		for _, l := range lines {
+			if strings.Contains(l, "(token か鍵の形)") {
+				got = append(got, l)
+			} else if strings.Contains(l, "-----BEGIN") {
+				t.Errorf("%s に値が出る: %s", name, l)
+			}
+		}
+		if strings.Join(got, "\n") != c.want {
+			t.Errorf("%s = %q, want %q", name, got, c.want)
+		}
+		problems := strings.Join(ToolBodyProblems("T-0001", after, &before), "\n")
+		if want := c.want; strings.HasPrefix(want, kept) && problems != "" || strings.HasPrefix(want, refused) && problems != want {
+			t.Errorf("付け替えた文書: %s = %q, want %q", name, problems, want)
+		}
+	}
+}
+
+// 理由と検査の結果に出す値は、文書の行をそのまま出すときも、行を読んだ値が秘密らしければ隠す。
+func TestHideSecret(t *testing.T) {
+	token, key := "\\u0069h_"+strings.Repeat("A", 43), "-----BEGIN "+"PRIVATE KEY-----"
+	for _, s := range []string{
+		"ih_" + strings.Repeat("A", 43), "x ih_" + strings.Repeat("A", 43) + " y", key, "\u3000" + key, "x\n" + key, "| a | " + key + " |", " |" + key, "### " + key, "# T-0001: " + key,
+		`{"command":"` + token + `"}`, `["x","` + key + `"]`, `| Stop | a | {"args":["` + token + `"]} |`, `| Stop | a | {"` + key + `":1} |`,
+	} {
+		if got := hideSecret(s); got != hiddenSecret {
+			t.Errorf("%q = %q", s, got)
+		}
+		for _, l := range lineDiff([]string{s}, []string{"x", s + " "}) {
+			if strings.Contains(l, "A") || strings.Contains(l, "-----") {
+				t.Errorf("差分 = %q", l)
+			}
+		}
+	}
+	for _, s := range []string{"", "x", "cat " + key, "| a | cat " + key + " |", `{"command":"cat ` + key + `"}`, "ih_short", "###" + key, "| a | b |"} {
+		if got := hideSecret(s); got != s {
+			t.Errorf("%q = %q", s, got)
+		}
+	}
+	file := func(path string) string { return pdoc{files: []ToolFile{{path, "x\n"}}}.text() }
+	p := readable(t, "鍵の形のパス", file(key), file(key), pdoc{files: []ToolFile{}}.text())
+	other := readable(t, "鍵の形のパス", pdoc{files: []ToolFile{}}.text(), pdoc{name: key, files: []ToolFile{}}.text(), pdoc{name: "乙", files: []ToolFile{{key, "x\n"}}}.text())
+	_, sides, err := other.Rebase()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 隠すのは外に出す所だけで、組み立ては元のパスで行う
+	apply, err := p.Apply()
+	if rebased, _, rebaseErr := p.Rebase(); err != nil || rebaseErr != nil || strings.Contains(apply+rebased, key) {
+		t.Errorf("鍵の形のパスのファイルを消す候補: %v %v\n%s", err, rebaseErr, apply)
+	}
+	for name, v := range map[string]any{"触れた部分": p.Touched(), "食い違い": other.Conflicts(), "中身": other.Contents(), "両方の側": sides, "名前": ToolPart{partFiles, key}.String()} {
+		b, err := json.Marshal(v)
+		if text := string(b); err != nil || strings.Contains(text, "-----BEGIN") || !strings.Contains(text, hiddenSecret) && name != "食い違い" {
+			t.Errorf("%s = %s %v", name, text, err)
 		}
 	}
 }

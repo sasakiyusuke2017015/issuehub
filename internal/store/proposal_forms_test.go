@@ -224,7 +224,7 @@ func TestSecretInRegistrationNotQuoted(t *testing.T) {
 		},
 	} {
 		e := p.refused(name, 422, "check_failed", f)
-		if lines, ok := e.Details.([]string); !ok || len(lines) != 1 || !strings.HasSuffix(lines[0], ": 秘密らしい文字列 (token か鍵の形) がある") {
+		if lines, ok := e.Details.([]string); !ok || len(lines) != 1 || !strings.HasSuffix(lines[0], ": "+secretGrown+"## 登録") {
 			t.Errorf("%s: 詳細 = %q", name, e.Details)
 		}
 	}

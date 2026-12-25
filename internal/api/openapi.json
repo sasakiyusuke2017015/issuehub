@@ -535,7 +535,7 @@
         "properties": {
           "error": { "type": "string", "description": "人が読む 1 行" },
           "code": { "type": "string", "description": "機械が読む語。409: base_conflict・generation_mismatch・base_ahead・duplicate_id・op_id_reused・use_proposal (`採用` の道具の中身を直接変えた)・tool_changed (読んだ後に道具の改訂が進んだ)・already_in_kit (構成に既に入っている道具)・proposal_changed (読んだ後に改訂の候補が直されたか付け替えられた)・proposal_closed (採ったか断った候補)・proposal_conflict (最新の改訂と候補の両方が変えた部分がある)・proposal_exists (同じ中身の別の開いた候補がある)。422: id_assigned_by_server・target_fixed・revision_unavailable・generation_required・base_required (プロジェクト tools の道具と構成を変える・消す変更に base が無い)・tools_project_only (道具と構成を tools の外に作った・tools の外へ tool-* か kit-* か改訂の候補の操作を送った)・invalid_slug・image_missing・invalid_image_ref・generated_changed・check_failed・invalid。410: revision_unavailable。503: deadlock・shutting_down。400: bad_request。401: unauthorized。403: forbidden・human_required (道具の人の門に当たる変更か、改訂の候補を採る・断る操作を、人でない主体が送った)。404: not_found。405: method_not_allowed。413: too_large。423: frozen。429: rate_limited。500: internal。502: forge_unavailable (Gitea の webhook の受け口 /hooks/gitea が PR を forge から読み直せなかった。送り直してよい)" },
-          "details": { "description": "422 は落ちた規則・記録・行の一覧 (道具と構成の検査は、同じ種類の先頭 20 件と残りの数。長い行・パス・名前は途中で切る。秘密らしい文字列のある文書は、それを言う 1 行だけ)、409 は base_conflict なら対象の記録の今の改訂、generation_mismatch と base_ahead なら今の世代と版、proposal_* なら ProposalConflict の応答の形" }
+          "details": { "description": "422 は落ちた規則・記録・行の一覧 (道具と構成の検査は、同じ種類の先頭 20 件と残りの数。長い行・パス・名前は途中で切る。秘密らしい文字列のある文書は、それと場所を言う 1 行だけ)、409 は base_conflict なら対象の記録の今の改訂、generation_mismatch と base_ahead なら今の世代と版、proposal_* なら ProposalConflict の応答の形" }
         }
       },
       "Version": {
@@ -968,7 +968,7 @@
           "created": { "type": "object", "additionalProperties": { "type": "string" }, "description": "key → 作った記録の ID (記録の作成の口は記録の種類が key)" },
           "records": { "type": "array", "items": { "type": "string" }, "description": "変えた記録の ID (何も入れなかった操作では空)" },
           "dryRun": { "type": "boolean" },
-          "notices": { "type": "array", "items": { "type": "string" }, "description": "書き込みを止めない知らせ (道具の、宣言して使っていない変数・前からある表として読まない行・前からある同じ鍵の登録。同じ種類の先頭 20 件と残りの数)。無ければ省く" },
+          "notices": { "type": "array", "items": { "type": "string" }, "description": "書き込みを止めない知らせ (道具の、宣言して使っていない変数・前からある表として読まない行・前からある同じ鍵の登録・前からある秘密らしい文字列の場所。同じ種類の先頭 20 件と残りの数)。無ければ省く" },
           "revisions": { "type": "object", "additionalProperties": { "type": "integer" }, "description": "変えた道具と構成の ID → 書き込みの後の改訂 (消したものは入らない)。値の変わらない操作と、採っても道具の変わらない候補を採ったときは、対象の道具か構成の ID → 判定した時点の改訂 (保存済みの結果を返す送り直しでも初めの値で、今の最新とは限らない)。無ければ省く" },
           "pinned": { "type": "integer", "description": "kit-add が構成に固定した道具の改訂 (ほかの操作は省く)" },
           "proposals": { "type": "array", "items": { "$ref": "#/components/schemas/ProposalResult" }, "description": "改訂の候補の操作の、作った候補 (送った順) か対象の候補。ほかの書き込みは省く" }
@@ -1064,7 +1064,7 @@
       },
       "ProposalCheck": {
         "type": "object",
-        "description": "作った・直した・付け替えたときの検査の結果 (checkedRevision の改訂に当てたもの)。読み取れない文書では、部分を比べて決める conflicts・touched・contents が null",
+        "description": "作った・直した・付け替えたときの検査の結果 (checkedRevision の改訂に当てたもの)。文書から写す値は、秘密らしい文字列なら、出さないと言う決まった文に替える。読み取れない文書では、部分を比べて決める conflicts・touched・contents が null",
         "required": ["refusals", "notices", "conflicts", "touched", "contents", "rebased"],
         "properties": {
           "refusals": { "type": "array", "items": { "type": "string" }, "description": "採ると出る断り (人の門は入れない。同じ種類の先頭 20 件と残りの数。長い行・パス・名前は途中で切る)" },
