@@ -319,8 +319,14 @@ func TestSecretMessages(t *testing.T) {
 			continue
 		}
 		field := fields[name]
-		if field == "body" {
-			texts = secretLines() // メモの題名は本文の 1 行で、ほかの行は照らさない
+		switch {
+		case field == "body":
+			// メモの題名は本文の 1 行で、ほかの行は照らさない。`# ` を除くと、送られた行では見出しの値の途中のセルが、行の頭に出る
+			texts = secretLines()
+			texts["見出しの中の鍵の形のセル"] = "# | a | " + messageKey + " |"
+		case e.rule == ruleTitle:
+			// U+0085 は題名の空白をまとめるときだけ除くので、直した題名でだけ、鍵の形が行の頭に出る
+			texts["U+0085 の後の鍵の形"] = "\u0085" + messageKey
 		}
 		if field == "" {
 			field = map[string]string{ruleMessage: "message", ruleTitle: "title"}[e.rule]

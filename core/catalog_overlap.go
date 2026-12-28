@@ -185,8 +185,7 @@ type overlapFinder struct {
 	found  []uint64
 }
 
-// place は集まりの中での道具 1 つの置き場所: 最初の字 first とその部分 part、part のほかの部分の最初の字 other (無ければ -1)。部分に道具が
-// 1 つだけなら、その部分のどの相手とも重なるので、part と other は -1。
+// place は集まりの中での道具 1 つの置き場所: 最初の字 first とその部分 part、part のほかの部分の最初の字 other (無ければ -1)。
 type place struct{ tool, part, first, other int }
 
 // step は、字 1 つで見つかる相手: 集合 set から集合 minus (無ければ -1) を除いた道具。skip は、その字と重ならない部分 (無ければ -1)。
@@ -233,7 +232,7 @@ func (f *overlapFinder) add(places []place) {
 	for _, p := range places {
 		all = append(all, p.tool)
 		f.root[f.top(p.tool)] = f.top(places[0].tool)
-		if p.part >= 0 && p.other < 0 {
+		if p.other < 0 {
 			apart[p.part] = append(apart[p.part], p.tool)
 			if len(apart[p.part]) > len(apart[big]) {
 				big = p.part
@@ -391,22 +390,12 @@ func pathOverlaps(tools []*Tool, from int) *overlapFinder {
 		}
 		slices.SortFunc(members, func(a, b member) int { return cmp.Compare(a.id, b.id) })
 		var places []place
-		tools, last := make([]int, len(parts)), slices.Repeat([]int{-1}, len(parts)) // 部分ごとの、道具の数と、最後に見た道具
 		for _, m := range members {
 			tool := owner[m.id]
-			if last[m.part] != tool {
-				last[m.part] = tool
-				tools[m.part]++
-			}
 			if n := len(places); n == 0 || places[n-1].tool != tool {
 				places = append(places, place{tool, m.part, m.id, -1})
 			} else if p := &places[n-1]; p.other < 0 && p.part != m.part {
 				p.other = m.id
-			}
-		}
-		for i, p := range places {
-			if tools[p.part] == 1 {
-				places[i].part, places[i].other = -1, -1
 			}
 		}
 		f.add(places)
@@ -448,7 +437,7 @@ func registrationOverlaps(regs [][]registration) *overlapFinder {
 		for _, r := range list {
 			worked("lookup", 1)
 			if in := groups[r]; len(in) == 0 || in[len(in)-1].tool != i {
-				groups[r] = append(in, place{i, -1, id, -1})
+				groups[r] = append(in, place{i, len(in), id, -1}) // 同じ鍵はどれも重なるので、道具ごとに別の部分
 			}
 			id++
 		}
