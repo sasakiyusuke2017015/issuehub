@@ -12,6 +12,7 @@
 |---|---|---|
 | 派生元 | P-0005 | 「メッセージと操作の値の秘密」の「操作の値」が隠すのは、一覧の欄だけ |
 | 派生元 | R-new-agent-catalog-plan-review | N4 |
+| 派生元 | R-new-agent-catalog-pr2a2-code-review | 「誤りの文」の参考の 2 つ（コマンドの欄） |
 
 ## 何が起きるか
 
@@ -26,6 +27,8 @@ P-0005 の PR 2a-2 は、プロジェクト `tools` の書く口が値の形の�
 | 起票の口と、操作 `priority` | `priority` | 計画レビューの実測 |
 | P-0001 の操作 | `state`・`mark`・`choice`・`due`・行の ID・論点の ID・PR の番号 | コードを読んだ（`core/ops.go`・`internal/store/ops.go`） |
 | 変更のまとまり・起票の口・操作 `issue-update` と `ng-issue` | `images` の名前 | コードを読んだ（`internal/store/write.go`・`internal/store/ops.go`） |
+| コマンド `notes rm`（どのプロジェクトでも。要求は送らない） | `N-` で始まらないメモの ID（「… はメモの ID でない」） | コードレビューの実測と、コード（`cmd/issuehub/write.go` の `cmdNotesRm`） |
+| コマンド `kits add` と `kits pin`（要求は送らない） | 番号でないか 1 より小さい改訂（「改訂は 1 以上の番号」） | `kits add` はコードレビューの実測。`kits pin` は同じ `kitToolArgs`（`cmd/issuehub/catalog.go`）を通ることをコードで読んだ |
 
 要求の形の誤り（知らない欄の名前・`opId`・パスの ID・無い操作の名前）も、送られた字を写す。
 

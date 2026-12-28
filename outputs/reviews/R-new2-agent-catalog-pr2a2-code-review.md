@@ -2,11 +2,11 @@
 
 | 項目 | 値 |
 |---|---|
-| レビュー ID | agent-catalog-pr2a2-codex-code-review-1-31b336ca |
+| レビュー ID | agent-catalog-pr2a2-codex-code-review-1-412f275e |
 | 作成日時 | ＜YYYY-MM-DD HH:MM JST＞ |
 | レビュアー | Codex |
 | ブランチ | `fix/agent-catalog-pr-2a-2` |
-| 対象版 | 31b336ca04fd1135ba422a99ae9222916c9e2fb4 |
+| 対象版 | 412f275e9dbda3babf7ff53b38cdaf8a1538c29f |
 | 関連 PR | TBD |
 | レビュー種別 | 実装 |
 
@@ -25,8 +25,8 @@ PR 2a-2 は、PR 2a までに起票した細かい直しをまとめたもの。
 
 - 作業ディレクトリ: /home/sdt_op/issuehub-agent-catalog（git worktree・ブランチ fix/agent-catalog-pr-2a-2）。/home/sdt_op/issuehub（本体）と /home/sdt_op/ai_edu は読むだけ
 - 手順と観点は /home/sdt_op/issuehub-agent-catalog/.claude/commands/issue-code-review.md に従う（Gitea・develop・pnpm verify の記述は、このリポジトリ（GitHub・main・Go）に読み替える。test-history-audit のスクリプトはこのリポジトリに無いので、足したテストが消したものを否定で固定していないかは目で見る）
-- 対象版: ＜対象版の 40 桁。下書きを書いた時点では 31b336ca04fd1135ba422a99ae9222916c9e2fb4。コードは b51fddbf7360c709e51f358255b845b44cce055f と同じで、違いは HANDOVER.md と記録だけ＞（outputs/ の外を最後に変えた commit）。読む前に、git -C /home/sdt_op/issuehub-agent-catalog -c core.quotepath=off diff --no-renames --name-only ＜対象版＞ HEAD の全行が outputs/ で始まることを確かめる（その後の commit は記録だけ。違えば読まずにその旨だけを返す）
-- 差分: git -C /home/sdt_op/issuehub-agent-catalog diff 5011936231d55a360723f43b6bd2ca259921037c ＜対象版＞ -- . :(exclude)outputs :(exclude)HANDOVER.md （5011936231d55a360723f43b6bd2ca259921037c は main に入った棚卸し（#17）の先頭で、ブランチの分岐元。＜24 ファイル・追加 1,925 行・削除 144 行。うち約 7 割は試験＞）。outputs/ の計画の変更は、計画レビュー（Codex 24 回目）が APPROVE 済みなので見なくてよい。その後に計画に足したのは、判断ログの行と進捗表と生成行だけ
+- 対象版: 412f275e9dbda3babf7ff53b38cdaf8a1538c29f（outputs/ の外を最後に変えた commit。Go のコードは b51fddbf7360c709e51f358255b845b44cce055f と同じで、その後の違いは HANDOVER.md と、README.md と openapi.json の説明の文と、記録だけ）。読む前に、git -C /home/sdt_op/issuehub-agent-catalog -c core.quotepath=off diff --no-renames --name-only 412f275e9dbda3babf7ff53b38cdaf8a1538c29f HEAD の全行が outputs/ で始まることを確かめる（その後の commit は記録だけ。違えば読まずにその旨だけを返す）
+- 差分: git -C /home/sdt_op/issuehub-agent-catalog diff 5011936231d55a360723f43b6bd2ca259921037c 412f275e9dbda3babf7ff53b38cdaf8a1538c29f -- . :(exclude)outputs :(exclude)HANDOVER.md （5011936231d55a360723f43b6bd2ca259921037c は main に入った棚卸し（#17）の先頭で、ブランチの分岐元。24 ファイル・追加 1,926 行・削除 145 行。うち約 7 割は試験）。outputs/ の計画の変更は、計画レビュー（Codex 24 回目）が APPROVE 済みなので見なくてよい。その後に計画に足したのは、判断ログの行と進捗表と生成行だけ
 - コードの commit（古い順）:
   - 87e50a0 道具のパスと登録の重なりを、全部の組を比べずに名前ごとの木と鍵の表で見つける（core/catalog_overlap.go。I-0243）
   - 21356f4 改訂の候補の検査で、変える前の文書を読んだ結果を使い回し、合わせた文書を 1 度で組み立てる（core/proposal.go の edits と replace・core/catalog.go の Next。I-0243）
@@ -34,13 +34,13 @@ PR 2a-2 は、PR 2a までに起票した細かい直しをまとめたもの。
   - 285aacd tools の書く口の値の形の誤りの理由に、秘密らしい値を写さない（core/catalog.go の HideSecret。I-0244）
   - 467bd37 秘密を照らす処理で、値の途中から切り出す所を読む側にそろえ、フェンスの印を作り直さない（core/catalog.go の findSecrets と cutValues・core/lineage.go の lineageSectionIn。I-0248・I-0250・I-0249・I-0217 の 10）
   - b51fddb README と tools propose の説明
-  - ＜Claude Code のレビューの後に足した commit があれば、ここに並べる＞
+  - 412f275 メッセージの秘密らしい文字列を断る説明を、見出しでも断る動きと、候補を作る口の 422 の一覧に合わせる（README.md と internal/api/openapi.json の文だけ。Claude Code 1 回目の N1）
 - 仕様の正本: outputs/plans/P-0005-agent-catalog.md。1 行が長いので、行の範囲を区切って読む（行番号がずれていたら節の名前で探す）
-  - 「道具の持ち方（論点 1）」264 行から。うち「検査」288 行・「前からある分は断らない」289 行・「読んだ値の秘密」294 行・「重なりの調べ方」300 行
-  - 「改訂の候補の持ち方と口」406 行から
-  - 「操作の口と API とコマンド」579 行から。うち「メッセージと操作の値の秘密」（版のメッセージの決まり方の表を含む）607 行から
-  - 「実装計画」の PR 2a-2 700 行から 710 行（範囲・互換に響く変更・自動テストの列挙）
-  - 決定は判断ログの D166・D167・D168（1029 行から）。実装で決めた細部は 2026-12-29 の行（1038 行）
+  - 「道具の持ち方（論点 1）」267 行から。うち「検査」291 行・「前からある分は断らない」292 行・「読んだ値の秘密」297 行・「重なりの調べ方」303 行
+  - 「改訂の候補の持ち方と口」409 行から
+  - 「操作の口と API とコマンド」582 行から。うち「メッセージと操作の値の秘密」（版のメッセージの決まり方の表を含む）610 行から
+  - 「実装計画」の PR 2a-2 703 行から 714 行（範囲・互換に響く変更・自動テストの列挙）
+  - 決定は判断ログの D166・D167・D168（1032 行から）。実装で決めた細部は 2026-12-29 の行（1041 行）
   - 書き込みの手順・世代・操作の ID・token の正本は outputs/plans/P-0001-extract-issueflow.md の「書き込み」「API の決まり」
 
 - とくに見てほしいこと:
@@ -68,7 +68,8 @@ PR 2a-2 は、PR 2a までに起票した細かい直しをまとめたもの。
 - 互換に響く変更は、計画の PR 2a-2 の項に書いたものだけのはず（どれもプロジェクト tools だけ）。ほかに、今まで通っていた要求が断られるか、応答の形か文か順が変わる所を見つけたら、指摘として書く
 - これまでのレビュー:
   - 計画レビュー: Codex 24 回目 outputs/reviews/R-new5-agent-catalog-plan-review.md（対象版 5a51ec7e59ba9cf8b52d3dbd284e196b2e089e93・APPROVE）。その後、設計・実装計画・検証の本文は変えていない
-  - Claude Code のコードレビュー: 1 回目 outputs/reviews/R-new-agent-catalog-pr2a2-code-review.md（対象版 ＜40 桁＞・＜判定＞・＜指摘の数と、直したか起票したか＞）。確かめた範囲: ＜要約＞
+  - Claude Code のコードレビュー: 1 回目 outputs/reviews/R-new-agent-catalog-pr2a2-code-review.md（対象版 31b336ca04fd1135ba422a99ae9222916c9e2fb4・APPROVE・BLOCKER 0・NICE-TO-HAVE 1。N1 = メッセージを断る説明が動きより狭い、は 412f275 で直した）。確かめた範囲: 分岐元の core を並べて同じ入力を渡した突き合わせで、違いは 0（集まりの検査 2,487 組・候補の検査 11,940 件・候補の組み立て 91,767 組）・書く口の全部へ秘密らしい字を 596 回送って DB の全部の表と応答とログを見る・読む側の値と照らしの突き合わせ 56,155 件（読むのに断らない文書 0・前は通って今断る文書 0）・壊した写し 16 個・全パッケージの試験
+  - Claude Code のコードレビュー: 2 回目（1 回目の後の直しの差分だけ） outputs/reviews/R-new3-agent-catalog-pr2a2-code-review.md（対象版 412f275e9dbda3babf7ff53b38cdaf8a1538c29f・＜判定＞・＜指摘の数と、直したか起票したか＞）
 - 起票済みの項目は新しい指摘にしない。要件の未達か、起票に書いていない実害があるときだけ BLOCKER として出す（どれも outputs/issues/ の下）:
   - I-new-catalog-echoed-fields（秘密らしい値を隠す一覧に無い欄と、コマンドのフラグの誤りは、送った値が誤りの文に写る）
   - I-new-catalog-kits-new-placeholder（kits new の入れ先の名前に波括弧の id があると、別の名前の構成ができる）
@@ -83,7 +84,7 @@ PR 2a-2 は、PR 2a までに起票した細かい直しをまとめたもの。
   - I-0230・I-0232（棚の画面での見せ方。PR 4）
 - 人の決定（Plan の判断ログの D166・D167・D168）そのものは指摘しない
 - 範囲の外: PR 2b から PR 5（tools import・書き出し・棚の画面・評価の指標）。PR 2a-2 に無いことは指摘しない
-- 実装者が流した検査: gofmt・go build ./...・go vet ./...・git diff --check は指摘なし。全パッケージの試験（DB あり・キャッシュなし・b51fddbf7360c709e51f358255b845b44cce055f。対象版とコードは同じ）は 629 本が成功し、失敗は 0、飛ばしは 3 本（ai_edu の clone の環境変数が要る store の 2 本と、ほかの試験が子のプロセスとして使う cmd の 1 本。別に、下位の試験 1 つも ai_edu の clone が無くて飛ばした）。直した所を 1 か所ずつ直す前か誤った形に戻した写し 32 個で、どれも足した試験が落ちることを見た（計画が求める 3 つ = 登録を全部の組で比べる・重なるファイルの組を全部並べてから 1 件にまとめる・節の区切りがフェンスの中の見出しも読む、を含む）。手間の試験の実測は I-0243 の対応に、照らしの割り当ての実測は I-0250 の対応に、直す前と後の表で書いた。README の道具の棚の例のコマンドは変わっていないので、流し直していない。Windows では流していない。＜Claude Code のレビューの後に流し直した分があれば足す＞
+- 実装者が流した検査: gofmt・go build ./...・go vet ./...・git diff --check は指摘なし。全パッケージの試験（DB あり・キャッシュなし・b51fddbf7360c709e51f358255b845b44cce055f）は 629 本が成功し、失敗は 0、飛ばしは 3 本（ai_edu の clone の環境変数が要る store の 2 本と、ほかの試験が子のプロセスとして使う cmd の 1 本。別に、下位の試験 1 つも ai_edu の clone が無くて飛ばした）。直した所を 1 か所ずつ直す前か誤った形に戻した写し 32 個で、どれも足した試験が落ちることを見た（計画が求める 3 つ = 登録を全部の組で比べる・重なるファイルの組を全部並べてから 1 件にまとめる・節の区切りがフェンスの中の見出しも読む、を含む）。手間の試験の実測は I-0243 の対応に、照らしの割り当ての実測は I-0250 の対応に、直す前と後の表で書いた。README の道具の棚の例のコマンドは変わっていないので、流し直していない。Windows では流していない。その後に変えたのは README.md と openapi.json の説明だけなので、対象版では gofmt・go build ./...・go vet ./...・git diff --check と、internal/api（69 本成功）と cmd/issuehub（96 本成功・飛ばし 1 本は子のプロセス用）の試験を流し、失敗は 0
 - あなたの環境で流してよい検査: go build ./... と go vet ./... と、DB の要らない core の試験（go test ./core。約 90 秒から 120 秒。重なりと組み立てだけなら go test ./core -run Overlap で始め、次に -run Proposal）。Go は /home/sdt_op/sdk/go/bin にある。書き込みが worktree の外で済むように、GOCACHE・GOTMPDIR・TMPDIR を /tmp の下の新しいディレクトリに向け、GOFLAGS=-mod=readonly と GOTOOLCHAIN=local を付ける。go build は、できたものを worktree に残さないよう ./... の形だけで流す。再現のための試験を書くなら、/tmp に写したコードの上で流す
 - DB とネットワークが使えなければ、DB を使う試験は流さず、記録に未実行と書く。流していない検査を流したと書かない
 - 保存先: /home/sdt_op/issuehub-agent-catalog/outputs/reviews/R-new2-agent-catalog-pr2a2-code-review.md（このファイル）。ヘッダの作成日時を今の JST に書き換え、この依頼の節の後ろに outputs/reviews/_template.md の残りの節を足す。系譜とヘッダのほかの欄と依頼の節は変えない。仮の名前のまま、番号は振らない。token の値と個人の連絡先を書かない

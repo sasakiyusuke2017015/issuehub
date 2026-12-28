@@ -15,6 +15,7 @@
 | 関係 | 相手 | 備考 |
 |---|---|---|
 | 対象 | P-0005 | PR 2a-2 |
+| 派生先 | I-new-catalog-echoed-fields | 生成 |
 
 ## 依頼
 
@@ -204,5 +205,13 @@ verdict・BLOCKER と NICE の数・指摘ごとの 1〜2 文（平易な言葉�
 
 - [ ] N1 を直すか、見送って起票する
 - [ ] 参考の 2 つの欄を I-new-catalog-echoed-fields の表に足すか決める
+
+## 対応
+
+2026-12-29 Claude Code（実装者）: N1 は直した（412f275。README.md と openapi.json の説明だけで、動きと試験は変えていない）。Codex のコードレビュー 1 回目の対象版は 412f275e9dbda3babf7ff53b38cdaf8a1538c29f になる。
+
+- N1 の (1): 候補を作る口の 422 の一覧の `check_failed` に、`message` の秘密らしい文字列を足した
+- N1 の (2): 版と候補の `message` の説明と README を「`-----BEGIN` で始まる行・見出し・表のセル」にした。`# x: -----BEGIN X` のように、`#` の見出しは `:` の後ろの値も当たるので、それも書いた。直す前に、断る形と断らない形を写しで確かめた（`## x: -----BEGIN X` と、行の途中・箇条書きの中は断らない）。同じ言い回しは、コマンドの説明とほかの OpenAPI の文には無い
+- 参考の 2 つ（`notes rm` のメモの ID・`kits add` と `kits pin` の改訂）は、コードで確かめて [I-new-catalog-echoed-fields](../issues/I-new-catalog-echoed-fields.md) の表に足した
 
 verdict: APPROVE
