@@ -113,10 +113,10 @@ func eachOverlap(paths []string, visit func(parts [][]int)) {
 }
 
 // overlapsIn は 1 つの並びの中の、重なる組の数と、パスごとの重なる相手の最後の添字 (無ければ -1)。組は 1 つずつ数えない (同じパスが
-// 並ぶと、組はパスの数の 2 乗ある)。
-func overlapsIn(paths []string) (pairs int, last []int) {
+// 並ぶと、組はパスの数の 2 乗ある)。int が 32 ビットの環境では、入力の上限の中でも組の数が int からあふれる。
+func overlapsIn(paths []string) (pairs int64, last []int) {
 	last = slices.Repeat([]int{-1}, len(paths))
-	pairsOf := func(n int) int { return n * (n - 1) / 2 }
+	pairsOf := func(n int) int64 { return int64(n) * int64(n-1) / 2 }
 	eachOverlap(paths, func(parts [][]int) {
 		// top は最後の添字がいちばん大きい部分、second はほかの部分の最後の添字
 		top, second, n := 0, -1, 0
@@ -148,7 +148,7 @@ func overlapsIn(paths []string) (pairs int, last []int) {
 func (t *Tool) checkFileOverlaps(d *catalogDoc) {
 	const format = "ファイルのパスが重なる: %s と %s"
 	pairs, last := overlapsIn(t.paths())
-	shown := 0
+	var shown int64
 	for i := 0; i < len(last) && shown < min(pairs, reasonItems); i++ {
 		for j := i + 1; j <= last[i] && shown < reasonItems; j++ {
 			if a, b := t.Files[i].Path, t.Files[j].Path; PathsOverlap(a, b) {

@@ -244,7 +244,7 @@ func TestOverlapsMatchAllPairs(t *testing.T) {
 // 重なる組の数と、パスごとの重なる相手の最後の添字も、全部の組の比べと同じ。文書では断られる形 (空の名前・UTF-8 でない字) も混ぜる。
 func TestOverlapsInMatchesPairs(t *testing.T) {
 	names := append([]string{"", "\xff", "\ufffd", "\xff\xfe", "ß", "ẞ"}, overlapNames...)
-	most := 0
+	most := int64(0)
 	for seed := range 3000 {
 		r := rand.New(rand.NewSource(int64(seed)))
 		paths, use := []string{}, 2+r.Intn(len(names)-1)
@@ -255,7 +255,7 @@ func TestOverlapsInMatchesPairs(t *testing.T) {
 			}
 			paths = append(paths, strings.Join(parts, "/"))
 		}
-		pairs, last := 0, slices.Repeat([]int{-1}, len(paths))
+		pairs, last := int64(0), slices.Repeat([]int{-1}, len(paths))
 		for i, a := range paths {
 			for j, b := range paths {
 				if i != j && PathsOverlap(a, b) {
@@ -273,6 +273,29 @@ func TestOverlapsInMatchesPairs(t *testing.T) {
 	}
 	if most < 100 {
 		t.Errorf("重なる組がいちばん多い集まりで %d 組しか無い", most)
+	}
+}
+
+// 組の数は、int が 32 ビットの環境でもあふれない: 1 つの道具に同じパスを 46,342 個並べると、組は 2^30 を超え、掛け算の途中は 2^31 を超える。
+func TestOverlapCountIs64Bit(t *testing.T) {
+	const files, pairs = 46_342, 1_073_767_311
+	paths := slices.Repeat([]string{".claude/commands/x.md"}, files)
+	if n, last := overlapsIn(paths); n != pairs || last[0] != files-1 || last[files-1] != files-2 {
+		t.Errorf("同じパス %d 個 = %d 組・%d・%d", files, n, last[0], last[files-1])
+	}
+	_, errs := ParseTool("T-0001", toolSpec{files: overlapFiles(files, func(i int) string { return paths[i] })}.text())
+	const line = "T-0001: ファイルのパスが重なる: .claude/commands/x.md と .claude/commands/x.md"
+	if want := append(slices.Repeat([]string{line}, reasonItems), "T-0001: 上と同じ種類の理由がほか 1073767291 件"); !slices.Equal(errs, want) {
+		t.Errorf("同じパス %d 個の断り = %d 件 %q", files, len(errs), errs[max(0, len(errs)-2):])
+	}
+	var r reasons
+	for range reasonItems {
+		r.add("T-0001: ", "重なる")
+	}
+	r.more("T-0001: ", "重なる", 1<<31)
+	r.more("T-0001: ", "重なる", 1<<32)
+	if got := r.list(); got[len(got)-1] != "T-0001: 上と同じ種類の理由がほか 6442450944 件" {
+		t.Errorf("残りの数 = %q", got[len(got)-1])
 	}
 }
 
