@@ -842,8 +842,8 @@ func (d *lineDoc) keepCR() {
 	}
 }
 
-// ToolBodyProblems は、検査に落ちる文書も持てる改訂の候補でも本文に持たせない中身の理由: 秘密らしい文字列 (付け替えた文書は、最新の改訂
-// before より増えた分。送られた文書は before が nil で、全部) と、道具の本文に持たせないパス。秘密らしい文字列があれば理由はそれだけにする
+// ToolBodyProblems は、検査に落ちる文書も持てる改訂の候補でも本文に持たせない中身の理由: 秘密らしい文字列 (before があれば、
+// それより増えた分。無ければ全部) と、道具の本文に持たせないパス。秘密らしい文字列があれば理由はそれだけにする
 // (パスの理由は、パスを写す)。
 func ToolBodyProblems(id, text string, before *string) []string {
 	if problems, _ := secretProblems(id, text, before); len(problems) > 0 {

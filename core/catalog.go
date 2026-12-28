@@ -1507,29 +1507,39 @@ func hideSecret(s string) string {
 	return s
 }
 
-// foundSecret は文書の中の秘密らしい文字列 1 つ: 場所と、読んだ値 (行の字面に当たったものは空)。
-type foundSecret struct{ place, value string }
+// foundSecrets は文書の中の秘密らしい文字列: 場所 (出た順) と、場所ごとの、読んだ値 (行の字面に当たったものは空) の数。
+type foundSecrets struct {
+	places []string
+	counts map[string]map[string]int
+}
 
 // secretProblems は道具か構成の文書の秘密らしい文字列の断りと、断らない分の場所 (kept)。行の字面に当たるものは全部断る。読んだ値だけに
-// 当たるものは、変える前の文書 before (作るときと候補の文書は nil) より増えた分だけを断る: 前からある分まで断ると、その道具は状態も範囲も
-// 変えられず、候補も採れなくなる。
+// 当たるものは、変える前の文書 before (無ければ nil) より増えた分だけを断る: 前からある分まで断ると、その道具は状態も範囲も変えられず、
+// 候補も採れなくなる。
 func secretProblems(id, text string, before *string) (problems, kept []string) {
 	found := findSecrets(text)
-	if len(found) == 0 {
+	if len(found.places) == 0 {
 		return nil, nil
 	}
-	was, now := map[foundSecret]int{}, countOf(found)
+	var was foundSecrets
 	if before != nil {
-		was = countOf(findSecrets(*before))
+		was = findSecrets(*before)
 	}
 	var refused []string
-	for _, f := range found {
-		places := &kept
-		if f.value == "" || now[f] > was[f] {
-			places = &refused
+	for _, place := range found.places {
+		old, grown, same := was.counts[place], false, false
+		for value, n := range found.counts[place] {
+			if value == "" || n > old[value] {
+				grown = true
+			} else {
+				same = true
+			}
 		}
-		if !slices.Contains(*places, f.place) {
-			*places = append(*places, f.place)
+		if grown {
+			refused = append(refused, place)
+		}
+		if same {
+			kept = append(kept, place)
 		}
 	}
 	if len(refused) > 0 {
@@ -1538,28 +1548,44 @@ func secretProblems(id, text string, before *string) (problems, kept []string) {
 	return problems, kept
 }
 
-// findSecrets は文書の秘密らしい文字列を前から並べる。文書を読んだ値は字面と違う形になる (セルと見出しの値は行の頭に無く、登録の JSON は
+// findSecrets は文書の秘密らしい文字列を探す。文書を読んだ値は字面と違う形になる (セルと見出しの値は行の頭に無く、登録の JSON は
 // エスケープが解ける) ので、行の字面と読んだ値の両方を照らす。
-func findSecrets(text string) []foundSecret {
+func findSecrets(text string) foundSecrets {
 	lines := splitLineBreaks(text)
 	marks := computeFenceMarks(lines)
 	section := ""
-	var out []foundSecret
+	out := foundSecrets{counts: map[string]map[string]int{}}
+	// here は今の節の数。節の名前は長いことがあるので、行ごとに場所から引き直さない
+	var here map[string]int
 	for i, l := range lines {
 		values := []string{jsTrim(l)}
 		if marks[i] == FenceNone {
 			if isHeadingLine(l, 2, 2) {
-				section = jsTrim(strings.TrimLeft(l, "#"))
+				section, here = jsTrim(strings.TrimLeft(l, "#")), nil
 			}
 			values = append(values, lineValues(l, section == "登録")...)
 		}
+		var found []string
 		if secretInLine(l) {
-			out = append(out, foundSecret{place: secretPlace(section, l)})
+			found = append(found, "")
 		}
 		for _, v := range values {
 			if hasSecret(v) {
-				out = append(out, foundSecret{secretPlace(section, l), v})
+				found = append(found, v)
 			}
+		}
+		if len(found) == 0 {
+			continue
+		}
+		if here == nil || section == "" {
+			place := secretPlace(section, l)
+			if here = out.counts[place]; here == nil {
+				here = map[string]int{}
+				out.places, out.counts[place] = append(out.places, place), here
+			}
+		}
+		for _, v := range found {
+			here[v]++
 		}
 	}
 	return out

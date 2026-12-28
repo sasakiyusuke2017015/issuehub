@@ -246,15 +246,16 @@ func (w *proposalWriter) revisionBody(tool *modelRec, revision int) (string, err
 }
 
 // checkProposalBody は候補に持たせない文書を断る: 本文の入口の検査と、道具の本文にできない中身。ほかの誤りは検査の結果に出す。
-// latest は付け替えた先の改訂の本文 (送られた文書は nil): 付け替えは最新の文書に候補の部分を置くので、最新に前からある分は断らない。
-func checkProposalBody(name, tool, body string, latest *string) error {
+// before は、秘密らしい文字列の増えた分を比べる文書 (作るときは nil で、全部を断る)。付け替えは最新の文書に候補の部分を置くので最新の改訂、
+// 直すのは、前の付け替えで写った分を残せるように今の候補の文書。
+func checkProposalBody(name, tool, body string, before *string) error {
 	if err := checkText(name, body); err != nil {
 		return err
 	}
 	if err := checkBytes(len(body)); err != nil {
 		return err
 	}
-	if problems := core.ToolBodyProblems(tool, body, latest); len(problems) > 0 {
+	if problems := core.ToolBodyProblems(tool, body, before); len(problems) > 0 {
 		return proposalRefused(name+": 道具の本文にできない中身がある", problems)
 	}
 	return nil
@@ -400,7 +401,7 @@ func (w *proposalWriter) update(p *proposalRow, base, body string) error {
 		w.done = append(w.done, p.result(false))
 		return nil
 	}
-	if err := checkProposalBody(fmt.Sprintf("候補 %d", p.number), p.tool, body, nil); err != nil {
+	if err := checkProposalBody(fmt.Sprintf("候補 %d", p.number), p.tool, body, &p.body); err != nil {
 		return err
 	}
 	p.body, p.unresolved = body, false
