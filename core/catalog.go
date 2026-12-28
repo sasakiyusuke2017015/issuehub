@@ -1498,6 +1498,15 @@ func secretProblems(id, text string, before *string) (problems, kept []string) {
 	return problems, kept
 }
 
+// SecretProblem は、要求の欄 field で送られた字 text に秘密らしい文字列があるときの断り (無ければ空)。照らし方は道具の本文と同じで、比べる
+// 前の値は無い。欄の名前だけを言い、値は写さない。
+func SecretProblem(field, text string) string {
+	if len(findSecrets(text).places) == 0 {
+		return ""
+	}
+	return field + ": " + secretReason + "がある"
+}
+
 // findSecrets は文書の秘密らしい文字列を探す。文書を読んだ値は字面と違う形になる (セルと見出しの値は行の頭に無く、登録の JSON は
 // エスケープが解ける) ので、行の字面と読んだ値の両方を照らす。
 func findSecrets(text string) foundSecrets {

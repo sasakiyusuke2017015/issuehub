@@ -122,6 +122,9 @@ func (s *Store) CreateProposals(ctx context.Context, project string, meta WriteM
 		case !validText(p.Message):
 			return WriteResult{}, invalid("invalid", name+": message が UTF-8 でないか NUL を含む", nil)
 		}
+		if err := checkSentText(project, name+": message", p.Message); err != nil {
+			return WriteResult{}, err
+		}
 	}
 	return s.propose(ctx, project, writeOp{meta: meta, opID: in.OpID, baseGeneration: in.BaseGeneration}, func(w *proposalWriter) ([]Change, error) {
 		return nil, w.create(in.Proposals)

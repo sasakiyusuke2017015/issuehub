@@ -205,6 +205,8 @@ type writeOp struct {
 	base           *int64
 	baseGeneration string
 	message        string
+	// sent は、message が送られた字か (偽ならサーバが作った文)
+	sent bool
 	// targets は要求の時点で決まっている、変える記録 (操作の口の対象)。build が今の値を読む前に base の競合を見る
 	targets []string
 	// prepare は build の前に、書き込みのトランザクションの中で読むもの (操作の口の confirm が PR の状態の写しを読む)
@@ -231,7 +233,7 @@ var afterWriteTx func(project string)
 
 // Submit は変更のまとまりを書く。
 func (s *Store) Submit(ctx context.Context, project string, meta WriteMeta, in ChangesetInput) (WriteResult, error) {
-	return s.write(ctx, project, writeOp{meta: meta, opID: in.OpID, base: in.Base, baseGeneration: in.BaseGeneration, message: in.Message,
+	return s.write(ctx, project, writeOp{meta: meta, opID: in.OpID, base: in.Base, baseGeneration: in.BaseGeneration, message: in.Message, sent: true,
 		generic: in.Changes, build: func(*model) ([]Change, map[string]string, error) { return in.Changes, in.Images, nil }})
 }
 
@@ -269,6 +271,11 @@ func (s *Store) write(ctx context.Context, project string, op writeOp) (WriteRes
 	// message は版の記録 (changesets) にそのまま入る。DB に渡せない文字は予行でも保存でも同じ 422 にする
 	if !validText(op.message) {
 		return WriteResult{}, invalid("invalid", "message が UTF-8 でないか NUL を含む", nil)
+	}
+	if op.sent {
+		if err := checkSentText(project, "message", op.message); err != nil {
+			return WriteResult{}, err
+		}
 	}
 	if err := checkOpID(op.opID); err != nil {
 		return WriteResult{}, err
@@ -308,6 +315,19 @@ func (s *Store) write(ctx context.Context, project string, op writeOp) (WriteRes
 	}
 	s.keepModel(project, next)
 	return out, nil
+}
+
+// checkSentText は、版か候補のメッセージに写る送られた字 (欄 field の値) に、秘密らしい文字列があれば断る。メッセージは認証の無い読む口に出て、
+// 後から直せない。見るのは道具の棚のプロジェクトだけ (ほかのプロジェクトは本文も照らしていない)。操作の名前・記録の ID・slug から作る文は
+// 渡さない (無い記録の ID を先に 422 にしない)。送られたほかの字をメッセージに写す口を足したら、その字を照らす。
+func checkSentText(project, field, text string) error {
+	if project != core.CatalogProject {
+		return nil
+	}
+	if problem := core.SecretProblem(field, text); problem != "" {
+		return invalid("check_failed", problem, nil)
+	}
+	return nil
 }
 
 func checkOpID(id string) error {
