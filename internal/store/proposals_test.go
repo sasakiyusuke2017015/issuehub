@@ -43,7 +43,19 @@ func (c connExec) Exec(sql string, args ...any) { c.t.Helper(); mustExec(c.t, c.
 
 // oldTool は、そのまま DB に入れる道具の文書 (ID と作成日時の入った形)。
 func oldTool(d tdoc) string {
-	return strings.Replace(d.String(), "\n\n## 系譜", "\n| 作成日時 | 2026-12-01 09:00 JST |\n\n## 系譜", 1)
+	text := strings.Replace(d.String(), "\n\n## 系譜", "\n| 作成日時 | 2026-12-01 09:00 JST |\n\n## 系譜", 1)
+	if d.fence {
+		return fenceHeader(text)
+	}
+	return text
+}
+
+// fenceHeader は道具か構成の文書のヘッダ表をフェンスで囲む。
+func fenceHeader(text string) string {
+	const head = "| 項目 | 値 |\n"
+	at := strings.Index(text, head)
+	end := at + strings.Index(text[at:], "\n\n") + 1
+	return text[:at] + "~~~\n" + text[at:end] + "~~~\n" + text[end:]
 }
 
 // 0006 は、前からある道具・構成・版・token・結果の行をそのまま残し、空の tool_proposals を足す。前からある道具に候補が作れて採れる。

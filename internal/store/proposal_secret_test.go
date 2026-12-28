@@ -71,6 +71,8 @@ func secretSpots() map[string]secretSpot {
 		"登録の matcher": reg("| Stop | " + oldKey + ` | {"command":"z"} |` + "\n"),
 		"H1 の名前":      {place: "H1 の名前", bare: tdoc{name: "前の名前"}, old: ": 前の名前\n", new: ": " + oldKey + "\n", one: true},
 		"パック":         {place: "ヘッダ表", bare: tdoc{pack: "前のパック"}, old: "| パック | 前のパック |", new: "| パック | " + oldKey + " |", one: true},
+		"フェンスの中のパック":  {place: "ヘッダ表", bare: tdoc{pack: "前のパック", fence: true}, old: "| パック | 前のパック |", new: "| パック | " + oldKey + " |", one: true},
+		"系譜の相手の行 ID":  row("## 系譜", lineage, "| 派生元 | P-0001 / "+oldKey+" |  |\n"),
 	}
 }
 
@@ -323,6 +325,8 @@ func TestOldSecretsInKits(t *testing.T) {
 		"値のセル":   {"## 値", "| OLD | 前の値 |\n", "| OLD | " + oldKey + " |\n"},
 		"備考のセル":  {"## 道具", krow("T-0001", 1), strings.Replace(krow("T-0001", 1), "|  |", "| "+oldKey+" |", 1)},
 		"系譜の見出し": {"## 系譜", "## 値\n", "## 系譜\n\n### " + oldKey + "\n\n## 値\n"},
+		// 前と後のどちらもヘッダ表をフェンスで囲み、後の項目に値を足す
+		"フェンスの中の作成日時": {"ヘッダ表", "2026-12-01 09:00 JST |\n~~~\n", oldKey + " |\n~~~\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := proposalStore(t)
@@ -333,6 +337,9 @@ func TestOldSecretsInKits(t *testing.T) {
 				p.old("tool", id, tool(id), swap(t, tool(id), "一言。", "二言。"))
 			}
 			clean := swap(t, oldKit("K-0001", "issuehub", krow("T-0001", 1)), "|---|---|\n\n## 道具", "|---|---|\n| OLD | 前の値 |\n\n## 道具")
+			if spot.place == "ヘッダ表" {
+				clean = fenceHeader(clean)
+			}
 			p.old("kit", "K-0001", swap(t, clean, spot.old, spot.new))
 			op := func(op string, in OpInput) (WriteResult, error) {
 				in.BaseGeneration = p.gen
@@ -411,5 +418,78 @@ func TestRebaseSecretGrown(t *testing.T) {
 	}
 	if got := bodyOf(t, p.s, "T-0002"); got != swap(t, clean, "一言。", "二言。") {
 		t.Errorf("採った道具:\n%s", got)
+	}
+}
+
+// フェンスの中のヘッダ表に入れる秘密らしい文字列は、候補・道具・構成のどの書き込みでも断り、何も書かない。候補の文書に残っている値は、道具から
+// 消した後に候補を直しても採れず、道具に戻らない。
+func TestSecretsInFencedHeaders(t *testing.T) {
+	p := proposalStore(t)
+	const refused = ": " + secretGrown + "ヘッダ表"
+	doc := func(id, name, pack, desc string) string {
+		d := tdoc{id: id, name: name, pack: pack, fence: true, files: []core.ToolFile{{Path: ".claude/commands/" + id + ".md", Body: "A\n"}}}
+		return swap(t, oldTool(d), "一言。", desc)
+	}
+	refuse := func(what, id string, f func() (WriteResult, error)) {
+		t.Helper()
+		e := p.refused(what, 422, "check_failed", f)
+		noSecret(t, what, e)
+		if lines, ok := e.Details.([]string); !ok || !slices.Equal(lines, []string{id + refused}) {
+			t.Errorf("%s = %q", what, e.Details)
+		}
+	}
+	stored := func(n int, body string) {
+		t.Helper()
+		if _, err := p.s.Pool.Exec(ctx, "UPDATE tool_proposals SET body = $2 WHERE number = $1", n, body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const id = "T-0001"
+	first, bad := doc(id, "x", "ordinary", "original"), doc(id, "x", oldKey, "original")
+	p.old("tool", id, first, doc(id, "x", oldKey, "original"), doc(id, "x", "ordinary", "advanced"))
+	one := 1
+	refuse("候補を作る", id, func() (WriteResult, error) {
+		return p.send(p.who, ProposalInput{Tool: id, Revision: &one, Body: &bad})
+	})
+	n := p.propose(id, 1, doc(id, "edited", "ordinary", "original"))
+	version := p.get(n).Version
+	refuse("候補を直す", id, func() (WriteResult, error) { return p.op(p.who, n, "proposal-update", version, bad) })
+	refuse("道具の全文の更新", id, func() (WriteResult, error) {
+		base, gen := readBase(t, p.s)
+		return update(p.s, p.human, id, doc(id, "x", oldKey, "advanced"), base, gen)
+	})
+
+	// 検査より前に入った候補: 値の残る文書は直せるが、付け替えも採るのも断る
+	stored(n, bad)
+	noSecret(t, "値の残る候補を直した応答", p.ok(n, "proposal-update", doc(id, "edited", oldKey, "original")))
+	noSecret(t, "値の残る候補の検査の結果", p.get(n).Check)
+	detail := p.get(n).Check.Refusals
+	if !slices.Equal(detail, []string{id + refused}) {
+		t.Errorf("値の残る候補の検査の結果 = %q", detail)
+	}
+	version = p.get(n).Version
+	refuse("値の残る候補を付け替える", id, func() (WriteResult, error) { return p.op(p.who, n, "proposal-rebase", version) })
+	refuse("値の残る候補を採る", id, func() (WriteResult, error) { return p.op(p.human, n, "proposal-accept", version) })
+	p.ok(n, "proposal-update", doc(id, "edited", "ordinary", "original"))
+	p.ok(n, "proposal-accept")
+	if got := bodyOf(t, p.s, id); got != doc(id, "edited", "ordinary", "advanced") {
+		t.Errorf("採った道具:\n%s", got)
+	}
+
+	kit := func(id, target string) string {
+		return swap(t, fenceHeader(oldKit(id, "ordinary")), "| 入れ先 | ordinary |", "| 入れ先 | "+target+" |")
+	}
+	p.old("kit", "K-0001", kit("K-0001", "ordinary"))
+	refuse("構成の全文の更新", "K-0001", func() (WriteResult, error) {
+		base, gen := readBase(t, p.s)
+		return update(p.s, p.human, "K-0001", kit("K-0001", oldKey), base, gen)
+	})
+	for _, c := range []struct{ kind, id, text string }{
+		{"tool", "T-0002", doc("{{id}}", "y", oldKey, "original")},
+		{"kit", "K-0002", kit("{{id}}", oldKey)},
+	} {
+		refuse(c.kind+" を作る", c.id, func() (WriteResult, error) {
+			return p.s.Submit(ctx, core.CatalogProject, meta(p.human), ChangesetInput{Changes: []Change{{Op: "create", Kind: c.kind, Key: "k", Body: &c.text}}})
+		})
 	}
 }

@@ -154,6 +154,11 @@ func lineageSectionOf(lines []string) *lineageSection {
 	return &lineageSection{start, end, first, last, headOK, stray, headings}
 }
 
+// inTable は i 行目が値として読む系譜の行か (節が無い nil なら false)。
+func (s *lineageSection) inTable(i int) bool {
+	return s != nil && s.tableStart >= 0 && s.tableStart+2 <= i && i < s.tableEnd
+}
+
 func lineageRowOf(cells []string, line int) LineageRow {
 	rel, target, note := cellAt(cells, 0), cellAt(cells, 1), cellAt(cells, 2)
 	r := LineageRow{Rel: rel, Target: target, Note: note, Line: line,

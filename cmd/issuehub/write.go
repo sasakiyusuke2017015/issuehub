@@ -247,6 +247,8 @@ func (w proposalWant) check(raw json.RawMessage) (store.ProposalResult, error) {
 		return got, fmt.Errorf("元の改訂 (%d) が要求と合わない", got.BaseRevision)
 	case got.State != w.state:
 		return got, fmt.Errorf("状態 (%s) が %s でない", got.State, w.state)
+	case w.number > 0 && got.Existing:
+		return got, fmt.Errorf("候補 1 つへの操作なのに、既にある候補を返した印 (existing) がある")
 	case got.Version != w.version && !(w.advances && got.Version == w.version+1) && !(w.number == 0 && got.Existing && got.Version > 1):
 		return got, fmt.Errorf("候補の版 (%d) が要求と合わない", got.Version)
 	}
@@ -335,8 +337,8 @@ func expectedResult(endpoint string, in any) (resultWant, error) {
 
 // checkResult は成功の応答の本文を WriteResult として読み、公開している形 (必須の欄・版は 1 以上・世代がある) と
 // 状態 (入れたら 201・dryRun なら 200)・要求の dryRun・作った記録の key と ID の形・records に対象と作った記録があること・
-// 要求の baseGeneration・proposals の件数と 1 件ずつの中身・採った候補の道具の改訂が、この要求の結果に合うかを確かめる。合わなければ、代理や別の口の応答か、
-// 送り直しの間に入った別の要求の応答を受けたかもしれず、入ったかが分からない。
+// 要求の baseGeneration・proposals の件数と 1 件ずつの中身・採った候補の道具の records と改訂が、この要求の結果に合うかを確かめる。
+// 合わなければ、代理や別の口の応答か、送り直しの間に入った別の要求の応答を受けたかもしれず、入ったかが分からない。
 func checkResult(status int, raw []byte, want resultWant) (store.WriteResult, error) {
 	var res store.WriteResult
 	var wire struct {
@@ -381,18 +383,25 @@ func checkResult(status int, raw []byte, want resultWant) (store.WriteResult, er
 	case len(want.proposals) > 0 && len(wire.Proposals) != len(want.proposals):
 		return res, fmt.Errorf("書き込みの応答の proposals の件数 (%d) が要求 (%d) と違う", len(wire.Proposals), len(want.proposals))
 	}
+	need := slices.Clone(want.records)
 	for i, w := range want.proposals {
 		p, err := w.check(wire.Proposals[i])
 		if err != nil {
 			return res, fmt.Errorf("書き込みの応答の proposals の %d 件目: %v", i+1, err)
 		}
-		// 改訂を足さずに採ったときも、revisions に道具の今の改訂が入る
-		if w.state == "accepted" && res.Revisions[p.Tool] < 1 {
-			return res, fmt.Errorf("書き込みの応答の revisions に、採った候補の道具 %s の改訂が無い", p.Tool)
+		if w.state == "accepted" {
+			// 道具を変えた採り方は records に道具が入り、改訂は元の改訂より進む。改訂を足さない採り方は records が空で、道具の今の改訂
+			// (元の改訂以上) が入る
+			least := p.BaseRevision
+			if len(res.Records) > 0 {
+				need, least = append(need, p.Tool), least+1
+			}
+			if got := res.Revisions[p.Tool]; got < least {
+				return res, fmt.Errorf("書き込みの応答の revisions の、採った候補の道具 %s の改訂 (%d) が %d より前", p.Tool, got, least)
+			}
 		}
 		res.Proposals = append(res.Proposals, p)
 	}
-	need := slices.Clone(want.records)
 	for k, kind := range want.created {
 		id, ok := res.Created[k]
 		if !ok || !store.IsCreatedID(kind, id) {

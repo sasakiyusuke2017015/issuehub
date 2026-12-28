@@ -496,9 +496,8 @@ func (p *Proposal) notCarried() []string {
 // headerCells はヘッダ表の項目ごとの行のセル (`パック` の値を除く)。空のキーは、表の全部の行を並びのまま。
 func (d *partsDoc) headerCells() map[string]string {
 	out := map[string]string{}
-	first, last, _ := headerBounds(d.lines)
 	all := []string{}
-	for i := first; first >= 0 && i <= last; i++ {
+	for i := d.headFirst; d.headFirst >= 0 && i <= d.headLast; i++ {
 		cells := splitTableRow(d.lines[i])
 		key, isItem := d.headRows[i]
 		if key == partPack && len(cells) > 1 {
@@ -516,14 +515,13 @@ func (d *partsDoc) headerCells() map[string]string {
 
 // outside は節の外の、H1 とヘッダ表と空行を除いた行。
 func (d *partsDoc) outside() []string {
-	first, last, _ := headerBounds(d.lines)
 	end := len(d.lines)
 	if len(d.sections) > 0 {
 		end = d.sections[0].start - 1
 	}
 	out := []string{}
 	for i, l := range d.lines[:end] {
-		if jsTrim(l) == "" || d.titleOK && i == d.titleAt || first >= 0 && first <= i && i <= last {
+		if jsTrim(l) == "" || d.titleOK && i == d.titleAt || d.inHeader(i) {
 			continue
 		}
 		out = append(out, l)

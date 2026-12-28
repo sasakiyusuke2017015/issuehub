@@ -143,10 +143,30 @@ type catalogSection struct {
 	start, end int // 見出しの次の行から、次の `## ` 見出しの前まで
 }
 
+// docLines は道具と構成の文書の行と、値を読む行の範囲。文書を読む readCatalogDoc と、秘密らしい文字列を照らす findSecrets の両方が、ここで
+// 決めた範囲を使う (別々に決めると、値として読むのに照らさない行ができる)。
+type docLines struct {
+	lines []string
+	ends  []string // 行ごとの改行 (最後の行は空)
+	marks []FenceMark
+	// headFirst・headLast はヘッダ表の最初と最後の行 (無ければ -1)
+	headFirst, headLast int
+}
+
+func readDocLines(text string) docLines {
+	split := newLineDoc(strings.TrimPrefix(text, "\xef\xbb\xbf"))
+	d := docLines{lines: split.lines, ends: split.ends, marks: computeFenceMarks(split.lines)}
+	d.headFirst, d.headLast, _ = headerBounds(d.lines)
+	return d
+}
+
+func (d *docLines) inHeader(i int) bool { return d.headFirst <= i && i <= d.headLast }
+
+// hasValues は i 行目の見出しか表のセルを値として読むか。ヘッダ表の範囲はフェンスを見ずに決まるので、フェンスの中のヘッダ表も読む。
+func (d *docLines) hasValues(i int) bool { return d.marks[i] == FenceNone || d.inHeader(i) }
+
 type catalogDoc struct {
-	lines    []string
-	ends     []string // 行ごとの改行 (最後の行は空)
-	marks    []FenceMark
+	docLines
 	title    string
 	titleOK  bool
 	titleAt  int // H1 の行の添字 (titleOK のとき)
@@ -160,10 +180,8 @@ func (d *catalogDoc) bad(format string, a ...any) { d.errs.add("", format, a...)
 
 // readCatalogDoc は H1・ヘッダ表・`## ` の節を読む (フェンスの中の見出しは数えない)。
 func readCatalogDoc(id, text string, header, sections []string) *catalogDoc {
-	text = strings.TrimPrefix(text, "\xef\xbb\xbf")
-	split := newLineDoc(text)
-	lines := split.lines
-	d := &catalogDoc{lines: lines, ends: split.ends, marks: computeFenceMarks(lines), header: map[string]string{}, headRows: map[int]string{}}
+	d := &catalogDoc{docLines: readDocLines(text), header: map[string]string{}, headRows: map[int]string{}}
+	lines := d.lines
 	for i, l := range lines {
 		if d.marks[i] != FenceNone {
 			continue
@@ -183,12 +201,12 @@ func readCatalogDoc(id, text string, header, sections []string) *catalogDoc {
 	if !d.titleOK {
 		d.bad("H1 は `# %s: <名前>` (作るときは `# {{id}}: <名前>`)", id)
 	}
-	first, last, _ := headerBounds(lines)
-	if first < 0 {
+	hasHeader := d.headFirst >= 0
+	if !hasHeader {
 		d.bad("ヘッダ表が無い")
 	}
-	for i := first; first >= 0 && i <= last; i++ {
-		if i == first || isSeparatorRow(lines[i]) {
+	for i := d.headFirst; hasHeader && i <= d.headLast; i++ {
+		if i == d.headFirst || isSeparatorRow(lines[i]) {
 			continue
 		}
 		cells := splitTableRow(lines[i])
@@ -203,7 +221,7 @@ func readCatalogDoc(id, text string, header, sections []string) *catalogDoc {
 		d.headRows[i] = key
 	}
 	for _, key := range header {
-		if _, ok := d.header[key]; !ok && first >= 0 {
+		if _, ok := d.header[key]; !ok && hasHeader {
 			d.bad("ヘッダ表に %s が無い", key)
 		}
 	}
@@ -1501,7 +1519,9 @@ func secretInLine(l string) bool {
 // hideSecret は理由と検査の結果に出す値。前の改訂や変えない文書の値と、前からある分は断っていないので、出す所で見る。表の行と見出しを
 // そのまま出すことがあるので、行を読んだ値も見る。
 func hideSecret(s string) string {
-	if hasSecret(s) || slices.ContainsFunc(lineValues(s, true), hasSecret) || slices.ContainsFunc(jsonStrings(s), hasSecret) {
+	read := lineValues(s, true)
+	if hasSecret(s) || slices.ContainsFunc(read, hasSecret) || slices.ContainsFunc(jsonStrings(s), hasSecret) ||
+		slices.ContainsFunc(cutValues(append(read, s)), hasSecret) {
 		return hiddenSecret
 	}
 	return s
@@ -1551,19 +1571,23 @@ func secretProblems(id, text string, before *string) (problems, kept []string) {
 // findSecrets は文書の秘密らしい文字列を探す。文書を読んだ値は字面と違う形になる (セルと見出しの値は行の頭に無く、登録の JSON は
 // エスケープが解ける) ので、行の字面と読んだ値の両方を照らす。
 func findSecrets(text string) foundSecrets {
-	lines := splitLineBreaks(text)
-	marks := computeFenceMarks(lines)
+	d := readDocLines(text)
+	lineage := lineageSectionOf(d.lines)
 	section := ""
 	out := foundSecrets{counts: map[string]map[string]int{}}
 	// here は今の節の数。節の名前は長いことがあるので、行ごとに場所から引き直さない
 	var here map[string]int
-	for i, l := range lines {
+	for i, l := range d.lines {
 		values := []string{jsTrim(l)}
-		if marks[i] == FenceNone {
+		if d.hasValues(i) {
 			if isHeadingLine(l, 2, 2) {
 				section, here = jsTrim(strings.TrimLeft(l, "#")), nil
 			}
-			values = append(values, lineValues(l, section == "登録")...)
+			read := lineValues(l, section == "登録")
+			if d.inHeader(i) || lineage.inTable(i) {
+				read = append(read, cutValues(read)...)
+			}
+			values = append(values, read...)
 		}
 		var found []string
 		if secretInLine(l) {
@@ -1604,7 +1628,7 @@ func secretPlace(section, l string) string {
 	return "節の外の文"
 }
 
-// lineValues はフェンスの外の行を読んだ値: 見出しの値 (H1 は ID の後ろの名前も) か、表のセル (withJSON なら、セルの JSON の中の文字列も)。
+// lineValues は値として読む行の値: 見出しの値 (H1 は ID の後ろの名前も) か、表のセル (withJSON なら、セルの JSON の中の文字列も)。
 func lineValues(l string, withJSON bool) []string {
 	switch {
 	case startsWithPipe(l):
@@ -1623,6 +1647,24 @@ func lineValues(l string, withJSON bool) []string {
 		return []string{value}
 	}
 	return nil
+}
+
+// cutValues は、読む側が値の途中から切り出す値: `範囲` の `プロジェクト限定:` の後ろの名前と、系譜の相手の行 ID。token の形は値のどこに
+// あっても切り出す前の値で見つかるので、値の頭でだけ見る鍵の形があるときだけ切り出す。
+func cutValues(values []string) []string {
+	var out []string
+	for _, v := range values {
+		if !strings.Contains(v, "-----BEGIN") {
+			continue
+		}
+		if name, ok := limitedOf(v); ok {
+			out = append(out, name)
+		}
+		if r := lineageRowOf([]string{"", v}, 0); r.hasRow() {
+			out = append(out, *r.Row)
+		}
+	}
+	return out
 }
 
 // ToolState は道具の文書の `状態` (読めなければ空)。

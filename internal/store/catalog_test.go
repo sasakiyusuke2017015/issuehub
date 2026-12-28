@@ -35,6 +35,8 @@ func humanOf(t *testing.T, s *Store, project string) Principal {
 type tdoc struct {
 	id, name, state, scope, pack, typ, vars, deps, reg string
 	files                                              []core.ToolFile
+	// fence は、oldTool が文書のヘッダ表をフェンスで囲むか
+	fence bool
 }
 
 func (d tdoc) String() string {

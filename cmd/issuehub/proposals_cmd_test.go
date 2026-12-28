@@ -11,6 +11,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -436,6 +437,39 @@ func TestUnreadRowsCommands(t *testing.T) {
 // 前からある秘密らしい文字列 (セルの頭の鍵の形) のある道具と構成のコマンドは、値を標準エラーにもサーバのログにも出さずに通る。道具と候補の
 // 本文を標準出力に出すのは、読むコマンドだけ。
 func TestOldSecretCommands(t *testing.T) {
+	key := "-----BEGIN " + "OLD KEY-----"
+	swap := func(old, new string) func(t *testing.T, text string) string {
+		return func(t *testing.T, text string) string {
+			t.Helper()
+			if strings.Count(text, old) != 1 {
+				t.Fatalf("%q が 1 つでない:\n%s", old, text)
+			}
+			return strings.Replace(text, old, new, 1)
+		}
+	}
+	// fenced はヘッダ表をフェンスで囲み、項目 name の値を鍵の形にする
+	fenced := func(name string) func(t *testing.T, text string) string {
+		return func(t *testing.T, text string) string {
+			t.Helper()
+			head, rest, found := strings.Cut(text, "| 項目 | 値 |\n")
+			table, rest, closed := strings.Cut(rest, "\n\n")
+			row := regexp.MustCompile(`(?m)^\| ` + name + ` \| .* \|$`)
+			if !found || !closed || !row.MatchString(table) {
+				t.Fatalf("ヘッダ表の %s が無い:\n%s", name, text)
+			}
+			return head + "~~~\n| 項目 | 値 |\n" + row.ReplaceAllString(table, "| "+name+" | "+key+" |") + "\n~~~\n\n" + rest
+		}
+	}
+	t.Run("節の値", func(t *testing.T) {
+		oldSecretCommands(t, "## 説明", swap("一言。\n", "一言。\n\n### "+key+"\n"), "## 値", swap("| OLD | x |", "| OLD | "+key+" |"))
+	})
+	t.Run("フェンスの中のヘッダ表", func(t *testing.T) {
+		oldSecretCommands(t, "ヘッダ表", fenced("パック"), "ヘッダ表", fenced("作成日時"))
+	})
+}
+
+// oldSecretCommands は、道具と構成の今の改訂の本文を tool・kit で替えて値を入れてから、コマンドを流す。toolPlace・kitPlace は値のある場所。
+func oldSecretCommands(t *testing.T, toolPlace string, tool func(t *testing.T, text string) string, kitPlace string, kit func(t *testing.T, text string) string) {
 	c, _, vars := newProposalClient(t)
 	st, err := store.Open(t.Context(), vars["ISSUEHUB_DATABASE_URL"])
 	if err != nil {
@@ -447,10 +481,10 @@ func TestOldSecretCommands(t *testing.T) {
 	t.Cleanup(srv.Close)
 	mustRun(t, c.plain, "kits", "value", "K-0001", "OLD", "x")
 	c.plain["ISSUEHUB_URL"] = srv.URL
-	key, token := "-----BEGIN "+"OLD KEY-----", "ih_"+strings.Repeat("o", 43)
-	for id, swap := range map[string][2]string{"T-0001": {"一言。\n", "一言。\n\n### " + key + "\n"}, "K-0001": {"| OLD | x |", "| OLD | " + key + " |"}} {
-		tag, err := st.Pool.Exec(t.Context(), `UPDATE record_revisions v SET body = replace(v.body, $2, $3) FROM records r
-			WHERE r.project = 'tools' AND r.id = $1 AND v.project = r.project AND v.record_id = r.id AND v.revision = r.current_revision AND strpos(v.body, $2) > 0`, id, swap[0], swap[1])
+	token := "ih_" + strings.Repeat("o", 43)
+	for id, text := range map[string]string{"T-0001": tool(t, c.body), "K-0001": kit(t, mustRun(t, c.plain, "kits", "get", "K-0001").stdout)} {
+		tag, err := st.Pool.Exec(t.Context(), `UPDATE record_revisions v SET body = $2 FROM records r
+			WHERE r.project = 'tools' AND r.id = $1 AND v.project = r.project AND v.record_id = r.id AND v.revision = r.current_revision`, id, text)
 		if err != nil || tag.RowsAffected() != 1 {
 			t.Fatalf("%s に入れる: %v %v", id, tag, err)
 		}
@@ -480,14 +514,14 @@ func TestOldSecretCommands(t *testing.T) {
 			t.Errorf("%v = %+v", args, r)
 		}
 	}
-	pass(c.plain, "K-0001", "## 値", "kits", "value", "K-0001", "NEXT", "x")
+	pass(c.plain, "K-0001", kitPlace, "kits", "value", "K-0001", "NEXT", "x")
 	refuse("## 値", "kits", "value", "K-0001", "NEXT", token)
-	pass(c.mgr, "T-0001", "## 説明", c.as(join([]string{"tools", "scope", "T-0001", "共通"}, c.base("1")...)...)...)
-	pass(c.mgr, "T-0001", "## 説明", c.as(join([]string{"tools", "state", "T-0001", "採用"}, c.base("2")...)...)...)
+	pass(c.mgr, "T-0001", toolPlace, c.as(join([]string{"tools", "scope", "T-0001", "共通"}, c.base("1")...)...)...)
+	pass(c.mgr, "T-0001", toolPlace, c.as(join([]string{"tools", "state", "T-0001", "採用"}, c.base("2")...)...)...)
 
 	clean := c.body
 	c.body = mustRun(t, c.plain, "tools", "get", "T-0001").stdout
-	refuse("## 説明", join([]string{"tools", "propose", "T-0001", "--from", c.file("二言。")}, c.base("3")...)...)
+	refuse(toolPlace, join([]string{"tools", "propose", "T-0001", "--from", c.file("二言。")}, c.base("3")...)...)
 	c.body = clean
 	pass(c.plain, "", "", join([]string{"tools", "propose", "T-0001", "--from", c.file("二言。")}, c.base("3")...)...)
 	pass(c.mgr, "", "", c.as(join([]string{"tools", "accept", "1"}, c.read("1")...)...)...)
@@ -581,6 +615,16 @@ func TestProposalResponseChecks(t *testing.T) {
 		{"採る (別の道具の改訂)", "/proposals/4/ops/proposal-accept", op, 201, "false", `,"revisions":{"T-0002":4}` + proposal(item("state", accepted)), false},
 		{"採る (改訂 0)", "/proposals/4/ops/proposal-accept", op, 201, "false", `,"revisions":{"T-0001":0}` + proposal(item("state", accepted)), false},
 		{"採る dryRun (revisions が無い)", "/proposals/4/ops/proposal-accept?dryRun=1", op, 200, "true", proposal(item("state", accepted)), false},
+		{"採る (道具を変えた)", "/proposals/4/ops/proposal-accept", op, 201, "false", `,"records":["T-0001"]` + revised + proposal(item("state", accepted)), true},
+		{"採る (改訂を足さず、元の改訂のまま)", "/proposals/4/ops/proposal-accept", op, 201, "false", `,"revisions":{"T-0001":3}` + proposal(item("state", accepted)), true},
+		{"採る (元の改訂より前の改訂)", "/proposals/4/ops/proposal-accept", op, 201, "false", `,"revisions":{"T-0001":2}` + proposal(item("state", accepted)), false},
+		{"採る dryRun (元の改訂より前の改訂)", "/proposals/4/ops/proposal-accept?dryRun=1", op, 200, "true", `,"revisions":{"T-0001":2}` + proposal(item("state", accepted)), false},
+		{"採る (道具を変えたのに元の改訂のまま)", "/proposals/4/ops/proposal-accept", op, 201, "false", `,"records":["T-0001"],"revisions":{"T-0001":3}` + proposal(item("state", accepted)), false},
+		{"採る (変えた記録に道具が無い)", "/proposals/4/ops/proposal-accept", op, 201, "false", `,"records":["K-0001"]` + revised + proposal(item("state", accepted)), false},
+		{"採る (既にある候補)", "/proposals/4/ops/proposal-accept", op, 201, "false", revised + proposal(item("state", accepted, "existing", "true")), false},
+		{"断る (既にある候補)", "/proposals/4/ops/proposal-reject", op, 201, "false", proposal(item("state", rejected, "existing", "true")), false},
+		{"直す (既にある候補)", "/proposals/4/ops/proposal-update", op, 201, "false", proposal(item("version", "3", "existing", "true")), false},
+		{"付け替える (既にある候補)", "/proposals/4/ops/proposal-rebase", op, 201, "false", proposal(item("existing", "true")), false},
 		{"断る", "/proposals/4/ops/proposal-reject", op, 201, "false", proposal(item("state", rejected)), true},
 		{"断る (採った応答)", "/proposals/4/ops/proposal-reject", op, 201, "false", proposal(item("state", accepted)), false},
 		{"断る (次の版)", "/proposals/4/ops/proposal-reject", op, 201, "false", proposal(item("state", rejected, "version", "3")), false},
@@ -609,7 +653,11 @@ func TestProposalResponseChecks(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			calls++
 			w.WriteHeader(c.status)
-			io.WriteString(w, `{"version":3,"generation":"`+g+`","records":[],"created":{},"dryRun":`+c.dry+c.tail+`}`)
+			records := `,"records":[]`
+			if strings.Contains(c.tail, `"records":`) {
+				records = ""
+			}
+			io.WriteString(w, `{"version":3,"generation":"`+g+`","created":{},"dryRun":`+c.dry+records+c.tail+`}`)
 		}))
 		e := env{io.Discard, io.Discard, func(k string) string { return map[string]string{"ISSUEHUB_TOKEN": "ih_test"}[k] }}
 		res, err := postJSON(e, srv.URL+"/api/v1/projects/tools"+c.path, c.in)
@@ -620,5 +668,95 @@ func TestProposalResponseChecks(t *testing.T) {
 		if !c.ok && (err == nil || calls != 3 || !strings.Contains(err.Error(), "入っているかもしれない")) {
 			t.Errorf("%s: %v (%d 回送った)", c.name, err, calls)
 		}
+	}
+}
+
+// 候補の操作の本物の結果は、応答の照らしに落ちない: 初めの結果・予行・同じ opId の送り直しのどれでも、道具を変える採り方・改訂を足さない採り方・
+// 何も変えない付け替えと直しでも。
+func TestProposalResponsesOfRealWrites(t *testing.T) {
+	c, _, vars := newProposalClient(t)
+	st, err := store.Open(t.Context(), vars["ISSUEHUB_DATABASE_URL"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	who, err := st.ManagerPrincipal(t.Context(), core.CatalogProject, store.User{Forge: "github", ID: 42, Login: "Someone"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// real は 1 つの要求を、予行・本番・送り直しの順に流し、3 つの結果を応答の形にして照らす
+	real := func(name, path string, in any, write func(m store.WriteMeta, opID string) (store.WriteResult, error)) store.WriteResult {
+		t.Helper()
+		opID, err := newUUID()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var last store.WriteResult
+		for i, how := range []string{"予行", "本番", "送り直し"} {
+			endpoint, status := "http://x/api/v1/projects/tools"+path, 201
+			if i == 0 {
+				endpoint, status = endpoint+"?dryRun=1", 200
+			}
+			res, err := write(store.WriteMeta{Who: who, Channel: "api", Fingerprint: strings.Repeat("0", 64), DryRun: i == 0}, opID)
+			if err != nil {
+				t.Fatalf("%s (%s): %v", name, how, err)
+			}
+			raw, err := json.Marshal(res)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, err := expectedResult(endpoint, in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := checkResult(status, raw, want); err != nil {
+				t.Errorf("%s (%s): 正しい応答を断る: %v\n%s", name, how, err, raw)
+			}
+			last = res
+		}
+		return last
+	}
+	body := func(word string) *string {
+		text := strings.Replace(c.body, "一言。", word, 1)
+		return &text
+	}
+	propose := func(name, word string, revision int) int {
+		t.Helper()
+		in := store.ProposalsInput{BaseGeneration: c.gen, Proposals: []store.ProposalInput{{Tool: "T-0001", Revision: &revision, Body: body(word)}}}
+		return real(name, "/proposals", in, func(m store.WriteMeta, opID string) (store.WriteResult, error) {
+			in.OpID = opID
+			return st.CreateProposals(t.Context(), core.CatalogProject, m, in)
+		}).Proposals[0].Number
+	}
+	op := func(name, op string, number, version int, word string) store.WriteResult {
+		t.Helper()
+		in := store.ProposalOpInput{BaseGeneration: c.gen, Version: &version}
+		if word != "" {
+			in.Body = body(word)
+		}
+		return real(name, fmt.Sprintf("/proposals/%d/ops/%s", number, op), in, func(m store.WriteMeta, opID string) (store.WriteResult, error) {
+			in.OpID = opID
+			return st.ProposalOp(t.Context(), core.CatalogProject, number, op, m, in)
+		})
+	}
+	first := propose("作る", "二言。", 1)
+	if again := propose("既にある候補を作る", "二言。", 1); again != first {
+		t.Fatalf("同じ文書の候補 = %d, want %d", again, first)
+	}
+	same, dropped := propose("最新と同じ候補を作る", "一言。", 1), propose("断る候補を作る", "三言。", 1)
+	op("何も変えない直し", "proposal-update", first, 1, "二言。")
+	op("直す", "proposal-update", first, 1, "四言。")
+	op("何も変えない付け替え", "proposal-rebase", first, 2, "")
+	if res := op("道具を変える採り方", "proposal-accept", first, 2, ""); res.Revisions["T-0001"] != 2 {
+		t.Errorf("採った結果 = %+v", res)
+	}
+	if res := op("改訂を足さない採り方", "proposal-accept", same, 1, ""); res.Revisions["T-0001"] != 2 || len(res.Records) != 0 {
+		t.Errorf("改訂を足さない結果 = %+v", res)
+	}
+	op("食い違う付け替え", "proposal-rebase", dropped, 1, "")
+	op("断る", "proposal-reject", dropped, 2, "")
+	latest := propose("元の改訂が最新の候補を作る", "四言。", 2)
+	if res := op("元の改訂のまま採る", "proposal-accept", latest, 1, ""); res.Revisions["T-0001"] != 2 || len(res.Records) != 0 {
+		t.Errorf("元の改訂のままの結果 = %+v", res)
 	}
 }

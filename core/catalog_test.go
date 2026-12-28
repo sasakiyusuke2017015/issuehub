@@ -14,9 +14,11 @@ import (
 // toolDoc は道具の文書。files は `## ファイル` の中身 (RenderToolFile で書いたもの)。
 type toolSpec struct {
 	id, name, typ, pack, state, scope string
-	vars, deps, reg                   string
+	links, vars, deps, reg            string
 	files                             []ToolFile
 	extra                             string
+	// fence はヘッダ表の前後に置くフェンスの行 (空なら囲まない)
+	fence string
 }
 
 func (s toolSpec) text() string {
@@ -43,7 +45,7 @@ func (s toolSpec) text() string {
 	var b strings.Builder
 	b.WriteString("# " + id + ": " + name + "\n\n| 項目 | 値 |\n|---|---|\n")
 	b.WriteString("| 種類 | " + typ + " |\n| パック | " + s.pack + " |\n| 状態 | " + state + " |\n| 範囲 | " + scope + " |\n| 作成日時 | 2026-12-23 10:00 JST |\n\n")
-	b.WriteString("## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n\n## 説明\n\n一言。\n\n")
+	b.WriteString("## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n" + s.links + "\n## 説明\n\n一言。\n\n")
 	b.WriteString("## 変数\n\n| 名前 | 意味 | 例 |\n|---|---|---|\n" + s.vars + "\n")
 	b.WriteString("## 依存\n\n| 種類 | 相手 | 備考 |\n|---|---|---|\n" + s.deps + "\n")
 	if s.reg != "" {
@@ -58,7 +60,17 @@ func (s toolSpec) text() string {
 	for _, f := range files {
 		b.WriteString(mustRender(f) + "\n")
 	}
-	return b.String()
+	return fenceHeader(b.String(), s.fence)
+}
+
+// fenceHeader は道具か構成の文書のヘッダ表を、fence の行 (空なら囲まない) で囲む。
+func fenceHeader(text, fence string) string {
+	if fence == "" {
+		return text
+	}
+	at := strings.Index(text, "| 項目 | 値 |\n")
+	end := at + strings.Index(text[at:], "\n\n") + 1
+	return text[:at] + fence + "\n" + text[at:end] + fence + "\n" + text[end:]
 }
 
 func mustRender(f ToolFile) string {
@@ -723,6 +735,17 @@ func TestCatalogSecretsInReadValues(t *testing.T) {
 		"節の名前":          {toolSpec{extra: "## " + key + "\n\n"}, "## (秘密らしい文字列があるので出さない)"},
 		"空白とみなす字の後の行":   {toolSpec{extra: "\u00a0\u3000\ufeff" + key + "\n\n"}, "## 依存"},
 		"字下げした見出しでない見出しの行": {toolSpec{extra: "### " + key + "\n\n"}, "## 依存"},
+		"範囲の後ろの名前":         {toolSpec{scope: "プロジェクト限定: " + key}, "ヘッダ表"},
+		"系譜の相手の行 ID":       {toolSpec{links: "| 派生元 | P-0001 / " + key + " |  |\n"}, "## 系譜"},
+	}
+	for _, fence := range []string{"~~~", "```"} {
+		for name, spec := range map[string]toolSpec{"種類": {typ: key}, "パック": {pack: key}, "状態": {state: key}, "範囲": {scope: key}, "範囲の後ろの名前": {scope: "プロジェクト限定: " + key}} {
+			spec.fence = fence
+			tools[fence+" の中のヘッダ表の"+name] = struct {
+				spec  toolSpec
+				place string
+			}{spec, "ヘッダ表"}
+		}
 	}
 	for name, c := range tools {
 		text := c.spec.text()
@@ -739,6 +762,7 @@ func TestCatalogSecretsInReadValues(t *testing.T) {
 	for place, text := range map[string]string{
 		"## 値":  kitText("K-0001", "a", "| X | "+key+" |\n", ""),
 		"## 道具": kitText("K-0001", "a", "", "| T-0001 | 1 |  | "+key+" |\n"),
+		"ヘッダ表":  strings.Replace(fenceHeader(kitText("K-0001", "a", "", ""), "~~~"), "| 入れ先 | a |", "| 入れ先 | "+key+" |", 1),
 	} {
 		if r := checkOf(t, catalog("T-0001", toolAt(toolSpec{}.text(), 1, false), "K-0001", kitAt(nil, text)), true, nil); r == nil || !slices.Equal(r.Details, []string{"K-0001" + reason + place}) {
 			t.Errorf("構成の %s = %+v", place, r)
@@ -750,10 +774,22 @@ func TestCatalogSecretsInReadValues(t *testing.T) {
 		"ファイルの本文の中の表":     {files: []ToolFile{{".claude/commands/x.md", "| " + key + " |\n### " + key + "\n"}}},
 		"登録のほかの節の JSON":   {vars: `| V1 | {"command":"` + token + `"} | x |` + "\n"},
 		"ファイルの本文の中の JSON": {files: []ToolFile{{".claude/commands/x.md", args(token, 1)}}},
+		"節のフェンスの中の表":      {extra: "~~~\n| パック | " + key + " |\n~~~\n\n"},
 	} {
 		if got := ToolBodyProblems("T-0001", spec.text(), nil); len(got) != 0 {
 			t.Errorf("%s = %q", name, got)
 		}
+	}
+	// フェンスの中でも読むのはヘッダ表だけで、節の前にあるほかの表と見出しは例のまま
+	sample := "\n~~~\n# T-0001: " + key + "\n\n| 項目 | 値 |\n|---|---|\n| パック | " + key + " |\n~~~\n\n## 系譜\n"
+	for _, fence := range []string{"", "~~~"} {
+		if got := ToolBodyProblems("T-0001", strings.Replace(toolSpec{fence: fence}.text(), "\n## 系譜\n", sample, 1), nil); len(got) != 0 {
+			t.Errorf("ヘッダ表の後ろのフェンスの中の例 (ヘッダ表のフェンス %q) = %q", fence, got)
+		}
+	}
+	// 本文の先頭の BOM は、読む側と同じに外して見る
+	if got := ToolBodyProblems("T-0001", "\ufeff"+toolSpec{name: key}.text(), nil); !slices.Equal(got, []string{"T-0001" + reason + "H1 の名前"}) {
+		t.Errorf("BOM で始まる文書の H1 = %q", got)
 	}
 }
 
@@ -775,6 +811,15 @@ func TestCatalogSecretsGrown(t *testing.T) {
 		return d
 	}
 	extra := func(text string) toolSpec { return toolSpec{extra: text + "\n\n"} }
+	again := func(d toolSpec, cell string) toolSpec {
+		d.extra = "## 変数\n\n| 名前 | 意味 | 例 |\n|---|---|---|\n| W | " + cell + " | x |\n\n"
+		return d
+	}
+	fenced := func(d toolSpec) toolSpec {
+		d.fence = "~~~"
+		return d
+	}
+	pack, scope := toolSpec{pack: key}, toolSpec{scope: "プロジェクト限定: " + key}
 	both := vars(key)
 	both.deps = "| env | HOME | " + key + " |\n"
 	const refused, kept = "T-0001: 秘密らしい文字列 (token か鍵の形) がある: ", "T-0001: 秘密らしい文字列 (token か鍵の形) が前からある: "
@@ -804,6 +849,19 @@ func TestCatalogSecretsGrown(t *testing.T) {
 		"種類と状態と範囲":      {toolSpec{typ: key, state: key, scope: key}, toolSpec{typ: key, state: key, scope: key}, kept + "ヘッダ表"},
 		"H1 の名前":        {toolSpec{name: key}, toolSpec{name: key}, kept + "H1 の名前"},
 		"パック":           {toolSpec{pack: key}, toolSpec{pack: key}, kept + "ヘッダ表"},
+		"同じ名前の節に分けて足す":  {vars(key), again(vars(key), key), refused + "## 変数"},
+		"同じ名前の節に分けて動かす": {vars(key, key), again(vars(key), key), kept + "## 変数"},
+		"範囲の後ろの名前":      {scope, scope, kept + "ヘッダ表"},
+		"範囲の後ろの名前を足す":   {toolSpec{}, scope, refused + "ヘッダ表"},
+		"系譜の相手の行 ID":    {toolSpec{links: "| 派生元 | P-0001 / " + key + " |  |\n"}, toolSpec{links: "| 後続 | P-0002 / " + key + " |  |\n"}, kept + "## 系譜"},
+		"フェンスの中のヘッダ表":   {fenced(pack), fenced(pack), kept + "ヘッダ表"},
+		"フェンスの中で足す":     {fenced(toolSpec{}), fenced(pack), refused + "ヘッダ表"},
+		"フェンスの中で別の値":    {fenced(pack), fenced(toolSpec{pack: key + "2"}), refused + "ヘッダ表"},
+		"フェンスの中で消す":     {fenced(pack), fenced(toolSpec{}), ""},
+		"フェンスで囲む":       {pack, fenced(pack), kept + "ヘッダ表"},
+		"フェンスを外す":       {fenced(pack), pack, kept + "ヘッダ表"},
+		"フェンスで囲んで足す":    {toolSpec{}, fenced(pack), refused + "ヘッダ表"},
+		"例の値をヘッダ表に入れる":  {extra("~~~\n| パック | " + key + " |\n~~~"), pack, refused + "ヘッダ表"},
 	} {
 		before, after := c.before.text(), c.after.text()
 		notices, r, err := CheckCatalog(catalog("T-0001", &CatalogDoc{Kind: KindTool, Before: &before, After: &after, Revision: 2, Changed: true}), true, fakeSource{})
@@ -837,6 +895,7 @@ func TestHideSecret(t *testing.T) {
 	token, key := "\\u0069h_"+strings.Repeat("A", 43), "-----BEGIN "+"PRIVATE KEY-----"
 	for _, s := range []string{
 		"ih_" + strings.Repeat("A", 43), "x ih_" + strings.Repeat("A", 43) + " y", key, "\u3000" + key, "x\n" + key, "| a | " + key + " |", " |" + key, "### " + key, "# T-0001: " + key,
+		"プロジェクト限定: " + key, "| 範囲 | プロジェクト限定: " + key + " |", "P-0001 / " + key, "| 派生元 | P-0001 / " + key + " |  |",
 		`{"command":"` + token + `"}`, `["x","` + key + `"]`, `| Stop | a | {"args":["` + token + `"]} |`, `| Stop | a | {"` + key + `":1} |`,
 	} {
 		if got := hideSecret(s); got != hiddenSecret {
