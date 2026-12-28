@@ -454,14 +454,14 @@ func toolStateProblem(state string) string {
 	if contains(toolStates, state) {
 		return ""
 	}
-	return fmt.Sprintf("状態は %s のどれか: %q", strings.Join(toolStates, "・"), clip(HideSecret(state)))
+	return fmt.Sprintf("状態は %s のどれか: %q", strings.Join(toolStates, "・"), clip(state))
 }
 
 func toolScopeProblem(scope string) string {
 	if name, limited := limitedOf(scope); scope == ScopeShared || limited && name != "" {
 		return ""
 	}
-	return fmt.Sprintf("範囲は `共通` か `プロジェクト限定: <プロジェクト名>`: %q", clip(HideSecret(scope)))
+	return fmt.Sprintf("範囲は `共通` か `プロジェクト限定: <プロジェクト名>`: %q", clip(scope))
 }
 
 func (t *Tool) readVars(d *catalogDoc) {
@@ -1455,6 +1455,10 @@ func secretInLine(l string) bool {
 // HideSecret は理由と検査の結果に出す値。秘密らしい文字列があれば、値の代わりに決まった文を返す。前の改訂や変えない文書の値と、前からある分は
 // 断っていないので、出す所で見る。
 func HideSecret(value string) string {
+	// 読む値は、value の一部か、`\` のエスケープを解いた字だけ。差分の行の数だけ呼ばれるので、どの形も出ない値は読まない
+	if !strings.Contains(value, "ih_") && !strings.Contains(value, "-----BEGIN") && !strings.Contains(value, `\`) {
+		return value
+	}
 	if slices.ContainsFunc(shownValues(value), hasSecret) {
 		return hiddenSecret
 	}
