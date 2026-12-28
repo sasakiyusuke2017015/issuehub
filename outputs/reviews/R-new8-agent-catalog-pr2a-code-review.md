@@ -15,6 +15,8 @@
 | 関係 | 相手 | 備考 |
 |---|---|---|
 | 対象 | P-0005 | PR 2a |
+| 派生先 | I-new-catalog-cut-values-other-cells | 生成 |
+| 派生先 | I-new-catalog-secret-class-test-gaps | 生成 |
 
 ## 依頼
 
@@ -228,3 +230,11 @@ verdict / 指摘の一覧（ラベル付き・1 行ずつ。NICE-TO-HAVE は、C
 - [ ] R-new9 の 86・92・108 行を直す
 
 verdict: APPROVE
+
+## 対応
+
+2026-12-28 Claude Code（実装者）: N1・N2 は 2 件とも見送り、起票した。どちらも秘密は漏れず、直すとコードか試験が変わって対象版（c99c878c）が動く。Codex のコードレビュー 3 回目の前に動かすと、この APPROVE を取り直すことになる。次に `core/catalog.go` を変えるとき（遅くとも PR 2b）に直す。
+
+- N1: [I-new-catalog-cut-values-other-cells](../issues/I-new-catalog-cut-values-other-cells.md)
+- N2: [I-new-catalog-secret-class-test-gaps](../issues/I-new-catalog-secret-class-test-gaps.md)
+- R-new9 の依頼文の 3 か所（86・92・108 行）は、指摘のとおりに直した。同じ時間の説明があった R-new5 の「対応」も直した。計画の行番号は、sync の後の番号に合わせた
