@@ -52,7 +52,7 @@ func firstRegistration(a, b *Tool) (string, bool) {
 	for _, x := range a.MCPs {
 		for _, y := range b.MCPs {
 			if x.Name == y.Name {
-				return "MCP " + hideSecret(x.Name), true
+				return "MCP " + HideSecret(x.Name), true
 			}
 		}
 	}

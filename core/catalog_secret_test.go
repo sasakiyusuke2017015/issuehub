@@ -434,6 +434,34 @@ func TestSecretsInReadValuesAreCounted(t *testing.T) {
 	}
 }
 
+// 2 行以上の値も、断りに写すときは行ごとに見る: 文書の検査が当たる値と、どれかの行だけを写しても隠す値は、全体でも隠す。
+func TestHideSecretLooksAtLines(t *testing.T) {
+	seen := map[string]int{}
+	for seed := range int64(20000) {
+		g := &secretDoc{rng: rand.New(rand.NewSource(seed)), kind: KindTool, id: "T-0001", typ: "hook"}
+		lines := []string{}
+		for range 1 + g.rng.Intn(3) {
+			lines = append(lines, g.one("", " ", "\u3000", "### ", "# T-0001: ", "| a | ", "| 範囲 | ", "| 派生元 | ")+g.value())
+		}
+		size := fmt.Sprintf("%d 行", len(lines))
+		if seed%20 == 0 {
+			lines, size = g.lines(), "文書"
+		}
+		value := strings.TrimSuffix(strings.TrimSuffix(g.text(lines), "\n"), "\r")
+		byLine := slices.ContainsFunc(lines, func(l string) bool { return HideSecret(l) == hiddenSecret })
+		if hidden := HideSecret(value) == hiddenSecret; !hidden && (byLine || SecretProblem("x", value) != "") {
+			t.Fatalf("種 %d: 秘密らしい値を写す: %q", seed, value)
+		} else if hidden != byLine {
+			t.Fatalf("種 %d: どの行も写す値を隠す: %q", seed, value)
+		} else {
+			seen[fmt.Sprintf("%s %v", size, hidden)]++
+		}
+	}
+	if len(seen) != 7 { // 文書には、いつも秘密らしい文字列が混ざる
+		t.Errorf("出た形 = %v", seen)
+	}
+}
+
 // フェンスの中のヘッダ表も値として読むので、そこに入る秘密らしい文字列は、通常のヘッダ表と同じに全部の書き込みで断る。前からある分は断らずに
 // 場所だけを知らせ、道具から消した値は、残っている候補を採っても戻らない。
 func TestSecretsInFencedHeader(t *testing.T) {

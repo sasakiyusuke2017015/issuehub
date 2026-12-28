@@ -32,7 +32,7 @@ func (s *Store) CreateIssue(ctx context.Context, project string, meta WriteMeta,
 	if !validText(title) {
 		return WriteResult{}, invalid("invalid", "題名が UTF-8 でないか NUL を含む", nil)
 	}
-	if err := checkSentText(project, "title", title); err != nil {
+	if err := checkSentText(project, "title", in.Title, title); err != nil {
 		return WriteResult{}, err
 	}
 	// 題名は人が書いたまま持つ (メモの題名から起こすときも、メモの文字を置き換えない)。置き換えるのは本文だけ (作る記録の決まり)
@@ -66,19 +66,19 @@ func (s *Store) CreateNote(ctx context.Context, project string, meta WriteMeta, 
 	if err := meta.Who.Allows(project); err != nil {
 		return WriteResult{}, err
 	}
-	if core.NoteTitle(in.Body) == "" {
+	title, line := core.NoteTitleLine(in.Body)
+	if title == "" {
 		return WriteResult{}, invalid("invalid", "メモの本文が空", nil)
 	}
 	// 1 行目の題名は store が作る message にも入る。送っていない message の誤りにしないよう、本文で先に照らす
 	if !validText(in.Body) {
 		return WriteResult{}, invalid("invalid", "本文が UTF-8 でないか NUL を含む", nil)
 	}
-	if err := checkSentText(project, "body の題名", core.NoteTitle(in.Body)); err != nil {
+	if err := checkSentText(project, "body の題名", line, title); err != nil {
 		return WriteResult{}, err
 	}
-	body := in.Body
-	return s.Submit(ctx, project, meta, ChangesetInput{OpID: in.OpID, Message: "メモ " + core.NoteTitle(body),
-		Changes: []Change{{Op: "create", Kind: "note", Key: "note", Slug: core.MemoSlug(core.NoteTitle(body), "issue"), Body: &body}}})
+	return s.Submit(ctx, project, meta, ChangesetInput{OpID: in.OpID, Message: "メモ " + title,
+		Changes: []Change{{Op: "create", Kind: "note", Key: "note", Slug: core.MemoSlug(title, "issue"), Body: &in.Body}}})
 }
 
 // ReviewInput は Review の下書きの依頼 (`reviews new`)。Target (`<ID>@<改訂>`) か TargetSHA のどちらか 1 つ。

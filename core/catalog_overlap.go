@@ -276,7 +276,7 @@ type registration struct {
 
 func (r registration) String() string {
 	if r.mcp {
-		return "MCP " + hideSecret(r.event)
+		return "MCP " + HideSecret(r.event)
 	}
 	return "フック " + r.registrationKey.String()
 }

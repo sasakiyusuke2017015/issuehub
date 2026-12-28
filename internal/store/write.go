@@ -318,14 +318,17 @@ func (s *Store) write(ctx context.Context, project string, op writeOp) (WriteRes
 }
 
 // checkSentText は、版か候補のメッセージに写る送られた字 (欄 field の値) に、秘密らしい文字列があれば断る。メッセージは認証の無い読む口に出て、
-// 後から直せない。見るのは道具の棚のプロジェクトだけ (ほかのプロジェクトは本文も照らしていない)。操作の名前・記録の ID・slug から作る文は
+// 後から直せない。鍵の形は行の頭で見るので、送られた字を直してから写す (改行を空白に替える・見出しの印を外す) 口は、texts に送られたままの行と
+// 直した字の両方を渡す。見るのは道具の棚のプロジェクトだけ (ほかのプロジェクトは本文も照らしていない)。操作の名前・記録の ID・slug から作る文は
 // 渡さない (無い記録の ID を先に 422 にしない)。送られたほかの字をメッセージに写す口を足したら、その字を照らす。
-func checkSentText(project, field, text string) error {
+func checkSentText(project, field string, texts ...string) error {
 	if project != core.CatalogProject {
 		return nil
 	}
-	if problem := core.SecretProblem(field, text); problem != "" {
-		return invalid("check_failed", problem, nil)
+	for _, text := range texts {
+		if problem := core.SecretProblem(field, text); problem != "" {
+			return invalid("check_failed", problem, nil)
+		}
 	}
 	return nil
 }

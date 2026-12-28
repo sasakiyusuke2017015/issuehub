@@ -32,8 +32,14 @@ func TestSecretMessageCommands(t *testing.T) {
 		"records push --dry-run": {"records", "push", dir, "-m", token, "--dry-run"},
 		"tools propose":          propose("直す " + token),
 		"tools propose の鍵の行":     propose(key),
+		"records push のセル":       {"records", "push", dir, "-m", "| a | " + key + " |"},
+		"tools propose のセル":      propose("| a | " + key + " |"),
+		"tools propose の 2 行目":   propose("x\n" + key),
 		"issues new":             {"issues", "new", core.CatalogProject, "x", "--title", "起票 " + token},
+		"issues new の 2 行目":      {"issues", "new", core.CatalogProject, "x", "--title", "x\n" + key},
+		"issues new の 2 行目のセル":   {"issues", "new", core.CatalogProject, "x", "--title", "x\n| a | " + key + " |"},
 		"notes add":              {"notes", "add", core.CatalogProject, "--", key + "\n本文"},
+		"notes add の見出しの値":       {"notes", "add", core.CatalogProject, "# x: " + key + "\n本文"},
 		"notes promote":          {"notes", "promote", core.CatalogProject, note},
 		"notes rm":               {"notes", "rm", core.CatalogProject, "N-" + token},
 	} {
@@ -68,11 +74,15 @@ func TestSecretValueCommands(t *testing.T) {
 	writeFile(t, tool, strings.Replace(c.body, "T-0001", "{{id}}", 1))
 	// commands は、値 v を断られる所に置いたコマンド
 	commands := map[string]func(v string) []string{
-		"tools state":           func(v string) []string { return join([]string{"tools", "state", "T-0001", v}, read...) },
-		"tools state --as":      func(v string) []string { return c.as(join([]string{"tools", "state", "T-0001", v}, read...)...) },
-		"tools scope":           func(v string) []string { return join([]string{"tools", "scope", "T-0001", v}, read...) },
-		"kits value の値":         func(v string) []string { return []string{"kits", "value", "K-0001", "NAME", " " + v} },
-		"kits value の改行のある値":    func(v string) []string { return []string{"kits", "value", "K-0001", "NAME", "x\n" + v} },
+		"tools state":        func(v string) []string { return join([]string{"tools", "state", "T-0001", v}, read...) },
+		"tools state --as":   func(v string) []string { return c.as(join([]string{"tools", "state", "T-0001", v}, read...)...) },
+		"tools scope":        func(v string) []string { return join([]string{"tools", "scope", "T-0001", v}, read...) },
+		"kits value の値":      func(v string) []string { return []string{"kits", "value", "K-0001", "NAME", " " + v} },
+		"kits value の改行のある値": func(v string) []string { return []string{"kits", "value", "K-0001", "NAME", "x\n" + v} },
+		"kits value の 2 行目の範囲の形": func(v string) []string {
+			return []string{"kits", "value", "K-0001", "NAME", "x\nプロジェクト限定: " + v}
+		},
+		"kits new の 2 行目の相手の形":  func(v string) []string { return []string{"kits", "new", "x\nP-0001 / " + v} },
 		"kits value の名前":        func(v string) []string { return []string{"kits", "value", "K-0001", "a" + v, "x"} },
 		"kits add":              func(v string) []string { return []string{"kits", "add", "K-0001", " " + v} },
 		"kits remove":           func(v string) []string { return []string{"kits", "remove", "K-0001", " " + v} },

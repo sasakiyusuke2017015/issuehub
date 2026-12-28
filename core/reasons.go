@@ -91,7 +91,7 @@ func nameList(names []string) string {
 
 // clip は理由に出す値 (秘密らしい文字列は写さず、長い値は途中で切る)。
 func clip(s string) string {
-	s = hideSecret(s)
+	s = HideSecret(s)
 	n := 0
 	for i := range s {
 		if n == reasonRunes {

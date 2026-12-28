@@ -768,6 +768,8 @@ func TestCatalogSecretsInReadValues(t *testing.T) {
 			t.Errorf("構成の %s = %+v", place, r)
 		}
 	}
+	// 秘密とは別の理由で断る組。ほかの組は、作成と更新の検査の全体を通る
+	otherRefusals := map[string]string{"登録のほかの節の JSON": "を宣言して使っていない", "節のフェンスの中の表": "表として読まない行が増えた"}
 	for name, spec := range map[string]toolSpec{
 		"値の途中の鍵の形":        hook(`{"command":"cat ` + key + `"}`),
 		"セルの途中の鍵の形":       {deps: "| env | HOME | 先頭が " + key + " の行 |\n"},
@@ -794,8 +796,8 @@ func TestCatalogSecretsInReadValues(t *testing.T) {
 			if r != nil {
 				notices = append(notices, r.Details...)
 			}
-			if all := strings.Join(notices, "\n"); strings.Contains(all, reason) {
-				t.Errorf("%s (%s) = %s", name, how, all)
+			if other := otherRefusals[name]; slices.ContainsFunc(notices, func(l string) bool { return other == "" || !strings.Contains(l, other) }) {
+				t.Errorf("%s (%s) = %q", name, how, notices)
 			}
 		}
 	}
@@ -921,8 +923,11 @@ func TestHideSecret(t *testing.T) {
 		"ih_" + strings.Repeat("A", 43), "x ih_" + strings.Repeat("A", 43) + " y", key, "\u3000" + key, "x\n" + key, "| a | " + key + " |", " |" + key, "### " + key, "# T-0001: " + key,
 		"プロジェクト限定: " + key, "| 範囲 | プロジェクト限定: " + key + " |", "P-0001 / " + key, "| 派生元 | P-0001 / " + key + " |  |",
 		`{"command":"` + token + `"}`, `["x","` + key + `"]`, `| Stop | a | {"args":["` + token + `"]} |`, `| Stop | a | {"` + key + `":1} |`,
+		// 値の頭でだけ見る形は、どの行の頭でも見る (行の頭の空白は、読む側が除く)
+		"x\nプロジェクト限定: " + key, "x\r\nP-0001 / " + key + "\ny", "x\n| a | " + key + " |", "x\n### " + key, "x\n| 派生元 | P-0001 / " + key + " |", " プロジェクト限定: " + key, "x\n\u3000P-0001 / " + key,
+		"{\"command\":\n\"" + token + "\"}", "x\n{\"command\":\"" + token + "\"}", `{"command":"x\nプロジェクト限定: ` + key + `"}`, `| Stop | a | {"command":"x\nP-0001 / ` + key + `"} |`,
 	} {
-		if got := hideSecret(s); got != hiddenSecret {
+		if got := HideSecret(s); got != hiddenSecret {
 			t.Errorf("%q = %q", s, got)
 		}
 		for _, l := range lineDiff([]string{s}, []string{"x", s + " "}) {
@@ -931,8 +936,8 @@ func TestHideSecret(t *testing.T) {
 			}
 		}
 	}
-	for _, s := range []string{"", "x", "cat " + key, "| a | cat " + key + " |", `{"command":"cat ` + key + `"}`, "ih_short", "###" + key, "| a | b |"} {
-		if got := hideSecret(s); got != s {
+	for _, s := range []string{"", "x", "x\ny\n", "x\ncat " + key, "cat " + key, "| a | cat " + key + " |", `{"command":"cat ` + key + `"}`, "ih_short", "###" + key, "| a | b |"} {
+		if got := HideSecret(s); got != s {
 			t.Errorf("%q = %q", s, got)
 		}
 	}

@@ -627,7 +627,7 @@ type registrationKey struct{ event, matcher, run string }
 
 // String は理由に出す形 (イベントと matcher の空白は区切りと見分けられないので、比べるのには使わない)。
 func (k registrationKey) String() string {
-	return hideSecret(k.event) + " " + hideSecret(k.matcher) + " " + hideSecret(k.run)
+	return HideSecret(k.event) + " " + HideSecret(k.matcher) + " " + HideSecret(k.run)
 }
 
 // registrationKey は登録の鍵。項目が JSON のオブジェクトでなければ鍵は無い。
@@ -1452,24 +1452,36 @@ func secretInLine(l string) bool {
 	return strings.Contains(l, "ih_") && tokenRe.MatchString(l) || strings.HasPrefix(strings.TrimLeft(l, " \t"), "-----BEGIN")
 }
 
-// hideSecret は理由と検査の結果に出す値。前の改訂や変えない文書の値と、前からある分は断っていないので、出す所で見る。表の行と見出しを
-// そのまま出すことがあるので、行を読んだ値も見る。
-func hideSecret(s string) string {
-	read := lineValues(s, true)
-	if hasSecret(s) || slices.ContainsFunc(read, hasSecret) || slices.ContainsFunc(jsonStrings(s), hasSecret) ||
-		slices.ContainsFunc(anyCutValues(append(read, s)), hasSecret) {
+// HideSecret は理由と検査の結果に出す値。秘密らしい文字列があれば、値の代わりに決まった文を返す。前の改訂や変えない文書の値と、前からある分は
+// 断っていないので、出す所で見る。
+func HideSecret(value string) string {
+	if slices.ContainsFunc(shownValues(value), hasSecret) {
 		return hiddenSecret
 	}
-	return s
+	return value
 }
 
-// HideSecret は、要求で送られた値を誤りの理由に写すときの値。秘密らしい文字列があれば、値の代わりに決まった文を返す。値は 1 行とは
-// 限らないので、文書と同じに行ごとにも照らす。
-func HideSecret(value string) string {
-	if len(findSecrets(value).places) > 0 {
-		return hiddenSecret
+// shownValues は、どの欄のものか分からない字 s を写したときに読める値。中に JSON があれば、その中の文字列も s と同じに読む。
+func shownValues(s string) []string {
+	out := lineReadings(s)
+	// 2 行以上の JSON は、行に分けると読めない
+	for _, v := range append(slices.Clone(out), s) {
+		for _, inner := range jsonStrings(v) {
+			out = append(out, lineReadings(inner)...)
+		}
 	}
-	return hideSecret(value)
+	return out
+}
+
+// lineReadings は s の行ごとの、前後の空白を除いた字・表のセルと見出しの値・その途中から切り出す値。s は 1 行とは限らない (要求の値と、JSON の
+// 中の文字列)。全体を 1 つの値として読むと、値の頭でだけ見る形が 2 行目から後ろで見つからない。
+func lineReadings(s string) (out []string) {
+	for _, l := range splitLineBreaks(s) {
+		l = jsTrim(l)
+		read := append(lineValues(l, false), l)
+		out = append(append(out, read...), anyCutValues(read)...)
+	}
+	return out
 }
 
 // foundSecrets は文書の中の秘密らしい文字列: 場所 (出た順) と、場所ごとの、読んだ値 (行の字面に当たったものは空) の数。
@@ -1572,7 +1584,7 @@ func findSecrets(text string) foundSecrets {
 func secretPlace(section, l string) string {
 	switch {
 	case section != "":
-		return "## " + hideSecret(section)
+		return "## " + HideSecret(section)
 	case isHeadingLine(l, 1, 1):
 		return "H1 の名前"
 	case startsWithPipe(l):

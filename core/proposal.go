@@ -30,14 +30,14 @@ func (p ToolPart) String() string {
 	case partPack:
 		return p.Part
 	case partFiles:
-		return "ファイル " + hideSecret(p.Path)
+		return "ファイル " + HideSecret(p.Path)
 	}
 	return "## " + p.Part
 }
 
 // shown は結果に出す形。パスは文書から写す値なので、秘密らしい文字列なら隠す。
 func (p ToolPart) shown() ToolPart {
-	p.Path = hideSecret(p.Path)
+	p.Path = HideSecret(p.Path)
 	return p
 }
 
@@ -406,7 +406,7 @@ func (p *Proposal) Contents() ProposalContents {
 	}
 	out := ProposalContents{Vars: count("変数"), Deps: count("依存"), Registrations: count("登録"), Files: []string{}}
 	for _, f := range p.doc.files {
-		out.Files = append(out.Files, hideSecret(f.Path))
+		out.Files = append(out.Files, HideSecret(f.Path))
 	}
 	return out
 }
@@ -680,7 +680,7 @@ func mergeLines(base, latest, doc []string) []string {
 func (p *Proposal) sidesOf(c PartConflict) PartSides {
 	out := PartSides{ToolPart: c.shown(), Latest: p.sideChange(c.ToolPart, p.latest, c.Latest), Proposal: p.sideChange(c.ToolPart, p.doc, c.Proposal)}
 	if c.Part == partName || c.Part == partPack {
-		value := func(side *partsDoc) string { return hideSecret(side.contents[c.ToolPart]) }
+		value := func(side *partsDoc) string { return HideSecret(side.contents[c.ToolPart]) }
 		out.Values = &PartValues{value(p.base), value(p.latest), value(p.doc)}
 	}
 	return out

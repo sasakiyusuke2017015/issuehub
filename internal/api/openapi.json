@@ -730,7 +730,7 @@
         "properties": {
           "opId": { "type": "string", "format": "uuid" },
           "slug": { "type": "string", "description": "省くと題名から作る (英字の語が無ければ issue)" },
-          "title": { "type": "string", "description": "H1 の起票の ID の後ろにそのまま書く ({{id}}・{{new:<key>}} を置き換えない)。版のメッセージにも入るので、プロジェクト tools では、秘密らしい文字列があれば 422 check_failed" },
+          "title": { "type": "string", "description": "H1 の起票の ID の後ろにそのまま書く ({{id}}・{{new:<key>}} を置き換えない。改行と続く空白は空白 1 つにする)。版のメッセージにも入るので、プロジェクト tools では、送られた字に秘密らしい文字列 (message と同じ見方。2 行目からも見る) があれば 422 check_failed" },
           "body": { "type": "string", "description": "作る記録の本文と同じく {{id}}・{{new:issue}} を置き換える。H1 とヘッダ表と系譜の後ろに置くので、先頭の U+FEFF (BOM) は記録の本文の先頭にならず、文字として残る" },
           "priority": { "type": "string", "enum": ["", "P0", "P1", "P2", "P3"] },
           "images": { "$ref": "#/components/schemas/Images" }
@@ -741,7 +741,7 @@
         "required": ["body"],
         "properties": {
           "opId": { "type": "string", "format": "uuid" },
-          "body": { "type": "string", "description": "題名は最初の # の行 (無ければ最初の行)。本文の形は検査しない。UTF-8 でない・NUL を含む・先頭が U+FEFF (BOM) の本文は 422 invalid。題名は版のメッセージにも入るので、プロジェクト tools では、題名に秘密らしい文字列があれば 422 check_failed (本文のほかの行は照らさない)" }
+          "body": { "type": "string", "description": "題名は最初の # の行 (無ければ最初の行)。本文の形は検査しない。UTF-8 でない・NUL を含む・先頭が U+FEFF (BOM) の本文は 422 invalid。題名は版のメッセージにも入るので、プロジェクト tools では、題名を取った行に秘密らしい文字列 (message と同じ見方) があれば 422 check_failed (本文のほかの行は照らさない)" }
         }
       },
       "OpInput": {
@@ -949,7 +949,7 @@
           "opId": { "type": "string", "format": "uuid" },
           "kind": { "type": "string", "enum": ["plan", "issue", "audit", "flow", "review", "tool", "kit"] },
           "slug": { "type": "string", "description": "plan・audit・flow・tool・kit は要る。Review は省くと <対象の slug>-<種類> (コードレビューは code-review-<sha の先頭 8 桁>)" },
-          "title": { "type": "string", "description": "省くと slug を題名にする (本文を渡したときは本文の H1 のまま)。tool・kit は受けない (空文字でも付ければ 422 invalid。名前は本文の H1 に書く)。issue の題名は版のメッセージにも入るので、プロジェクト tools では、秘密らしい文字列があれば 422 check_failed" },
+          "title": { "type": "string", "description": "省くと slug を題名にする (本文を渡したときは本文の H1 のまま)。tool・kit は受けない (空文字でも付ければ 422 invalid。名前は本文の H1 に書く)。issue の題名は版のメッセージにも入るので、プロジェクト tools では、送られた字に秘密らしい文字列 (変更のまとまりの message と同じ見方。2 行目からも見る) があれば 422 check_failed" },
           "body": { "type": "string", "description": "省くと題名だけの形で作る (tool・kit は要る。省くと 422 invalid)。本文の ID は {{id}}。plan・audit・flow・tool・kit の本文の先頭が U+FEFF (BOM) なら 422 invalid (issue は起票の口の body と同じ)" },
           "target": { "type": "string", "description": "Review: 計画レビューの対象版 <Plan か Audit の ID>@<改訂> (本文のある改訂だけ。履歴なしは 422 revision_unavailable)" },
           "targetSha": { "type": "string", "description": "Review: コードレビューの対象版 (40 桁)" },

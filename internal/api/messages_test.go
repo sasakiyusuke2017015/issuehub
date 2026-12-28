@@ -22,9 +22,11 @@ const messageKey = "-----BEGIN " + "PRIVATE KEY-----"
 
 var messageToken = "ih_" + strings.Repeat("a", 43)
 
-// secretLines は 1 行の欄に入れる秘密らしい字、secretMessages は複数行の欄にも入れる形。
+// secretLines は 1 行の秘密らしい字、secretMessages は 2 行以上の形も。題名は 1 行に直して版に入るので、送られた行のままで照らさないと
+// 当たらない形も混ぜる (直した後は、行の頭の鍵の形もセルも行の途中になる)。
 func secretLines() map[string]string {
-	return map[string]string{"token の形": "前の字 " + messageToken + " 後の字", "鍵の形の行": messageKey, "鍵の形のセル": "| a | " + messageKey + " |"}
+	return map[string]string{"token の形": "前の字 " + messageToken + " 後の字", "鍵の形の行": messageKey, "鍵の形のセル": "| a | " + messageKey + " |",
+		"鍵の形の見出しの値": "# x: " + messageKey}
 }
 
 func secretMessages() map[string]string {
@@ -137,8 +139,8 @@ func (p proposalEnv) writeEntries() map[string]writeEntry {
 		}
 		return ""
 	}
-	issue := func(text string) string { return "起票 " + text }
-	memo := func(text string) string { return "メモ " + text }
+	issue := func(text string) string { return "起票 " + strings.Join(strings.Fields(text), " ") }
+	memo := func(text string) string { return "メモ " + strings.TrimPrefix(text, "# ") }
 
 	// 変更のまとまり・起票・メモ
 	changes := func(text string) map[string]any { return map[string]any{"message": text, "changes": []any{note}} }
@@ -313,14 +315,13 @@ func TestSecretMessages(t *testing.T) {
 	for _, name := range slices.Sorted(maps.Keys(entries)) {
 		e := entries[name]
 		texts := secretMessages()
-		switch e.rule {
-		case ruleTitle:
-			texts = secretLines()
-		case ruleMessage, ruleProposal:
-		default:
+		if !slices.Contains([]string{ruleMessage, ruleTitle, ruleProposal}, e.rule) {
 			continue
 		}
 		field := fields[name]
+		if field == "body" {
+			texts = secretLines() // メモの題名は本文の 1 行で、ほかの行は照らさない
+		}
 		if field == "" {
 			field = map[string]string{ruleMessage: "message", ruleTitle: "title"}[e.rule]
 		}
@@ -540,7 +541,8 @@ func TestSecretValuesInReasons(t *testing.T) {
 
 	const plain = "bad_value"
 	for name, s := range spots {
-		for what, secret := range map[string]string{"token の形": messageToken, "鍵の形": messageKey, "鍵の形のセル": "| " + messageKey + " |"} {
+		for what, secret := range map[string]string{"token の形": messageToken, "鍵の形": messageKey, "鍵の形のセル": "| " + messageKey + " |",
+			"2 行目の範囲の形": "x\nプロジェクト限定: " + messageKey, "2 行目の相手の形": "x\nP-0001 / " + messageKey} {
 			if strings.HasSuffix(name, "の名前") && what != "token の形" && strings.HasPrefix(name, "kit-value") {
 				secret = "\n" + secret // 名前の頭に字を足すので、次の行に置く
 			}
@@ -551,7 +553,7 @@ func TestSecretValuesInReasons(t *testing.T) {
 				t.Errorf("%s の理由 = %s", full, r.raw)
 			}
 			if s.slug {
-				if r := s.send(p.sampleWrite, "sample", s.shape(secret)); r.status != 422 || r.code != s.code || !strings.Contains(r.raw, secret) {
+				if r := s.send(p.sampleWrite, "sample", s.shape(secret)); r.status != 422 || r.code != s.code || !strings.Contains(r.raw, secret[strings.LastIndex(secret, "\n")+1:]) {
 					t.Errorf("sample の%s = %d %s", full, r.status, r.raw)
 				}
 			}
