@@ -34,7 +34,10 @@ P-0001 の PR 1〜PR 3b は main にマージ済み。残りのコード行と�
 - PR 5（棚の画面と API・保存・forge の OAuth のログイン・自動の更新）は P-0001 の行で未着手。マージの前に人の確認（Gitea に OAuth2 のアプリ、GitHub に OAuth App を登録する）
 - PR 6（Dockerfile・compose・バックアップと復元・stg に立てる）は [P-0004](outputs/plans/P-0004-issuehub-deploy-backup.md) に統合した。P-0004 は計画レビューの前。検証 1a・1b・1e は PR 6 の compose ができた後
 - 切り替え（PR 7・PR 8）は [P-0002](outputs/plans/P-0002-issuehub-cutover.md)。計画レビューの前
-- 道具の棚（[P-0005](outputs/plans/P-0005-agent-catalog.md)）は PR 1a・PR 1b・PR 2a（改訂の候補を作る・読む・直す・付け替える・採る・断る API とコマンド）が main にマージ済み。次は PR 2b（取り込み `tools import`。migration は無い）。着手の前に決めることが起票に残っている（[I-0238](outputs/issues/I-0238-catalog-hook-key-no-command.md)・[I-0241](outputs/issues/I-0241-catalog-extra-cells-row-detached.md)・[I-0243](outputs/issues/I-0243-catalog-file-overlap-quadratic.md)・[I-0244](outputs/issues/I-0244-catalog-proposal-message-secret.md)。Plan の本文を変えるときは [I-0246](outputs/issues/I-0246-catalog-plan-rebase-secret-wording.md) も一緒に合わせ、計画レビューを取り直す）。遅くとも PR 2b で直すものは [I-0248](outputs/issues/I-0248-catalog-cut-values-other-cells.md)・[I-0249](outputs/issues/I-0249-catalog-secret-class-test-gaps.md)・[I-0250](outputs/issues/I-0250-catalog-secret-check-allocation.md)
+- 道具の棚（[P-0005](outputs/plans/P-0005-agent-catalog.md)）は PR 1a・PR 1b・PR 2a（改訂の候補を作る・読む・直す・付け替える・採る・断る API とコマンド）が main にマージ済み。次は PR 2b（取り込み `tools import`。migration は無い）。着手の前に決めることは決めた（Plan の判断ログの D166）。次にすることは、上から順に:
+  1. 決めたことを Plan の本文に書き（[I-0244](outputs/issues/I-0244-catalog-proposal-message-secret.md)・[I-0246](outputs/issues/I-0246-catalog-plan-rebase-secret-wording.md)・I-new-catalog-import-message と、PR を 2 本に分けること）、計画レビューを取り直す（最後は Codex）
+  2. 小さい直しの PR（[I-0243](outputs/issues/I-0243-catalog-file-overlap-quadratic.md)・I-0244 など）。遅くとも PR 2b で直す [I-0248](outputs/issues/I-0248-catalog-cut-values-other-cells.md)・[I-0249](outputs/issues/I-0249-catalog-secret-class-test-gaps.md)・[I-0250](outputs/issues/I-0250-catalog-secret-check-allocation.md) も、どちらの PR に入れるかを 1 で決める
+  3. 取り込みの PR
 - 確認待ちの行: フローの `## 実施の対応` の #12 の 2 本（F-0202・F-0204）・#14 の 7 本（F-0202・F-0205・F-0212〜F-0214・F-0217・F-0218）・#16 の 11 本（F-0229・F-0231〜F-0235・F-0237〜F-0240・F-0247）は、条件を人が確かめたら `行` に確認の印を付ける
 
 ### 2. PR 3b（マージ済み）
