@@ -24,10 +24,10 @@
 - 作業ディレクトリ: /home/sdt_op/issuehub-agent-catalog（git worktree・ブランチ fix/agent-catalog-pr-2a-2）。/home/sdt_op/issuehub（本体）と /home/sdt_op/ai_edu は読むだけ
 - 手順と観点は /home/sdt_op/issuehub-agent-catalog/.claude/commands/issue-plan-review.md と .claude/rules/plan-review-workflow.md に従う
 - 対象: outputs/plans/P-0005-agent-catalog.md と、一緒に直した起票（outputs/issues/ の I-0243-catalog-file-overlap-quadratic.md・I-0244-catalog-proposal-message-secret.md・I-0246-catalog-plan-rebase-secret-wording.md・I-0251-catalog-import-message.md・I-0092-plan-text-mismatches.md・I-new-catalog-pr2a2-test-gaps.md）と、新しい起票 I-new-catalog-kits-new-placeholder.md
-- 対象版: ＜本文を最後に変えた commit の 40 桁＞（P-0005 の設計・実装計画・検証の本文を最後に変えた commit）。読む前に、git -C /home/sdt_op/issuehub-agent-catalog merge-base --is-ancestor ＜本文を最後に変えた commit の 40 桁＞ HEAD の終了コードが 0 であることと、git -C /home/sdt_op/issuehub-agent-catalog diff --no-renames --name-only ＜本文を最後に変えた commit の 40 桁＞ HEAD の出力が、次の ＜数＞ つだけであることを確かめる: ＜対象版から HEAD までに変わるファイルの一覧。P-0005・この依頼のファイル・54 回目の Review の見込み＞（P-0005 の差は、系譜の生成の行と、進捗表の計画の行の参照だけ。ほかのファイルかほかの行が出れば、読まずにその旨だけを返す）
+- 対象版: ＜本文を最後に変えた commit の 40 桁＞（P-0005 の設計・実装計画・検証の本文を最後に変えた commit）。読む前に、git -C /home/sdt_op/issuehub-agent-catalog merge-base --is-ancestor ＜本文を最後に変えた commit の 40 桁＞ HEAD の終了コードが 0 であることと、git -C /home/sdt_op/issuehub-agent-catalog diff --no-renames --name-only ＜本文を最後に変えた commit の 40 桁＞ HEAD の出力が、次の ＜数＞ つだけであることを確かめる: ＜対象版から HEAD までに変わるファイルの一覧。P-0005・この依頼のファイル・55 回目の Review（R-new6）の見込み＞（P-0005 の差は、系譜の生成の行と、進捗表の計画の行の参照だけ。ほかのファイルかほかの行が出れば、読まずにその旨だけを返す）
 - 主眼の差分: git -C /home/sdt_op/issuehub-agent-catalog diff 7eedd1f9df13b388a347aca4856f73c9248dc6b4 ＜本文を最後に変えた commit の 40 桁＞ -- outputs/plans/P-0005-agent-catalog.md outputs/issues HANDOVER.md
 - 確かめてほしいこと: 23 回目の指摘への対応（対応の一覧は 23 回目の Review の対応の節）
-  1. B1（--from の名前に作成時の置き換えの形があると、道具の範囲だけが替わる）: 取り込みと育てるの、--from の名前の確かめ。受理条件を、作成時の置き換えとセルの読み戻しを通しても、入力した名前がそのまま保存されること、にした。満たさなければ、API に 1 度も触れずに取り込みの全体を止める。断る形の表と、断らない形の並びが、コード（internal/store/write.go の placeholders・core/write.go の ReplacePlaceholders・core/table.go・core/catalog_ops.go の cellProblem）と合い、抜けが無いか。バッククォートの対で囲んだ置き換えの形は、置き換わらないので通す
+  1. B1（--from の名前に作成時の置き換えの形があると、道具の範囲だけが替わる）: 取り込みと育てるの、--from の名前の確かめ。受理条件を、作成時の置き換えとセルの読み戻しを通しても、入力した名前がそのまま保存されること、にした。満たさなければ、API に 1 度も触れずに取り込みの全体を止める。断る形の表と、断らない形の並びが、コード（cmd/issuehub/write.go の checkUTF8・internal/store/write.go の placeholders・core/write.go の ReplacePlaceholders・core/table.go・core/catalog_ops.go の cellProblem）と合い、抜けが無いか。バッククォートの対で囲んだ置き換えの形は、置き換わらないので通す
   2. B1 と同じ形の穴: 取り込みと育てるの、元に戻ることの確かめ。作る道具は、置き換えを当てた後の本文で、ファイルと登録のほかに H1 の名前とヘッダの値も比べる。取り込みが入力から写す値（名前・パス・登録・commit・メッセージ・候補の文書）のうち、置き換えで替わるのに見つからない組が残っていないか
   3. N1（採るときの比べる相手）: 道具の持ち方の、前からある分は断らない。できた文書の本文全体を最新の改訂と比べる、と書き、括弧書きを削った
   4. N2（重なるファイルの組が非常に多い 2 つの道具）: 道具の持ち方の、重なりの調べ方と、PR 2a-2 の手間の試験
@@ -37,7 +37,7 @@
 - 人の決定 D166（Plan の判断ログの 2026-12-28 の行）と、D167（起票とメモの題名も tools では断る）・D168（前からあるメッセージは隠さずそのまま返す）は、どれも人が a に決めた。決定そのものは指摘しない。決定で書いた本文が閉じているか・食い違わないかは見る
 - コードの読み方: PR 2a までのコードは main にある。この worktree の core・internal・cmd・migrations は origin/main（fcc1606b653f000646ecb1e13846957b1d0b4586）と同じ。PR 2a-2 と PR 2b のコードはまだ無い（この計画の APPROVE の後に書く）。無いことは指摘しない
   - これは計画レビューで、判定するのは Plan。コードの品質の指摘は出さない
-- 23 回目の後の Claude Code の計画レビュー: 54 回目（＜54 回目の Review のパス・判定・件数・対象版と、残った指摘の扱い＞）
+- 23 回目の後の Claude Code の計画レビュー: 54 回目（outputs/reviews/R-new4-agent-catalog-plan-review.md・APPROVE・BLOCKER 0・NICE-TO-HAVE 2・対象版 4f48e873eac58c3b8b0948ff8b0d8e6cf77f5e97。23 回目の B1 は閉じていると判定された。2 件とも直した: --from の名前の判定に UTF-8 の確かめを足して読む要求より前に行うと書き、起票 I-new-catalog-kits-new-placeholder の表を直した。中身はその Review の対応の節）・55 回目（＜55 回目の Review（R-new6。54 回目の直しの差分だけの確かめ）の判定・件数・対象版と、残った指摘の扱い＞）
 - 分かっている残り（起票済み。重ねて挙げず、直し方か重さの見立てが誤っていれば書く）: I-0238・I-0241（D166 の 1 と 2）・I-0245・I-0240・I-0228・I-0226・I-0233・I-0232・I-new-catalog-echoed-fields（隠す一覧に無い欄）・I-new-catalog-kits-new-placeholder（kits new の入れ先の名前にある同じ穴。main にあるコードで、取り込みの外）・I-0092（P-0001 のメッセージ 1 行という書き方）
 - 閉じた指摘と、起票済みの項目は蒸し返さない。同じ指摘を BLOCKER として出すのは、閉じ方が誤っていて実装か検証が進まないときだけ
 - 材料: 設計の正本 outputs/plans/P-0001-extract-issueflow.md（書き込み・操作の口・API の決まり・記録の表）・outputs/plans/P-0004-issuehub-deploy-backup.md（写しからの復元）・HANDOVER.md・CLAUDE.md と、上のコード
