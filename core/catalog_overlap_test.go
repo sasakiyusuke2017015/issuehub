@@ -265,7 +265,7 @@ func TestPathsOverlapMatchesNames(t *testing.T) {
 			a = append(a, names[r.Intn(use)])
 		}
 		b := slices.Clone(a)
-		if len(b) > 0 && r.Intn(3) > 0 {
+		for range min(len(b), r.Intn(4)) {
 			b[r.Intn(len(b))] = names[r.Intn(use)]
 		}
 		if r.Intn(2) == 0 {
