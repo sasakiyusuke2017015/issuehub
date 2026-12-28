@@ -118,7 +118,7 @@ func TestKitOpsMakeSections(t *testing.T) {
 	if out, err := AddKitRow(bare+"\n## 道具\n\n| 道具 | 版 |\n|---|---|\n", "T-0001", 1, "2026-12-23"); !errors.As(err, &oe) {
 		t.Errorf("見出しが違う = %v\n%s", err, out)
 	}
-	if out, err := AddKitRow(bare, "T-0001", 1, "2026-12-23\n"); !errors.As(err, &oe) {
+	if out, err := AddKitRow(bare, "T-0001", 1, "2026-12-23\n"); !errors.As(err, &oe) || !strings.Contains(oe.Error(), "本文の形を直してから行う") {
 		t.Errorf("改行の入った日付 = %v\n%s", err, out)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math/rand"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -18,6 +19,8 @@ type readValues struct {
 	Parts   map[ToolPart]string
 }
 
+// readAll は読んだ値を集める。文書から値を取り出す関数を足したら、その結果を readValues に並べて、ここで埋める (欄を足しただけなら reflect が
+// 見つけるが、新しい関数は見つけられない)。
 func readAll(kind Kind, id, text string) readValues {
 	r := readValues{Facts: FactsOf(Record{ID: id, Kind: kind, Text: text})}
 	if kind == KindKit {
@@ -277,6 +280,11 @@ func (g *secretDoc) section(name string) []string {
 	if name != "ファイル" {
 		body = g.fenced(8, body)
 	}
+	if g.odds(6) {
+		// フェンスの中の `## 登録` は節の見出しではない。後ろに続く登録の表は、今の節の表のまま
+		body = append(body, "", "~~~", "## 登録", "~~~", "")
+		body = append(body, g.table(registrationHead(g.typ), 1+g.rng.Intn(2))...)
+	}
 	heading := g.one("## ", "## ", "## ", "## ", "##\t", "##  ", " ## ", "### ") + name
 	return append(append([]string{heading, ""}, body...), "")
 }
@@ -495,5 +503,24 @@ func TestSecretsInFencedHeader(t *testing.T) {
 		// 道具から消した値の残る候補は、直せても、採るときに断る
 		_, got = write(KindTool, "T-0001", &latest, applied(t, "採る", base, latest, doc("edited", key, "original")), true)
 		want("消した値の残る候補を採る", got, "T-0001"+refused)
+	}
+}
+
+// 秘密を照らす処理は、分けた行とフェンスの印を 1 度だけ作り、行ごとの割り当てをしない。行の多い文書でも、割り当ては 1 行あたり 24 バイト
+// (行の文字列の頭 16 と印 8) に近い。
+func TestSecretCheckAllocation(t *testing.T) {
+	const limit = 64 << 20
+	text := toolSpec{files: []ToolFile{{".claude/commands/x.md", strings.Repeat("\n", 2_097_152)}}}.text()
+	for _, turn := range []string{"1 回目", "2 回目"} {
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		found := findSecrets(text)
+		runtime.ReadMemStats(&after)
+		if len(found.places) != 0 {
+			t.Fatalf("%s: 秘密らしい文字列が見つかった: %v", turn, found.places)
+		}
+		if got := after.TotalAlloc - before.TotalAlloc; got > limit {
+			t.Errorf("%s の割り当て = %d B, want %d B まで", turn, got, limit)
+		}
 	}
 }

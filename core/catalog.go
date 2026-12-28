@@ -147,16 +147,22 @@ type catalogSection struct {
 // 決めた範囲を使う (別々に決めると、値として読むのに照らさない行ができる)。
 type docLines struct {
 	lines []string
-	ends  []string // 行ごとの改行 (最後の行は空)
+	ends  []string // 行ごとの改行 (最後の行は空。照らすだけのときは作らない)
 	marks []FenceMark
 	// headFirst・headLast はヘッダ表の最初と最後の行 (無ければ -1)
 	headFirst, headLast int
 }
 
 func readDocLines(text string) docLines {
-	split := newLineDoc(strings.TrimPrefix(text, "\xef\xbb\xbf"))
-	d := docLines{lines: split.lines, ends: split.ends, marks: computeFenceMarks(split.lines)}
-	d.headFirst, d.headLast, _ = headerBounds(d.lines)
+	lines, ends := splitLineEnds(strings.TrimPrefix(text, "\xef\xbb\xbf"))
+	d := docLinesOf(lines)
+	d.ends = ends
+	return d
+}
+
+func docLinesOf(lines []string) docLines {
+	d := docLines{lines: lines, marks: computeFenceMarks(lines)}
+	d.headFirst, d.headLast, _ = headerBounds(lines)
 	return d
 }
 
@@ -1451,7 +1457,7 @@ func secretInLine(l string) bool {
 func hideSecret(s string) string {
 	read := lineValues(s, true)
 	if hasSecret(s) || slices.ContainsFunc(read, hasSecret) || slices.ContainsFunc(jsonStrings(s), hasSecret) ||
-		slices.ContainsFunc(cutValues(append(read, s)), hasSecret) {
+		slices.ContainsFunc(anyCutValues(append(read, s)), hasSecret) {
 		return hiddenSecret
 	}
 	return s
@@ -1519,29 +1525,28 @@ func SecretProblem(field, text string) string {
 // findSecrets は文書の秘密らしい文字列を探す。文書を読んだ値は字面と違う形になる (セルと見出しの値は行の頭に無く、登録の JSON は
 // エスケープが解ける) ので、行の字面と読んだ値の両方を照らす。
 func findSecrets(text string) foundSecrets {
-	d := readDocLines(text)
-	lineage := lineageSectionOf(d.lines)
+	d := docLinesOf(splitLineBreaks(strings.TrimPrefix(text, "\xef\xbb\xbf")))
+	lineage := lineageSectionIn(d.lines, func(i int) bool { return d.marks[i] != FenceNone })
 	section := ""
 	out := foundSecrets{counts: map[string]map[string]int{}}
 	// here は今の節の数。節の名前は長いことがあるので、行ごとに場所から引き直さない
 	var here map[string]int
 	for i, l := range d.lines {
-		values := []string{jsTrim(l)}
+		var read []string
 		if d.hasValues(i) {
 			if isHeadingLine(l, 2, 2) {
 				section, here = jsTrim(strings.TrimLeft(l, "#")), nil
 			}
-			read := lineValues(l, section == "登録")
-			if d.inHeader(i) || lineage.inTable(i) {
-				read = append(read, cutValues(read)...)
-			}
-			values = append(values, read...)
+			read = append(lineValues(l, section == "登録"), d.cutValues(lineage, i)...)
 		}
 		var found []string
 		if secretInLine(l) {
 			found = append(found, "")
 		}
-		for _, v := range values {
+		if v := jsTrim(l); hasSecret(v) {
+			found = append(found, v)
+		}
+		for _, v := range read {
 			if hasSecret(v) {
 				found = append(found, v)
 			}
@@ -1597,9 +1602,24 @@ func lineValues(l string, withJSON bool) []string {
 	return nil
 }
 
-// cutValues は、読む側が値の途中から切り出す値: `範囲` の `プロジェクト限定:` の後ろの名前と、系譜の相手の行 ID。token の形は値のどこに
-// あっても切り出す前の値で見つかるので、値の頭でだけ見る鍵の形があるときだけ切り出す。
-func cutValues(values []string) []string {
+// cutValues は、読む側が i 行目の値の途中から切り出す値。切り出すのは、ヘッダ表の `範囲` の `プロジェクト限定:` の後ろの名前と、
+// 系譜の相手の行 ID だけ。token の形は値のどこにあっても切り出す前の値で見つかるので、値の頭でだけ見る鍵の形があるときだけ切り出す。
+func (d *docLines) cutValues(lineage *lineageSection, i int) (out []string) {
+	if !strings.Contains(d.lines[i], "-----BEGIN") {
+		return nil
+	}
+	cells := splitTableRow(d.lines[i])
+	if name, ok := limitedOf(cellAt(cells, 1)); ok && d.headFirst < i && i <= d.headLast && cellAt(cells, 0) == "範囲" {
+		out = append(out, name)
+	}
+	if r := lineageRowOf(cells, i); r.hasRow() && lineage.inTable(i) {
+		out = append(out, *r.Row)
+	}
+	return out
+}
+
+// anyCutValues は、どの欄のものか分からない値の全部から、cutValues と同じ 2 つの切り方で切り出した値。
+func anyCutValues(values []string) []string {
 	var out []string
 	for _, v := range values {
 		if !strings.Contains(v, "-----BEGIN") {

@@ -775,9 +775,28 @@ func TestCatalogSecretsInReadValues(t *testing.T) {
 		"登録のほかの節の JSON":   {vars: `| V1 | {"command":"` + token + `"} | x |` + "\n"},
 		"ファイルの本文の中の JSON": {files: []ToolFile{{".claude/commands/x.md", args(token, 1)}}},
 		"節のフェンスの中の表":      {extra: "~~~\n| パック | " + key + " |\n~~~\n\n"},
+		// 値の途中から読むのは、範囲の値と系譜の相手だけ
+		"パックの相手の形":        {pack: "P-0001 / " + key},
+		"パックの範囲の形":        {pack: "プロジェクト限定: " + key},
+		"フェンスの中のパックの相手の形": {pack: "P-0001 / " + key, fence: "~~~"},
+		"系譜の備考の相手の形":      {links: "| 派生元 | P-0001 | P-0001 / " + key + " |\n"},
+		"系譜の備考の範囲の形":      {links: "| 派生元 | P-0001 | プロジェクト限定: " + key + " |\n"},
 	} {
-		if got := ToolBodyProblems("T-0001", spec.text(), nil); len(got) != 0 {
+		text := spec.text()
+		if got := ToolBodyProblems("T-0001", text, nil); len(got) != 0 {
 			t.Errorf("%s = %q", name, got)
+		}
+		for how, before := range map[string]*string{"作る": nil, "更新": ptr(toolSpec{}.text())} {
+			notices, r, err := CheckCatalog(catalog("T-0001", &CatalogDoc{Kind: KindTool, Before: before, After: &text, Revision: 1, Changed: true}), true, fakeSource{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r != nil {
+				notices = append(notices, r.Details...)
+			}
+			if all := strings.Join(notices, "\n"); strings.Contains(all, reason) {
+				t.Errorf("%s (%s) = %s", name, how, all)
+			}
 		}
 	}
 	// フェンスの中でも読むのはヘッダ表だけで、節の前にあるほかの表と見出しは例のまま
@@ -811,6 +830,9 @@ func TestCatalogSecretsGrown(t *testing.T) {
 		return d
 	}
 	extra := func(text string) toolSpec { return toolSpec{extra: text + "\n\n"} }
+	body := func(line string) toolSpec {
+		return toolSpec{files: []ToolFile{{".claude/commands/x.md", "A\n" + line + "\n"}}}
+	}
 	again := func(d toolSpec, cell string) toolSpec {
 		d.extra = "## 変数\n\n| 名前 | 意味 | 例 |\n|---|---|---|\n| W | " + cell + " | x |\n\n"
 		return d
@@ -842,6 +864,8 @@ func TestCatalogSecretsGrown(t *testing.T) {
 		"JSON の書き方を替える": {args(token), args("ih\\u005f" + token[8:]), kept + "## 登録"},
 		"見出し":           {extra("### " + key), extra("#### " + key), kept + "## 依存"},
 		"広い空白の後の行":      {extra("\u3000" + key), extra("\u00a0" + key), kept + "## 依存"},
+		"ファイルの広い空白の後の行": {body("\u3000" + key), body("\u3000" + key), kept + "## ファイル"},
+		"ファイルに広い空白で足す":  {body("x"), body("\u3000" + key), refused + "## ファイル"},
 		"字面にある行":        {extra(key), extra(key), refused + "## 依存"},
 		"字面にある token":   {vars("ih_" + strings.Repeat("A", 43)), vars("ih_" + strings.Repeat("A", 43)), refused + "## 変数"},
 		"字面の側だけを消す":     {extra(key + "\n\u3000" + key), extra("\u3000" + key), kept + "## 依存"},
