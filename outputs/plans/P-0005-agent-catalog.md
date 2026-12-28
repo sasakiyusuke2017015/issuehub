@@ -188,6 +188,7 @@
 | レビュー | R-0383 | 生成 |
 | レビュー | R-0384 | 生成 |
 | レビュー | R-new-agent-catalog-plan-review | 生成 |
+| レビュー | R-new-agent-catalog-pr2a2-code-review | 生成 |
 | レビュー | R-new2-agent-catalog-plan-review | 生成 |
 | レビュー | R-new2-agent-catalog-pr2a2-code-review | 生成 |
 | レビュー | R-new3-agent-catalog-plan-review | 生成 |
