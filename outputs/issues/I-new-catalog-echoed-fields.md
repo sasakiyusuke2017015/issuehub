@@ -22,10 +22,10 @@ P-0005 の PR 2a-2 は、プロジェクト `tools` の書く口が値の形の�
 | 書く口 | 値が写る欄 | 確かめ方 |
 |---|---|---|
 | 記録の作成の口 | `kind`・Review の `target` と `plan` | 計画レビューの実測 |
-| 変更のまとまり | `op`・`kind`・`key`・作るときの `id` | 計画レビューの実測 |
+| 変更のまとまり | `op`・`kind`・`key`・作るときの `id`・直す記録と消す記録の `id`（404 の文） | 計画レビューの実測 |
 | 起票の口と、操作 `priority` | `priority` | 計画レビューの実測 |
 | P-0001 の操作 | `state`・`mark`・`choice`・`due`・行の ID・論点の ID・PR の番号 | コードを読んだ（`core/ops.go`・`internal/store/ops.go`） |
-| 変更のまとまりと起票の口 | `images` の名前 | コードを読んだ（`internal/store/write.go`） |
+| 変更のまとまり・起票の口・操作 `issue-update` と `ng-issue` | `images` の名前 | コードを読んだ（`internal/store/write.go`・`internal/store/ops.go`） |
 
 要求の形の誤り（知らない欄の名前・`opId`・パスの ID・無い操作の名前）も、送られた字を写す。
 

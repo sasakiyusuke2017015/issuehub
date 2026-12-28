@@ -2,11 +2,11 @@
 
 | 項目 | 値 |
 |---|---|
-| レビュー ID | agent-catalog-codex-plan-review-23-3659cbfe |
+| レビュー ID | agent-catalog-codex-plan-review-23-7eedd1f9 |
 | 作成日時 | 2026-12-28 22:07 JST |
 | レビュアー | Codex |
 | ブランチ | `fix/agent-catalog-pr-2a-2` |
-| 対象版 | 3659cbfee34b4d04244a1401eeaa2063bbdf966a |
+| 対象版 | 7eedd1f9df13b388a347aca4856f73c9248dc6b4 |
 | 関連 PR | TBD |
 | レビュー種別 | 計画 |
 
@@ -23,9 +23,9 @@
 
 - 作業ディレクトリ: /home/sdt_op/issuehub-agent-catalog（git worktree・ブランチ fix/agent-catalog-pr-2a-2）。/home/sdt_op/issuehub（本体）と /home/sdt_op/ai_edu は読むだけ
 - 手順と観点は /home/sdt_op/issuehub-agent-catalog/.claude/commands/issue-plan-review.md と .claude/rules/plan-review-workflow.md に従う
-- 対象: outputs/plans/P-0005-agent-catalog.md と、一緒に直した起票（outputs/issues/ の I-0243-catalog-file-overlap-quadratic.md・I-0244-catalog-proposal-message-secret.md・I-0246-catalog-plan-rebase-secret-wording.md・I-0248-catalog-cut-values-other-cells.md・I-0249-catalog-secret-class-test-gaps.md・I-0250-catalog-secret-check-allocation.md・I-0251-catalog-import-message.md と、I-0217-catalog-pr1b-review-nice.md の 10）と、新しい起票 I-new-catalog-echoed-fields.md
-- 対象版: 3659cbfee34b4d04244a1401eeaa2063bbdf966a（P-0005 を最後に変えた commit）＜この sha は Claude Code 52 回目の対象版。53 回目の APPROVE の後に、ヘッダの対象版とレビュー ID・この行・次の行の sha を、P-0005 の本文を最後に変えた commit に合わせ、この山かっこを消す＞。読む前に、git -C /home/sdt_op/issuehub-agent-catalog merge-base --is-ancestor 3659cbfee34b4d04244a1401eeaa2063bbdf966a HEAD の終了コードが 0 であることと、git -C /home/sdt_op/issuehub-agent-catalog diff --no-renames --name-only 3659cbfee34b4d04244a1401eeaa2063bbdf966a HEAD の出力が、outputs/reviews/ の、この依頼のファイルと Claude Code の計画レビュー（52 回目と 53 回目）のファイルと、outputs/plans/P-0005-agent-catalog.md だけであることを確かめる（P-0005 の差は、系譜の生成の行だけ。ほかのファイルかほかの行が出れば、読まずにその旨だけを返す）
-- 主眼の差分: git -C /home/sdt_op/issuehub-agent-catalog diff 5011936231d55a360723f43b6bd2ca259921037c 3659cbfee34b4d04244a1401eeaa2063bbdf966a -- outputs/plans/P-0005-agent-catalog.md outputs/issues
+- 対象: outputs/plans/P-0005-agent-catalog.md と、一緒に直した起票（outputs/issues/ の I-0243-catalog-file-overlap-quadratic.md・I-0244-catalog-proposal-message-secret.md・I-0246-catalog-plan-rebase-secret-wording.md・I-0248-catalog-cut-values-other-cells.md・I-0249-catalog-secret-class-test-gaps.md・I-0250-catalog-secret-check-allocation.md・I-0251-catalog-import-message.md と、I-0217-catalog-pr1b-review-nice.md の 10）と、新しい起票 I-new-catalog-echoed-fields.md・I-new-catalog-pr2a2-test-gaps.md
+- 対象版: 7eedd1f9df13b388a347aca4856f73c9248dc6b4（P-0005 の設計・実装計画・検証の本文を最後に変えた commit）。読む前に、git -C /home/sdt_op/issuehub-agent-catalog merge-base --is-ancestor 7eedd1f9df13b388a347aca4856f73c9248dc6b4 HEAD の終了コードが 0 であることと、git -C /home/sdt_op/issuehub-agent-catalog diff --no-renames --name-only 7eedd1f9df13b388a347aca4856f73c9248dc6b4 HEAD の出力が、次の 5 つだけであることを確かめる: outputs/issues/I-new-catalog-echoed-fields.md・outputs/issues/I-new-catalog-pr2a2-test-gaps.md・outputs/plans/P-0005-agent-catalog.md・outputs/reviews/R-new2-agent-catalog-plan-review.md（この依頼のファイル）・outputs/reviews/R-new3-agent-catalog-plan-review.md（P-0005 の差は、系譜の生成の行と、進捗表の計画の行の参照だけ。ほかのファイルかほかの行が出れば、読まずにその旨だけを返す）
+- 主眼の差分: git -C /home/sdt_op/issuehub-agent-catalog diff 5011936231d55a360723f43b6bd2ca259921037c 7eedd1f9df13b388a347aca4856f73c9248dc6b4 -- outputs/plans/P-0005-agent-catalog.md outputs/issues
   - 22 回目の対象版 fd71a57b29c34877c76ee49b7f24c3b1014f3650 から 5011936231d55a360723f43b6bd2ca259921037c までの P-0005 の差は、判断ログ・進捗表・系譜・ヘッダと、起票の仮の名前を番号に替えた所だけで、設計と実装計画の決まりは変えていない
 - 本文で変えた所:
   1. 道具の持ち方の、検査・前からある分は断らない: 読んだ値の秘密を 3 つ目に足した（PR 2a のコードの動きに合わせた。I-0246。行の前後の空白を落とした字だけは、フェンスの中の行も見る）。セルの途中から切り出して照らすのは、読む側と同じ 2 つだけにした（I-0248。PR 2a-2 で直す）
@@ -36,11 +36,12 @@
   6. 実装計画: PR 2a-2 の項を足し、PR 2a と PR 2b の項を合わせた。migration は PR 2a-2 にも PR 2b にも無い
 - 人の決定 D166（Plan の判断ログの 2026-12-28 の行）: 1 = I-0238（command の無いフックの鍵）は PR 3 の着手の前に決める。2 = I-0241（空行で表の外へ出る行）は変えない。3 = I-0243 は比べ方を速くし、ファイルの数の上限は置かない。4 = I-0244 は、プロジェクト tools の候補と版のメッセージだけを断り、操作の値が誤りの文に写る分も隠す。ほかのプロジェクトは変えない。5 = I-0246 は本文をコードに合わせる。6 = I-0251 は取り込みがメッセージを自動で書き、-m は足さない。7 = 小さい直しの PR と取り込みの PR の 2 本に分ける。決定そのものは指摘しない。決定で書いた本文が閉じているか・食い違わないかは見る
 - 書いた側が決めた細部（判断ログの、同じ日の続く 4 行にある。4 行目は 52 回目の取り込み）: 速さの目標を、時間でなく数えた手間で書く・登録の重なりも鍵の表に替える・起票とメモの題名も tools では断る・前からあるメッセージは隠さない・値の名前と道具の ID も誤りの文で隠す・--from の名前が悪ければ書く前に止まる
+- 起票とメモの題名も tools では断ること（D167）と、前からあるメッセージを隠さずそのまま返すこと（D168）は、人に確かめている。本文は推奨の a で書いてある
 - コードの読み方: PR 2a までのコードは main にある。この worktree の core・internal・cmd・migrations は origin/main（fcc1606b653f000646ecb1e13846957b1d0b4586）と同じ。PR 2a-2 と PR 2b のコードはまだ無い（この計画の APPROVE の後に書く）。無いことは指摘しない
   - Plan の決まりが書けるかを見るときに読む所: core/catalog.go（readFiles・PathsOverlap・checkPacks・checkPinnedOverlap・catalogCheck の read・findSecrets・cutValues・hideSecret）・core/reasons.go・core/proposal.go（write・ToolBodyProblems）・core/catalog_ops.go（cellProblem）・core/lineage.go（lineageSectionOf）・internal/store/（write.go の write と writeTx と commit・create.go・ops.go・catalog_ops.go・proposals.go・import.go）・internal/api/（api.go・mcp.go・openapi.json）・cmd/issuehub/（catalog.go・proposals.go・write.go）
   - これは計画レビューで、判定するのは Plan。コードの品質の指摘は出さない
-- 22 回目の後の Claude Code の計画レビュー: 52 回目（outputs/reviews/R-new-agent-catalog-plan-review.md・APPROVE・BLOCKER 0・NICE-TO-HAVE 6・対象版 3659cbfee34b4d04244a1401eeaa2063bbdf966a。6 件とも本文に取り込んだ。中身はその Review の対応の節）・53 回目（取り込みの差分だけ。＜結果と対象版は、APPROVE が出てから書き足す＞）
-- 分かっている残り（起票済み。重ねて挙げず、直し方か重さの見立てが誤っていれば書く）: I-0238・I-0241（D166 の 1 と 2）・I-0245・I-0240・I-0228・I-0226・I-0233・I-0232・I-new-catalog-echoed-fields（隠す一覧に無い欄）
+- 22 回目の後の Claude Code の計画レビュー: 52 回目（outputs/reviews/R-new-agent-catalog-plan-review.md・APPROVE・BLOCKER 0・NICE-TO-HAVE 6・対象版 3659cbfee34b4d04244a1401eeaa2063bbdf966a。6 件とも本文に取り込んだ。中身はその Review の対応の節）・53 回目（outputs/reviews/R-new3-agent-catalog-plan-review.md・APPROVE・BLOCKER 0・NICE-TO-HAVE 3・対象版 7eedd1f9df13b388a347aca4856f73c9248dc6b4。52 回目の 6 件は直っていると判定された。3 件のうち、試験の列挙に足りない 2 件は I-new-catalog-pr2a2-test-gaps に起票し、1 件は I-new-catalog-echoed-fields の表を直した。本文は変えていない）
+- 分かっている残り（起票済み。重ねて挙げず、直し方か重さの見立てが誤っていれば書く）: I-0238・I-0241（D166 の 1 と 2）・I-0245・I-0240・I-0228・I-0226・I-0233・I-0232・I-new-catalog-echoed-fields（隠す一覧に無い欄）・I-new-catalog-pr2a2-test-gaps（手間の試験で登録の組も数えることと、notes rm が 422 になる試験。PR 2a-2 で一緒に入れる）
 - 閉じた指摘と、起票済みの項目は蒸し返さない。同じ指摘を BLOCKER として出すのは、閉じ方が誤っていて実装か検証が進まないときだけ
 - 材料: 設計の正本 outputs/plans/P-0001-extract-issueflow.md（書き込み・操作の口・API の決まり・記録の表）・outputs/plans/P-0004-issuehub-deploy-backup.md（写しからの復元）・HANDOVER.md・CLAUDE.md と、上のコード
 - とくに見てほしいこと:
