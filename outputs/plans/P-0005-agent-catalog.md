@@ -182,6 +182,7 @@
 | レビュー | R-0382 | 生成 |
 | レビュー | R-0383 | 生成 |
 | レビュー | R-0384 | 生成 |
+| レビュー | R-new-agent-catalog-plan-review | 生成 |
 | レビュー | R-new2-agent-catalog-plan-review | 生成 |
 | 回収 | I-0002 | 生成 · F-0002 |
 
