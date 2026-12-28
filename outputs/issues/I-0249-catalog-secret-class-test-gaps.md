@@ -29,4 +29,8 @@
 
 ## いつまでに
 
-次に `core/catalog.go` か `core/catalog_secret_test.go` を変えるとき（遅くとも PR 2b）に足す。
+P-0005 の PR 2a-2 で足す。
+
+## 対応
+
+- 2026-12-28 実装者（Claude Code）: P-0005 の PR 2a-2 の自動テストに 2 つとも入れた。足すのは計画レビューの APPROVE の後
