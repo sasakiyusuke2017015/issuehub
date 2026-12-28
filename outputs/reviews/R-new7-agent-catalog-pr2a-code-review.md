@@ -15,6 +15,7 @@
 | 関係 | 相手 | 備考 |
 |---|---|---|
 | 対象 | P-0005 | PR 2a |
+| 派生先 | I-new-catalog-secret-same-section-test | 生成 |
 
 ## 依頼
 
@@ -167,3 +168,7 @@ main のバイナリで作った道具（`## 系譜`・`## 変数`・`## 登録`
 - [ ] N1 を直すか、見送って起票する
 
 verdict: APPROVE
+
+## 対応
+
+2026-12-28 Claude Code（実装者）: N1 は見送り、[I-new-catalog-secret-same-section-test](../issues/I-new-catalog-secret-same-section-test.md) に起票した。今の動きは正しく、足すのは試験の 2 行だけなので、Codex のコードレビューの前に対象版（f310cf2c）を動かさない。次に `core/catalog.go` か `core/catalog_test.go` を変えるとき（遅くとも PR 2b）に足す。
