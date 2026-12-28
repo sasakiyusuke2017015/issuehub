@@ -21,10 +21,11 @@
   - manifest（[internal/store/export.go](../../internal/store/export.go) の 18〜35 行）に、P-0001 の 370 行が求める世代（generation）と、573 行が求める依頼中の印が無い
 - D6: P-0001 の 483 行は OpenAPI の文書から型や検査を作ると書くが、判断ログの 2026-12-08（PR 2 の API の定義）は手で書いて埋め込むと決めている。コードは手書きを埋め込む（[internal/api/api.go](../../internal/api/api.go) の 23 行）
 - D7: P-0001 の 542 行のコマンドの表は、題名だけで `plans new` ができる書き方。651 行とコマンドの案内（[cmd/issuehub/main.go](../../cmd/issuehub/main.go) の 42〜43 行）は、題名だけの Plan はどのフローにも入らないので 422 とする。I-0039（題名だけの Plan の案内が issuehub に無いコマンドを指す）と一部重なる
+- 2026-12-28 に足した分（P-0005 の計画レビュー R-new2-agent-catalog-plan-review の N3 から）: P-0001 の「書き込み」（522 行）は、変更のまとまりを「記録の作成・更新・削除と、メッセージ 1 行」と書く。コードは UTF-8 と NUL だけを見て、複数行の `message` も受ける（[internal/store/write.go](../../internal/store/write.go) の `write`）
 
 ## 直し方の方向
 
-- 3 つとも、今のコードと決めた担当に合わせて Plan の文を直す（D5 の manifest の欄は、要るなら実装の起票に分ける）
+- どれも、今のコードと決めた担当に合わせて Plan の文を直す（D5 の manifest の欄は、要るなら実装の起票に分ける）
 
 ## 確からしさ
 

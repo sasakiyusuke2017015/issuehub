@@ -36,7 +36,7 @@ P-0001 の PR 1〜PR 3b は main にマージ済み。残りのコード行と�
 - 切り替え（PR 7・PR 8）は [P-0002](outputs/plans/P-0002-issuehub-cutover.md)。計画レビューの前
 - 道具の棚（[P-0005](outputs/plans/P-0005-agent-catalog.md)）は PR 1a・PR 1b・PR 2a（改訂の候補を作る・読む・直す・付け替える・採る・断る API とコマンド）が main にマージ済み。次は PR 2a-2（小さい直し）と PR 2b（取り込み `tools import`）で、どちらも migration は無い。先に決めること（Plan の判断ログの D166）は Plan の本文に書き、計画レビュー待ち。次にすることは、上から順に:
   1. 計画レビューを取り直す（最後は Codex）
-  2. PR 2a-2。入れる起票は [I-0243](outputs/issues/I-0243-catalog-file-overlap-quadratic.md)・[I-0244](outputs/issues/I-0244-catalog-proposal-message-secret.md)・[I-0248](outputs/issues/I-0248-catalog-cut-values-other-cells.md)・[I-0249](outputs/issues/I-0249-catalog-secret-class-test-gaps.md)・[I-0250](outputs/issues/I-0250-catalog-secret-check-allocation.md) と、[I-0217](outputs/issues/I-0217-catalog-pr1b-review-nice.md) の 10
+  2. PR 2a-2。入れる起票は [I-0243](outputs/issues/I-0243-catalog-file-overlap-quadratic.md)・[I-0244](outputs/issues/I-0244-catalog-proposal-message-secret.md)・[I-0248](outputs/issues/I-0248-catalog-cut-values-other-cells.md)・[I-0249](outputs/issues/I-0249-catalog-secret-class-test-gaps.md)・[I-0250](outputs/issues/I-0250-catalog-secret-check-allocation.md)・[I-new-catalog-pr2a2-test-gaps](outputs/issues/I-new-catalog-pr2a2-test-gaps.md) と、[I-0217](outputs/issues/I-0217-catalog-pr1b-review-nice.md) の 10
   3. PR 2b（[I-0251](outputs/issues/I-0251-catalog-import-message.md) のメッセージも）
 - 確認待ちの行: フローの `## 実施の対応` の #12 の 2 本（F-0202・F-0204）・#14 の 7 本（F-0202・F-0205・F-0212〜F-0214・F-0217・F-0218）・#16 の 11 本（F-0229・F-0231〜F-0235・F-0237〜F-0240・F-0247）は、条件を人が確かめたら `行` に確認の印を付ける
 
