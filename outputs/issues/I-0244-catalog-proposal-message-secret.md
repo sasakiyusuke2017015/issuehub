@@ -58,3 +58,8 @@ main からある動きで、PR 2a で増えたものではない。文書でな
 - 2026-12-28 実装者（Claude Code）: 計画レビュー（R-new-agent-catalog-plan-review）の N1・N4 を P-0005 に取り込んだ。照らすのは送られた `message` と、版のメッセージに写る題名だけで、サーバが操作の名前と ID から作る文は照らさない（操作の口に token の形の ID を渡したときの 404 を変えない）。操作の値で隠すのは P-0005 の一覧の欄だけで、ほかの欄は I-new-catalog-echoed-fields に起票した
 - 2026-12-28 人の決定 D167 = a・D168 = a: 起票とメモの題名も、プロジェクト `tools` では照らして断る。前からあるメッセージは隠さず、そのまま返す（入ってしまった token は取り消す）
 - 2026-12-28 実装者（Claude Code）: Codex の計画レビュー 23 回目（R-new2-agent-catalog-plan-review）の N3 を P-0005 に取り込んだ。`message` は今までどおり複数行も受けると書き、秘密らしい文字列の無い複数行が通る例を試験に足した
+- 2026-12-29 実装者（Claude Code）: PR 2a-2 で直した（e5c598c・285aacd）。取り込みが書くメッセージの分は PR 2b（I-0251）
+  - メッセージ: `tools` に送られた変更のまとまりの `message`・候補の `message`・起票とメモの題名に、秘密らしい文字列があれば 422（`check_failed`）。理由は欄の名前だけを言う。サーバが操作の名前と ID から作る文は照らさない（`internal/store/write.go` の `checkSentText`）
+  - 操作の値: `tool-state` の状態・`tool-scope` の範囲・`kit-value` の名前と値・道具の ID・`tools` の `slug` の誤りの文は、秘密らしい値なら決まった文に替わる（`core` の `HideSecret`）。複数行の値は行ごとにも照らす
+  - 試験: `internal/api/messages_test.go`（REST と MCP の書く口の一覧を回し、版のメッセージの決まり方の表に無い口を足すと落ちる）・`cmd/issuehub/messages_test.go`
+  - `issues new tools <slug>` を題名なしで打つと、コマンドが `slug` を題名にして送るので、秘密らしい `slug` は、`slug` の誤り（`invalid_slug`）でなく題名の断り（`check_failed`）になる。どちらも 422 で、値は出ない

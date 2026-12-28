@@ -41,3 +41,4 @@ P-0005 の PR 2a-2 で直す。
 ## 対応
 
 - 2026-12-28 実装者（Claude Code）: P-0005 の PR 2a-2 に、案 a を入れた。途中から切り出すのは `範囲` の値と系譜の相手の列だけ、と「読んだ値の秘密」に書いた。`hideSecret` は今の広い形のまま。直すのは計画レビューの APPROVE の後
+- 2026-12-29 実装者（Claude Code）: PR 2a-2 で、案 a のとおりに直した（467bd37。`core/catalog.go` の `cutValues`）。上の表の値と `パック` の `プロジェクト限定: -----BEGIN Z` が、作成・更新・候補で通ることを `TestCatalogSecretsInReadValues` で見る。理由と検査の結果に写す値を隠す照らしは、今の広い形のまま（`anyCutValues`）

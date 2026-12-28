@@ -82,6 +82,7 @@
 | 派生先 | I-new-catalog-import-from-trim-wording | 生成 |
 | 派生先 | I-new-catalog-kits-new-placeholder | 生成 |
 | 派生先 | I-new-catalog-pr2a2-test-gaps | 生成 |
+| 派生先 | I-new-flow-create-alone-refused | 生成 |
 | レビュー | R-0258 | 生成 |
 | レビュー | R-0259 | 生成 |
 | レビュー | R-0260 | 生成 |
@@ -188,6 +189,7 @@
 | レビュー | R-0384 | 生成 |
 | レビュー | R-new-agent-catalog-plan-review | 生成 |
 | レビュー | R-new2-agent-catalog-plan-review | 生成 |
+| レビュー | R-new2-agent-catalog-pr2a2-code-review | 生成 |
 | レビュー | R-new3-agent-catalog-plan-review | 生成 |
 | レビュー | R-new4-agent-catalog-plan-review | 生成 |
 | レビュー | R-new5-agent-catalog-plan-review | 生成 |
@@ -1035,6 +1037,7 @@ ai_edu のリポジトリの `$AI7` から作った使い捨ての worktree（�
 | 2026-12-28 | Claude Code の計画レビュー 53 回目（R-new3-agent-catalog-plan-review・APPROVE・NICE-TO-HAVE 3）の後の Codex の計画レビュー 23 回目（R-new2-agent-catalog-plan-review・対象版 7eedd1f9df13b388a347aca4856f73c9248dc6b4）が NEEDS WORK（BLOCKER 1・NICE-TO-HAVE 3）。4 件とも本文で直した。B1: `--from` の名前は「作成時の置き換えとセルの読み戻しを通しても、入力した名前がそのまま保存される」ものだけを受け、ほかは API に触れる前に取り込みの全体を止める。同じ穴として、作る道具の H1 の名前だけが置き換わる単位も「元に戻ることの確かめ」で見る。N1: 採るときの比べる相手を、本文全体を最新の改訂と、と書いた。N2: 手間の試験に、道具どうしの重なるファイルの組が非常に多く断りは 1 件の組を足した。N3: `message` は複数行も受けると書き、2026-12-28 の D166 を本文に書いた行の「1 行の文字列」を直した。53 回目で見送った試験 2 点（I-new-catalog-pr2a2-test-gaps）も、試験の列挙に入れた | 名前に `{{id}}` があると、道具の `範囲` だけが道具ごとに違う ID に替わり、メッセージの名前と食い違う。無い key なら、道具は 422 で候補だけが進む。断る形は、マージ後のコードの写しで、名前を `範囲` に書いて作成と同じ関数に通し、無作為の名前 40 万個で洗い出した: 替わったのは、置き換えの形・UTF-8 でない字・セルに書けない字の 3 つだけで、`{{var:…}}`・縦棒・バックスラッシュ・リンクや系譜の形では替わらなかった。H1 だけが替わる単位も写しで確かめた。`kits new` の入れ先の名前にも同じ穴があるが、main にあるコードで取り込みの外なので、I-new-catalog-kits-new-placeholder に起票した。P-0001 の「書き込み」の「メッセージ 1 行」は、I-0092 に書き足した |
 | 2026-12-29 | Claude Code の計画レビュー 54 回目（R-new4-agent-catalog-plan-review・対象版 4f48e873eac58c3b8b0948ff8b0d8e6cf77f5e97）が APPROVE（BLOCKER 0・NICE-TO-HAVE 2）。2 件とも直した。N1: `--from` の名前の判定に、コマンドの UTF-8 の確かめ（`checkUTF8`）を足し、読む要求より前に行うと書いた。断る形の表の、UTF-8 でない字の理由も直した。N2: 起票 I-new-catalog-kits-new-placeholder の表を直し、自分を指す key（`{{new:kit}}`）を足した。`--from` の表にも、作る道具に付けた key を含むと書いた | N1: 挙げていた中核の関数はどれも UTF-8 を見ないので、書いたとおりに作ると通る。2026-12-28 の洗い出しで UTF-8 でない字が別の字に替わったのは、写しの試しが確かめを通さずに JSON にしたためで、今のコマンドは書く要求を送る前に止める（コードで確かめた）。ただし取り込みでは読む要求の後になり、「API に 1 度も触れずに」を満たさない |
 | 2026-12-29 | 計画レビュー（Codex 24 回目・R-new5-agent-catalog-plan-review・APPROVE・BLOCKER 0・NICE-TO-HAVE 1・対象版 5a51ec7e59ba9cf8b52d3dbd284e196b2e089e93）で計画を承認にし、PR 2a-2 に着手した。Codex 24 回目の起動は、人が了承した（D170。使い終わった）。NICE-TO-HAVE は本文を変えずに I-new-catalog-import-from-trim-wording に起票し、PR 2b の実装で受ける | 指摘は `--from` の表と判定手順の説明の補足で、受理条件は変わらない。本文を変えると計画レビューの取り直しになる |
+| 2026-12-29 | PR 2a-2 を実装した（重なりの比べ方 87e50a0・候補の組み立て 21356f4・メッセージの照らし e5c598c・誤りの文 285aacd・秘密を照らす処理と試験 467bd37・README とコマンドの説明 b51fddb）。計画に無い細部は次のとおり決めた。メッセージと題名の断りの理由は、欄の名前（`message`・`title`・`body の題名`・`<n> 件目の候補 (<道具の ID>): message`）だけを言い、文の中の場所は言わない。操作の値は、1 行とは限らないので行ごとにも照らす。手間は、中核に前からある数える仕組み（`countWork`）に種類を足して数える。フローを 1 件だけ作る口がいつも 422 になることを見つけ、I-new-flow-create-alone-refused に起票した | 場所（節の名前）は文書のための語で、1 行の題名や短いメッセージには要らない。行ごとに照らさないと、改行の入った値の 2 行目のセルにある鍵の形が誤りの文に出る。フローの口は PR 2a-2 の範囲の外で、前からある動き |
 
 ## 進捗
 
@@ -1044,7 +1047,7 @@ ai_edu のリポジトリの `$AI7` から作った使い捨ての worktree（�
 | PR | PR 1a | 道具と構成の記録・検査・人の門・導出・置き場と export・migration（issuehub のリポジトリ） | マージ済み | Claude Code 1 APPROVE（R-0323） · Codex 1 NEEDS WORK（R-0324）→ 直した · Claude Code 2 APPROVE（R-0325） · Codex 2 NEEDS WORK（R-0326）→ 直した · Claude Code 3 BLOCKED（R-0327）→ 直した · Claude Code 4 APPROVE（R-0328） · Codex 3 APPROVE（R-0329）→ D119 で NICE-TO-HAVE を取り込んだ · Claude Code 5 APPROVE（R-0330） · Codex 4 APPROVE（R-0331） · #12 · 人の確認: DB の migration |
 | PR | PR 1b | 主体の列・tokens の --for と --agent・users grant と revoke・操作の口・コマンド（issuehub のリポジトリ） | マージ済み | Claude Code 1 APPROVE（R-0340） · Codex 1 BLOCKED（R-0341）→ 直した · Claude Code 2 NEEDS WORK（R-0345）→ 直した · Claude Code 3 APPROVE（R-0346） · Codex 2 NEEDS WORK（R-0347）→ 直した · Claude Code 4 APPROVE（R-0348）→ N1 を直した · Claude Code 5 APPROVE（R-0349）→ N1 を直した · Claude Code 6 APPROVE（R-0350） · Codex 3 NEEDS WORK（R-0351）→ 直した · Claude Code 7 APPROVE（R-0352） · Codex 4 NEEDS WORK（R-0353）→ 直した · Claude Code 8 APPROVE（R-0354） · Codex 5 APPROVE（R-0355） · #14 · 人の確認: DB の migration（0005）と、P-0001 の token と版の表に列を足すこと（どちらも D136・D137 で確認済み） |
 | PR | PR 2a | 改訂の候補（作る・直す・付け替える・採る・断る・読む口・コマンド）と migration（issuehub のリポジトリ） | マージ済み | Claude Code 1 APPROVE（R-0376） · Claude Code 2 APPROVE（R-0377） · Codex 1 BLOCKED（R-0378）→ 直した · Claude Code 3 NEEDS WORK（R-0379）→ 直した · Claude Code 4 APPROVE（R-0380）→ N1・N2 を直した · Claude Code 5 APPROVE（R-0381） · Codex 2 BLOCKED（R-0382）→ 直した · Claude Code 6 APPROVE（R-0383） · Codex 3 APPROVE（R-0384） · #16 · 人の確認: DB の migration（0006。D158 で確認済み・2026-12-28） |
-| PR | PR 2a-2 | 小さい直し（重なりの調べ方・メッセージと操作の値の秘密・秘密を照らす処理・試験。issuehub のリポジトリ） | 実装中 | — |
+| PR | PR 2a-2 | 小さい直し（重なりの調べ方・メッセージと操作の値の秘密・秘密を照らす処理・試験。issuehub のリポジトリ） | レビュー待ち | — |
 | PR | PR 2b | 取り込み（tools import。PR 2a-2 の後。issuehub のリポジトリ） | 未着手 | — |
 | PR | PR 3 | 書き出し・控え・依存の検査・設定への登録・手直し・配布の形（issuehub のリポジトリ） | 未着手 | — · 人の確認: DB の migration と配布の形（論点 2） |
 | PR | PR 4 | 棚の画面のカードとドラッグで入れる操作（issuehub のリポジトリ。P-0001 の PR 5 の後） | 未着手 | — · 人の確認: P-0001 の PR 5 と同じ画面 |
