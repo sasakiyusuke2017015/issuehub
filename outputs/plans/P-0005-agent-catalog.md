@@ -80,6 +80,7 @@
 | 派生先 | I-0251 | 生成 |
 | 派生先 | I-new-catalog-echoed-fields | 生成 |
 | 派生先 | I-new-catalog-import-from-trim-wording | 生成 |
+| 派生先 | I-new-catalog-kit-overlap-per-kit | 生成 |
 | 派生先 | I-new-catalog-kits-new-placeholder | 生成 |
 | 派生先 | I-new-catalog-pr2a2-test-gaps | 生成 |
 | 派生先 | I-new-flow-create-alone-refused | 生成 |
@@ -195,6 +196,7 @@
 | レビュー | R-new3-agent-catalog-plan-review | 生成 |
 | レビュー | R-new3-agent-catalog-pr2a2-code-review | 生成 |
 | レビュー | R-new4-agent-catalog-plan-review | 生成 |
+| レビュー | R-new4-agent-catalog-pr2a2-code-review | 生成 |
 | レビュー | R-new5-agent-catalog-plan-review | 生成 |
 | レビュー | R-new5-agent-catalog-pr2a2-code-review | 生成 |
 | レビュー | R-new6-agent-catalog-plan-review | 生成 |
@@ -1044,6 +1046,7 @@ ai_edu のリポジトリの `$AI7` から作った使い捨ての worktree（�
 | 2026-12-29 | PR 2a-2 を実装した（重なりの比べ方 87e50a0・候補の組み立て 21356f4・メッセージの照らし e5c598c・誤りの文 285aacd・秘密を照らす処理と試験 467bd37・README とコマンドの説明 b51fddb）。計画に無い細部は次のとおり決めた。メッセージと題名の断りの理由は、欄の名前（`message`・`title`・`body の題名`・`<n> 件目の候補 (<道具の ID>): message`）だけを言い、文の中の場所は言わない。操作の値は、1 行とは限らないので行ごとにも照らす。手間は、中核に前からある数える仕組み（`countWork`）に種類を足して数える。フローを 1 件だけ作る口がいつも 422 になることを見つけ、I-new-flow-create-alone-refused に起票した | 場所（節の名前）は文書のための語で、1 行の題名や短いメッセージには要らない。行ごとに照らさないと、改行の入った値の 2 行目のセルにある鍵の形が誤りの文に出る。フローの口は PR 2a-2 の範囲の外で、前からある動き |
 | 2026-12-29 | Claude Code のコードレビュー 1 回目（R-new-agent-catalog-pr2a2-code-review・対象版 31b336ca04fd1135ba422a99ae9222916c9e2fb4）が APPROVE（BLOCKER 0・NICE-TO-HAVE 1）。N1（メッセージを断る説明が動きより狭い）は、README と OpenAPI の説明だけを直した（412f275）。人の決定: D171 = Claude Code が APPROVE なら、Codex のコードレビュー 1 回目を起動する。D172 = Codex も APPROVE なら、push して Draft PR を作る | N1 を Codex の後に直すと、対象版が動いて Codex の APPROVE を取り直すことになるため、先に直した。直しの差分は Claude Code がもう一度見てから Codex に渡す |
 | 2026-12-29 | Codex のコードレビュー 1 回目（R-new2-agent-catalog-pr2a2-code-review・対象版 412f275e9dbda3babf7ff53b38cdaf8a1538c29f）が BLOCKED（BLOCKER 6・NICE-TO-HAVE 2）。8 件とも再現し、全部直した（660ad61・e704c1b・ea2a3b3・2f2b73c・e4841ad。新しい対象版 e4841ad8df2c1e33e7deee34cdaf82d17c8812cd）。設計・実装計画・検証の本文は変えていない。計画に無い細部は次のとおり決めた。題名は、送られた字と 1 行に直した字の両方を照らす（メモは、題名を取った行と題名の両方）。誤りの文に写す値は、行ごとに、どの欄の形でも切り出して見る。重なりの手間の試験は、数えた回数に加えて、割り当てたメモリの量も 5 倍までで見る。32 ビットの環境で `internal/api` と `internal/store` の試験がコンパイルに落ちることを見つけ、I-new-tests-int-32bit に起票した | 鍵の形は行の頭で見るので、字を直した後だけを照らすと 2 行目から後ろを見逃し、送られた字だけを照らすと、直した後に行の頭に出る形を見逃す。回数だけを数えると、数えていない表の幅や並びの作り直しの 2 乗が試験を通る |
+| 2026-12-29 | Claude Code のコードレビュー 3 回目（R-new4-agent-catalog-pr2a2-code-review・対象版 e4841ad8df2c1e33e7deee34cdaf82d17c8812cd）が APPROVE（BLOCKER 0・NICE-TO-HAVE 1）。N1（1 つの道具の中で比べる回数が、形によって 9.5 倍になる）は、回数が「20 × ファイルの数」までなので、そのまま残した。N1 を確かめる中で、比べる 1 回の重さがパスの長さに比例し、上限が無いことを見つけ、Codex の 2 回目の前に直した（e959376。新しい対象版 e9593766d6b93d4b653d12f30cabd7de25fd8880）。同じ種類をもう 1 度洗い、候補を合わせた文書の確かめと、道具が 1 つだけの構成の 2 つも直した。設計・実装計画・検証の本文は変えていない。「どこまで速くするか」の 5 倍を超える形は 3 つ残り、I-0243 の「対応」に書いた（道具とファイルが両方増えるばらばらの形 6.0 倍・N1 の形 9.5 倍・構成の数とファイルの数の両方が増える形。3 つ目は I-new-catalog-kit-overlap-per-kit に起票） | 比べた組の数だけを数えていたので、長いパスが 1 組ある道具で、組は 4.0 倍なのに時間が文書の大きさの 2 乗になる（1.9 MB の文書で 166 秒）のが見えなかった。目的（行のロックの中の手間を 2 乗で増やさない）の範囲の直しで、決まりと断りの文は変わらない。残した形のうち前の 2 つは、道具の数が同じならファイルの数に比例するか、回数に上限があり、実装計画の手間の組にも入っていない。3 つ目は、構成ごとに調べる前からの動きで、減らすには断りの出る場面を変えるか、調べ方をもう 1 段変える |
 
 ## 進捗
 
@@ -1053,7 +1056,7 @@ ai_edu のリポジトリの `$AI7` から作った使い捨ての worktree（�
 | PR | PR 1a | 道具と構成の記録・検査・人の門・導出・置き場と export・migration（issuehub のリポジトリ） | マージ済み | Claude Code 1 APPROVE（R-0323） · Codex 1 NEEDS WORK（R-0324）→ 直した · Claude Code 2 APPROVE（R-0325） · Codex 2 NEEDS WORK（R-0326）→ 直した · Claude Code 3 BLOCKED（R-0327）→ 直した · Claude Code 4 APPROVE（R-0328） · Codex 3 APPROVE（R-0329）→ D119 で NICE-TO-HAVE を取り込んだ · Claude Code 5 APPROVE（R-0330） · Codex 4 APPROVE（R-0331） · #12 · 人の確認: DB の migration |
 | PR | PR 1b | 主体の列・tokens の --for と --agent・users grant と revoke・操作の口・コマンド（issuehub のリポジトリ） | マージ済み | Claude Code 1 APPROVE（R-0340） · Codex 1 BLOCKED（R-0341）→ 直した · Claude Code 2 NEEDS WORK（R-0345）→ 直した · Claude Code 3 APPROVE（R-0346） · Codex 2 NEEDS WORK（R-0347）→ 直した · Claude Code 4 APPROVE（R-0348）→ N1 を直した · Claude Code 5 APPROVE（R-0349）→ N1 を直した · Claude Code 6 APPROVE（R-0350） · Codex 3 NEEDS WORK（R-0351）→ 直した · Claude Code 7 APPROVE（R-0352） · Codex 4 NEEDS WORK（R-0353）→ 直した · Claude Code 8 APPROVE（R-0354） · Codex 5 APPROVE（R-0355） · #14 · 人の確認: DB の migration（0005）と、P-0001 の token と版の表に列を足すこと（どちらも D136・D137 で確認済み） |
 | PR | PR 2a | 改訂の候補（作る・直す・付け替える・採る・断る・読む口・コマンド）と migration（issuehub のリポジトリ） | マージ済み | Claude Code 1 APPROVE（R-0376） · Claude Code 2 APPROVE（R-0377） · Codex 1 BLOCKED（R-0378）→ 直した · Claude Code 3 NEEDS WORK（R-0379）→ 直した · Claude Code 4 APPROVE（R-0380）→ N1・N2 を直した · Claude Code 5 APPROVE（R-0381） · Codex 2 BLOCKED（R-0382）→ 直した · Claude Code 6 APPROVE（R-0383） · Codex 3 APPROVE（R-0384） · #16 · 人の確認: DB の migration（0006。D158 で確認済み・2026-12-28） |
-| PR | PR 2a-2 | 小さい直し（重なりの調べ方・メッセージと操作の値の秘密・秘密を照らす処理・試験。issuehub のリポジトリ） | レビュー待ち | Claude Code 1 APPROVE（R-new-agent-catalog-pr2a2-code-review）→ N1 を直した · Claude Code 2 APPROVE（R-new3-agent-catalog-pr2a2-code-review） · Codex 1 BLOCKED（R-new2-agent-catalog-pr2a2-code-review）→ 直した |
+| PR | PR 2a-2 | 小さい直し（重なりの調べ方・メッセージと操作の値の秘密・秘密を照らす処理・試験。issuehub のリポジトリ） | レビュー待ち | Claude Code 1 APPROVE（R-new-agent-catalog-pr2a2-code-review）→ N1 を直した · Claude Code 2 APPROVE（R-new3-agent-catalog-pr2a2-code-review） · Codex 1 BLOCKED（R-new2-agent-catalog-pr2a2-code-review）→ 直した · Claude Code 3 APPROVE（R-new4-agent-catalog-pr2a2-code-review）→ 比べる 1 回の重さを直した |
 | PR | PR 2b | 取り込み（tools import。PR 2a-2 の後。issuehub のリポジトリ） | 未着手 | — |
 | PR | PR 3 | 書き出し・控え・依存の検査・設定への登録・手直し・配布の形（issuehub のリポジトリ） | 未着手 | — · 人の確認: DB の migration と配布の形（論点 2） |
 | PR | PR 4 | 棚の画面のカードとドラッグで入れる操作（issuehub のリポジトリ。P-0001 の PR 5 の後） | 未着手 | — · 人の確認: P-0001 の PR 5 と同じ画面 |
