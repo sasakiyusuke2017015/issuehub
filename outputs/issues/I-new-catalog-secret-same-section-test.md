@@ -47,3 +47,7 @@ again := func(d toolSpec, cell string) toolSpec {
 ## いつまでに
 
 次に `core/catalog.go` か `core/catalog_test.go` を変えるとき（遅くとも PR 2b）に足す。
+
+## 対応
+
+2026-12-28: c99c878c で、上の 2 行を `core/catalog_test.go` の `TestCatalogSecretsGrown` に足した（PR 2a のブランチ。Codex のコードレビュー 2 回目の B6 で `core/catalog.go` を変えたので、一緒に入れた）。2 行とも通り、場所の数を引き直すときに前の数を捨てる誤りを写しに入れると落ちる。

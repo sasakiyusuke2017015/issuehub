@@ -228,3 +228,23 @@
 - [ ] マージ前に人が migration 0006 を確認する。
 
 BLOCKED
+
+## 対応
+
+2026-12-28 Claude Code（実装者）: B6 と N5 は c99c878c で、N4 は 83581e22 で直した。B6 の再現条件は、直す前の版（f310cf2c）の写しで全部再現した。Plan の設計・実装計画・検証の本文と migration 0006 は変えていない。
+
+- B6: 行の分け方（先頭の BOM を外す）・フェンスの印・ヘッダ表の範囲を、`core/catalog.go` の `readDocLines` の 1 か所で決め、文書を読む `readCatalogDoc` と、秘密を照らす `findSecrets` の両方が、その結果を使う。値を照らす行は「フェンスの外の行と、ヘッダ表の範囲の行」（`hasValues`）で、読む側が値として読む行と同じになる。`headerBounds` と文書の読み方は変えていない。場所と値の組ごとの数・増えた分だけを断る形・字面に当たる分は全部断る形も変えていない
+  - 変わるもの: フェンスの中のヘッダ表に秘密らしい値のある文書は、作ると断る。前からある道具・構成・候補の値は、関係の無い操作を断らず、場所（ヘッダ表）だけを知らせる。フェンスの中のコード例の表と見出しは、今までどおり値として数えない
+  - 決まった形の試験: `core/catalog_secret_test.go` の `TestSecretsInFencedHeader`（再現条件の表の全部と、道具から消した値の残る候補を採る組を、フェンス無し・`~~~`・バッククォート 3 つの 3 通りで見る）、`internal/store/proposal_secret_test.go` の `TestSecretsInFencedHeaders`（DB で、候補の作成・更新・付け替え・採る、道具と構成の作成・全文更新）、`TestOldSecretsInTools`・`TestOldSecretsInKits` に足した置き場、`core/catalog_test.go` の `TestCatalogSecretsInReadValues`・`TestCatalogSecretsGrown` に足した行、`cmd/issuehub/proposals_cmd_test.go` の `TestOldSecretCommands`（標準出力・標準エラー・サーバのログ・検査の結果に値が出ない）
+  - 種類ごと閉じる試験: `core/catalog_secret_test.go` の `TestSecretsInReadValuesAreCounted`。読む側が返す構造体（道具・構成・範囲の限定先・記録の事実・候補の部分）の string の欄を reflect で全部たどり、無作為の文書 1,000 個とその変更後で、どれかの欄に秘密らしい文字列があれば、照らしが必ず数えて断ることと、断りと知らせに値が出ないことを見る。文書には、フェンス・BOM・改行の種類・見出しの深さ・表の位置・余りのセルを混ぜる。読む欄が後で増えて、秘密らしい値で 1 度も埋まらなければ落ちる
+  - 同じ種類を洗った範囲: この試験を直す前の版で流すと、数えない値は次の 4 種類だけだった。どれも同じ直しで閉じた
+    1. フェンスの中のヘッダ表のセル（この指摘）
+    2. 先頭の BOM の後の H1 の名前。書き込みの入口（`checkText`）が BOM で始まる本文を断るので、実際の口では起きない
+    3. `範囲` の `プロジェクト限定:` の後ろの名前。セルの値の頭には無いので、鍵の形に当たらなかった
+    4. 系譜の相手の行 ID（`P-0001 / <行 ID>` の後ろ）。3 と同じ理由
+  - ずれが無いと見た所: 行の区切り（読む側と照らす側の分け方は同じ。単独の CR と U+2028 はどちらも区切りにしない）・`headerBounds` の範囲の終わり（同じ結果を使う）・節の名前・ファイルの見出しとパス・`## 登録` の JSON・`## 変数`・`## 依存`・`## 系譜`・構成の側
+- N4: README の「道具の棚」を、道具の文書を用意する所から採った後に固定し直す所までの 5 つの塊に書き直した。読んだ改訂・世代・候補の番号・最後に読んだ候補の版を変数に入れて使い、固定の版と改訂の数字は無い。候補の文書は、`tools get` の結果をファイルに保存して直す。使い捨ての DB とサーバで上から順に流し、付け替えが何も変えない場合と、版を進める場合の両方で、最後まで通ることを見た
+- N5: 候補 1 つへの操作（直す・付け替える・採る・断る）の応答に `existing: true` があれば断る。採る操作は、`revisions` の道具の改訂が候補の元の改訂以上であることを見る。応答の `records` が空でなければ道具を変えた採り方なので、`records` に道具があることと、改訂が元の改訂より進んでいることも見る（`cmd/issuehub/write.go` の `checkResult`）
+  - 試験: `cmd/issuehub/proposals_cmd_test.go` の `TestProposalResponseChecks` と、`TestProposalResponsesOfRealWrites`（本物の store の結果を、予行・本番・同じ opId の送り直しの 3 つで照らし、改訂を足さない採り方・何も変わらない付け替え・既にある候補を返す作成を含む正しい応答を断らない）
+- 一緒に閉じた起票: [I-new-catalog-secret-same-section-test](../issues/I-new-catalog-secret-same-section-test.md)（`core/catalog_test.go` の `TestCatalogSecretsGrown` に 2 行足した）
+- 検査（c99c878c）: `gofmt -l`・`go build ./...`・`go vet ./...`・DB ありの全 package の試験（最上位 612 本が成功・失敗 0・飛ばした 3 本は前回と同じ）。直した所を 1 か所ずつ壊した写し 20 個は、どれも試験が落ちる。f310cf2c との比べ（行の組 150,000 と、文書 6,000 組の作成と更新）で、通っていて今断るものは、フェンスの中のヘッダ表・切り出す値・BOM の後の H1 に新しい秘密が入る組だけだった。1MB から 4MB の文書の照らしと更新の時間は f310cf2c と変わらない。Windows では流していない
