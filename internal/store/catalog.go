@@ -22,7 +22,7 @@ func (w *writer) checkCatalog() error {
 			continue
 		}
 		changed = true
-		d := &core.CatalogDoc{Kind: core.Kind(pd.rec.kind), Changed: true}
+		d := &core.CatalogDoc{Kind: core.Kind(pd.rec.kind), Changed: true, Proposal: w.op.accept}
 		if prev := w.m.recs[id]; prev != nil {
 			before := prev.stored
 			d.Before, d.Revision = &before, prev.revision
@@ -33,20 +33,23 @@ func (w *writer) checkCatalog() error {
 			if pd.touched {
 				d.Revision++
 			}
+		} else if d.Kind == core.KindTool {
+			var err error
+			if d.OpenProposals, err = openProposals(w.ctx, w.tx, id); err != nil {
+				return err
+			}
 		}
 		docs[id] = d
 	}
 	if !changed {
 		return nil
 	}
-	for id, r := range w.m.recs {
-		if _, ok := docs[id]; ok || !catalogKind(r.kind) {
-			continue
+	for id, d := range w.m.catalogDocs() {
+		if docs[id] == nil {
+			docs[id] = d
 		}
-		text := r.stored
-		docs[id] = &core.CatalogDoc{Kind: core.Kind(r.kind), After: &text, Revision: r.revision}
 	}
-	notices, refusal, err := core.CheckCatalog(docs, w.op.meta.Who.human, catalogSource{w, docs})
+	notices, refusal, err := core.CheckCatalog(docs, w.op.meta.Who.human, catalogSource{w.ctx, w.tx, docs})
 	if err != nil {
 		return err
 	}
@@ -57,16 +60,28 @@ func (w *writer) checkCatalog() error {
 	return nil
 }
 
+// catalogDocs は今のすべての道具と構成の、変えない文書。
+func (m *model) catalogDocs() map[string]*core.CatalogDoc {
+	docs := map[string]*core.CatalogDoc{}
+	for id, r := range m.recs {
+		if catalogKind(r.kind) {
+			docs[id] = &core.CatalogDoc{Kind: core.Kind(r.kind), After: &r.stored, Revision: r.revision}
+		}
+	}
+	return docs
+}
+
 // catalogSource は検査が読む、道具の前の改訂の本文と、`採用` になった改訂。
 type catalogSource struct {
-	w    *writer
+	ctx  context.Context
+	q    Querier
 	docs map[string]*core.CatalogDoc
 }
 
 func (c catalogSource) ToolAt(id string, revision int) (string, bool, error) {
 	var body string
-	err := c.w.tx.QueryRow(c.w.ctx, "SELECT body FROM record_revisions WHERE project = $1 AND record_id = $2 AND revision = $3",
-		c.w.p.ID, id, revision).Scan(&body)
+	err := c.q.QueryRow(c.ctx, "SELECT body FROM record_revisions WHERE project = $1 AND record_id = $2 AND revision = $3",
+		core.CatalogProject, id, revision).Scan(&body)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", false, nil
 	}
@@ -86,8 +101,8 @@ func (c catalogSource) AdoptedRevision(id string) (int, error) {
 		}
 		from = d.Revision - 1
 	}
-	rows, err := c.w.tx.Query(c.w.ctx, "SELECT revision, body FROM record_revisions WHERE project = $1 AND record_id = $2 AND revision <= $3 ORDER BY revision DESC",
-		c.w.p.ID, id, from)
+	rows, err := c.q.Query(c.ctx, "SELECT revision, body FROM record_revisions WHERE project = $1 AND record_id = $2 AND revision <= $3 ORDER BY revision DESC",
+		core.CatalogProject, id, from)
 	if err != nil {
 		return 0, err
 	}
@@ -122,8 +137,8 @@ type RecordPins struct {
 	Pins []Pin `json:"pins"`
 }
 
-// betweenPinsReads は試験が、RecordPins の文書の読みと行の読みの間に止めるためのもの。
-var betweenPinsReads func(id string)
+// betweenReads は試験が、2 つに分けて読む口 (/pins と候補の取得) の、1 つ目と 2 つ目の読みの間に止めるためのもの。
+var betweenReads func(id string)
 
 // GetRecordPins は文書と版の遅れを 1 つのスナップショットで読む。at は道具の前の改訂の本文 (0 なら今の改訂。版の遅れはいつも今のもの)。
 // 構成に at は無い (前の改訂の本文の行と、今の行の遅れが食い違って読める)。
@@ -145,8 +160,8 @@ func (s *Store) GetRecordPins(ctx context.Context, project, id string, at int) (
 		if kit && at != 0 {
 			return out, invalid("invalid", "構成の版の遅れは今の改訂だけ (at を受けない。前の改訂の本文は記録の GET で読む): "+id, nil)
 		}
-		if betweenPinsReads != nil {
-			betweenPinsReads(id)
+		if betweenReads != nil {
+			betweenReads(id)
 		}
 		rows, err := q.Query(ctx, `SELECT k.record_id, k.tool, k.revision, t.current_revision FROM kit_rows k
 			JOIN records t ON t.project = k.project AND t.id = k.tool AND NOT t.deleted

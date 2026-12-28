@@ -42,7 +42,7 @@ func (s *Store) catalogOp(ctx context.Context, project, id, op string, meta Writ
 		}
 		change, err := catalogChange(r, op, in, pinned)
 		if err == nil && change.Body != nil && *change.Body == r.stored {
-			return nil, nil, unchangedRecord{r}
+			return nil, nil, noVersion{revisions: map[string]int{id: r.revision}}
 		}
 		return []Change{change}, nil, opError(err)
 	}

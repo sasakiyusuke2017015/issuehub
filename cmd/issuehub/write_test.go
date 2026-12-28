@@ -513,6 +513,14 @@ func TestWriteRejectsSuccessNotForTheRequest(t *testing.T) {
 	pin := append([]string{"kits", "pin", "K-0001", "T-0001", "2"}, gen...)
 	value := []string{"kits", "value", "K-0001", "ROOT", "x"}
 	const empty = `{"version":3,` + g + `,"records":[],"created":{},"dryRun":false`
+	const candidate = `,"proposals":[{"number":4,"tool":"T-0001","version":1,"baseRevision":2,"state":"open","existing":false}]}`
+	accepted := strings.Replace(candidate, `"open"`, `"accepted"`, 1)
+	doc := filepath.Join(t.TempDir(), "tool.md")
+	writeFile(t, doc, "# T-0001: x\n")
+	propose := append([]string{"tools", "propose", "T-0001", "--from", doc}, read...)
+	readVersion := append([]string{"--version", "1"}, gen...)
+	revise := append([]string{"tools", "proposal-update", "4", "--from", doc}, readVersion...)
+	rebase := append([]string{"tools", "proposal-rebase", "4"}, readVersion...)
 	for _, c := range []struct {
 		name   string
 		args   []string
@@ -555,6 +563,16 @@ func TestWriteRejectsSuccessNotForTheRequest(t *testing.T) {
 		{"tool-state の改訂が要求より後", state, 201, empty + `,"revisions":{"T-0001":3}}`},
 		{"tool-scope の改訂が要求より前", scope, 201, empty + `,"revisions":{"T-0001":1}}`},
 		{"tool-scope の改訂が要求より後", scope, 201, empty + `,"revisions":{"T-0001":3}}`},
+		// 候補の操作は、proposals に送った番号 (作る操作は送った件数) があるときだけ受ける
+		{"tools propose に 200", propose, 200, empty + candidate},
+		{"tools propose の proposals が無い", propose, 201, empty + `}`},
+		{"tools propose の世代が違う", propose, 201, strings.Replace(empty, "-000000000001", "-000000000002", 1) + candidate},
+		{"tools proposal-update に 200", revise, 200, empty + candidate},
+		{"tools proposal-update の候補が別の番号", revise, 201, empty + strings.Replace(candidate, `"number":4`, `"number":5`, 1)},
+		{"tools proposal-rebase の proposals が無い", rebase, 201, empty + `}`},
+		{"tools accept に 200", append([]string{"tools", "accept", "4"}, readVersion...), 200, empty + accepted},
+		{"tools accept の候補が別の番号", append([]string{"tools", "accept", "4"}, readVersion...), 201, `{"version":3,` + g + `,"records":["T-0001"],"created":{},"dryRun":false,"revisions":{"T-0001":2}` + strings.Replace(accepted, `"number":4`, `"number":5`, 1)},
+		{"tools reject の proposals が無い", append([]string{"tools", "reject", "4"}, readVersion...), 201, empty + `}`},
 		{"後ろに余りがある", issue, 201, `{` + ok + `,"created":{"issue":"I-0003"},"dryRun":false}<html></html>`},
 		{"dryRun が 2 つ (後ろが要求どおり)", issue, 201, `{` + ok + `,"created":{"issue":"I-0003"},"dryRun":true,"dryRun":false}`},
 		{"records が 2 つ", issue, 201, `{` + ok + `,"created":{"issue":"I-0003"},"dryRun":false,"records":["I-0003"]}`},
@@ -917,7 +935,7 @@ func TestWriteLargeErrorKeepsMessage(t *testing.T) {
 // 要求から決まる、成功の応答の条件: created の key と種類 (key を付けた作成だけ)・records に要る ID (更新・削除・操作の対象)・
 // 照らす世代 (baseGeneration)・ng-issue だけ既にある起票の再利用を受ける。
 func TestExpectedResult(t *testing.T) {
-	body := "# x"
+	body, rev, version := "# x", 3, 2
 	for _, c := range []struct {
 		name     string
 		endpoint string
@@ -937,6 +955,16 @@ func TestExpectedResult(t *testing.T) {
 		{"ng-issue", "http://h/api/v1/projects/p/records/V/ops/ng-issue", store.OpInput{}, resultWant{created: map[string]string{"issue": "issue"}, records: []string{"V"}, reusable: true}},
 		{"ほかの操作", "http://h/api/v1/projects/p%2Fq/records/P-0001/ops/row?dryRun=true", store.OpInput{BaseGeneration: "g"},
 			resultWant{dryRun: true, created: map[string]string{}, records: []string{"P-0001"}, generation: "g"}},
+		{"候補を作る", "http://h/api/v1/projects/tools/proposals", store.ProposalsInput{BaseGeneration: "g", Proposals: []store.ProposalInput{{Tool: "T-0001", Revision: &rev}, {Tool: "T-0002", Revision: &version}}},
+			resultWant{created: map[string]string{}, generation: "g", proposals: []proposalWant{{tool: "T-0001", base: 3, version: 1, state: "open"}, {tool: "T-0002", base: 2, version: 1, state: "open"}}}},
+		{"候補を採る", "http://h/api/v1/projects/tools/proposals/12/ops/proposal-accept?dryRun=1", store.ProposalOpInput{BaseGeneration: "g", Version: &version},
+			resultWant{dryRun: true, created: map[string]string{}, generation: "g", proposals: []proposalWant{{number: 12, version: 2, state: "accepted"}}}},
+		{"候補を断る", "http://h/api/v1/projects/tools/proposals/12/ops/proposal-reject", store.ProposalOpInput{BaseGeneration: "g", Version: &version},
+			resultWant{created: map[string]string{}, generation: "g", proposals: []proposalWant{{number: 12, version: 2, state: "rejected"}}}},
+		{"候補を直す", "http://h/api/v1/projects/tools/proposals/12/ops/proposal-update", store.ProposalOpInput{BaseGeneration: "g", Version: &version},
+			resultWant{created: map[string]string{}, generation: "g", proposals: []proposalWant{{number: 12, version: 2, advances: true, state: "open"}}}},
+		{"候補を付け替える", "http://h/api/v1/projects/tools/proposals/12/ops/proposal-rebase", store.ProposalOpInput{BaseGeneration: "g", Version: &version},
+			resultWant{created: map[string]string{}, generation: "g", proposals: []proposalWant{{number: 12, version: 2, advances: true, state: "open"}}}},
 	} {
 		w, err := expectedResult(c.endpoint, c.in)
 		if err != nil || !reflect.DeepEqual(w, c.want) {

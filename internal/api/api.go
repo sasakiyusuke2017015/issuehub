@@ -67,6 +67,10 @@ var routes = []route{
 	{"GET", "/api/v1/projects/{project}/audit", (*server).audit, nil},
 	{"GET", "/api/v1/projects/{project}/export", (*server).export, nil},
 	{"GET", "/api/v1/projects/{project}/prs/{number}", (*server).pr, nil},
+	{"GET", "/api/v1/projects/{project}/proposals", (*server).proposals, append([]string{"tool", "state"}, pageKeys...)},
+	{"POST", "/api/v1/projects/{project}/proposals", (*server).createProposals, writeKeys},
+	{"GET", "/api/v1/projects/{project}/proposals/{number}", (*server).proposal, nil},
+	{"POST", "/api/v1/projects/{project}/proposals/{number}/ops/{op}", (*server).proposalOp, writeKeys},
 }
 
 // checkQuery は要求の query を口の受ける欄に照らす: 形の崩れ・同じ欄の重複 (query)・受けない欄・値の空の欄 (`?dryRun`・
@@ -451,13 +455,22 @@ func (s *server) audit(w http.ResponseWriter, req *http.Request) error {
 	return nil
 }
 
-func (s *server) pr(w http.ResponseWriter, req *http.Request) error {
+// numberOf はパスの番号 (1 以上の整数の、十進の決まった書き方だけ)。
+func numberOf(req *http.Request, what string) (int, error) {
 	v := req.PathValue("number")
 	n, err := strconv.ParseInt(v, 10, 32)
 	if err != nil || n < 1 || strconv.FormatInt(n, 10) != v {
-		return badRequest("PR の番号は 1 以上の整数: %q", v)
+		return 0, badRequest("%s の番号は 1 以上の整数: %q", what, v)
 	}
-	res, err := s.store.GetPR(req.Context(), req.PathValue("project"), int(n))
+	return int(n), nil
+}
+
+func (s *server) pr(w http.ResponseWriter, req *http.Request) error {
+	n, err := numberOf(req, "PR")
+	if err != nil {
+		return err
+	}
+	res, err := s.store.GetPR(req.Context(), req.PathValue("project"), n)
 	if err != nil {
 		return err
 	}

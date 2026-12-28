@@ -176,8 +176,8 @@ func TestPinsReadOneSnapshot(t *testing.T) {
 	for _, id := range []string{tool, kit} {
 		_, _, before := e.pins(t, core.CatalogProject, id, "", 200)
 		reached, release := make(chan struct{}), make(chan struct{})
-		store.SetBetweenPinsReadsForTest(func(string) { close(reached); <-release })
-		t.Cleanup(func() { store.SetBetweenPinsReadsForTest(nil) })
+		store.SetBetweenReadsForTest(func(string) { close(reached); <-release })
+		t.Cleanup(func() { store.SetBetweenReadsForTest(nil) })
 		type reply struct {
 			status int
 			raw    string
@@ -195,7 +195,7 @@ func TestPinsReadOneSnapshot(t *testing.T) {
 		case <-time.After(30 * time.Second):
 			t.Fatalf("%s: 2 つの読みの間に届かない", id)
 		}
-		store.SetBetweenPinsReadsForTest(nil)
+		store.SetBetweenReadsForTest(nil)
 		state := map[int]string{1: "候補", 2: "試用"}[revision]
 		e.mustOp(t, w, tool, "tool-state", map[string]any{"state": state, "revision": revision, "baseGeneration": gen})
 		revision++

@@ -35,8 +35,9 @@ func catalogArgs(pos []string, byID bool, min, max int) ([]string, error) {
 
 // catalogWriter は書き込みの送り先: API か、--as の人の主体で DB に直接。
 type catalogWriter struct {
-	op     func(project, id, op string, in store.OpInput) (store.WriteResult, error)
-	create func(project string, in store.RecordInput) (store.WriteResult, error)
+	op       func(project, id, op string, in store.OpInput) (store.WriteResult, error)
+	create   func(project string, in store.RecordInput) (store.WriteResult, error)
+	proposal func(number int, op string, in store.ProposalOpInput) (store.WriteResult, error)
 }
 
 func apiWriter(e env) (catalogWriter, error) {
@@ -47,6 +48,9 @@ func apiWriter(e env) (catalogWriter, error) {
 		},
 		create: func(project string, in store.RecordInput) (store.WriteResult, error) {
 			return postJSON(e, projectPath(base, project, "records"), in)
+		},
+		proposal: func(number int, op string, in store.ProposalOpInput) (store.WriteResult, error) {
+			return postJSON(e, projectPath(base, core.CatalogProject, "proposals", strconv.Itoa(number), "ops", op), in)
 		},
 	}, err
 }
@@ -85,6 +89,14 @@ func withCatalogWriter(e env, as *string, fn func(w catalogWriter) error) error 
 					return store.WriteResult{}, directError(err)
 				}
 				res, err := st.CreateRecord(ctx, project, m, in)
+				return res, directError(err)
+			},
+			proposal: func(number int, op string, in store.ProposalOpInput) (store.WriteResult, error) {
+				m, err := meta(core.CatalogProject)
+				if err != nil {
+					return store.WriteResult{}, directError(err)
+				}
+				res, err := st.ProposalOp(ctx, core.CatalogProject, number, op, m, in)
 				return res, directError(err)
 			},
 		})

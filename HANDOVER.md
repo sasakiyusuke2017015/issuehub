@@ -34,7 +34,7 @@ P-0001 の PR 1〜PR 3b は main にマージ済み。残りのコード行と�
 - PR 5（棚の画面と API・保存・forge の OAuth のログイン・自動の更新）は P-0001 の行で未着手。マージの前に人の確認（Gitea に OAuth2 のアプリ、GitHub に OAuth App を登録する）
 - PR 6（Dockerfile・compose・バックアップと復元・stg に立てる）は [P-0004](outputs/plans/P-0004-issuehub-deploy-backup.md) に統合した。P-0004 は計画レビューの前。検証 1a・1b・1e は PR 6 の compose ができた後
 - 切り替え（PR 7・PR 8）は [P-0002](outputs/plans/P-0002-issuehub-cutover.md)。計画レビューの前
-- 道具の棚（[P-0005](outputs/plans/P-0005-agent-catalog.md)）は PR 1a・PR 1b が main にマージ済み。次は PR 2（取り込みと改訂の候補）で、着手の前に決めることが起票に残っている（[I-0219](outputs/issues/I-0219-catalog-d133-review-nice.md) など。Plan の本文を変えたら計画レビューを取り直す）
+- 道具の棚（[P-0005](outputs/plans/P-0005-agent-catalog.md)）は PR 1a・PR 1b が main にマージ済み。PR 2a（改訂の候補を作る・読む・直す・付け替える・採る・断る API とコマンド。DB の migration を含む）は `feature/agent-catalog-pr-2a` にあり、コードレビューの前。その次が PR 2b（取り込み）。着手の前に決めることは Plan の本文に書いてあり（判断ログの D146・D147・D154）、その本文の計画レビュー（最後は Codex）は APPROVE 済み
 - 確認待ちの行: フローの `## 実施の対応` の #12 の 2 本（F-0202・F-0204）と #14 の 7 本（F-0202・F-0205・F-0212〜F-0214・F-0217・F-0218）は、条件を人が確かめたら `行` に確認の印を付ける
 
 ### 2. PR 3b（マージ済み）
@@ -52,7 +52,7 @@ MCP（`/mcp`）・Gitea の webhook（`/hooks/gitea`）・PR の状態の表（`
 
 DB の migration（`migrations/0001_records.sql`）・`issuehub migrate`・取り込みと書き出し（`projects import`・`export [--legacy]`・`parity`）・読む API（`/api/v1/`。定義は `internal/api/openapi.json`）・コマンドの読む口・`serve`・`version`。#4 でマージ。コードレビューは v11（Codex）で APPROVE（R-0053）。見送った NICE-TO-HAVE は I-0007〜I-0010。決めたことは P-0001 の判断ログ（2026-12-08 の PR 2 の行）。
 
-- 検査: `go test ./...`。DB を使うテストは `ISSUEHUB_TEST_DATABASE_URL` が要る（無ければ飛ばす。CI は Postgres 16 の service）。手元では `docker run -d --name issuehub-test-pg -e POSTGRES_PASSWORD=test -p 127.0.0.1:55432:5432 postgres:16` を立て、`ISSUEHUB_TEST_DATABASE_URL=postgres://postgres:test@127.0.0.1:55432/postgres`
+- 検査: `go test ./...`。DB を使うテストは `ISSUEHUB_TEST_DATABASE_URL` が要る（無ければ飛ばす。CI は Postgres 16 の service）。手元では `docker run -d --name issuehub-test-pg -e POSTGRES_PASSWORD=test --tmpfs /var/lib/postgresql/data:rw,size=1g -p 127.0.0.1:55432:5432 postgres:16 -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_wal_size=256MB` を立て、`ISSUEHUB_TEST_DATABASE_URL=postgres://postgres:test@127.0.0.1:55432/postgres`（試験専用。データはメモリに置くので、止めると中身は消える）
 - `issuehub migrate` の接続の指定に書けるパスワードは URL の userinfo だけ（ほかは `PGPASSWORD` か `.pgpass`）。pg_dump の接続先は、migration のセッションが実際に繋いだサーバ（相手のアドレス）と、そのセッションの DB・利用者を指定の末尾に足して固定する（足した後の指定を pgx で読み直し、効かなければ止める）
 - 取り込みの確かめ: `ISSUEHUB_DATABASE_URL`・`ISSUEHUB_BACKUP_DIR` を入れて `issuehub migrate` → `issuehub projects import ai-edu-copy ../ai_edu 243759e436bc24d33ae9e8c77b81473a525732f9 --forge gitea --repo sasaki_yusuke/ai_edu` → `issuehub projects parity ai-edu-copy ../ai_edu 243759e4…`（違い 0 件）
 - 検査だけを流す: `issuehub projects check <project>`。プロジェクトの今の改訂を、書き込みと同じ入力（今の改訂の生成物を差し込んだ本文・既定の check と同じ厳しさ・プロジェクトの設定）で検査し、誤りを 1 行ずつと件数を出す。何も書かない。誤りがあれば終了コード 1。誤りのあるプロジェクトは書き込みがすべて 422 になるので、`serve` の起動のログ（検査に落ちるプロジェクトの件数）で気づいたらこれで中身を見る

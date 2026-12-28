@@ -136,10 +136,10 @@ func SetKitValue(text, name, value string) (string, error) {
 func editCatalogRow(text, section string, head []string, key string, edit func(old []string) ([]string, error)) (string, error) {
 	read := func(text string) (*catalogDoc, []int, []string, error) {
 		d := readCatalogDoc("", text, kitHeader, kitSections)
-		d.errs = nil
+		d.errs = reasons{}
 		at, ok := d.rowLines(section, head)
 		if !ok {
-			return d, nil, nil, &OpError{strings.Join(d.errs, "・")}
+			return d, nil, nil, &OpError{strings.Join(d.errs.list(), "・")}
 		}
 		var cells []string
 		at = slices.DeleteFunc(slices.Clone(at), func(i int) bool { return cellAt(splitTableRow(d.lines[i]), 0) != key })

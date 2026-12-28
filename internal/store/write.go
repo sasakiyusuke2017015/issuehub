@@ -64,12 +64,14 @@ type WriteResult struct {
 	Created    map[string]string `json:"created"`
 	Records    []string          `json:"records"`
 	DryRun     bool              `json:"dryRun"`
-	// Notices は書き込みを止めない知らせ (道具の、宣言して使っていない変数)
+	// Notices は書き込みを止めない知らせ (道具の、宣言して使っていない変数・前からある読めない行・前からある同じ鍵の登録・前からある秘密らしい文字列の場所)
 	Notices []string `json:"notices,omitempty"`
 	// Revisions は変えた (作った) 道具と構成の、書き込みの後の改訂。消したものは入らない。値の変わらない操作は、対象の、判定した時点の改訂
 	Revisions map[string]int `json:"revisions,omitempty"`
 	// Pinned は kit-add が構成に固定した道具の改訂
 	Pinned int `json:"pinned,omitempty"`
+	// Proposals は改訂の候補の操作が作った・変えた (既にある候補を返した作成も) 候補
+	Proposals []ProposalResult `json:"proposals,omitempty"`
 }
 
 // WriteMeta は書き込みの要求の外側 (誰が・どの口から・要求の指紋・dryRun)。
@@ -210,6 +212,10 @@ type writeOp struct {
 	build   func(m *model) ([]Change, map[string]string, error)
 	// generic は汎用の書く口 (変更のまとまり) の要求の変更 (ほかの口は nil)。道具と構成の base_required を見る
 	generic []Change
+	// describe は build の後に決まる版のメッセージ (nil なら message)
+	describe func() string
+	// accept は改訂の候補を採る書き込みか
+	accept bool
 	// finish は、組み上げた結果に操作だけが返す値を足す (opId の結果として残す前)
 	finish func(res *WriteResult)
 }
@@ -239,11 +245,14 @@ type dryRunResult struct{ result WriteResult }
 
 func (dryRunResult) Error() string { return "dryRun" }
 
-// unchangedRecord は build が、送られた値が今と同じで変えるものが無いときに返す印。版も改訂も足さずに、今の版と記録の今の改訂を
-// 結果にする。何も入らないので、人の門と書き込みの検査は流さない。
-type unchangedRecord struct{ rec *modelRec }
+// noVersion は build が、版も改訂も足さずに終わるときに返す印 (送られた値が今と同じ操作と、道具を変えない改訂の候補の操作)。今の版を
+// 結果にする。記録には何も入らないので、書き込みの検査は流さない。
+type noVersion struct {
+	revisions map[string]int
+	proposals []ProposalResult
+}
 
-func (u unchangedRecord) Error() string { return u.rec.id + " は変わらない" }
+func (noVersion) Error() string { return "版を足さない" }
 
 func (s *Store) write(ctx context.Context, project string, op writeOp) (WriteResult, error) {
 	g := s.gate()
@@ -261,10 +270,10 @@ func (s *Store) write(ctx context.Context, project string, op writeOp) (WriteRes
 	if !validText(op.message) {
 		return WriteResult{}, invalid("invalid", "message が UTF-8 でないか NUL を含む", nil)
 	}
-	op.opID = strings.ToLower(op.opID)
-	if op.opID != "" && !uuidRe.MatchString(op.opID) {
-		return WriteResult{}, &Error{Status: 400, Code: "bad_request", Message: "opId は UUID: " + op.opID}
+	if err := checkOpID(op.opID); err != nil {
+		return WriteResult{}, err
 	}
+	op.opID = strings.ToLower(op.opID)
 	if beforeWriteLock != nil {
 		beforeWriteLock(project)
 	}
@@ -299,6 +308,13 @@ func (s *Store) write(ctx context.Context, project string, op writeOp) (WriteRes
 	}
 	s.keepModel(project, next)
 	return out, nil
+}
+
+func checkOpID(id string) error {
+	if id != "" && !uuidRe.MatchString(strings.ToLower(id)) {
+		return &Error{Status: 400, Code: "bad_request", Message: "opId は UUID: " + id}
+	}
+	return nil
 }
 
 type pending struct {
@@ -374,10 +390,10 @@ func (s *Store) writeTx(ctx context.Context, tx pgx.Tx, project string, op write
 		}
 	}
 	changes, images, err := op.build(m)
-	var same unchangedRecord
+	var same noVersion
 	if errors.As(err, &same) {
 		res := WriteResult{Version: p.Version, Generation: p.Generation, Created: map[string]string{}, Records: []string{}, DryRun: op.meta.DryRun,
-			Revisions: map[string]int{same.rec.id: same.rec.revision}}
+			Revisions: same.revisions, Proposals: same.proposals}
 		if op.meta.DryRun {
 			return WriteResult{}, nil, dryRunResult{res}
 		}
@@ -422,7 +438,7 @@ func checkLimits(changes []Change) error {
 		return &Error{Status: 400, Code: "bad_request", Message: "変更が無い"}
 	}
 	if len(changes) > maxChangeRecords {
-		return &Error{Status: 413, Code: "too_large", Message: fmt.Sprintf("1 回の変更は %d 記録まで (%d)", maxChangeRecords, len(changes))}
+		return tooManyChanges(len(changes))
 	}
 	total := 0
 	for _, c := range changes {
@@ -430,8 +446,28 @@ func checkLimits(changes []Change) error {
 			total += len(*c.Body)
 		}
 	}
+	return checkBytes(total)
+}
+
+func tooManyChanges(n int) error {
+	return &Error{Status: 413, Code: "too_large", Message: fmt.Sprintf("1 回の変更は %d 記録まで (%d)", maxChangeRecords, n)}
+}
+
+// checkBytes は 1 回の書き込みの本文の合わせた大きさを見る。
+func checkBytes(total int) error {
 	if total > MaxChangeBytes {
 		return &Error{Status: 413, Code: "too_large", Message: fmt.Sprintf("1 回の変更の本文は合わせて %d バイトまで (%d)", MaxChangeBytes, total)}
+	}
+	return nil
+}
+
+// checkText は本文に置ける文字か (UTF-8 で、NUL を含まず、BOM で始まらない) を見る。
+func checkText(name, text string) error {
+	switch {
+	case !validText(text):
+		return invalid("invalid", name+": 本文が UTF-8 でないか NUL を含む", nil)
+	case startsWithBOM(text):
+		return invalid("invalid", name+": "+bomMessage, nil)
 	}
 	return nil
 }
@@ -718,11 +754,8 @@ func (w *writer) apply(changes []Change, images map[string]string) error {
 			if err != nil {
 				return err
 			}
-			if !validText(text) {
-				return invalid("invalid", c.ID+": 本文が UTF-8 でないか NUL を含む", nil)
-			}
-			if startsWithBOM(text) {
-				return invalid("invalid", c.ID+": "+bomMessage, nil)
+			if err := checkText(c.ID, text); err != nil {
+				return err
 			}
 			pd.sent, pd.touched = text, true
 			if pd.created {
@@ -1141,6 +1174,9 @@ func (w *writer) commit() (WriteResult, *model, error) {
 		return WriteResult{}, nil, dryRunResult{res}
 	}
 	message := w.op.message
+	if w.op.describe != nil {
+		message = w.op.describe()
+	}
 	if message == "" {
 		message = "変更"
 	}

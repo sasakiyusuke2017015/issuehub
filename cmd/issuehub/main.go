@@ -81,6 +81,18 @@ const usage = `使い方:
     issuehub tools delete [<project>] <T-ID> --revision <読んだ改訂> --generation <読んだ世代> [--as <人>]
                                        --as <forge>:<ユーザー名> は、コンテナの中で (ISSUEHUB_DATABASE_URL・serve と同じ forge の設定) その人として
                                        DB に直接書く (users grant した人だけ)。採用・廃止・共通に触る変更は token では 403 で、--as なら通る
+    issuehub tools propose <T-ID> --revision <元にした改訂> --generation <読んだ世代> --from <ファイル> [-m <メッセージ>]
+                                       道具の本文への変更案 (改訂の候補) を作り、候補の ID を標準出力に出す。道具は人が採るまで変わらない
+    issuehub tools proposals list [--tool <T-ID>] [--state <open|accepted|rejected|all>]   省くと開いた候補だけ
+    issuehub tools proposals get <候補の ID>
+                                       文書を標準出力に、候補の版・世代・元の改訂・検査の結果 (採ると出る断り・知らせ)・触れた部分・
+                                       付け替えで食い違った部分の両方の変更を標準エラーに出す
+    issuehub tools proposal-update <候補の ID> --version <読んだ版> --generation <読んだ世代> --from <ファイル>   文書を直す
+    issuehub tools proposal-rebase <候補の ID> --version <読んだ版> --generation <読んだ世代>
+                                       元の改訂を道具の最新の改訂に付け替える。両方が変えた部分は両方の行を並べ、直すまで採れない
+    issuehub tools accept <候補の ID> --version <読んだ版> --generation <読んだ世代> --as <人>   採って道具の新しい改訂にする
+    issuehub tools reject <候補の ID> --version <読んだ版> --generation <読んだ世代> --as <人>   断る
+                                       採る・断るは人だけ (token は 403)。候補のコマンドは <project> を取らない
     issuehub kits new [<project>] <入れ先の名前> [--slug <slug>]   slug を省くと入れ先の名前
     issuehub kits get [<project>] <K-ID>   本文を標準出力に、改訂・版・世代と、道具ごとの版の遅れを標準エラーに出す
     issuehub kits add [<project>] <K-ID> <T-ID> [<改訂>] [--generation <読んだ世代>]   改訂を省くと最新を入れる。改訂を付けるなら世代も要る
