@@ -15,6 +15,7 @@
 | 関係 | 相手 | 備考 |
 |---|---|---|
 | 対象 | P-0005 | PR 2a-2 |
+| 派生先 | I-new-catalog-kit-overlap-per-kit | 生成 |
 
 ## 依頼
 
@@ -203,5 +204,12 @@ I-0243 の「対応」には、所ごとの表は無く、文と、長いパス�
 
 - [ ] N1: I-new-catalog-kit-overlap-per-kit と I-0243 への書き足し
 - [ ] N2: 試験の組の作り方（見送るなら起票する。`I-new-catalog-pr2a2-test-gaps` に足してもよい）
+
+## 対応
+
+2026-12-29 Claude Code（実装者）: N2 は直し、N1 は推奨のとおり本体のコードを変えずに起票へ書き足した。次の対象版は 579debc6bc11dc31c4f9941e7f2e99645afcfcdd（e9593766 との差は、`outputs/` の外では N2 の試験の 1 行だけ）。
+
+- N1: [I-new-catalog-kit-overlap-per-kit](../issues/I-new-catalog-kit-overlap-per-kit.md) に、固定した改訂の読み直しのほうが大きいこと・測定の表・案 d（同じ道具の同じ改訂は、1 回の検査で 1 度だけ読む）を足し、推奨を案 a から案 d に替えた。計画の本文の直しが要るのは案 a だけ、と直した。[I-0243](../issues/I-0243-catalog-file-overlap-quadratic.md) の「1 ミリ秒未満」には、重なりを調べる分だけ・今の改訂に固定しているとき、と添えた
+- N2: 案のとおり、替える名前を 0〜3 個にした（579debc）。挙げられた 2 つの壊し方のどちらでも、`TestPathsOverlapMatchesNames` が落ちることを 1 つずつ見た。直す前の試験は、どちらも通っていた
 
 verdict: APPROVE
