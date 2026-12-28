@@ -31,7 +31,7 @@ func (r *reasons) room(kind string) bool {
 	return r.count[kind] <= reasonItems
 }
 
-// add は head に書式の文を続けて足す。種類は head と書式で決める。
+// add は head に書式の文を続けて足す。種類は head と書式で決める。求めるのに手間のかかる値は func() string で渡すと、並べるときだけ求める。
 func (r *reasons) add(head, format string, a ...any) {
 	kind := head + format
 	if !r.room(kind) {
@@ -39,11 +39,21 @@ func (r *reasons) add(head, format string, a ...any) {
 	}
 	args := slices.Clone(a)
 	for i, v := range args {
-		if s, ok := v.(string); ok {
+		switch s := v.(type) {
+		case string:
 			args[i] = clip(s)
+		case func() string:
+			args[i] = clip(s())
 		}
 	}
 	r.lines = append(r.lines, reason{kind, head + fmt.Sprintf(format, args...), head + "上と同じ種類の理由が", "件"})
+}
+
+// more は、add で並べきれない文を n 件、数だけ足す (先頭の reasonItems 件を並べた後に使う)。
+func (r *reasons) more(head, format string, n int) {
+	if n > 0 {
+		r.count[head+format] += n
+	}
 }
 
 // quote は、決まった文 kind に文書の行 line を続けて足す。

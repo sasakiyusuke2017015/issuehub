@@ -463,8 +463,18 @@ func (idx mergedIndex) overlaps(listed []string) map[int][]string {
 	return out
 }
 
-// countWork は試験が手間 (本文を読む回数・ファイルを比べる回数・見出しを辿るバイト数) を数えるためのもの。本番では nil。
+// countWork は試験が手間 (本文を読む回数・ファイルを比べる回数・見出しを辿るバイト数と、道具のパスと登録の重なりを調べる手間・組み立てで写す行)
+// を数えるためのもの。本番では nil。
 var countWork func(kind string)
+
+// worked は手間 kind を n 回数える。
+func worked(kind string, n int) {
+	if countWork != nil {
+		for range n {
+			countWork(kind)
+		}
+	}
+}
 
 // Suspects は「済んでいる疑い」を Plan の ID の順・行の順・PR 番号の順に返す (PR の状態の写しが無ければ空)。
 // merged: 開いた Plan の終端でないコード行の参照の PR が、すべてマージ済み。

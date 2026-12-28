@@ -128,6 +128,7 @@ func (d *lineDoc) insert(at int, add ...string) {
 	}
 	d.lines = slices.Concat(d.lines[:at], add, d.lines[at:])
 	d.ends = slices.Concat(d.ends[:at], ends, d.ends[at:])
+	worked("line", len(d.lines))
 }
 
 // remove は from から to の前までの行を消す。最後の行まで消すときは、残った最後の行が消した最後の行の改行 (空) を継ぐ
@@ -138,6 +139,7 @@ func (d *lineDoc) remove(from, to int) {
 	}
 	d.lines = slices.Concat(d.lines[:from], d.lines[to:])
 	d.ends = slices.Concat(d.ends[:from], d.ends[to:])
+	worked("line", len(d.lines))
 }
 
 // splitLineBreaks は JavaScript の text.split(/\r?\n/)。

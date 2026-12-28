@@ -502,13 +502,7 @@ func (t *Tool) readFiles(d *catalogDoc) {
 	if t.Type == "agents-md" && (len(t.Files) != 1 || t.Files[0].Path != "AGENTS.md") {
 		d.bad("種類 agents-md の道具はファイル AGENTS.md の 1 つだけを持つ")
 	}
-	for i, a := range t.Files {
-		for _, b := range t.Files[i+1:] {
-			if PathsOverlap(a.Path, b.Path) {
-				d.bad("ファイルのパスが重なる: %s と %s", a.Path, b.Path)
-			}
-		}
-	}
+	t.checkFileOverlaps(d)
 }
 
 // checkVarUses は本文と登録が使う変数を宣言と照らす (登録とファイルを読んだ後に呼ぶ)。
@@ -968,19 +962,6 @@ func foldedSuffix(name, suffix string) bool {
 	return strings.EqualFold(string(runes[len(runes)-n:]), suffix)
 }
 
-// PathsOverlap は 2 つのパスが重なるか: 名前ごとに比べて、全部同じ (同じパス)・一方が尽きるまで同じ (親子)・
-// ある所までが同じで次の名前が大文字小文字だけ違う。
-func PathsOverlap(a, b string) bool {
-	x, y := strings.Split(a, "/"), strings.Split(b, "/")
-	for i := 0; i < len(x) && i < len(y); i++ {
-		if x[i] == y[i] {
-			continue
-		}
-		return strings.EqualFold(x[i], y[i])
-	}
-	return true
-}
-
 func prefixAll(id string, msgs []string) []string {
 	out := make([]string, len(msgs))
 	for i, m := range msgs {
@@ -1303,25 +1284,6 @@ func (c *catalogCheck) checkToolRemovals() {
 	}
 }
 
-// checkPacks は、同じパックの中で入れ先のパスが重ならないこと。
-func (c *catalogCheck) checkPacks() {
-	for _, id := range c.ids {
-		t := c.tools[id]
-		if !c.docs[id].Changed || t == nil || t.Pack == "" {
-			continue
-		}
-		for _, oid := range c.ids {
-			o := c.tools[oid]
-			if oid == id || o == nil || o.Pack != t.Pack || (c.docs[oid].Changed && oid < id) {
-				continue
-			}
-			if a, b, ok := filesOverlap(t, o); ok {
-				c.bad(id, "パック %s の中でパスが重なる: %s (%s) と %s (%s)", t.Pack, a, id, b, oid)
-			}
-		}
-	}
-}
-
 // targetSet は、この書き込みが構成の入れ先を決めるか (作る・入れ先を変える)。
 func (c *catalogCheck) targetSet(id string) bool {
 	k, prev := c.kits[id], c.kitsBefore[id]
@@ -1455,48 +1417,6 @@ func (c *catalogCheck) checkKitRow(k *Kit, r KitRow, fresh bool) error {
 		c.bad(k.ID, "%s は `プロジェクト限定: %s` の `採用` の道具で、入れ先 %s の構成には入れない", r.Tool, name, k.Target)
 	}
 	return nil
-}
-
-// checkPinnedOverlap は、1 つの構成が入れる道具どうしのパスと登録が重ならないこと。
-func (c *catalogCheck) checkPinnedOverlap(k *Kit, pinned []pinnedTool) {
-	for i, a := range pinned {
-		for _, b := range pinned[i+1:] {
-			if pa, pb, ok := filesOverlap(a.tool, b.tool); ok {
-				c.bad(k.ID, "入れる道具のパスが重なる: %s (%s) と %s (%s)", pa, a.row.Tool, pb, b.row.Tool)
-			}
-			if reg, ok := registrationsOverlap(a.tool, b.tool); ok {
-				c.bad(k.ID, "入れる道具の登録が重なる: %s (%s と %s)", reg, a.row.Tool, b.row.Tool)
-			}
-		}
-	}
-}
-
-func filesOverlap(a, b *Tool) (string, string, bool) {
-	for _, x := range a.Files {
-		for _, y := range b.Files {
-			if PathsOverlap(x.Path, y.Path) {
-				return x.Path, y.Path, true
-			}
-		}
-	}
-	return "", "", false
-}
-
-// registrationsOverlap は 2 つの道具の登録の重なり: 同じ鍵のフックか、同じ名前の MCP。
-func registrationsOverlap(a, b *Tool) (string, bool) {
-	for _, key := range a.registrationKeys {
-		if slices.Contains(b.registrationKeys, key) {
-			return "フック " + key.String(), true
-		}
-	}
-	for _, x := range a.MCPs {
-		for _, y := range b.MCPs {
-			if x.Name == y.Name {
-				return "MCP " + hideSecret(x.Name), true
-			}
-		}
-	}
-	return "", false
 }
 
 // hiddenSecret は、理由に写さない値の代わりに出す文。
