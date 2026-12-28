@@ -1031,6 +1031,14 @@ type CatalogDoc struct {
 	tool   *Tool
 	kit    *Kit
 	errs   []string
+	// was は、変える前の文書を After に持つもの (読んだ結果を使い回す)
+	was *CatalogDoc
+}
+
+// Next は、変えない文書 d の中身を text に替える、改訂の候補の文書。変える前の文書を読んだ結果は d のものを使い回すので、同じ d から候補を
+// 何件作って検査しても、変える前の文書を読むのは 1 度で済む。
+func (d *CatalogDoc) Next(text string) *CatalogDoc {
+	return &CatalogDoc{Kind: d.Kind, Before: d.After, After: &text, Revision: d.Revision + 1, Changed: true, Proposal: true, was: d}
 }
 
 // parse は After を読む (前に読んだ本文と同じなら読み直さない)。
@@ -1160,12 +1168,14 @@ func (c *catalogCheck) read(id string) {
 		}
 	}
 	if d.Before != nil {
-		switch d.Kind {
-		case KindTool:
-			c.toolsBefore[id], _ = ParseTool(id, *d.Before)
-		case KindKit:
-			c.kitsBefore[id], _ = ParseKit(id, *d.Before)
+		if d.was == nil || *d.was.After != *d.Before {
+			d.was = &CatalogDoc{Kind: d.Kind, After: d.Before}
 		}
+		if d.was.tool == nil && d.was.kit == nil {
+			worked("before", 1)
+		}
+		d.was.parse(id)
+		c.toolsBefore[id], c.kitsBefore[id] = d.was.tool, d.was.kit
 	}
 }
 

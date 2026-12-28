@@ -349,7 +349,7 @@ func (w *proposalWriter) inspect(p *proposalRow, base string) error {
 			refusals = append(refusals, limit.Message)
 		}
 		docs := maps.Clone(w.docs)
-		docs[p.tool] = &core.CatalogDoc{Kind: core.KindTool, Before: &tool.stored, After: &text, Revision: tool.revision + 1, Changed: true, Proposal: true}
+		docs[p.tool] = w.docs[p.tool].Next(text)
 		// 人の門は検査の結果に入れないので、人として流す
 		notices, refusal, err := core.CheckCatalog(docs, true, catalogSource{w.ctx, w.q, docs})
 		if refusal != nil {

@@ -426,6 +426,50 @@ func TestProposalCreateReuses(t *testing.T) {
 	}
 }
 
+// 書き込みの検査が、変える前の文書を道具として読むのは、同じ道具の候補を 1 つの要求で何件作っても 1 度。道具が違えば、道具ごとに 1 度。
+func TestProposalChecksReadTheToolOnce(t *testing.T) {
+	p := proposalStore(t)
+	x, bodyX := p.tool(tdoc{name: "x"})
+	y, bodyY := p.tool(tdoc{name: "y"})
+	create(t, p.s, p.who, "kit", kdoc("", "issuehub", "", krow(x, 1), krow(y, 1)))
+	one := 1
+	candidates := func(tool, body string, n int, mark string) []ProposalInput {
+		out := make([]ProposalInput, n)
+		for i := range out {
+			text := swap(t, body, "一言。", fmt.Sprintf("%s %d。", mark, i))
+			out[i] = ProposalInput{Tool: tool, Revision: &one, Body: &text}
+		}
+		return out
+	}
+	for name, c := range map[string]struct {
+		in   []ProposalInput
+		want int
+	}{
+		"1 つの道具に 20 件":  {candidates(x, bodyX, 20, "甲"), 1},
+		"2 つの道具に 5 件ずつ": {append(candidates(x, bodyX, 5, "乙"), candidates(y, bodyY, 5, "乙")...), 2},
+	} {
+		read := 0
+		core.SetCountWorkForTest(func(kind string) {
+			if kind == "before" {
+				read++
+			}
+		})
+		res, err := p.send(p.who, c.in...)
+		core.SetCountWorkForTest(nil)
+		if err != nil || len(res.Proposals) != len(c.in) {
+			t.Fatalf("%s: %+v %v", name, res, err)
+		}
+		if read > c.want || read == 0 {
+			t.Errorf("%s: 変える前の文書を %d 度読んだ (%d 度まで)", name, read, c.want)
+		}
+		for _, r := range res.Proposals {
+			if check := p.get(r.Number).Check; len(check.Refusals) > 0 {
+				t.Errorf("%s: 候補 %d の断り = %q", name, r.Number, check.Refusals)
+			}
+		}
+	}
+}
+
 // 一覧: 既定は開いた候補だけで、道具と状態で絞れ、limit と cursor で全部を 1 度ずつ読める。文書は返さない。
 func TestProposalList(t *testing.T) {
 	p := proposalStore(t)
