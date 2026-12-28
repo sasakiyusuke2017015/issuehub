@@ -215,7 +215,7 @@ revision=$(sed -n '1s/.* 改訂 \([0-9]*\) .*/\1/p' read.txt)
 - 元の改訂の後に道具が変わっていても、候補と道具が違う部分（名前・`パック`・節・ファイル 1 つずつ）を変えていれば、そのまま採れる。両方が同じ部分を変えていれば 409 で止まるので、`tools proposal-rebase` で最新の改訂に付け替え、両方の行が並んだ所を `tools proposal-update` で直してから採る
 - 開いた候補がある道具は消せない（先に採るか断る）
 
-版と候補のメッセージは、認証の無い読む口に出て、後から直せない。プロジェクト `tools` では、メッセージ（`records push -m`・`tools propose -m`）と、版のメッセージに写る起票とメモの題名に、issuehub の token の形か `-----BEGIN` で始まる行か表のセルがあると、道具と構成の本文と同じに 422 で断る。
+版と候補のメッセージは、認証の無い読む口に出て、後から直せない。プロジェクト `tools` では、メッセージ（`records push -m`・`tools propose -m`）と、版のメッセージに写る起票とメモの題名に、issuehub の token の形か、`-----BEGIN` で始まる行・見出し・表のセル（メッセージの `# <名前>: <値>` の見出しは、値も見る）があると、道具と構成の本文と同じに 422 で断る。
 
 `dev parity`・`dev readmodel` は DB を使わない開発用（clone の 1 つの commit の記録を中核で導く）。`dev sign-webhook --project <id> <file>` は、今のディレクトリの `./.env` の `ISSUEHUB_WEBHOOK_SECRET_<ID>` で webhook の本文の署名（`X-Gitea-Signature` の値）だけを出す。
 
