@@ -3,7 +3,7 @@
 | 項目 | 値 |
 |---|---|
 | レビュー ID | agent-catalog-pr2a2-codex-code-review-1-412f275e |
-| 作成日時 | ＜YYYY-MM-DD HH:MM JST＞ |
+| 作成日時 | 2026-12-29 02:30 JST |
 | レビュアー | Codex |
 | ブランチ | `fix/agent-catalog-pr-2a-2` |
 | 対象版 | 412f275e9dbda3babf7ff53b38cdaf8a1538c29f |
@@ -25,7 +25,7 @@ PR 2a-2 は、PR 2a までに起票した細かい直しをまとめたもの。
 
 - 作業ディレクトリ: /home/sdt_op/issuehub-agent-catalog（git worktree・ブランチ fix/agent-catalog-pr-2a-2）。/home/sdt_op/issuehub（本体）と /home/sdt_op/ai_edu は読むだけ
 - 手順と観点は /home/sdt_op/issuehub-agent-catalog/.claude/commands/issue-code-review.md に従う（Gitea・develop・pnpm verify の記述は、このリポジトリ（GitHub・main・Go）に読み替える。test-history-audit のスクリプトはこのリポジトリに無いので、足したテストが消したものを否定で固定していないかは目で見る）
-- 対象版: 412f275e9dbda3babf7ff53b38cdaf8a1538c29f（outputs/ の外を最後に変えた commit。Go のコードは b51fddbf7360c709e51f358255b845b44cce055f と同じで、その後の違いは HANDOVER.md と、README.md と openapi.json の説明の文と、記録だけ）。読む前に、git -C /home/sdt_op/issuehub-agent-catalog -c core.quotepath=off diff --no-renames --name-only 412f275e9dbda3babf7ff53b38cdaf8a1538c29f HEAD の全行が outputs/ で始まることを確かめる（その後の commit は記録だけ。違えば読まずにその旨だけを返す）
+- 対象版: 412f275e9dbda3babf7ff53b38cdaf8a1538c29f（outputs/ の外を最後に変えた commit。Go のコードは b51fddbf7360c709e51f358255b845b44cce055f と同じで、その後の違いは HANDOVER.md と、README.md と openapi.json の説明の文と、記録だけ）。読む前に、git -C /home/sdt_op/issuehub-agent-catalog -c core.quotepath=off diff --no-renames --name-only 412f275e9dbda3babf7ff53b38cdaf8a1538c29f HEAD の全行が outputs/ で始まることを確かめる（その後の commit は記録だけで、計画の判断ログと進捗表・起票・Claude Code のコードレビュー 1 回目と 2 回目・この依頼のファイルを変えている。outputs/ の外が 1 つでも出たら、読まずにその旨だけを返す）
 - 差分: git -C /home/sdt_op/issuehub-agent-catalog diff 5011936231d55a360723f43b6bd2ca259921037c 412f275e9dbda3babf7ff53b38cdaf8a1538c29f -- . :(exclude)outputs :(exclude)HANDOVER.md （5011936231d55a360723f43b6bd2ca259921037c は main に入った棚卸し（#17）の先頭で、ブランチの分岐元。24 ファイル・追加 1,926 行・削除 145 行。うち約 7 割は試験）。outputs/ の計画の変更は、計画レビュー（Codex 24 回目）が APPROVE 済みなので見なくてよい。その後に計画に足したのは、判断ログの行と進捗表と生成行だけ
 - コードの commit（古い順）:
   - 87e50a0 道具のパスと登録の重なりを、全部の組を比べずに名前ごとの木と鍵の表で見つける（core/catalog_overlap.go。I-0243）
@@ -36,11 +36,11 @@ PR 2a-2 は、PR 2a までに起票した細かい直しをまとめたもの。
   - b51fddb README と tools propose の説明
   - 412f275 メッセージの秘密らしい文字列を断る説明を、見出しでも断る動きと、候補を作る口の 422 の一覧に合わせる（README.md と internal/api/openapi.json の文だけ。Claude Code 1 回目の N1）
 - 仕様の正本: outputs/plans/P-0005-agent-catalog.md。1 行が長いので、行の範囲を区切って読む（行番号がずれていたら節の名前で探す）
-  - 「道具の持ち方（論点 1）」267 行から。うち「検査」291 行・「前からある分は断らない」292 行・「読んだ値の秘密」297 行・「重なりの調べ方」303 行
-  - 「改訂の候補の持ち方と口」409 行から
-  - 「操作の口と API とコマンド」582 行から。うち「メッセージと操作の値の秘密」（版のメッセージの決まり方の表を含む）610 行から
-  - 「実装計画」の PR 2a-2 703 行から 714 行（範囲・互換に響く変更・自動テストの列挙）
-  - 決定は判断ログの D166・D167・D168（1032 行から）。実装で決めた細部は 2026-12-29 の行（1041 行）
+  - 「道具の持ち方（論点 1）」268 行から。うち「検査」292 行・「前からある分は断らない」293 行・「読んだ値の秘密」298 行・「重なりの調べ方」304 行
+  - 「改訂の候補の持ち方と口」410 行から
+  - 「操作の口と API とコマンド」583 行から。うち「メッセージと操作の値の秘密」（版のメッセージの決まり方の表を含む）611 行から
+  - 「実装計画」の PR 2a-2 704 行から 715 行（範囲・互換に響く変更・自動テストの列挙）
+  - 決定は判断ログの D166・D167・D168（1033 行から）。実装で決めた細部は 2026-12-29 の行（1042 行）
   - 書き込みの手順・世代・操作の ID・token の正本は outputs/plans/P-0001-extract-issueflow.md の「書き込み」「API の決まり」
 
 - とくに見てほしいこと:
@@ -69,7 +69,7 @@ PR 2a-2 は、PR 2a までに起票した細かい直しをまとめたもの。
 - これまでのレビュー:
   - 計画レビュー: Codex 24 回目 outputs/reviews/R-new5-agent-catalog-plan-review.md（対象版 5a51ec7e59ba9cf8b52d3dbd284e196b2e089e93・APPROVE）。その後、設計・実装計画・検証の本文は変えていない
   - Claude Code のコードレビュー: 1 回目 outputs/reviews/R-new-agent-catalog-pr2a2-code-review.md（対象版 31b336ca04fd1135ba422a99ae9222916c9e2fb4・APPROVE・BLOCKER 0・NICE-TO-HAVE 1。N1 = メッセージを断る説明が動きより狭い、は 412f275 で直した）。確かめた範囲: 分岐元の core を並べて同じ入力を渡した突き合わせで、違いは 0（集まりの検査 2,487 組・候補の検査 11,940 件・候補の組み立て 91,767 組）・書く口の全部へ秘密らしい字を 596 回送って DB の全部の表と応答とログを見る・読む側の値と照らしの突き合わせ 56,155 件（読むのに断らない文書 0・前は通って今断る文書 0）・壊した写し 16 個・全パッケージの試験
-  - Claude Code のコードレビュー: 2 回目（1 回目の後の直しの差分だけ） outputs/reviews/R-new3-agent-catalog-pr2a2-code-review.md（対象版 412f275e9dbda3babf7ff53b38cdaf8a1538c29f・＜判定＞・＜指摘の数と、直したか起票したか＞）
+  - Claude Code のコードレビュー: 2 回目（1 回目の後の直しの差分だけ） outputs/reviews/R-new3-agent-catalog-pr2a2-code-review.md（対象版 412f275e9dbda3babf7ff53b38cdaf8a1538c29f・APPROVE・指摘 0）。確かめた範囲: 直した説明の文と動きの突き合わせ（照らしの関数に 22 例・REST の口に 29 例で、全部が説明のとおり）と、internal/api と cmd/issuehub の試験
 - 起票済みの項目は新しい指摘にしない。要件の未達か、起票に書いていない実害があるときだけ BLOCKER として出す（どれも outputs/issues/ の下）:
   - I-new-catalog-echoed-fields（秘密らしい値を隠す一覧に無い欄と、コマンドのフラグの誤りは、送った値が誤りの文に写る）
   - I-new-catalog-kits-new-placeholder（kits new の入れ先の名前に波括弧の id があると、別の名前の構成ができる）
