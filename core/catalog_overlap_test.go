@@ -2,7 +2,10 @@ package core
 
 import (
 	"fmt"
+	"maps"
+	"math"
 	"math/rand"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -186,6 +189,10 @@ func TestOverlapsMatchAllPairs(t *testing.T) {
 		if seed%10 == 0 {
 			tools = 8 + r.Intn(4)
 		}
+		if seed%50 == 1 {
+			// 道具の集合は 64 個ずつ見るので、塊をまたぐ数にもする
+			tools, files = 60+r.Intn(140), 1+r.Intn(3)
+		}
 		for i := range tools {
 			id := fmt.Sprintf("T-%04d", i+1)
 			changed := r.Intn(2) == 0
@@ -279,15 +286,252 @@ func TestFoldKeyIsEqualFold(t *testing.T) {
 	}
 }
 
+// ── 偏った集まり ──
+
+func overlapFiles(n int, path func(i int) string) []ToolFile {
+	out := make([]ToolFile, n)
+	for i := range out {
+		out[i].Path = path(i)
+	}
+	return out
+}
+
+func numbered(format string) func(i int) string {
+	return func(i int) string { return fmt.Sprintf(format, i) }
+}
+
+// mcpReg・hookReg は、登録の n 行の表。
+func mcpReg(n int, name func(i int) string) string {
+	var b strings.Builder
+	b.WriteString("| 名前 | 定義（JSON 1 行） |\n|---|---|\n")
+	for i := range n {
+		fmt.Fprintf(&b, "| %s | {} |\n", name(i))
+	}
+	return b.String()
+}
+
+func hookReg(n int, name func(i int) string) string {
+	var b strings.Builder
+	b.WriteString(hookTable)
+	for i := range n {
+		fmt.Fprintf(&b, "| Stop |  | {\"type\":\"command\",\"command\":\"%s\"} |\n", name(i))
+	}
+	return b.String()
+}
+
+// overlapShape は、大きさ n の、道具と構成の集まり。
+type overlapShape struct {
+	size int // 手間を測る大きさ (これと、その 4 倍)
+	docs func(n int) map[string]*CatalogDoc
+}
+
+// overlapShapes は、重なり方の偏った集まり。どれも、n を 4 倍にすると、ファイルと登録の数も、重なる道具の組の数も 4 倍までになる。
+func overlapShapes() map[string]overlapShape {
+	type spec = toolSpec
+	all := func(int) bool { return true }
+	// tools は道具 n 個。pack なら同じパックに入れ、kit なら全部を 1 つの構成に入れる
+	tools := func(n int, pack, kit bool, changed func(i int) bool, of func(i int) spec) map[string]*CatalogDoc {
+		docs, rows := map[string]*CatalogDoc{}, strings.Builder{}
+		for i := range n {
+			s := of(i)
+			s.id = fmt.Sprintf("T-%04d", i+1)
+			if pack {
+				s.pack = "p"
+			}
+			if s.files == nil {
+				s.files = []ToolFile{}
+			}
+			docs[s.id] = toolAt(s.text(), 1, changed(i))
+			fmt.Fprintf(&rows, "| %s | 1 | 2026-12-23 |  |\n", s.id)
+		}
+		if kit {
+			docs["K-0001"] = kitAt(nil, kitText("K-0001", "issuehub", "", rows.String()))
+		}
+		return docs
+	}
+	files := func(paths ...string) spec {
+		return spec{files: overlapFiles(len(paths), func(i int) string { return paths[i] })}
+	}
+	x, y, m := numbered(".claude/skills/x/f%04d.md"), numbered(".claude/skills/y/f%04d.md"), numbered("m%04d")
+	upper, lower := numbered(".claude/skills/Foo/f%04d.md"), numbered(".claude/skills/foo/f%04d.md")
+	side := func(n int) int { return int(math.Sqrt(float64(n))) }
+	mixed := func(i, key int) spec {
+		if key%2 == 0 {
+			return spec{typ: "hook", reg: hookReg(1, func(int) string { return m(key) })}
+		}
+		return spec{typ: "mcp", reg: mcpReg(1, func(int) string { return m(key) })}
+	}
+	// 2 つの道具に、道具の中では重ならない n 個ずつのファイルを置く
+	two := func(pack, kit bool, a, b func(i int) string) func(n int) map[string]*CatalogDoc {
+		return func(n int) map[string]*CatalogDoc {
+			return tools(2, pack, kit, all, func(i int) spec { return spec{files: overlapFiles(n, []func(int) string{a, b}[i])} })
+		}
+	}
+	// 1 つの道具が、ほかの道具のファイル全部の親のパスを持つ (重なる道具の組は n-1)
+	star := func(pack, kit bool, at func(n int) int) func(n int) map[string]*CatalogDoc {
+		return func(n int) map[string]*CatalogDoc {
+			return tools(n, pack, kit, all, func(i int) spec {
+				if i == at(n) {
+					return files(".claude/skills/x")
+				}
+				return files(x(i))
+			})
+		}
+	}
+	// 1 つの道具が、ほかの道具のファイルを 1 つずつ持つ
+	big := func(pack, kit bool, at func(n int) int, changed func(i, n int) bool) func(n int) map[string]*CatalogDoc {
+		return func(n int) map[string]*CatalogDoc {
+			return tools(n+1, pack, kit, func(i int) bool { return changed(i, n) }, func(i int) spec {
+				if i == at(n) {
+					return spec{files: overlapFiles(n+1, x)}
+				}
+				return files(x(i))
+			})
+		}
+	}
+	first, last := func(int) int { return 0 }, func(n int) int { return n - 1 }
+	pairs := func(pack, kit bool, a, b func(i int) string) func(n int) map[string]*CatalogDoc {
+		return func(n int) map[string]*CatalogDoc {
+			return tools(2*n, pack, kit, all, func(i int) spec { return files([]func(int) string{a, b}[i/n](i % n)) })
+		}
+	}
+	chain := func(pack, kit bool) func(n int) map[string]*CatalogDoc {
+		return func(n int) map[string]*CatalogDoc {
+			return tools(n, pack, kit, all, func(i int) spec { return files(x(i), x(i+1)) })
+		}
+	}
+	// 道具を 10 個ずつのかたまりに分け、かたまりの中で 10 個のファイルを共有する。keep は、道具 i がファイル k を持つか
+	clusters := func(pack, kit bool, keep func(i, k int) bool, more ...func(i int) string) func(n int) map[string]*CatalogDoc {
+		return func(n int) map[string]*CatalogDoc {
+			return tools(n, pack, kit, all, func(i int) spec {
+				var paths []string
+				for k := range 10 {
+					if keep(i, k) {
+						paths = append(paths, fmt.Sprintf(".claude/skills/c%04d/f%d.md", i/10, k))
+					}
+				}
+				for _, path := range more {
+					paths = append(paths, path(i))
+				}
+				return files(paths...)
+			})
+		}
+	}
+	every := func(int, int) bool { return true }
+	return map[string]overlapShape{
+		"構成の 2 つの道具・重ならない":          {1000, two(false, true, x, y)},
+		"構成の 2 つの道具・全部の組が重なる":       {1000, two(false, true, upper, lower)},
+		"パックの 2 つの道具・重ならない":         {1000, two(true, false, x, y)},
+		"パックの 2 つの道具・全部の組が重なる":      {1000, two(true, false, upper, lower)},
+		"構成の道具の数・1 つが残りの親":          {100, star(false, true, first)},
+		"構成の道具の数・最後の 1 つが残りの親":      {100, star(false, true, last)},
+		"パックの道具の数・1 つが残りの親":         {100, star(true, false, first)},
+		"パックの道具の数・最後の 1 つが残りの親":     {100, star(true, false, last)},
+		"構成の道具・1 つだけ大きい":            {100, big(false, true, first, func(int, int) bool { return true })},
+		"構成の道具・最後の 1 つだけ大きい":        {100, big(false, true, func(n int) int { return n }, func(int, int) bool { return true })},
+		"パックの変える道具・変えない 1 つだけ大きい":   {100, big(true, false, func(n int) int { return n }, func(i, n int) bool { return i < n })},
+		"パックの変える道具・変える 1 つだけ大きい":    {100, big(true, false, first, func(i, n int) bool { return i == 0 })},
+		"構成の道具・前半と後半が 1 組ずつ":        {100, pairs(false, true, x, x)},
+		"パックの道具・前半と後半が 1 組ずつ":       {100, pairs(true, false, x, x)},
+		"パックと構成の両方・前半と後半が 1 組ずつ":    {100, pairs(true, true, x, x)},
+		"親のディレクトリの大文字小文字だけ違う 1 組ずつ": {100, pairs(true, true, numbered(".claude/skills/D%04d/f.md"), numbered(".claude/skills/d%04d/g.md"))},
+		"全部が隣と重なる":                  {100, chain(true, true)},
+		"かたまりごとに同じファイル":             {100, clusters(true, true, every)},
+		"かたまりごとに少しずつ違うファイル":         {100, clusters(true, true, func(i, k int) bool { return i%10 != k })},
+		"かたまりが橋でつながる": {100, clusters(true, true, every, func(i int) string {
+			// かたまりの最後の道具と、次のかたまりの最初の道具が、同じファイルを持つ
+			if (i+1)%10 > 1 {
+				return x(i)
+			}
+			return y((i + 1) / 10)
+		})},
+		"登録だけ・前半と後半が 1 組ずつ": {100, func(n int) map[string]*CatalogDoc {
+			return tools(2*n, false, true, all, func(i int) spec { return spec{typ: "mcp", reg: mcpReg(1, func(int) string { return m(i % n) })} })
+		}},
+		"登録だけ・フックと MCP が混ざる": {100, func(n int) map[string]*CatalogDoc {
+			return tools(2*n, false, true, all, func(i int) spec { return mixed(i, i%n) })
+		}},
+		"登録だけ・1 つだけ大きい": {100, func(n int) map[string]*CatalogDoc {
+			return tools(n+1, false, true, all, func(i int) spec {
+				if i == 0 {
+					return spec{typ: "mcp", reg: mcpReg(n+1, m)}
+				}
+				return spec{typ: "mcp", reg: mcpReg(1, func(int) string { return m(i) })}
+			})
+		}},
+		// 道具の数と、道具 1 つの登録の数の両方が √n なので、登録の数も道具の組の数も n に比例する
+		"登録だけ・全部の道具が同じ登録": {10000, func(n int) map[string]*CatalogDoc {
+			return tools(side(n), false, true, all, func(int) spec { return spec{typ: "mcp", reg: mcpReg(side(n), m)} })
+		}},
+		"登録だけ・全部の道具が同じ登録と、1 つだけつながる道具": {10000, func(n int) map[string]*CatalogDoc {
+			return tools(side(n)+1, false, true, all, func(i int) spec {
+				if i == side(n) {
+					return spec{typ: "mcp", reg: mcpReg(1, func(int) string { return "last" })}
+				}
+				return spec{typ: "mcp", reg: mcpReg(side(n)+1, func(at int) string {
+					if at == side(n) {
+						return []string{"last", fmt.Sprintf("own%d", i)}[min(i, 1)]
+					}
+					return m(at)
+				})}
+			})
+		}},
+		"登録だけ・どの登録も、1 つの道具だけが持たない": {10000, func(n int) map[string]*CatalogDoc {
+			return tools(side(n), false, true, all, func(i int) spec {
+				return spec{typ: "mcp", reg: mcpReg(side(n)-1, func(at int) string { return m((i + 1 + at) % side(n)) })}
+			})
+		}},
+		"全部の道具が同じファイル": {10000, func(n int) map[string]*CatalogDoc {
+			return tools(side(n), true, true, all, func(int) spec { return spec{files: overlapFiles(side(n), x)} })
+		}},
+		"パスと登録が別の相手と重なる": {100, func(n int) map[string]*CatalogDoc {
+			return tools(2*n, true, true, all, func(i int) spec {
+				s := mixed(i, i%n)
+				s.files = overlapFiles(1, func(int) string { return x(i / 2) })
+				return s
+			})
+		}},
+		"重ならない道具": {100, func(n int) map[string]*CatalogDoc {
+			return tools(n, true, true, all, func(i int) spec {
+				s := mixed(i, i)
+				s.files = overlapFiles(1, x)
+				s.files[0].Path = x(i)
+				return s
+			})
+		}},
+	}
+}
+
+// 偏った集まりでも、断りの文・並び・残りの数は、全部の組を比べたときと同じ。
+func TestOverlapShapesMatchAllPairs(t *testing.T) {
+	for name, shape := range overlapShapes() {
+		for _, n := range []int{4, 30, 100} {
+			docs := shape.docs(n)
+			var got []string
+			if r := checkOf(t, docs, true, nil); r != nil {
+				got = r.Details
+			}
+			if want := allPairs(docs); !slices.Equal(got, want) {
+				t.Errorf("%s (%d): 断りが、全部の組を比べたものと違う\n今   %s\n全部 %s", name, n, strings.Join(got, "\n     "), strings.Join(want, "\n     "))
+			}
+		}
+	}
+}
+
 // ── 手間 ──
 
 // overlapWork は do の手間: 木と登録の鍵の表を引いた数 (lookup)・1 組ずつ比べたか重なるとして取り出した組の数 (pair。パスと登録の両方)・
-// 組み立てで写した行の数 (line)。
+// 重なる集まりの中で見た道具の数 (place)・道具の集合を 64 個ずつ見た数 (word)・組み立てで写した行の数 (line) と、割り当てたバイト数
+// (alloc。数えていない表の幅と並びの作り直しも、ここに出る)。
 func overlapWork(do func()) map[string]int {
 	n := map[string]int{}
 	countWork = func(kind string) { n[kind]++ }
 	defer func() { countWork = nil }()
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
 	do()
+	runtime.ReadMemStats(&after)
+	n["alloc"] = int(after.TotalAlloc - before.TotalAlloc)
 	return n
 }
 
@@ -301,107 +545,55 @@ func wantLinear(t *testing.T, n int, of func(n int) func()) {
 			t.Errorf("%s = %d → %d (4 倍の大きさで 5 倍まで)", kind, small[kind], got)
 		}
 	}
-	if len(small) == 0 {
+	if len(small) < 2 {
 		t.Error("手間を 1 つも数えていない")
 	}
 }
 
-func overlapFiles(n int, path func(i int) string) []ToolFile {
-	out := make([]ToolFile, n)
-	for i := range out {
-		out[i].Path = path(i)
+// overlapChecks は、文書を読み終えた検査の、重なりを調べる所だけ (文書を読む割り当てが混ざると、表の幅が見えない)。
+func overlapChecks(t *testing.T, docs map[string]*CatalogDoc) func() {
+	c := &catalogCheck{docs: docs, src: fakeSource{}, tools: map[string]*Tool{}, toolsBefore: map[string]*Tool{}, kits: map[string]*Kit{}, kitsBefore: map[string]*Kit{}}
+	c.ids = slices.Sorted(maps.Keys(docs))
+	for _, id := range c.ids {
+		c.read(id)
 	}
-	return out
+	return func() {
+		c.checkPacks()
+		if err := c.checkKits(); err != nil {
+			t.Error(err)
+		}
+	}
 }
 
 func TestOverlapWork(t *testing.T) {
-	name := func(format string) func(i int) string { return func(i int) string { return fmt.Sprintf(format, i) } }
-	pairs := func(i int) string { return fmt.Sprintf(".claude/skills/%c%d.md", "fF"[i%2], i/2) }
-	tool := func(path func(i int) string) func(n int) func() {
-		return func(n int) func() {
-			text := toolSpec{files: overlapFiles(n, path)}.text()
-			return func() { ParseTool("T-0001", text) }
-		}
-	}
-	check := func(docs map[string]*CatalogDoc, refusals int) func() {
-		return func() {
-			got := []string{}
-			if r := checkOf(t, docs, true, nil); r != nil {
-				got = r.Details
-			}
-			if len(got) != refusals {
-				t.Errorf("断り = %d 件 (%d 件のはず): %q", len(got), refusals, got)
-			}
-		}
-	}
-	kitOf := func(tools int) *CatalogDoc {
-		var rows strings.Builder
-		for i := range tools {
-			fmt.Fprintf(&rows, "| T-%04d | 1 | 2026-12-23 |  |\n", i+1)
-		}
-		return kitAt(nil, kitText("K-0001", "issuehub", "", rows.String()))
-	}
-	// 2 つの道具に、道具の中では重ならない n 個ずつのファイルを置く
-	two := func(pack string, kit bool, a, b func(i int) string, refusals int) func(n int) func() {
-		return func(n int) func() {
-			docs := catalog("T-0001", toolAt(toolSpec{pack: pack, files: overlapFiles(n, a)}.text(), 1, true),
-				"T-0002", toolAt(toolSpec{id: "T-0002", pack: pack, files: overlapFiles(n, b)}.text(), 1, true))
-			if kit {
-				docs["K-0001"] = kitOf(2)
-			}
-			return check(docs, refusals)
-		}
-	}
-	// 道具を n 個入れた構成。1 つの道具が、ほかの道具のファイル全部の親のパスを持つ (重なる道具の組は n-1)
-	star := func(n int) func() {
-		docs := catalog("K-0001", kitOf(n))
-		for i := range n {
-			id := fmt.Sprintf("T-%04d", i+1)
-			docs[id] = toolAt(toolSpec{id: id, files: []ToolFile{{Path: []string{".claude/skills/x", fmt.Sprintf(".claude/skills/x/f%d.md", i)}[min(i, 1)]}}}.text(), 1, true)
-		}
-		return check(docs, 21)
-	}
-	// 道具を n 個、ファイルと登録を 1 つずつ
-	tools := func(pack string, kit bool) func(n int) func() {
-		return func(n int) func() {
-			docs := map[string]*CatalogDoc{}
-			for i := range n {
-				id := fmt.Sprintf("T-%04d", i+1)
-				s := toolSpec{id: id, pack: pack, typ: "hook", files: []ToolFile{{Path: fmt.Sprintf(".claude/hooks/f%d.mjs", i)}}}
-				s.reg = hookTable + fmt.Sprintf("| Stop |  | {\"type\":\"command\",\"command\":\"node f%d.mjs\"} |\n", i)
-				if i%2 == 1 {
-					s.typ, s.reg = "mcp", fmt.Sprintf("| 名前 | 定義（JSON 1 行） |\n|---|---|\n| m%d | {} |\n", i)
-				}
-				docs[id] = toolAt(s.text(), 1, !kit)
-			}
-			if kit {
-				docs["K-0001"] = kitOf(n)
-			}
-			return check(docs, 0)
-		}
-	}
-	plain := name(".claude/skills/x/f%d.md")
-	upper, lower := name(".claude/skills/Foo/f%d.md"), name(".claude/skills/foo/f%d.md")
-	for what, c := range map[string]struct {
-		small int
-		of    func(n int) func()
-	}{
-		"1 つの道具・重ならない":   {1000, tool(plain)},
-		"1 つの道具・全部が同じパス": {1000, tool(func(int) string { return ".claude/skills/x.md" })},
-		"1 つの道具・親が先頭":    {1000, tool(func(i int) string { return []string{".claude/skills/x", plain(i)}[min(i, 1)] })},
-		"1 つの道具・深いパス 2 つ": {1000, func(n int) func() {
-			deep := ".claude/" + strings.Repeat("a/", n) + "x.md"
-			return tool(func(int) string { return deep })(2)
-		}},
-		"構成の道具の数・1 つが残りの親":        {100, star},
-		"1 つの道具・大文字小文字だけ違う 2 つずつ": {1000, tool(pairs)},
-		"パックの 2 つの道具・重ならない":       {1000, two("p", false, plain, name(".claude/skills/y/f%d.md"), 0)},
-		"パックの 2 つの道具・全部の組が重なる":    {1000, two("p", false, upper, lower, 1)},
-		"構成の 2 つの道具・重ならない":        {1000, two("", true, plain, name(".claude/skills/y/f%d.md"), 0)},
-		"構成の 2 つの道具・全部の組が重なる":     {1000, two("", true, upper, lower, 1)},
-		"構成の道具の数":                 {100, tools("", true)},
-		"パックの道具の数":                {100, tools("p", false)},
+	plain := numbered(".claude/skills/x/f%d.md")
+	for what, path := range map[string]func(i int) string{
+		"重ならない":   plain,
+		"全部が同じパス": func(int) string { return ".claude/skills/x.md" },
+		"親が先頭":    func(i int) string { return []string{".claude/skills/x", plain(i)}[min(i, 1)] },
+		"大文字小文字だけ違う 2 つずつ": func(i int) string { return fmt.Sprintf(".claude/skills/%c%d.md", "fF"[i%2], i/2) },
 	} {
-		t.Run(what, func(t *testing.T) { wantLinear(t, c.small, c.of) })
+		t.Run("1 つの道具・"+what, func(t *testing.T) {
+			wantLinear(t, 1000, func(n int) func() {
+				text := toolSpec{files: overlapFiles(n, path)}.text()
+				return func() { ParseTool("T-0001", text) }
+			})
+		})
+	}
+	t.Run("1 つの道具・深いパス 2 つ", func(t *testing.T) {
+		wantLinear(t, 1000, func(n int) func() {
+			deep := ".claude/" + strings.Repeat("a/", n) + "x.md"
+			text := toolSpec{files: overlapFiles(2, func(int) string { return deep })}.text()
+			return func() { ParseTool("T-0001", text) }
+		})
+	})
+	for what, shape := range overlapShapes() {
+		t.Run(what, func(t *testing.T) {
+			wantLinear(t, shape.size, func(n int) func() {
+				docs := shape.docs(n)
+				return func() { checkOf(t, docs, true, nil) }
+			})
+			wantLinear(t, shape.size, func(n int) func() { return overlapChecks(t, shape.docs(n)) })
+		})
 	}
 }
