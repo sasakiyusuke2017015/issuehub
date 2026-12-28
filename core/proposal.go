@@ -704,9 +704,9 @@ func (p *Proposal) sideChange(part ToolPart, side *partsDoc, change string) Side
 func (p *Proposal) compose(want *placing) (string, error) {
 	text := p.write(want)
 	got := readParts(p.id, text).contents
-	lost := []ToolPart{}
+	lost, unwritable := []ToolPart{}, countOf(want.unwritable)
 	for _, part := range sortedParts(want.contents, got) {
-		if changeOf(want.contents, got, part) != "" || slices.Contains(want.unwritable, part) {
+		if changeOf(want.contents, got, part) != "" || unwritable[part] > 0 {
 			lost = append(lost, part)
 		}
 	}

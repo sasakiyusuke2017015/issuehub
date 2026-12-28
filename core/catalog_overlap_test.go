@@ -10,11 +10,23 @@ import (
 	"strings"
 	"testing"
 	"unicode"
+	"unicode/utf8"
 )
 
 // 重なりの調べ方: 断りの文・並び・残りの数が、全部の組を 1 つずつ比べたときと同じことと、手間が大きさの 2 乗で増えないこと。
 
 // ── 全部の組の比べ ──
+
+// namesOverlap は 2 つのパスが重なるかを、名前に切り分けて決まりのとおりに比べたもの。
+func namesOverlap(a, b string) bool {
+	x, y := strings.Split(a, "/"), strings.Split(b, "/")
+	for i := 0; i < len(x) && i < len(y); i++ {
+		if x[i] != y[i] {
+			return strings.EqualFold(x[i], y[i])
+		}
+	}
+	return true
+}
 
 // allFilePairs は、道具の文書だけで決まるパスの断り (パス 1 つずつの検査と、1 つの道具の中の重なり)。
 func allFilePairs(id string, files []ToolFile, typ string) []string {
@@ -26,7 +38,7 @@ func allFilePairs(id string, files []ToolFile, typ string) []string {
 	}
 	for i, a := range files {
 		for _, b := range files[i+1:] {
-			if PathsOverlap(a.Path, b.Path) {
+			if namesOverlap(a.Path, b.Path) {
 				out.add("", "ファイルのパスが重なる: %s と %s", a.Path, b.Path)
 			}
 		}
@@ -38,7 +50,7 @@ func allFilePairs(id string, files []ToolFile, typ string) []string {
 func firstFilePair(a, b []ToolFile) (string, string, bool) {
 	for _, x := range a {
 		for _, y := range b {
-			if PathsOverlap(x.Path, y.Path) {
+			if namesOverlap(x.Path, y.Path) {
 				return x.Path, y.Path, true
 			}
 		}
@@ -241,6 +253,51 @@ func TestOverlapsMatchAllPairs(t *testing.T) {
 	}
 }
 
+// 前から 1 字ずつ比べても、名前に切り分けて比べたものと同じ。文書では断られる形 (空の名前・末尾の `/`・UTF-8 でないバイト) も混ぜる。
+func TestPathsOverlapMatchesNames(t *testing.T) {
+	names := append([]string{"", "\xff", "\xfe", "\ufffd", "\xe2\x84", "\xff\xfe", "ß", "ẞ", "K8", "\u212a8", "aſ", "as"}, overlapNames...)
+	seen := map[string]int{}
+	r := rand.New(rand.NewSource(20261229))
+	for i := range 200000 {
+		use := 2 + r.Intn(len(names)-1)
+		a := []string{}
+		for range r.Intn(5) {
+			a = append(a, names[r.Intn(use)])
+		}
+		b := slices.Clone(a)
+		if len(b) > 0 && r.Intn(3) > 0 {
+			b[r.Intn(len(b))] = names[r.Intn(use)]
+		}
+		if r.Intn(2) == 0 {
+			b = append(b, names[r.Intn(use)])
+		}
+		x, y := strings.Join(a, "/"), strings.Join(b, "/")
+		want := namesOverlap(x, y)
+		if PathsOverlap(x, y) != want || PathsOverlap(y, x) != want {
+			t.Fatalf("%d 回目: %q と %q = %v・%v (名前ごとでは %v)", i, x, y, PathsOverlap(x, y), PathsOverlap(y, x), want)
+		}
+		switch {
+		case !want:
+			seen["重ならない"]++
+		case x == y:
+			seen["同じ"]++
+		case strings.HasPrefix(y, x+"/") || strings.HasPrefix(x, y+"/"):
+			seen["親子"]++
+		default:
+			seen["大文字小文字だけ違う"]++
+		}
+		if !utf8.ValidString(x) && want && x != y {
+			seen["UTF-8 でない"]++
+		}
+	}
+	t.Logf("出た組の数: %v", seen)
+	for _, kind := range []string{"重ならない", "同じ", "親子", "大文字小文字だけ違う", "UTF-8 でない"} {
+		if seen[kind] < 100 {
+			t.Errorf("%s 組が %d しか出ていない", kind, seen[kind])
+		}
+	}
+}
+
 // 重なる組の数と、パスごとの重なる相手の最後の添字も、全部の組の比べと同じ。文書では断られる形 (空の名前・UTF-8 でない字) も混ぜる。
 func TestOverlapsInMatchesPairs(t *testing.T) {
 	names := append([]string{"", "\xff", "\ufffd", "\xff\xfe", "ß", "ẞ"}, overlapNames...)
@@ -258,7 +315,7 @@ func TestOverlapsInMatchesPairs(t *testing.T) {
 		pairs, last := int64(0), slices.Repeat([]int{-1}, len(paths))
 		for i, a := range paths {
 			for j, b := range paths {
-				if i != j && PathsOverlap(a, b) {
+				if i != j && namesOverlap(a, b) {
 					last[i] = max(last[i], j)
 					if i < j {
 						pairs++
@@ -544,8 +601,8 @@ func TestOverlapShapesMatchAllPairs(t *testing.T) {
 // ── 手間 ──
 
 // overlapWork は do の手間: 木と登録の鍵の表を引いた数 (lookup)・1 組ずつ比べたか重なるとして取り出した組の数 (pair。パスと登録の両方)・
-// 重なる集まりの中で見た道具の数 (place)・道具の集合を 64 個ずつ見た数 (word)・組み立てで写した行の数 (line) と、割り当てたバイト数
-// (alloc。数えていない表の幅と並びの作り直しも、ここに出る)。
+// 2 つのパスを比べて読んだ字の数 (char)・重なる集まりの中で見た道具の数 (place)・道具の集合を 64 個ずつ見た数 (word)・
+// 組み立てで写した行の数 (line) と、割り当てたバイト数 (alloc。数えていない表の幅と並びの作り直しも、ここに出る)。
 func overlapWork(do func()) map[string]int {
 	n := map[string]int{}
 	countWork = func(kind string) { n[kind]++ }
@@ -608,6 +665,28 @@ func TestOverlapWork(t *testing.T) {
 			deep := ".claude/" + strings.Repeat("a/", n) + "x.md"
 			text := toolSpec{files: overlapFiles(2, func(int) string { return deep })}.text()
 			return func() { ParseTool("T-0001", text) }
+		})
+	})
+	t.Run("1 つの道具・最初と最後が同じ長いパス", func(t *testing.T) {
+		wantLinear(t, 1000, func(n int) func() {
+			deep := ".claude/" + strings.Repeat("a/", 10*n) + "x.md"
+			text := toolSpec{files: overlapFiles(n, func(i int) string {
+				if i == 0 || i == n-1 {
+					return deep
+				}
+				return plain(i)
+			})}.text()
+			return func() { ParseTool("T-0001", text) }
+		})
+	})
+	t.Run("道具 1 つだけの構成の数・その道具のファイルの数", func(t *testing.T) {
+		wantLinear(t, 50, func(n int) func() {
+			docs := map[string]*CatalogDoc{"T-0001": toolAt(toolSpec{files: overlapFiles(10*n, plain)}.text(), 1, true)}
+			for i := range n {
+				id := fmt.Sprintf("K-%04d", i+1)
+				docs[id] = kitAt(nil, kitText(id, fmt.Sprintf("p%d", i), "", "| T-0001 | 1 | 2026-12-23 |  |\n"))
+			}
+			return func() { checkOf(t, docs, true, nil) }
 		})
 	})
 	for what, shape := range overlapShapes() {

@@ -14,32 +14,45 @@ import (
 // 分けて、重なる相手のあるパスだけを見つける。
 
 // PathsOverlap は 2 つのパスが重なるか: 名前ごとに比べて、全部同じ (同じパス)・一方が尽きるまで同じ (親子)・
-// ある所までが同じで次の名前が大文字小文字だけ違う。
+// ある所までが同じで次の名前が大文字小文字だけ違う。前から 1 字ずつ見て、違う字が出たら止める (パスの長さには上限が無いので、比べるたびに
+// 全部を読むと、長いパス 1 つと多くのパスを比べる手間が文書の大きさの 2 乗になる)。
 func PathsOverlap(a, b string) bool {
 	worked("pair", 1)
-	x, y := strings.Split(a, "/"), strings.Split(b, "/")
-	for i := 0; i < len(x) && i < len(y); i++ {
-		if x[i] == y[i] {
-			continue
+	same := true // 今の名前が、ここまで 1 字も違わない
+	for {
+		worked("char", 1)
+		x, n := utf8.DecodeRuneInString(a)
+		y, m := utf8.DecodeRuneInString(b)
+		endA, endB := n == 0 || x == '/', m == 0 || y == '/'
+		switch {
+		case endA != endB:
+			return false
+		case endA && (!same || n == 0 || m == 0):
+			return true
+		case a[:n] != b[:m]:
+			if foldRune(x) != foldRune(y) {
+				return false
+			}
+			same = false
 		}
-		return strings.EqualFold(x[i], y[i])
+		a, b = a[n:], b[m:]
 	}
-	return true
 }
 
 // foldKey は、strings.EqualFold で同じになる名前に同じ字を返す (UTF-8 でないバイトは U+FFFD と同じに見る)。
-func foldKey(name string) string {
-	return strings.Map(func(r rune) rune {
-		if r < utf8.RuneSelf {
-			// ASCII の字と同じになる字 (ſ・ケルビン記号) も含めて、いちばん小さいのは ASCII の大文字
-			return unicode.ToUpper(r)
-		}
-		least := r
-		for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
-			least = min(least, f)
-		}
-		return least
-	}, name)
+func foldKey(name string) string { return strings.Map(foldRune, name) }
+
+// foldRune は、大文字小文字だけ違う字の全部に同じ字を返す。
+func foldRune(r rune) rune {
+	if r < utf8.RuneSelf {
+		// ASCII の字と同じになる字 (ſ・ケルビン記号) も含めて、いちばん小さいのは ASCII の大文字
+		return unicode.ToUpper(r)
+	}
+	least := r
+	for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+		least = min(least, f)
+	}
+	return least
 }
 
 // eachOverlap は重なるパスの集まりを visit に渡す。集まりは 2 つ以上の部分に分かれ、違う部分のパスはどれも重なる (同じ部分のパスどうしは、
@@ -499,6 +512,9 @@ func (c *catalogCheck) checkPacks() {
 
 // checkPinnedOverlap は、1 つの構成が入れる道具どうしのパスと登録が重ならないこと。
 func (c *catalogCheck) checkPinnedOverlap(k *Kit, pinned []pinnedTool) {
+	if len(pinned) < 2 {
+		return
+	}
 	tools, regs := make([]*Tool, len(pinned)), make([][]registration, len(pinned))
 	for i, p := range pinned {
 		tools[i], regs[i] = p.tool, p.tool.registrations()
