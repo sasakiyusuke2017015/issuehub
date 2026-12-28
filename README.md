@@ -128,16 +128,52 @@ export ISSUEHUB_TOKEN=<tokens create が出した値>
 
 ### 道具の棚
 
-エージェントの道具（コマンド・エージェント・スキル・フックなど）と、それを入れる構成（入れ先のリポジトリごとの道具と値の一覧）は、専用のプロジェクト `tools` に記録として持つ（`issuehub projects create tools`）。`tools`・`kits` のコマンドは `<project>` を省くと `tools` を使う。
+エージェントの道具（コマンド・エージェント・スキル・フックなど）と、それを入れる構成（入れ先のリポジトリごとの道具と値の一覧）は、専用のプロジェクト `tools` に記録として持つ。`tools`・`kits` のコマンドは `<project>` を省くと `tools` を使う。
+
+プロジェクトと token を作り（token は書くプロジェクトごと）、道具の文書を 1 つ用意する:
 
 ```bash
-./issuehub tools new code-reviewer --from code-reviewer.md
-./issuehub tools get T-0001                          # 本文と、改訂・世代・入れている構成ごとの版の遅れ
-gen=00000000-0000-0000-0000-000000000000             # 上で読んだ「世代」の値に置き換える
-./issuehub kits new demo
-./issuehub kits add K-0001 T-0001                    # 最新の改訂を固定して入れる
-./issuehub kits pin K-0001 T-0001 2 --generation "$gen"
-./issuehub kits value K-0001 BASE_BRANCH main
+./issuehub projects create tools --name "道具の棚"
+./issuehub users grant github:alice tools
+export ISSUEHUB_TOKEN=$(./issuehub tokens create --project tools --scope write --name alice/tools)
+cat > code-reviewer.md <<'EOF'
+# {{id}}: code-reviewer
+
+| 項目 | 値 |
+|---|---|
+| 種類 | agent |
+| パック | レビュー |
+| 状態 | 試用 |
+| 範囲 | プロジェクト限定: demo |
+
+## 説明
+
+差分を読んで指摘を返す。
+
+## 変数
+
+| 名前 | 意味 | 例 |
+|---|---|---|
+| BASE_BRANCH | 差分を取る基準のブランチ | main |
+
+## ファイル
+
+### .claude/agents/code-reviewer.md
+
+~~~
+{{var:BASE_BRANCH}} からの差分を読む。
+~~~
+EOF
+```
+
+道具と構成を作り、道具の最新の改訂を固定して入れる。`tools new`・`kits new` は、作った ID を標準出力に出す:
+
+```bash
+tool=$(./issuehub tools new code-reviewer --from code-reviewer.md)
+kit=$(./issuehub kits new demo)
+./issuehub kits value "$kit" BASE_BRANCH main        # 道具の変数の値
+./issuehub kits add "$kit" "$tool"
+./issuehub tools get "$tool"                         # 本文と、改訂・世代・入れている構成ごとの版の遅れ
 ```
 
 - 状態・範囲の変更と削除（`tools state / scope / delete`）は、`tools get` で読んだ改訂と世代を `--revision`・`--generation` で渡す。読んだ後に変わっていれば 409 で止まる
@@ -147,12 +183,32 @@ gen=00000000-0000-0000-0000-000000000000             # 上で読んだ「世代�
 道具の本文への変更案は、道具を変えずに**改訂の候補**として送り、人が採ると道具の新しい改訂になる。`採用` のままの道具の中身は、この道でだけ変えられる:
 
 ```bash
-gen=00000000-0000-0000-0000-000000000000             # tools get T-0001 の「世代」の値に置き換える
-./issuehub tools propose T-0001 --revision 2 --generation "$gen" --from code-reviewer.md -m "観点を足す"   # 候補の ID を出す
-./issuehub tools proposals get 1                     # 文書と、候補の版・世代・検査の結果・触れた部分
-./issuehub tools proposal-rebase 1 --version 1 --generation "$gen"   # --version は上で読んだ版
-./issuehub tools proposals get 1                     # 付け替えた文書と、今の版 (最新の改訂が元のままなら進まない) を確かめる
-./issuehub tools accept 1 --version 2 --generation "$gen" --as github:alice   # --version は直前に読んだ版。サーバの中で、人だけ
+./issuehub tools get "$tool" > proposal.md 2> read.txt                # 本文は標準出力、改訂と世代は標準エラーに出る
+revision=$(sed -n '1s/.* 改訂 \([0-9]*\) .*/\1/p' read.txt)
+gen=$(sed -n '1s/.*世代 //p' read.txt)
+"${EDITOR:-vi}" proposal.md                                           # 変える所を直す
+n=$(./issuehub tools propose "$tool" --revision "$revision" --generation "$gen" --from proposal.md -m "観点を足す")   # 候補の番号を出す
+```
+
+候補を読んでから採る。`--version` には、直前に読んだ候補の版を渡す:
+
+```bash
+./issuehub tools proposals get "$n" > proposal.md 2> read.txt         # 文書と、候補の版・世代・検査の結果・触れた部分
+cat proposal.md read.txt
+version=$(sed -n '1s/.* 版 \([0-9]*\)・.*/\1/p' read.txt)
+./issuehub tools proposal-rebase "$n" --version "$version" --generation "$gen"   # 最新の改訂に付け替える (元の改訂が最新なら何も変えない)
+./issuehub tools proposals get "$n" > proposal.md 2> read.txt         # 付け替えた文書と、今の版
+cat proposal.md read.txt
+version=$(sed -n '1s/.* 版 \([0-9]*\)・.*/\1/p' read.txt)
+./issuehub tools accept "$n" --version "$version" --generation "$gen" --as github:alice   # サーバの中で、人だけ
+```
+
+構成が固定した改訂は、採っても変わらない。新しい改訂に替えるときは、道具を読んでから固定し直す:
+
+```bash
+./issuehub tools get "$tool" > code-reviewer.md 2> read.txt
+revision=$(sed -n '1s/.* 改訂 \([0-9]*\) .*/\1/p' read.txt)
+./issuehub kits pin "$kit" "$tool" "$revision" --generation "$gen"
 ```
 
 - 候補を作る・直す（`tools proposal-update`）・付け替えるは token でもできる。採る・断る（`tools accept / reject`）は人だけで、サーバの中で `--as` を付けて行う
