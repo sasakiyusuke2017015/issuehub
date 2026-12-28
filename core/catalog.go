@@ -448,14 +448,14 @@ func toolStateProblem(state string) string {
 	if contains(toolStates, state) {
 		return ""
 	}
-	return fmt.Sprintf("状態は %s のどれか: %q", strings.Join(toolStates, "・"), clip(state))
+	return fmt.Sprintf("状態は %s のどれか: %q", strings.Join(toolStates, "・"), clip(HideSecret(state)))
 }
 
 func toolScopeProblem(scope string) string {
 	if name, limited := limitedOf(scope); scope == ScopeShared || limited && name != "" {
 		return ""
 	}
-	return fmt.Sprintf("範囲は `共通` か `プロジェクト限定: <プロジェクト名>`: %q", clip(scope))
+	return fmt.Sprintf("範囲は `共通` か `プロジェクト限定: <プロジェクト名>`: %q", clip(HideSecret(scope)))
 }
 
 func (t *Tool) readVars(d *catalogDoc) {
@@ -1455,6 +1455,15 @@ func hideSecret(s string) string {
 		return hiddenSecret
 	}
 	return s
+}
+
+// HideSecret は、要求で送られた値を誤りの理由に写すときの値。秘密らしい文字列があれば、値の代わりに決まった文を返す。値は 1 行とは
+// 限らないので、文書と同じに行ごとにも照らす。
+func HideSecret(value string) string {
+	if len(findSecrets(value).places) > 0 {
+		return hiddenSecret
+	}
+	return hideSecret(value)
 }
 
 // foundSecrets は文書の中の秘密らしい文字列: 場所 (出た順) と、場所ごとの、読んだ値 (行の字面に当たったものは空) の数。

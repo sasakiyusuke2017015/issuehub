@@ -464,3 +464,102 @@ func TestOldSecretMessages(t *testing.T) {
 	}
 	kept("採って断った後")
 }
+
+// 値の形の誤りの理由は、送られた値に秘密らしい文字列があれば、値の代わりに決まった文を出す (道具と構成の操作・候補・tools の slug)。
+func TestSecretValuesInReasons(t *testing.T) {
+	p := newProposalEnv(t)
+	const hidden = "秘密らしい文字列があるので出さない"
+	path := func(project string) string { return "/api/v1/projects/" + project }
+	op := func(id, name string, args func(value string) map[string]any) func(string, string, string) proposalReply {
+		return func(token, _, value string) proposalReply {
+			return p.restWrite(token, path(core.CatalogProject)+"/records/"+id+"/ops/"+name, false, with(args(value), "baseGeneration", p.gen))
+		}
+	}
+	slugs := func(field func(value string) map[string]any, tail, tool string) map[string]func(string, string, string) proposalReply {
+		return map[string]func(string, string, string) proposalReply{
+			"REST": func(token, project, value string) proposalReply {
+				return p.restWrite(token, path(project)+"/"+tail, false, field(value))
+			},
+			"MCP": func(token, project, value string) proposalReply {
+				return p.mcpWrite(token, tool, false, with(field(value), "project", project))
+			},
+		}
+	}
+	type spot struct {
+		code string
+		send func(token, project, value string) proposalReply
+		// shape は秘密らしい字と普通の字を、その欄で断られる形にする
+		shape func(string) string
+		slug  bool
+	}
+	same := func(v string) string { return v }
+	revision := func(field string) func(string) map[string]any {
+		return func(v string) map[string]any { return map[string]any{field: v, "revision": 1} }
+	}
+	value := func(v string) map[string]any { return map[string]any{"name": "NAME", "value": v} }
+	spots := map[string]spot{
+		"tool-state の状態":      {code: "invalid", send: op(p.tool, "tool-state", revision("state")), shape: same},
+		"tool-state の 2 行の状態": {code: "invalid", send: op(p.tool, "tool-state", revision("state")), shape: func(v string) string { return "x\n" + v }},
+		"tool-scope の範囲":      {code: "invalid", send: op(p.tool, "tool-scope", revision("scope")), shape: same},
+		"tool-scope の改行のある名前": {code: "invalid", send: op(p.tool, "tool-scope", revision("scope")), shape: func(v string) string { return "プロジェクト限定: a\n" + v }},
+		"kit-value の名前": {code: "invalid", send: op(p.kit, "kit-value", func(v string) map[string]any { return map[string]any{"name": v, "value": "x"} }),
+			shape: func(v string) string { return "a" + v }},
+		"kit-value の前に空白のある値":  {code: "invalid", send: op(p.kit, "kit-value", value), shape: func(v string) string { return " " + v }},
+		"kit-value の後ろに改行のある値": {code: "invalid", send: op(p.kit, "kit-value", value), shape: func(v string) string { return v + "\n" }},
+		"kit-value の 2 行の値":    {code: "invalid", send: op(p.kit, "kit-value", value), shape: func(v string) string { return "x\n" + v }},
+		"kit-add の道具":          {code: "invalid", send: op(p.kit, "kit-add", func(v string) map[string]any { return map[string]any{"tool": v} }), shape: same},
+		"kit-remove の道具":       {code: "invalid", send: op(p.kit, "kit-remove", func(v string) map[string]any { return map[string]any{"tool": v} }), shape: same},
+		"kit-pin の道具":          {code: "invalid", send: op(p.kit, "kit-pin", revision("tool")), shape: same},
+		"候補の道具": {code: "invalid", shape: same, send: func(token, _, v string) proposalReply {
+			return p.restWrite(token, proposalsPath, false, map[string]any{"baseGeneration": p.gen, "proposals": []any{map[string]any{"tool": v, "revision": 1, "body": p.body}}})
+		}},
+	}
+	add := func(name string, sends map[string]func(string, string, string) proposalReply) {
+		for via, send := range sends {
+			spots[name+" の slug ("+via+")"] = spot{code: "invalid_slug", send: send, shape: same, slug: true}
+		}
+	}
+	add("変更のまとまり", slugs(func(v string) map[string]any {
+		return map[string]any{"changes": []any{map[string]any{"op": "create", "kind": "note", "slug": v, "body": "# メモ\n"}}}
+	}, "changesets", "submit_changeset"))
+	for _, kind := range store.CreatableKinds {
+		add(kind, slugs(func(v string) map[string]any {
+			out := map[string]any{"kind": kind, "slug": v}
+			switch kind {
+			case "review":
+				out["targetSha"], out["baseSha"] = strings.Repeat("a", 40), strings.Repeat("b", 40)
+			case "tool", "kit":
+				out["body"] = "本文\n"
+			}
+			return out
+		}, "records", "create_record"))
+	}
+	spots["起票 の slug"] = spot{code: "invalid_slug", shape: same, slug: true, send: func(token, project, v string) proposalReply {
+		return p.restWrite(token, path(project)+"/issues", false, map[string]any{"title": "起票", "slug": v})
+	}}
+
+	const plain = "bad_value"
+	for name, s := range spots {
+		for what, secret := range map[string]string{"token の形": messageToken, "鍵の形": messageKey, "鍵の形のセル": "| " + messageKey + " |"} {
+			if strings.HasSuffix(name, "の名前") && what != "token の形" && strings.HasPrefix(name, "kit-value") {
+				secret = "\n" + secret // 名前の頭に字を足すので、次の行に置く
+			}
+			full := name + " に" + what
+			r := p.refused(full, 422, s.code, func() proposalReply { return s.send(p.plain, core.CatalogProject, s.shape(secret)) })
+			p.hasNoSecret(full, r.raw)
+			if !strings.Contains(r.raw, hidden) {
+				t.Errorf("%s の理由 = %s", full, r.raw)
+			}
+			if s.slug {
+				if r := s.send(p.sampleWrite, "sample", s.shape(secret)); r.status != 422 || r.code != s.code || !strings.Contains(r.raw, secret) {
+					t.Errorf("sample の%s = %d %s", full, r.status, r.raw)
+				}
+			}
+		}
+		r := p.refused(name, 422, s.code, func() proposalReply { return s.send(p.plain, core.CatalogProject, s.shape(plain)) })
+		if !strings.Contains(r.raw, plain) || strings.Contains(r.raw, hidden) {
+			t.Errorf("%s の秘密でない値が理由に無い: %s", name, r.raw)
+		}
+	}
+	p.hasNoSecret("サーバのログ", p.logs.String())
+}

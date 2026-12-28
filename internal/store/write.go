@@ -330,6 +330,14 @@ func checkSentText(project, field, text string) error {
 	return nil
 }
 
+// badSlug は slug の形の誤り。tools では、秘密らしい文字列のある値を理由に写さない。
+func badSlug(project, format, slug string) error {
+	if project == core.CatalogProject {
+		slug = core.HideSecret(slug)
+	}
+	return invalid("invalid_slug", fmt.Sprintf("slug は英数字の語をハイフンでつなぐ (60 文字まで): "+format, slug), nil)
+}
+
 func checkOpID(id string) error {
 	if id != "" && !uuidRe.MatchString(strings.ToLower(id)) {
 		return &Error{Status: 400, Code: "bad_request", Message: "opId は UUID: " + id}
@@ -792,7 +800,7 @@ func (w *writer) apply(changes []Change, images map[string]string) error {
 				return invalid("invalid_slug", "検証台帳の slug は変えない", nil)
 			}
 			if !core.SlugOK(c.Slug) {
-				return invalid("invalid_slug", fmt.Sprintf("slug は英数字の語をハイフンでつなぐ (60 文字まで): %q", c.Slug), nil)
+				return badSlug(w.p.ID, "%q", c.Slug)
 			}
 			rec.slug = c.Slug
 			pd.touched = true

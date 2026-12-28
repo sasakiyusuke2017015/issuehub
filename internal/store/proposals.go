@@ -112,7 +112,7 @@ func (s *Store) CreateProposals(ctx context.Context, project string, meta WriteM
 		name := proposalName(i, p.Tool)
 		switch {
 		case !core.IsToolID(p.Tool):
-			return WriteResult{}, invalid("invalid", fmt.Sprintf("%s: tool は道具の ID: %q", name, p.Tool), nil)
+			return WriteResult{}, invalid("invalid", fmt.Sprintf("%s: tool は道具の ID: %q", name, core.HideSecret(p.Tool)), nil)
 		case p.Revision == nil:
 			return WriteResult{}, invalid("invalid", name+": 元にした改訂の番号 (revision) を付ける", nil)
 		case *p.Revision < 1:
@@ -172,7 +172,7 @@ func proposalProject(project, op string) error {
 }
 
 func proposalName(i int, tool string) string {
-	return fmt.Sprintf("%d 件目の候補 (%s)", i+1, tool)
+	return fmt.Sprintf("%d 件目の候補 (%s)", i+1, core.HideSecret(tool))
 }
 
 // proposalWriter は候補の操作 1 回分。書き込みのトランザクションの中で、今の記録の集まりと候補の行を読み書きする。

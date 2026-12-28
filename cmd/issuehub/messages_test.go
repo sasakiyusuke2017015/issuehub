@@ -57,3 +57,60 @@ func TestSecretMessageCommands(t *testing.T) {
 		t.Errorf("ほかのプロジェクトの notes rm = %+v", r)
 	}
 }
+
+// 値の形の誤りで、送った値かコマンドが自分で断る値に秘密らしい文字列があれば、標準エラーに値を出さない。
+func TestSecretValueCommands(t *testing.T) {
+	c, client, _ := newProposalClient(t)
+	token := "ih_" + strings.Repeat("b", 43)
+	key := "-----BEGIN " + "PRIVATE KEY-----"
+	read := []string{"--revision", "1", "--generation", c.gen}
+	tool := filepath.Join(t.TempDir(), "tool.md")
+	writeFile(t, tool, strings.Replace(c.body, "T-0001", "{{id}}", 1))
+	// commands は、値 v を断られる所に置いたコマンド
+	commands := map[string]func(v string) []string{
+		"tools state":           func(v string) []string { return join([]string{"tools", "state", "T-0001", v}, read...) },
+		"tools state --as":      func(v string) []string { return c.as(join([]string{"tools", "state", "T-0001", v}, read...)...) },
+		"tools scope":           func(v string) []string { return join([]string{"tools", "scope", "T-0001", v}, read...) },
+		"kits value の値":         func(v string) []string { return []string{"kits", "value", "K-0001", "NAME", " " + v} },
+		"kits value の改行のある値":    func(v string) []string { return []string{"kits", "value", "K-0001", "NAME", "x\n" + v} },
+		"kits value の名前":        func(v string) []string { return []string{"kits", "value", "K-0001", "a" + v, "x"} },
+		"kits add":              func(v string) []string { return []string{"kits", "add", "K-0001", " " + v} },
+		"kits remove":           func(v string) []string { return []string{"kits", "remove", "K-0001", " " + v} },
+		"kits pin":              func(v string) []string { return []string{"kits", "pin", "K-0001", " " + v, "1", "--generation", c.gen} },
+		"kits new の入れ先":         func(v string) []string { return []string{"kits", "new", " " + v} },
+		"kits new の入れ先 (slug)":  func(v string) []string { return []string{"kits", "new", "a " + v} },
+		"tools new の slug":      func(v string) []string { return []string{"tools", "new", " " + v, "--from", tool} },
+		"tools new --as の slug": func(v string) []string { return c.as("tools", "new", " "+v, "--from", tool) },
+		"issues new の slug": func(v string) []string {
+			return []string{"issues", "new", core.CatalogProject, " " + v, "--title", "起票"}
+		},
+		"reviews new の slug": func(v string) []string {
+			return []string{"reviews", "new", core.CatalogProject, "--target-sha", strings.Repeat("a", 40), "--base-sha", strings.Repeat("b", 40), "--slug", v}
+		},
+	}
+	before := c.state()
+	for name, args := range commands {
+		vars := c.plain
+		if strings.Contains(name, "--as") {
+			vars = c.mgr
+		}
+		for _, secret := range []string{token, key} {
+			if secret == key && (strings.HasPrefix(name, "tools s") || strings.HasPrefix(name, "kits value の名前") || strings.HasSuffix(name, "(slug)")) {
+				continue // ハイフンで始まる値はフラグに読む・行の途中の鍵の形は秘密らしい文字列ではない
+			}
+			r := runWith(vars, args(secret)...)
+			if text := r.stdout + r.stderr; r.code == 0 || strings.Contains(text, token) || strings.Contains(text, "-----BEGIN") || !strings.Contains(text, "秘密らしい文字列があるので出さない") {
+				t.Errorf("%s に %.5s = %+v", name, secret, r)
+			}
+		}
+		if r := runWith(vars, args("bad_value")...); r.code == 0 || !strings.Contains(r.stderr, "bad_value") || strings.Contains(r.stderr, "秘密らしい文字列") {
+			t.Errorf("%s の秘密でない値 = %+v", name, r)
+		}
+	}
+	if after := c.state(); after != before {
+		t.Errorf("断った後に版か候補が変わった:\n%s\n前:\n%s", after, before)
+	}
+	if r := runWith(client, "issues", "new", "sample", token); r.code == 0 || !strings.Contains(r.stderr, token) {
+		t.Errorf("ほかのプロジェクトの slug の誤り = %+v", r)
+	}
+}

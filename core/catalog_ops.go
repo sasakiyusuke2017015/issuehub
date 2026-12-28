@@ -62,7 +62,7 @@ func setToolField(text, key, value, problem string, read func(string) string) (s
 func cellProblem(what, value string) string {
 	broken := func(r rune) bool { return unicode.IsControl(r) || r == '\u2028' || r == '\u2029' }
 	if strings.ContainsFunc(value, broken) || jsTrim(value) != value {
-		return fmt.Sprintf("%sに改行などの制御文字と前後の空白は書けない: %q", what, value)
+		return fmt.Sprintf("%sに改行などの制御文字と前後の空白は書けない: %q", what, HideSecret(value))
 	}
 	return ""
 }
@@ -116,7 +116,7 @@ func RemoveKitRow(text, tool string) (string, error) {
 // SetKitValue は値の行を変える。無ければ足す。
 func SetKitValue(text, name, value string) (string, error) {
 	if !varNameRe.MatchString(name) {
-		return "", &OpError{fmt.Sprintf("値の名前は [A-Z][A-Z0-9_]*: %q", name)}
+		return "", &OpError{fmt.Sprintf("値の名前は [A-Z][A-Z0-9_]*: %q", HideSecret(name))}
 	}
 	if problem := cellProblem("値", value); problem != "" {
 		return "", &OpError{problem}

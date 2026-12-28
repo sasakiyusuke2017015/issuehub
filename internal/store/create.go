@@ -126,7 +126,7 @@ func (s *Store) CreateReview(ctx context.Context, project string, meta WriteMeta
 		return bad("種類は review か code-review (--target-sha には code-review だけ)")
 	}
 	if in.Slug != "" && !core.SlugOK(in.Slug) {
-		return WriteResult{}, invalid("invalid_slug", "slug は英数字の語をハイフンでつなぐ (60 文字まで): "+in.Slug, nil)
+		return WriteResult{}, badSlug(project, "%s", in.Slug)
 	}
 	w := writeOp{meta: meta, opID: in.OpID, message: "reviews new"}
 	w.build = func(m *model) ([]Change, map[string]string, error) {
@@ -216,7 +216,7 @@ func (s *Store) CreateRecord(ctx context.Context, project string, meta WriteMeta
 	case "issue":
 		// title を省くと slug を題名にするので、slug の検査を題名の検査より先にする
 		if in.Slug != "" && !core.SlugOK(in.Slug) {
-			return WriteResult{}, invalid("invalid_slug", fmt.Sprintf("slug は英数字の語をハイフンでつなぐ (60 文字まで): %q", in.Slug), nil)
+			return WriteResult{}, badSlug(project, "%q", in.Slug)
 		}
 		title := sentTitle
 		if title == "" {
@@ -236,7 +236,7 @@ func (s *Store) CreateRecord(ctx context.Context, project string, meta WriteMeta
 	}
 	// slug は store が作る message にも入る。送っていない message の誤りにしないよう、slug の検査を先にする
 	if !core.SlugOK(in.Slug) {
-		return WriteResult{}, invalid("invalid_slug", fmt.Sprintf("slug は英数字の語をハイフンでつなぐ (60 文字まで): %q", in.Slug), nil)
+		return WriteResult{}, badSlug(project, "%q", in.Slug)
 	}
 	// title を付けると本文の見出しを書き換え (BOM の後ろの # を見出しと読まずに、BOM の前に見出しを足す)、書く口の BOM の
 	// 検査を通り抜けるので、書き換える前の送られた本文で照らす
