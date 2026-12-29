@@ -94,3 +94,16 @@ main からある動きで、PR 2a で増えたものではない。文書でな
     | 候補を採る | `proposal-accept <番号> <道具の ID>` | 照らさない | 送られた字が入らない |
     | `projects import` と復元 | `取り込み <commit>` | 照らさない | 送られた字が入らない |
   - 試験: `cmd/issuehub/messages_test.go` に、改行が LF と CRLF（コロンの後が U+00A0）の 2 つの本文を足した。ほかのプロジェクトと、題名でない行にだけ鍵の形があるメモは通る
+- 2026-12-29 実装者（Claude Code）: Codex のコードレビュー 3 回目（R-new8-agent-catalog-pr2a2-code-review・BLOCKED）の B1 を直した（4ddd32b）。上の `notes promote` は、コマンドが送る前に断っていたので、token が無い・無効・読むだけのときの断りを隠していた。当たる行は、書かれたまま題名にして起票の口に予行（`dryRun`）で送り、サーバに断らせる。題名を照らさないサーバのときだけコマンドが断る
+  - この PR で足した、断る所と照らす所が、認証と権限の後にあるかを、全部の口で並べた:
+
+    | 所 | 認証と権限を見る所 | この PR で足した断りと照らし | 順 |
+    |---|---|---|---|
+    | REST の書く口の全部 | 要求を読む前（`readWrite`。401 → 403） | サーバの store が照らす | 認証・権限の後 |
+    | MCP の書く道具の全部 | 要求を読む前に 401、欄を読む前に 403（`callTool`） | 同じ store が照らす | 認証・権限の後 |
+    | store の `write`（変更のまとまりの `message`）・`CreateIssue`・`CreateNote`・`CreateProposals` | 初めの行で権限を見直す | 権限の後・ロックの前に照らす | 認証・権限の後 |
+    | API に送るコマンド（`records push`・`issues new`・`notes add`・`notes rm`・`tools propose` など） | サーバ | コマンドは断らない | サーバと同じ |
+    | **`notes promote`（`tools` だけ）** | サーバ（予行の要求。今回） | サーバが照らす。照らさないサーバのときだけ、予行が通った後にコマンドが断る | 認証・権限の後（今回直した） |
+    | `kits new` の入れ先の形 | サーバ | 断る所は前からある（送る前）。足したのは、文に写す値を伏せることだけ | 前と同じ |
+    | `--as`（`tools new`・`state`・`scope`・`delete`・`accept`・`reject`） | DB で人の主体を確かめてから store を呼ぶ | `message` と題名を受ける口は無い。足したのは、文に写す値を伏せることだけ | 認証・権限の後 |
+  - 試験: `cmd/issuehub/messages_test.go` の `TestPromoteSecretAfterPermission`
