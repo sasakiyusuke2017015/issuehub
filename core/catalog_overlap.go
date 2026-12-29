@@ -504,8 +504,9 @@ func (c *catalogCheck) checkPacks() {
 		slices.SortFunc(partners, func(a, b partner) int { return cmp.Compare(p.tools[a.tool].ID, p.tools[b.tool].ID) })
 		for _, o := range partners {
 			other := p.tools[o.tool]
-			c.bad(id, "パック %s の中でパスが重なる: %s (%s) と %s (%s)", t.Pack, t.Files[o.at].Path, id,
-				func() string { return other.Files[p.paths.theirs(i, o)].Path }, other.ID)
+			c.bad(id, "パック %s の中でパスが重なる: %s (%s) と %s (%s)", t.Pack,
+				func() clipped { return c.clipPath(t, c.docs[id].Revision, o.at) }, id,
+				func() clipped { return c.clipPath(other, c.docs[other.ID].Revision, p.paths.theirs(i, o)) }, other.ID)
 		}
 	}
 }
@@ -527,13 +528,16 @@ func (c *catalogCheck) checkPinnedOverlap(k *Kit, pinned []pinnedTool) {
 			if len(byKey) == 0 || len(byPath) > 0 && byPath[0].tool <= byKey[0].tool {
 				o, b := byPath[0], pinned[byPath[0].tool]
 				byPath = byPath[1:]
-				c.bad(k.ID, "入れる道具のパスが重なる: %s (%s) と %s (%s)", a.tool.Files[o.at].Path, a.row.Tool,
-					func() string { return b.tool.Files[paths.theirs(i, o)].Path }, b.row.Tool)
+				c.bad(k.ID, "入れる道具のパスが重なる: %s (%s) と %s (%s)",
+					func() clipped { return c.clipPath(a.tool, a.row.Revision, o.at) }, a.row.Tool,
+					func() clipped { return c.clipPath(b.tool, b.row.Revision, paths.theirs(i, o)) }, b.row.Tool)
 				continue
 			}
 			o := byKey[0]
 			byKey = byKey[1:]
-			c.bad(k.ID, "入れる道具の登録が重なる: %s (%s と %s)", regs[i][o.at].String, a.row.Tool, pinned[o.tool].row.Tool)
+			c.bad(k.ID, "入れる道具の登録が重なる: %s (%s と %s)", func() clipped {
+				return c.clip(toolValue{a.row.Tool, a.row.Revision, "登録", o.at}, regs[i][o.at].String)
+			}, a.row.Tool, pinned[o.tool].row.Tool)
 		}
 	}
 }

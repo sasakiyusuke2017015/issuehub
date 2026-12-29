@@ -1106,9 +1106,38 @@ type catalogCheck struct {
 	docErrs       []string
 	secret        bool // 秘密らしい文字列のある文書がある
 	errs, notices reasons
+	// clips は、理由に出した道具の値
+	clips map[toolValue]clipped
 }
 
 func (c *catalogCheck) bad(id, format string, a ...any) { c.errs.add(id+": ", format, a...) }
+
+// toolValue は道具の値 1 つの場所: 道具の ID と改訂と、その文書の部分 part の at 番目。
+type toolValue struct {
+	tool     string
+	revision int
+	part     string
+	at       int
+}
+
+// clip は道具の値を理由に出す形にする。道具 1 つの長い値は、重なる相手や、その道具を入れている構成の数だけ理由に写るので、値の全部を読むのは
+// 1 度だけにする (値そのものを鍵にすると、引くたびに全部を読む)。
+func (c *catalogCheck) clip(at toolValue, value func() string) clipped {
+	s, ok := c.clips[at]
+	if !ok {
+		if c.clips == nil {
+			c.clips = map[toolValue]clipped{}
+		}
+		s = clipped(clip(value()))
+		c.clips[at] = s
+	}
+	return s
+}
+
+// clipPath は、改訂 revision の道具 t の at 番目のファイルのパスを、理由に出す形にする。
+func (c *catalogCheck) clipPath(t *Tool, revision, at int) clipped {
+	return c.clip(toolValue{t.ID, revision, partFiles, at}, func() string { return t.Files[at].Path })
+}
 
 // refusal は集めた断り (無ければ nil)。
 func (c *catalogCheck) refusal() *CatalogRefusal {
@@ -1307,18 +1336,44 @@ func (c *catalogCheck) targetSet(id string) bool {
 }
 
 // checkTargets は、構成が入れ先 1 つに 1 件なこと。入れ先を決めない変更は照らさない (先にできた重なりが、ほかの変更を止めない)。
+// 同じ入れ先の構成どうしを 1 組ずつ比べると、入れ先の字を構成の数の 2 乗だけ読むので、入れ先ごとに分けてから数える。
 func (c *catalogCheck) checkTargets() {
-	for _, id := range c.ids {
-		if !c.targetSet(id) {
+	// left はまだ見ていない構成、still は見た構成のうち入れ先を決めないもの (決めるものどうしの重なりは、先の構成の理由で言う)
+	type sameTarget struct{ left, still []string }
+	same := map[string]*sameTarget{}
+	of := make([]*sameTarget, len(c.ids))
+	for i, id := range c.ids {
+		k := c.kits[id]
+		if k == nil || k.Target == "" {
 			continue
 		}
-		for _, oid := range c.ids {
-			o := c.kits[oid]
-			if oid == id || o == nil || o.Target != c.kits[id].Target || (oid < id && c.targetSet(oid)) {
-				continue
-			}
-			c.bad(id, "入れ先 %s の構成が既にある (%s)。構成は入れ先 1 つに 1 件", o.Target, oid)
+		if same[k.Target] == nil {
+			same[k.Target] = &sameTarget{}
 		}
+		of[i] = same[k.Target]
+		of[i].left = append(of[i].left, id)
+	}
+	const format = "入れ先 %s の構成が既にある (%s)。構成は入れ先 1 つに 1 件"
+	for i, id := range c.ids {
+		s := of[i]
+		if s == nil {
+			continue
+		}
+		s.left = s.left[1:]
+		if !c.targetSet(id) {
+			s.still = append(s.still, id)
+			continue
+		}
+		others := slices.Concat(s.still[:min(len(s.still), reasonItems)], s.left[:min(len(s.left), reasonItems)])
+		others = others[:min(len(others), reasonItems)]
+		if len(others) == 0 {
+			continue
+		}
+		target := clipped(clip(c.kits[id].Target))
+		for _, oid := range others {
+			c.bad(id, format, target, oid)
+		}
+		c.errs.more(id+": ", format, int64(len(s.still)+len(s.left)-len(others)))
 	}
 }
 
@@ -1370,9 +1425,11 @@ func (c *catalogCheck) checkKit(k *Kit) error {
 		if at == nil {
 			continue
 		}
-		for _, v := range at.Vars {
+		for i, v := range at.Vars {
 			if !values[v.Name] {
-				c.bad(k.ID, "%s@%d の変数 %s の値が ## 値 に無い", r.Tool, r.Revision, v.Name)
+				c.bad(k.ID, "%s@%d の変数 %s の値が ## 値 に無い", r.Tool, r.Revision, func() clipped {
+					return c.clip(toolValue{r.Tool, r.Revision, "変数", i}, func() string { return v.Name })
+				})
 			}
 		}
 		was, had := prevRows[r.Tool]
@@ -1430,7 +1487,9 @@ func (c *catalogCheck) checkKitRow(k *Kit, r KitRow, fresh bool) error {
 		}
 	}
 	if name, limited := cur.Limited(); limited && name != k.Target {
-		c.bad(k.ID, "%s は `プロジェクト限定: %s` の `採用` の道具で、入れ先 %s の構成には入れない", r.Tool, name, k.Target)
+		c.bad(k.ID, "%s は `プロジェクト限定: %s` の `採用` の道具で、入れ先 %s の構成には入れない", r.Tool, func() clipped {
+			return c.clip(toolValue{r.Tool, c.docs[r.Tool].Revision, "範囲", 0}, func() string { return name })
+		}, k.Target)
 	}
 	return nil
 }
@@ -1455,6 +1514,7 @@ func secretInLine(l string) bool {
 // HideSecret は理由と検査の結果に出す値。秘密らしい文字列があれば、値の代わりに決まった文を返す。前の改訂や変えない文書の値と、前からある分は
 // 断っていないので、出す所で見る。
 func HideSecret(value string) string {
+	worked("shown", len(value))
 	// 読む値は、value の一部か、`\` のエスケープを解いた字だけ。差分の行の数だけ呼ばれるので、どの形も出ない値は読まない
 	if !strings.Contains(value, "ih_") && !strings.Contains(value, "-----BEGIN") && !strings.Contains(value, `\`) {
 		return value

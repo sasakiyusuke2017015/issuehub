@@ -463,8 +463,8 @@ func (idx mergedIndex) overlaps(listed []string) map[int][]string {
 	return out
 }
 
-// countWork は試験が手間 (本文を読む回数・ファイルを比べる回数・見出しを辿るバイト数と、道具のパスと登録の重なりを調べる手間・組み立てで写す行)
-// を数えるためのもの。本番では nil。
+// countWork は試験が手間 (本文を読む回数・ファイルを比べる回数・見出しを辿るバイト数と、道具のパスと登録の重なりを調べる手間・組み立てで写す行・
+// 理由に写すために読むバイト数) を数えるためのもの。本番では nil。
 var countWork func(kind string)
 
 // worked は手間 kind を n 回数える。

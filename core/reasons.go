@@ -32,7 +32,11 @@ func (r *reasons) room(kind string) bool {
 	return r.count[kind] <= reasonItems
 }
 
-// add は head に書式の文を続けて足す。種類は head と書式で決める。求めるのに手間のかかる値は func() string で渡すと、並べるときだけ求める。
+// clipped は、clip を通した値。
+type clipped string
+
+// add は head に書式の文を続けて足す。種類は head と書式で決める。値は並べるときだけ clip を通す。同じ値を何度も写す所は、1 度だけ通した
+// 値を求める func() clipped を渡す (並べるときだけ求める)。
 func (r *reasons) add(head, format string, a ...any) {
 	kind := head + format
 	if !r.room(kind) {
@@ -43,8 +47,8 @@ func (r *reasons) add(head, format string, a ...any) {
 		switch s := v.(type) {
 		case string:
 			args[i] = clip(s)
-		case func() string:
-			args[i] = clip(s())
+		case func() clipped:
+			args[i] = s()
 		}
 	}
 	r.lines = append(r.lines, reason{kind, head + fmt.Sprintf(format, args...), head + "上と同じ種類の理由が", "件"})
