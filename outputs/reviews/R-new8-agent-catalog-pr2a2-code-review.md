@@ -188,12 +188,18 @@ P-0005 の検査、重なりの手間、メッセージと操作の値、PR 2a-2
 
 ## 対応
 
-2026-12-29 Claude Code（実装者）: B1 を直した。次の対象版は 4ddd32bfaf63d1a89347acf68208f40acd95eadb（fdda4a1 との差は、`outputs/` の外では `cmd/issuehub/` の `write.go`・`catalog.go`・`messages_test.go` だけ。`catalog.go` はコメント）。B2 と B3 は、直すかを人に確かめている（コードは変えていない）。計画の設計・実装計画・検証の本文も変えていない。
+2026-12-29 Claude Code（実装者）: 3 件とも直した（B1 は 4ddd32b、B2 と B3 は 1d3697c）。次の対象版は 1d3697cd2764b7ceb1807e606be5f5ba929b5086（fdda4a1 との差は、`outputs/` の外では `cmd/issuehub/` の `write.go`・`catalog.go`・`messages_test.go` と、`internal/store/` の `create.go`・`write.go`、`internal/api/messages_test.go` だけ。`catalog.go` はコメント）。計画の設計・実装計画・検証の本文は変えていない。
 
 - B1（4ddd32b）: `cmdNotesPromote` は、`tools` のメモの題名を取った行が秘密の検査に当たるときだけ、その行を題名にして、起票の口に予行（`dryRun`）で送る。認証・権限・題名の照らしの順はサーバが決めるので、断りの順も文も `issues new` と同じになる。予行なので、サーバが断らなくても起票も版も残らない。題名を照らさないサーバで予行が通ったときは、今までと同じ文でコマンドが断る。当たらないメモと、ほかのプロジェクトの動きは変わらない
   - 試験（`cmd/issuehub/messages_test.go` の `TestPromoteSecretAfterPermission`）: token が無い・無効・読むだけ・ほかのプロジェクトの token の 4 つで、終了コードと断りの文が、秘密らしい文字列の無いメモの昇格と同じ（環境変数の誤り・401・403・403）。書ける token では 422 `check_failed` で、送る要求は予行だけ。題名を照らさないサーバでも断る。どの場合も、値が出ず、版と候補が増えない。直す前のコードでは 4 つとも 422 になって落ちる。予行を付けない写しと、コマンドの断りを外した写しでも落ちる
   - 洗い出し: この PR で足した、コマンドが断る所と、送られた字を照らす所を、CLI・REST・MCP・store・`--as` の全部で並べた。認証と権限より先に断る所は、昇格だけだった（表は [I-0244](../issues/I-0244-catalog-proposal-message-secret.md) の「対応」）
   - 題名を取った行が 1 MiB を超えるときだけは、予行の要求が大きさの上限に当たり、422 でなく 413 `too_large` で断られる（認証と権限の後。何も残らず、値も出ない）
-- B2・B3: 人に確かめている
+- B2・B3（1d3697c）: 秘密の検査に当たった要求でだけ、前からの断りを先に返す（`internal/store/` の `create.go` と `write.go`。コード 11 行の追加と 5 行の削除で、条件はどれも前からある関数を使う）
+  - B2: メモは、題名が当たっても、本文が BOM で始まれば 422 `invalid`。番号を振る前に断るので、文の頭は `N-<番号>:` でなく `note:` になる
+  - B3: 起票は、題名が当たっても、`slug` の形が違えば、値を伏せた 422 `invalid_slug`（題名を別に書いた要求も同じ）。`slug` を省いた起票と、形の合う `slug` は 422 `check_failed` のまま。REST の `records` と MCP の `create_record` は、前から `slug` を先に見ていて、`issues` もこれと揃った
+  - 同じ種類で、`opId` の形（400 `bad_request`）も元の順に戻した（変更のまとまりの `message`・起票とメモの題名）。`message` と題名の UTF-8 と NUL は、前から秘密の検査より先
+  - 試験: `internal/api/messages_test.go` の `TestSecretMessageAfterShape`（REST と MCP・予行も。断った後に、版・記録・番号・`opId` の結果が変わらず、応答とログに値が出ない）と、`TestSecretValuesInReasons` の題名にもなる `slug`、`cmd/issuehub/messages_test.go` の `notes add` と `issues new`。直しを 1 か所ずつ戻した 5 つの写しで、どれも落ちる
+  - 実測: 分岐元・4ddd32b・1d3697c の 3 つの版に、試験の DB で同じ 185 通りの要求を、秘密らしい文字列の無い形とある形で送った。無い要求は、185 通りとも code も文も変わらない（文は、振られる番号と版と世代を除いて比べた）。ある要求で 4ddd32b から変わったのは狙った 16 通りだけで、どれも分岐元の code に戻った
+  - 残る組み合わせ（ロックの後に決まる断りなど）は、秘密の断りが先のまま。表は [I-0244](../issues/I-0244-catalog-proposal-message-secret.md) の「対応」、決まりは P-0005 の判断ログ
 
 BLOCKED

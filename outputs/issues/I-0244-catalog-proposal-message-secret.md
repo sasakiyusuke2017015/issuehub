@@ -107,3 +107,28 @@ main からある動きで、PR 2a で増えたものではない。文書でな
     | `kits new` の入れ先の形 | サーバ | 断る所は前からある（送る前）。足したのは、文に写す値を伏せることだけ | 前と同じ |
     | `--as`（`tools new`・`state`・`scope`・`delete`・`accept`・`reject`） | DB で人の主体を確かめてから store を呼ぶ | `message` と題名を受ける口は無い。足したのは、文に写す値を伏せることだけ | 認証・権限の後 |
   - 試験: `cmd/issuehub/messages_test.go` の `TestPromoteSecretAfterPermission`
+- 2026-12-29 実装者（Claude Code）: Codex のコードレビュー 3 回目の B2・B3 を直した（1d3697c）。秘密らしい文字列のある要求が、ほかの理由でも断られるとき、`opId` の形・起票の `slug` の形・メモの本文の先頭の BOM は、前からの断りを先に返す。題名なしの `issues new tools <slug>` も、形の違う `slug` は `invalid_slug` に戻った
+  - 分岐元と今の版に、試験の DB で同じ 185 通りの要求を送って比べた。秘密らしい文字列の無い要求は、185 通りとも変わらない。ある要求で `code` が分岐元と違うのは 121 通り（直す前は 137 通り）で、今はどれも 422 `check_failed`。このうち 14 通りは、分岐元ではそのまま通った要求（この直しの狙い）。残りを種類にまとめ、今回戻した 3 つと合わせて並べる:
+
+    | 秘密のほかに当てはまること | 口 | 分岐元の `code` | 今 | 分岐元で決まる所 |
+    |---|---|---|---|---|
+    | `opId` の形 | 変更のまとまり・起票・メモ | 400 `bad_request` | 同じ（今回戻した） | ロックの前 |
+    | `slug` の形 | 起票 | 422 `invalid_slug` | 同じ（今回戻した。`records` と `create_record` は前から） | ロックの後 |
+    | 本文の先頭の BOM | メモ | 422 `invalid` | 同じ（今回戻した） | ロックの後 |
+    | 後ろの候補の形の誤り（道具の ID・改訂・文書なし・NUL） | 候補 | 422 `invalid` | 422 `check_failed` | ロックの前 |
+    | サーバが止まる途中 | 起票・メモ・候補 | 503 `shutting_down` | 422 `check_failed` | ロックの前 |
+    | 認証の後の token の取り消し・プロジェクトの削除 | 4 つとも | 401 `unauthorized` | 422 `check_failed` | ロックの後 |
+    | 違う世代 | 変更のまとまり・候補 | 409 `generation_mismatch` | 422 `check_failed` | ロックの後 |
+    | `opId` の使い回し・凍結中 | 4 つとも | 409 `op_id_reused`・423 `frozen` | 422 `check_failed` | ロックの後 |
+    | 保存済みの `opId` | 4 つとも | 201（前の結果） | 422 `check_failed` | ロックの後 |
+    | 道具の更新に `base` なし・`base` が先・`base` の後に変わった記録 | 変更のまとまり | 422 `base_required`・409 `base_ahead`・409 `base_conflict` | 422 `check_failed` | ロックの後 |
+    | 変更なし・201 件・本文が 5MB 超 | 変更のまとまり（5MB 超は 4 つとも） | 400 `bad_request`・413 `too_large` | 422 `check_failed` | ロックの後 |
+    | 変更の形（ID・種類・`key`・`op`・使わない欄・本文なし・重なり・2 つ目の台帳・無い記録） | 変更のまとまり | 422 `id_assigned_by_server` か `invalid`・400 `bad_request`・409 `duplicate_id`・404 `not_found` | 422 `check_failed` | ロックの後 |
+    | 本文の NUL・BOM・解決できない置き換え・見出しの ID・`slug`・生成物 | 変更のまとまり（NUL と置き換えは起票も） | 422 `invalid` か `invalid_slug` か `generated_changed` | 422 `check_failed` | ロックの後 |
+    | 画像の名前・対応・キー | 変更のまとまり・起票 | 422 `invalid_image_ref` か `image_missing` | 422 `check_failed` | ロックの後 |
+    | 人の門（採用にする） | 変更のまとまり | 403 `human_required` | 422 `check_failed` | ロックの後 |
+    | 無い道具・無い改訂・文書の BOM と NUL | 候補 | 404 `not_found`・422 `invalid` | 422 `check_failed` | ロックの後 |
+    | 記録の検査・本文の秘密 | 変更のまとまり・起票・候補 | 422 `check_failed` | 同じ `code` で、文が `message` か題名の断りになる | ロックの後 |
+
+    401・403・知らない欄（400）・`base` だけで世代なし（422 `generation_required`）・`message` と題名の NUL（422 `invalid`）・`opId` の形の違う候補（400）は、前から秘密の照らしより先で、変わらない
+  - 試験: `internal/api/messages_test.go` の `TestSecretMessageAfterShape`
