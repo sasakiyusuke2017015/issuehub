@@ -1076,7 +1076,7 @@ func cmdNotesAdd(e env, args []string) error {
 }
 
 // cmdNotesPromote は `notes promote <project> <N-ID>`: メモの題名で起票を作り、本文にメモへの参照を入れる (メモは残す)。道具の棚では、題名を
-// 取った行に秘密らしい文字列があれば、送らずにサーバの断りと同じ形で終わる。
+// 取った行に秘密らしい文字列があれば、起票を作らずにサーバの断りで終わる。
 func cmdNotesPromote(e env, args []string) error {
 	fs := flag.NewFlagSet("notes promote", flag.ContinueOnError)
 	asJSON := fs.Bool("json", false, "")
@@ -1099,14 +1099,20 @@ func cmdNotesPromote(e env, args []string) error {
 	if title == "" {
 		title = pos[1]
 	}
-	// 鍵の形は行の頭で見る。送る題名は見出しの印を外して空白を整えた字なので、サーバには元の行が見えない。題名を取った行も、送る前に照らす
+	endpoint, in := projectPath(u, pos[0], "issues"), store.IssueInput{Title: title, Body: "メモ " + pos[1] + " から起こした。\n"}
+	// 鍵の形は行の頭で見る。送る題名は見出しの印を外して空白を整えた字なので、サーバには元の行が見えない。題名を取った行が当たるときは、その行を
+	// 題名にして予行で送り、サーバに断らせる (認証と権限の断りが先に出る)。題名を照らさないサーバなら予行が通るので、ここで断る
 	if pos[0] == core.CatalogProject {
 		_, line := core.NoteTitleLine(doc.Body)
 		if problem := core.SecretProblem("title", line); problem != "" {
+			in.Title = line
+			if _, err := postJSON(e, endpoint+"?dryRun=1", in); err != nil {
+				return err
+			}
 			return directError(&store.Error{Status: http.StatusUnprocessableEntity, Code: "check_failed", Message: problem})
 		}
 	}
-	res, err := postJSON(e, projectPath(u, pos[0], "issues"), store.IssueInput{Title: title, Body: "メモ " + pos[1] + " から起こした。\n"})
+	res, err := postJSON(e, endpoint, in)
 	if err != nil {
 		return err
 	}
