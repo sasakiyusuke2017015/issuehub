@@ -272,13 +272,13 @@ func (s *Store) write(ctx context.Context, project string, op writeOp) (WriteRes
 	if !validText(op.message) {
 		return WriteResult{}, invalid("invalid", "message が UTF-8 でないか NUL を含む", nil)
 	}
+	if err := checkOpID(op.opID); err != nil {
+		return WriteResult{}, err
+	}
 	if op.sent {
 		if err := checkSentText(project, "message", op.message); err != nil {
 			return WriteResult{}, err
 		}
-	}
-	if err := checkOpID(op.opID); err != nil {
-		return WriteResult{}, err
 	}
 	op.opID = strings.ToLower(op.opID)
 	if beforeWriteLock != nil {
@@ -321,6 +321,7 @@ func (s *Store) write(ctx context.Context, project string, op writeOp) (WriteRes
 // 後から直せない。鍵の形は行の頭で見るので、送られた字を直してから写す (改行を空白に替える・見出しの印を外す) 口は、texts に送られたままの行と
 // 直した字の両方を渡す。見るのは道具の棚のプロジェクトだけ (ほかのプロジェクトは本文も照らしていない)。操作の名前・記録の ID・slug から作る文は
 // 渡さない (無い記録の ID を先に 422 にしない)。送られたほかの字をメッセージに写す口を足したら、その字を照らす。
+// opId の形と、題名を取った欄の形 (起票の slug・メモの BOM) の断りは、この断りより先に返す。
 func checkSentText(project, field string, texts ...string) error {
 	if project != core.CatalogProject {
 		return nil

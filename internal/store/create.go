@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -33,7 +34,11 @@ func (s *Store) CreateIssue(ctx context.Context, project string, meta WriteMeta,
 		return WriteResult{}, invalid("invalid", "題名が UTF-8 でないか NUL を含む", nil)
 	}
 	if err := checkSentText(project, "title", in.Title, title); err != nil {
-		return WriteResult{}, err
+		// 題名を省いた起票は slug が題名になるので、slug の形の誤りは題名の断りに替えない
+		if in.Slug != "" && !core.SlugOK(in.Slug) {
+			err = badSlug(project, "%q", in.Slug)
+		}
+		return WriteResult{}, cmp.Or(checkOpID(in.OpID), err)
 	}
 	// 題名は人が書いたまま持つ (メモの題名から起こすときも、メモの文字を置き換えない)。置き換えるのは本文だけ (作る記録の決まり)
 	at := createdAt()
@@ -75,7 +80,7 @@ func (s *Store) CreateNote(ctx context.Context, project string, meta WriteMeta, 
 		return WriteResult{}, invalid("invalid", "本文が UTF-8 でないか NUL を含む", nil)
 	}
 	if err := checkSentText(project, "body の題名", line, title); err != nil {
-		return WriteResult{}, err
+		return WriteResult{}, cmp.Or(checkOpID(in.OpID), checkText("note", in.Body), err)
 	}
 	return s.Submit(ctx, project, meta, ChangesetInput{OpID: in.OpID, Message: "メモ " + title,
 		Changes: []Change{{Op: "create", Kind: "note", Key: "note", Slug: core.MemoSlug(title, "issue"), Body: &in.Body}}})

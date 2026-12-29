@@ -393,6 +393,69 @@ func TestSecretMessageOrder(t *testing.T) {
 	try("凍結中の通る字", p.plain, changesets, note("通る"), 423, "frozen")
 }
 
+// ロックの前に決まる要求の形の断り (opId と、題名を取った欄の形) は、送られた字の照らしより先。断りの文にも値は出ない。
+func TestSecretMessageAfterShape(t *testing.T) {
+	p := newProposalEnv(t)
+	const badID, badSlug = "not-a-uuid", "a_b"
+	heading := "# x: " + messageKey
+	message := func(more ...any) map[string]any {
+		return with(map[string]any{"message": messageToken, "changes": []any{map[string]any{"op": "create", "kind": "note", "slug": "n", "body": "# メモ\n"}}}, more...)
+	}
+	issue := func(more ...any) map[string]any { return with(map[string]any{"title": messageToken}, more...) }
+	record := func(more ...any) map[string]any { return issue(append([]any{"kind", "issue"}, more...)...) }
+	note := func(body string, more ...any) map[string]any { return with(map[string]any{"body": body}, more...) }
+	type refusal struct {
+		payload map[string]any
+		status  int
+		code    string
+	}
+	notes := map[string]refusal{
+		"opId の形":            {note(heading, "opId", badID), 400, "bad_request"},
+		"BOM と見出しの鍵の形":       {note("\ufeff" + heading + "\n"), 422, "invalid"},
+		"BOM と token の形":     {note("\ufeff" + messageToken + "\n"), 422, "invalid"},
+		"BOM だけの行の後の見出しの鍵の形": {note("\ufeff\n" + heading + "\n"), 422, "invalid"},
+		"opId の形と BOM":       {note("\ufeff"+heading+"\n", "opId", badID), 400, "bad_request"},
+		"BOM の無い本文":          {note(heading + "\n"), 422, "check_failed"},
+	}
+	// 題名を省いた記録の作成は、slug を題名にする
+	records := map[string]refusal{
+		"opId の形":        {record("opId", badID), 400, "bad_request"},
+		"slug の形":        {record("slug", badSlug), 422, "invalid_slug"},
+		"題名にもなる slug の形": {map[string]any{"kind": "issue", "slug": messageKey}, 422, "invalid_slug"},
+		"形の合う slug":      {record("slug", "a"), 422, "check_failed"},
+	}
+	for path, cases := range map[string]map[string]refusal{
+		"changesets": {"opId の形": {message("opId", badID), 400, "bad_request"}},
+		"issues": {
+			"opId の形":          {issue("opId", badID), 400, "bad_request"},
+			"slug の形":          {issue("slug", badSlug), 422, "invalid_slug"},
+			"題名と同じ slug の形":    {map[string]any{"title": messageKey, "slug": messageKey}, 422, "invalid_slug"},
+			"題名と同じ token の形":   {issue("slug", messageToken), 422, "invalid_slug"},
+			"opId の形と slug の形": {issue("opId", badID, "slug", badSlug), 400, "bad_request"},
+			"形の合う slug":        {issue("slug", "a"), 422, "check_failed"},
+			"slug なし":          {issue(), 422, "check_failed"},
+		},
+		"records": records, "notes": notes,
+	} {
+		tool := map[string]string{"changesets": "submit_changeset", "records": "create_record", "notes": "add_note"}[path]
+		for name, c := range cases {
+			for _, dry := range []bool{false, true} {
+				full := fmt.Sprintf("%s の%s (dryRun %v)", path, name, dry)
+				p.hasNoSecret(full, p.refused(full, c.status, c.code, func() proposalReply {
+					return p.restWrite(p.plain, "/api/v1/projects/tools/"+path, dry, c.payload)
+				}).raw)
+				if tool != "" {
+					full = tool + " " + full
+					p.hasNoSecret(full, p.refused(full, c.status, c.code, func() proposalReply {
+						return p.mcpWrite(p.plain, tool, dry, with(c.payload, "project", core.CatalogProject))
+					}).raw)
+				}
+			}
+		}
+	}
+	p.hasNoSecret("サーバのログ", p.logs.String())
+}
+
 // 秘密らしい文字列の無い字は、複数行でも、行の途中に鍵の形があっても、tools で通って字のまま返る。メモの題名のほかの行は照らさない。
 func TestPlainMessages(t *testing.T) {
 	p := newProposalEnv(t)
@@ -541,9 +604,11 @@ func TestSecretValuesInReasons(t *testing.T) {
 			return out
 		}, "records", "create_record"))
 	}
-	spots["起票 の slug"] = spot{code: "invalid_slug", shape: same, slug: true, send: func(token, project, v string) proposalReply {
-		return p.restWrite(token, path(project)+"/issues", false, map[string]any{"title": "起票", "slug": v})
-	}}
+	for name, title := range map[string]func(v string) string{"起票 の slug": func(string) string { return "起票" }, "起票 の題名にもなる slug": same} {
+		spots[name] = spot{code: "invalid_slug", shape: same, slug: true, send: func(token, project, v string) proposalReply {
+			return p.restWrite(token, path(project)+"/issues", false, map[string]any{"title": title(v), "slug": v})
+		}}
+	}
 
 	const plain = "bad_value"
 	for name, s := range spots {

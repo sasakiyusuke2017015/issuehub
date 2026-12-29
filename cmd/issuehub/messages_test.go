@@ -75,6 +75,13 @@ func TestSecretMessageCommands(t *testing.T) {
 			t.Errorf("%s に秘密らしい文字列が出た: %s", name, text)
 		}
 	}
+	// 題名を取った本文が BOM で始まるときは、本文の形の断りが先
+	for _, line := range []string{"# x: " + key, "メモ " + token} {
+		r := runWith(c.plain, "notes", "add", core.CatalogProject, "\ufeff"+line)
+		if text := r.stdout + r.stderr; r.code == 0 || !strings.Contains(text, "(422 invalid)") || strings.Contains(text, token) || strings.Contains(text, "-----BEGIN") {
+			t.Errorf("BOM で始まる notes add = %+v", r)
+		}
+	}
 	if after := c.state(); after != before {
 		t.Errorf("断った後に版か候補が変わった:\n%s\n前:\n%s", after, before)
 	}
@@ -204,6 +211,7 @@ func TestSecretValueCommands(t *testing.T) {
 		"issues new の slug": func(v string) []string {
 			return []string{"issues", "new", core.CatalogProject, " " + v, "--title", "起票"}
 		},
+		"issues new の題名にもなる slug": func(v string) []string { return []string{"issues", "new", core.CatalogProject, "--", v} },
 		"reviews new の slug": func(v string) []string {
 			return []string{"reviews", "new", core.CatalogProject, "--target-sha", strings.Repeat("a", 40), "--base-sha", strings.Repeat("b", 40), "--slug", v}
 		},
@@ -219,7 +227,7 @@ func TestSecretValueCommands(t *testing.T) {
 				continue // ハイフンで始まる値はフラグに読む・行の途中の鍵の形は秘密らしい文字列ではない
 			}
 			r := runWith(vars, args(secret)...)
-			if text := r.stdout + r.stderr; r.code == 0 || strings.Contains(text, token) || strings.Contains(text, "-----BEGIN") || !strings.Contains(text, "秘密らしい文字列があるので出さない") {
+			if text := r.stdout + r.stderr; r.code == 0 || strings.Contains(name, "slug") && !strings.Contains(text, "(422 invalid_slug)") || strings.Contains(text, token) || strings.Contains(text, "-----BEGIN") || !strings.Contains(text, "秘密らしい文字列があるので出さない") {
 				t.Errorf("%s に %.5s = %+v", name, secret, r)
 			}
 		}
