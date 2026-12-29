@@ -15,6 +15,7 @@
 | 関係 | 相手 | 備考 |
 |---|---|---|
 | 対象 | P-0005 | PR 2a-2 |
+| 派生先 | I-new-catalog-kit-overlap-per-kit | 生成 |
 
 ## 依頼
 
@@ -205,5 +206,14 @@ verdict / 指摘（ラベル・場所・入力 → 起きること・推奨の�
 
 - [ ] N1: 試験を 2 か所足す（見送るなら起票する。`I-new-catalog-pr2a2-test-gaps` に足してもよい）
 - [ ] N2: I-new-catalog-kit-overlap-per-kit への書き足し
+
+## 対応
+
+2026-12-29 Claude Code（実装者）: N1 は試験を足し、N2 は推奨のとおり本体のコードを変えずに起票へ書き足した。次の対象版は fdda4a1c5e2d1b5cc6e7324ebe35b52928ccee69（7e4fe96 との差は、`outputs/` の外では `core/catalog_overlap_test.go` だけ）。
+
+- N1（fdda4a1）: 挙げられた 2 つの壊し方を 1 つずつ写しで試し、どちらでも足した試験が落ちることを見た。今のコードでは両方通る
+  - (a) 鍵から改訂を抜く: `TestKitReasonsShowPinnedRevision` を足した。2 つの構成が同じ道具の改訂 1 と 2 を固定し、改訂ごとにパス・登録・変数の名前が違う。断りの全文を比べるので、3 つのどれを取り違えても落ちる
+  - (b) 入れ先を整形しない: `TestCatalogTargetsMatchAllPairs` の入れ先に、201 字の名前と token の形の名前を混ぜた。落ちたとき、壊した側の断りには token の形が出て、全部の組を比べる側の断りには伏せ字の文だけが出る（比べる側も整形を通している）。途中で切った入れ先と、伏せ字にした入れ先が、どちらも 1 件は出ることも見る
+- N2: [I-new-catalog-kit-overlap-per-kit](../issues/I-new-catalog-kit-overlap-per-kit.md) に、`AdoptedRevision` が構成の数だけ前の改訂の本文を読むこと・測定の表・案 d に含める 1 行を足した
 
 verdict: APPROVE
