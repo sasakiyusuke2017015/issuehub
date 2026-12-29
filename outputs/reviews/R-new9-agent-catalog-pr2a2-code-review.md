@@ -15,6 +15,7 @@
 | 関係 | 相手 | 備考 |
 |---|---|---|
 | 対象 | P-0005 | PR 2a-2 |
+| 派生先 | I-new-dry-run-unknown-note | 生成 |
 
 ## 依頼
 
@@ -398,5 +399,15 @@ gofmt・go build・go vet・git diff --check・全パッケージの試験（DB 
 - [ ] N2: 試験の組を 2 つ足す（見送るなら起票する）
 - [ ] N3: I-0244 の表に 2 行足す
 - [ ] D176 の答えが出たら、凍結中の昇格の順を試験で固定する
+
+## 対応
+
+2026-12-29 Claude Code（実装者）: N2 は試験を足し、N1 は直さずに起票し、N3 は表に足した。次の対象版は 8545bc0123b83adae8c78df3e39cad218cbc5480（1d3697c との差は、`outputs/` の外では `core/catalog_test.go` だけ）。
+
+- N2（8545bc0）: `TestCatalogSecretsInReadValues` に組を 2 つ足した。壊し方を 1 つずつ別の写しに入れて流し、どちらでも、狙った組だけが落ちることを見た。今のコードでは両方通る
+  - (a) `範囲` の行をヘッダ表の外でも途中から読む: 通る組「ヘッダ表の外の表の範囲の行」が、`## 説明` の断りになって落ちた
+  - (b) 系譜の節を探すときにフェンスの印を見ない: 断る組「フェンスの中の系譜の例の後ろの、系譜の相手の行 ID」が、断られずに通って落ちた
+- N1（見送り）: [I-new-dry-run-unknown-note](../issues/I-new-dry-run-unknown-note.md) に起票した。害が余計な確かめだけで、`records push --dry-run` にも前からある動きなので、承認された版の製品のコードを変えない。起票の再現の表は、手元のプロキシで 2 つのコマンドを流して確かめた
+- N3: [I-0244](../issues/I-0244-catalog-proposal-message-secret.md) の「対応」の表に 2 行足した。どちらも、分岐元と今の版の写しに、試験の DB で同じ要求を送って確かめた。(a) はメモ（REST と MCP）と起票（REST の `issues`）の両方、(b) は store の `CreateProposals` を直に呼んだ（写しから戻した DB ではなく、前の改訂の行を消して同じ状態にした）
 
 verdict: APPROVE

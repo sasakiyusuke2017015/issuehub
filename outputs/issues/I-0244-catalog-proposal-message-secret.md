@@ -120,6 +120,7 @@ main からある動きで、PR 2a で増えたものではない。文書でな
     | 認証の後の token の取り消し・プロジェクトの削除 | 4 つとも | 401 `unauthorized` | 422 `check_failed` | ロックの後 |
     | 違う世代 | 変更のまとまり・候補 | 409 `generation_mismatch` | 422 `check_failed` | ロックの後 |
     | `opId` の使い回し・凍結中 | 4 つとも | 409 `op_id_reused`・423 `frozen` | 422 `check_failed` | ロックの後 |
+    | 本文の先頭の BOM か `slug` の形の誤りに、`opId` の使い回しか凍結中が重なる | メモ（BOM）・起票（`slug`。REST の `issues`） | 409 `op_id_reused`・423 `frozen` | 422 `invalid`（メモ）・422 `invalid_slug`（起票） | ロックの後 |
     | 保存済みの `opId` | 4 つとも | 201（前の結果） | 422 `check_failed` | ロックの後 |
     | 道具の更新に `base` なし・`base` が先・`base` の後に変わった記録 | 変更のまとまり | 422 `base_required`・409 `base_ahead`・409 `base_conflict` | 422 `check_failed` | ロックの後 |
     | 変更なし・201 件・本文が 5MB 超 | 変更のまとまり（5MB 超は 4 つとも） | 400 `bad_request`・413 `too_large` | 422 `check_failed` | ロックの後 |
@@ -128,7 +129,11 @@ main からある動きで、PR 2a で増えたものではない。文書でな
     | 画像の名前・対応・キー | 変更のまとまり・起票 | 422 `invalid_image_ref` か `image_missing` | 422 `check_failed` | ロックの後 |
     | 人の門（採用にする） | 変更のまとまり | 403 `human_required` | 422 `check_failed` | ロックの後 |
     | 無い道具・無い改訂・文書の BOM と NUL | 候補 | 404 `not_found`・422 `invalid` | 422 `check_failed` | ロックの後 |
+    | 本文の失われた改訂（写しから戻した記録の、履歴なしの改訂） | 候補 | 422 `revision_unavailable` | 422 `check_failed` | ロックの後 |
     | 記録の検査・本文の秘密 | 変更のまとまり・起票・候補 | 422 `check_failed` | 同じ `code` で、文が `message` か題名の断りになる | ロックの後 |
 
     401・403・知らない欄（400）・`base` だけで世代なし（422 `generation_required`）・`message` と題名の NUL（422 `invalid`）・`opId` の形の違う候補（400）は、前から秘密の照らしより先で、変わらない
   - 試験: `internal/api/messages_test.go` の `TestSecretMessageAfterShape`
+- 2026-12-29 実装者（Claude Code）: Claude Code のコードレビュー 6 回目（R-new9-agent-catalog-pr2a2-code-review・APPROVE）の N3 を受けて、上の表に 2 行足した。どちらも 185 通りの外の組で、分岐元（5011936）と今の版（製品のコードは 1d3697c と同じ）の写しに、試験の DB で同じ要求を送って確かめた。コードは変えていない
+  - BOM か `slug` の形に、`opId` の使い回しか凍結中が重なる組: メモは REST と MCP、起票は REST の `issues` で、4 つの組とも表のとおりに変わった。秘密らしい文字列を外すと、分岐元と同じ（409 か 423）。`records` と `create_record` で作る起票は、分岐元でも `invalid_slug` が先で、変わらない
+  - 本文の失われた改訂: store の `CreateProposals` を直に呼んで確かめた（REST と MCP は流していない）。写しから戻した DB ではなく、前の改訂の行を消し、履歴の始まりを上げて同じ状態にした。秘密らしい文字列を外すと、分岐元と同じ `revision_unavailable`
