@@ -755,15 +755,45 @@ func TestOverlapWork(t *testing.T) {
 	}
 }
 
-// 入れ先が同じ構成の断りは、全部の組を比べたときと同じで、手間は構成の数に比例する。
+// 同じ道具の違う改訂を固定した構成の断りには、それぞれが固定した改訂の、パスと登録と変数の名前が出る。
+func TestKitReasonsShowPinnedRevision(t *testing.T) {
+	at := func(word string) string {
+		return toolSpec{typ: "hook", vars: "| " + word + " | x | y |\n", reg: hookReg(1, func(int) string { return word }),
+			files: []ToolFile{{Path: ".claude/skills/FOO/" + word + ".md"}}}.text()
+	}
+	words := []string{"one", "two"}
+	docs := map[string]*CatalogDoc{"T-0001": toolAt(at(words[1]), 2, false),
+		"T-0002": toolAt(toolSpec{id: "T-0002", typ: "hook", reg: hookReg(2, func(i int) string { return words[i] }), files: []ToolFile{{Path: ".claude/skills/foo/a.md"}}}.text(), 1, false)}
+	var want []string
+	for i, word := range words {
+		id := fmt.Sprintf("K-%04d", i+1)
+		docs[id] = kitAt(nil, kitText(id, "p"+word, "", fmt.Sprintf("| T-0001 | %d | 2026-12-23 |  |\n| T-0002 | 1 | 2026-12-23 |  |\n", i+1)))
+		want = append(want,
+			fmt.Sprintf("%s: T-0001@%d の変数 %s の値が ## 値 に無い", id, i+1, word),
+			fmt.Sprintf("%s: 入れる道具のパスが重なる: .claude/skills/FOO/%s.md (T-0001) と .claude/skills/foo/a.md (T-0002)", id, word),
+			fmt.Sprintf("%s: 入れる道具の登録が重なる: フック Stop  {\"command\":\"%s\"} (T-0001 と T-0002)", id, word))
+	}
+	r := checkOf(t, docs, false, fakeSource{revisions: map[string]map[int]string{"T-0001": {1: at(words[0])}}})
+	if r == nil {
+		t.Fatal("断らない")
+	}
+	if !slices.Equal(r.Details, want) {
+		t.Errorf("断り %s\n期待 %s", strings.Join(r.Details, "\n     "), strings.Join(want, "\n     "))
+	}
+}
+
+// 入れ先が同じ構成の断りは、全部の組を比べたときと同じで、手間は構成の数に比例する。長い入れ先は途中で切り、秘密らしい入れ先は写さない。
 func TestCatalogTargetsMatchAllPairs(t *testing.T) {
 	random := rand.New(rand.NewSource(1))
+	names := []string{"a", "b", strings.Repeat("z", reasonRunes+1), "ih_" + strings.Repeat("A", 43)}
+	cut, hidden := 0, 0
 	for range 200 {
 		docs := map[string]*CatalogDoc{}
-		targets := 1 + random.Intn(3)
+		random.Shuffle(len(names), func(i, j int) { names[i], names[j] = names[j], names[i] })
+		targets := 1 + random.Intn(len(names))
 		for i := range 1 + random.Intn(60) {
 			id := fmt.Sprintf("K-%04d", i+1)
-			text := func() string { return kitText(id, string(rune('a'+random.Intn(targets))), "", "") }
+			text := func() string { return kitText(id, names[random.Intn(targets)], "", "") }
 			before, after := text(), text()
 			docs[id] = []*CatalogDoc{
 				{Kind: KindKit, After: &after, Revision: 1},
@@ -785,6 +815,12 @@ func TestCatalogTargetsMatchAllPairs(t *testing.T) {
 		if got, want := got.errs.list(), all.errs.list(); !slices.Equal(got, want) {
 			t.Fatalf("構成 %d 件: 断りが、全部の組を比べたものと違う\n今   %s\n全部 %s", len(docs), strings.Join(got, "\n     "), strings.Join(want, "\n     "))
 		}
+		text := strings.Join(all.errs.list(), "\n")
+		cut += strings.Count(text, "入れ先 "+strings.Repeat("z", reasonRunes)+"… の構成")
+		hidden += strings.Count(text, "入れ先 "+hiddenSecret+" の構成")
+	}
+	if cut == 0 || hidden == 0 {
+		t.Errorf("途中で切った入れ先 %d 件・写さなかった入れ先 %d 件 (どちらも 1 件は要る)", cut, hidden)
 	}
 	wantLinear(t, 100, func(n int) func() {
 		docs := map[string]*CatalogDoc{}
