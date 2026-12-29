@@ -17,6 +17,8 @@ type toolSpec struct {
 	links, vars, deps, reg            string
 	files                             []ToolFile
 	extra                             string
+	// intro は `## 系譜` の前に、about は `## 説明` の本文の後ろに置く文
+	intro, about string
 	// fence はヘッダ表の前後に置くフェンスの行 (空なら囲まない)
 	fence string
 }
@@ -45,7 +47,7 @@ func (s toolSpec) text() string {
 	var b strings.Builder
 	b.WriteString("# " + id + ": " + name + "\n\n| 項目 | 値 |\n|---|---|\n")
 	b.WriteString("| 種類 | " + typ + " |\n| パック | " + s.pack + " |\n| 状態 | " + state + " |\n| 範囲 | " + scope + " |\n| 作成日時 | 2026-12-23 10:00 JST |\n\n")
-	b.WriteString("## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n" + s.links + "\n## 説明\n\n一言。\n\n")
+	b.WriteString(s.intro + "## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n" + s.links + "\n## 説明\n\n一言。\n\n" + s.about)
 	b.WriteString("## 変数\n\n| 名前 | 意味 | 例 |\n|---|---|---|\n" + s.vars + "\n")
 	b.WriteString("## 依存\n\n| 種類 | 相手 | 備考 |\n|---|---|---|\n" + s.deps + "\n")
 	if s.reg != "" {
@@ -737,6 +739,8 @@ func TestCatalogSecretsInReadValues(t *testing.T) {
 		"字下げした見出しでない見出しの行": {toolSpec{extra: "### " + key + "\n\n"}, "## 依存"},
 		"範囲の後ろの名前":         {toolSpec{scope: "プロジェクト限定: " + key}, "ヘッダ表"},
 		"系譜の相手の行 ID":       {toolSpec{links: "| 派生元 | P-0001 / " + key + " |  |\n"}, "## 系譜"},
+		"フェンスの中の系譜の例の後ろの、系譜の相手の行 ID": {toolSpec{intro: "~~~\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n| 派生元 | P-0001 |  |\n~~~\n\n",
+			links: "| 派生元 | P-0001 / " + key + " |  |\n"}, "## 系譜"},
 	}
 	for _, fence := range []string{"~~~", "```"} {
 		for name, spec := range map[string]toolSpec{"種類": {typ: key}, "パック": {pack: key}, "状態": {state: key}, "範囲": {scope: key}, "範囲の後ろの名前": {scope: "プロジェクト限定: " + key}} {
@@ -783,6 +787,7 @@ func TestCatalogSecretsInReadValues(t *testing.T) {
 		"フェンスの中のパックの相手の形": {pack: "P-0001 / " + key, fence: "~~~"},
 		"系譜の備考の相手の形":      {links: "| 派生元 | P-0001 | P-0001 / " + key + " |\n"},
 		"系譜の備考の範囲の形":      {links: "| 派生元 | P-0001 | プロジェクト限定: " + key + " |\n"},
+		"ヘッダ表の外の表の範囲の行":   {about: "| 項目 | 値 |\n|---|---|\n| 範囲 | プロジェクト限定: " + key + " |\n\n"},
 	} {
 		text := spec.text()
 		if got := ToolBodyProblems("T-0001", text, nil); len(got) != 0 {
