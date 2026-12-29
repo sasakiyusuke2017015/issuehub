@@ -1075,7 +1075,8 @@ func cmdNotesAdd(e env, args []string) error {
 	return printWrite(e, res, *asJSON)
 }
 
-// cmdNotesPromote は `notes promote <project> <N-ID>`: メモの題名で起票を作り、本文にメモへの参照を入れる (メモは残す)。
+// cmdNotesPromote は `notes promote <project> <N-ID>`: メモの題名で起票を作り、本文にメモへの参照を入れる (メモは残す)。道具の棚では、題名を
+// 取った行に秘密らしい文字列があれば、送らずにサーバの断りと同じ形で終わる。
 func cmdNotesPromote(e env, args []string) error {
 	fs := flag.NewFlagSet("notes promote", flag.ContinueOnError)
 	asJSON := fs.Bool("json", false, "")
@@ -1097,6 +1098,13 @@ func cmdNotesPromote(e env, args []string) error {
 	title := doc.Title
 	if title == "" {
 		title = pos[1]
+	}
+	// 鍵の形は行の頭で見る。送る題名は見出しの印を外して空白を整えた字なので、サーバには元の行が見えない。題名を取った行も、送る前に照らす
+	if pos[0] == core.CatalogProject {
+		_, line := core.NoteTitleLine(doc.Body)
+		if problem := core.SecretProblem("title", line); problem != "" {
+			return directError(&store.Error{Status: http.StatusUnprocessableEntity, Code: "check_failed", Message: problem})
+		}
 	}
 	res, err := postJSON(e, projectPath(u, pos[0], "issues"), store.IssueInput{Title: title, Body: "メモ " + pos[1] + " から起こした。\n"})
 	if err != nil {

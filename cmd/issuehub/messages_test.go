@@ -1,11 +1,13 @@
 package main
 
 import (
+	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"issuehub/core"
+	"issuehub/internal/store"
 )
 
 // 送るメッセージと題名の秘密らしい文字列 (P-0005 の「メッセージと操作の値の秘密」) は、コマンドからでも tools では断られ、値が標準エラーに出ない。
@@ -18,15 +20,24 @@ func TestSecretMessageCommands(t *testing.T) {
 	mustRun(t, c.plain, "records", "checkout", core.CatalogProject, "T-0001", "--dir", dir)
 	path := filepath.Join(dir, "tools", "T-0001-chk.md")
 	writeFile(t, path, strings.Replace(readFile(t, path), "一言。", "直した。", 1))
-	// 題名に token の形のあるメモは、題名を照らす前からある記録として、本文の更新で置く (本文は照らさない)
-	note := strings.TrimSpace(mustRun(t, c.plain, "notes", "add", core.CatalogProject, "メモ").stdout)
-	postChanges(t, c.plain, map[string]any{"base": 2, "baseGeneration": c.gen, "changes": []any{map[string]any{"op": "update", "id": note, "body": "題名 " + token + "\n"}}})
+	// 題名に秘密らしい文字列のあるメモは、題名を照らす前からある記録として、本文の更新で置く (本文は照らさない)
+	noteOf := func(vars map[string]string, project, body string) string {
+		id := strings.TrimSpace(mustRun(t, vars, "notes", "add", project, "メモ").stdout)
+		var at store.RecordDoc
+		if err := json.Unmarshal([]byte(mustRun(t, vars, "records", "get", project, id, "--json").stdout), &at); err != nil {
+			t.Fatal(err)
+		}
+		postChanges(t, vars, project, map[string]any{"base": at.Version, "baseGeneration": at.Generation, "changes": []any{map[string]any{"op": "update", "id": id, "body": body}}})
+		return id
+	}
+	note := noteOf(c.plain, core.CatalogProject, "題名 "+token+"\n")
+	// 見出しの印を外して空白を整えた題名は、鍵の形に見えない
+	heading, headingCRLF := "before\n# x: "+key+"\n", "before\r\n# x:\u00a0"+key+"\r\n"
 
 	propose := func(m string) []string {
 		return append([]string{"tools", "propose", "T-0001", "--from", c.file("二言。"), "-m", m}, c.base("1")...)
 	}
-	before := c.state()
-	for name, args := range map[string][]string{
+	refused := map[string][]string{
 		"records push":           {"records", "push", dir, "-m", "直す " + token},
 		"records push の 2 行目":    {"records", "push", dir, "-m", "直す\n" + key},
 		"records push --dry-run": {"records", "push", dir, "-m", token, "--dry-run"},
@@ -41,8 +52,12 @@ func TestSecretMessageCommands(t *testing.T) {
 		"notes add":              {"notes", "add", core.CatalogProject, "--", key + "\n本文"},
 		"notes add の見出しの値":       {"notes", "add", core.CatalogProject, "# x: " + key + "\n本文"},
 		"notes promote":          {"notes", "promote", core.CatalogProject, note},
+		"notes promote の見出しの値":   {"notes", "promote", core.CatalogProject, noteOf(c.plain, core.CatalogProject, heading)},
+		"notes promote の CRLF":   {"notes", "promote", core.CatalogProject, noteOf(c.plain, core.CatalogProject, headingCRLF)},
 		"notes rm":               {"notes", "rm", core.CatalogProject, "N-" + token},
-	} {
+	}
+	before := c.state()
+	for name, args := range refused {
 		r := runWith(c.plain, args...)
 		if r.code == 0 || !strings.Contains(r.stderr, "422") || !strings.Contains(r.stderr, "check_failed") || !strings.Contains(r.stderr, "秘密らしい文字列") {
 			t.Errorf("%s = %+v", name, r)
@@ -59,6 +74,11 @@ func TestSecretMessageCommands(t *testing.T) {
 	mustRun(t, c.plain, propose("直す")...)
 	mustRun(t, c.plain, "notes", "rm", core.CatalogProject, note)
 	mustRun(t, client, "issues", "new", "sample", "x", "--title", "起票 "+token)
+	// 照らすのは題名を取った行だけ
+	mustRun(t, c.plain, "notes", "promote", core.CatalogProject, noteOf(c.plain, core.CatalogProject, "# x: y\n"+heading))
+	for _, body := range []string{heading, headingCRLF} {
+		mustRun(t, client, "notes", "promote", "sample", noteOf(client, "sample", body))
+	}
 	if r := runWith(client, "notes", "rm", "sample", "N-"+token); r.code == 0 || !strings.Contains(r.stderr, "404") {
 		t.Errorf("ほかのプロジェクトの notes rm = %+v", r)
 	}

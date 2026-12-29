@@ -27,17 +27,17 @@ func toolsProject(t *testing.T, client, vars map[string]string) map[string]strin
 	r := mustRun(t, vars, "tokens", "create", "--project", core.CatalogProject, "--scope", "write", "--name", "t/tools-"+randomSuffix(t))
 	tc := map[string]string{"ISSUEHUB_URL": client["ISSUEHUB_URL"], "ISSUEHUB_TOKEN": strings.TrimSpace(r.stdout)}
 	kit := "# {{id}}: issuehub\n\n| 項目 | 値 |\n|---|---|\n| 入れ先 | issuehub |\n\n## 道具\n\n| 道具 | 改訂 | 入れた日 | 備考 |\n|---|---|---|---|\n| {{new:t}} | 1 | 2026-12-23 |  |\n"
-	postChanges(t, tc, map[string]any{"changes": []any{
+	postChanges(t, tc, core.CatalogProject, map[string]any{"changes": []any{
 		map[string]any{"op": "create", "kind": "tool", "key": "t", "body": catalogToolText("chk")},
 		map[string]any{"op": "create", "kind": "kit", "key": "k", "body": kit},
 	}})
 	return tc
 }
 
-func postChanges(t *testing.T, tc map[string]string, payload map[string]any) {
+func postChanges(t *testing.T, tc map[string]string, project string, payload map[string]any) {
 	t.Helper()
 	b, _ := json.Marshal(payload)
-	req, _ := http.NewRequest("POST", tc["ISSUEHUB_URL"]+"/api/v1/projects/"+core.CatalogProject+"/changesets", bytes.NewReader(b))
+	req, _ := http.NewRequest("POST", tc["ISSUEHUB_URL"]+"/api/v1/projects/"+project+"/changesets", bytes.NewReader(b))
 	req.Header.Set("Authorization", "Bearer "+tc["ISSUEHUB_TOKEN"])
 	req.Header.Set("Content-Type", "application/json")
 	res, err := http.DefaultClient.Do(req)
