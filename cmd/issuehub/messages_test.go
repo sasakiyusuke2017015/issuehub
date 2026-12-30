@@ -181,6 +181,32 @@ func TestPromoteSecretAfterPermission(t *testing.T) {
 	}
 }
 
+// 凍結中の notes promote も、題名を取った行の秘密の断りが、ロックの後に決まる凍結の断りより先 (P-0005 の「照らす所」)。
+func TestPromoteSecretWhileFrozen(t *testing.T) {
+	c, _, vars := newProposalClient(t)
+	key := "-----BEGIN " + "PRIVATE KEY-----"
+	// 送る題名 (見出しの印を外した字) が鍵の形に見えないメモと、見えるメモと、秘密らしい文字列の無いメモ
+	heading, plain, clean := noteWith(t, c.plain, core.CatalogProject, "# x: "+key+"\n"), noteWith(t, c.plain, core.CatalogProject, key+"\n"), noteWith(t, c.plain, core.CatalogProject, "題名\n")
+	mustRun(t, vars, "projects", "freeze", core.CatalogProject)
+
+	records := func() string {
+		return c.state() + mustRun(t, c.plain, "records", "list", core.CatalogProject, "--json").stdout
+	}
+	before := records()
+	for _, note := range []string{heading, plain} {
+		r := runWith(c.plain, "notes", "promote", core.CatalogProject, note)
+		if r.code == 0 || r.stdout != "" || !strings.Contains(r.stderr, "title: 秘密らしい文字列 (token か鍵の形) がある (422 check_failed)") || strings.Contains(r.stderr, "-----BEGIN") {
+			t.Errorf("凍結中の notes promote %s = %+v", note, r)
+		}
+	}
+	if r := runWith(c.plain, "notes", "promote", core.CatalogProject, clean); r.code == 0 || !strings.Contains(r.stderr, "(423 frozen)") {
+		t.Errorf("凍結中の、秘密らしい文字列の無いメモの notes promote = %+v", r)
+	}
+	if after := records(); after != before {
+		t.Errorf("断った後に版か記録が変わった:\n%s\n前:\n%s", after, before)
+	}
+}
+
 // 値の形の誤りで、送った値かコマンドが自分で断る値に秘密らしい文字列があれば、標準エラーに値を出さない。
 func TestSecretValueCommands(t *testing.T) {
 	c, client, _ := newProposalClient(t)
