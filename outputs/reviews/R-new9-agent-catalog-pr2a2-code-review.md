@@ -398,7 +398,7 @@ gofmt・go build・go vet・git diff --check・全パッケージの試験（DB 
 - [ ] N1: 予行の失敗に付く案内（見送るなら起票する）
 - [ ] N2: 試験の組を 2 つ足す（見送るなら起票する）
 - [ ] N3: I-0244 の表に 2 行足す
-- [ ] D176 の答えが出たら、凍結中の昇格の順を試験で固定する
+- [x] D176 の答えが出たら、凍結中の昇格の順を試験で固定する（47b5bc2）
 
 ## 対応
 
@@ -409,5 +409,10 @@ gofmt・go build・go vet・git diff --check・全パッケージの試験（DB 
   - (b) 系譜の節を探すときにフェンスの印を見ない: 断る組「フェンスの中の系譜の例の後ろの、系譜の相手の行 ID」が、断られずに通って落ちた
 - N1（見送り）: [I-new-dry-run-unknown-note](../issues/I-new-dry-run-unknown-note.md) に起票した。害が余計な確かめだけで、`records push --dry-run` にも前からある動きなので、承認された版の製品のコードを変えない。起票の再現の表は、手元のプロキシで 2 つのコマンドを流して確かめた
 - N3: [I-0244](../issues/I-0244-catalog-proposal-message-secret.md) の「対応」の表に 2 行足した。どちらも、分岐元と今の版の写しに、試験の DB で同じ要求を送って確かめた。(a) はメモ（REST と MCP）と起票（REST の `issues`）の両方、(b) は store の `CreateProposals` を直に呼んだ（写しから戻した DB ではなく、前の改訂の行を消して同じ状態にした）
+
+2026-12-30 Claude Code（実装者）: D176 は a（秘密の断りを先に返す。今の版の動きのまま）に決まったので、「試験が確かめていない所」の昇格の行の試験を足した。次の対象版は 47b5bc2b09fe9860450121bb86c07a9716750926（1d3697c との差は、`outputs/` の外では `core/catalog_test.go` と `cmd/issuehub/messages_test.go` だけ）。
+
+- 試験（47b5bc2）: `cmd/issuehub/messages_test.go` の `TestPromoteSecretWhileFrozen`。凍結中の `notes promote` は、題名を取った行が秘密の検査に当たれば 422 `check_failed` で、値が出ず、版と記録が増えない。秘密らしい文字列の無いメモは 423 `frozen`
+- 壊した写し: 予行で、題名の行でなく直した題名を送る形にすると、見出しの値が鍵の形のメモが 423 になって、この試験が落ちた
 
 verdict: APPROVE
