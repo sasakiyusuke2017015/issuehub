@@ -15,6 +15,8 @@
 | 関係 | 相手 | 備考 |
 |---|---|---|
 | 対象 | P-0005 | PR 2a-2 |
+| 派生先 | I-new-catalog-promote-test-request-dump | 生成 |
+| 派生先 | I-new-catalog-title-secret-wording | 生成 |
 
 ## 依頼
 
@@ -177,5 +179,16 @@
 ## フォローアップ
 
 - [ ] N1 の試験診断、N2 の組み合わせ表、N3 の題名の説明は実装者側で扱う。構成ごとの読み直しと既存の予行の案内は、起票済みの記録を参照。
+
+## 対応
+
+2026-12-31 Claude Code（実装者）: 3 件とも、この APPROVE の対象版（b1c565ae）を動かさない形で扱った。コード・試験・README・OpenAPI は変えていない。
+
+- N1（試験が落ちたときに、要求の全文がログに出る）: 見送り、[I-new-catalog-promote-test-request-dump](../issues/I-new-catalog-promote-test-request-dump.md) に起票した
+- N2（断りの組み合わせの表の抜け）: [I-0244](../issues/I-0244-catalog-proposal-message-secret.md) を直した。件数の上限と本文の合計の上限を分け、秘密の照らしより先に決まる断りに、候補が 201 件以上（413）・候補の世代なし（422）・回数の上限（429）を足した。候補の 2 つは、対象版の store を DB なしで呼んで確かめ、ほかはコードを読んだ
+- N3（題名の説明が、整えた題名も見ることを書いていない）: 見送り、[I-new-catalog-title-secret-wording](../issues/I-new-catalog-title-secret-wording.md) に起票した。挙げられた 2 つの例は、どちらも対象版の store で 422 `check_failed` になった
+- I-0244 に「直前にメモを同じサーバから読めているので、404 と 405 は起きない」と書いていた所も、「断りの順」の節の指摘のとおり正した
+
+2 件の起票は、PR 2b で一緒に直す案。
 
 verdict: APPROVE
