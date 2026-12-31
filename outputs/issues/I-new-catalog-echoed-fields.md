@@ -29,6 +29,7 @@ P-0005 の PR 2a-2 は、プロジェクト `tools` の書く口が値の形の�
 | 変更のまとまり・起票の口・操作 `issue-update` と `ng-issue` | `images` の名前 | コードを読んだ（`internal/store/write.go`・`internal/store/ops.go`） |
 | コマンド `notes rm`（どのプロジェクトでも。要求は送らない） | `N-` で始まらないメモの ID（「… はメモの ID でない」） | コードレビューの実測と、コード（`cmd/issuehub/write.go` の `cmdNotesRm`） |
 | コマンド `kits add` と `kits pin`（要求は送らない） | 番号でないか 1 より小さい改訂（「改訂は 1 以上の番号」） | `kits add` はコードレビューの実測。`kits pin` は同じ `kitToolArgs`（`cmd/issuehub/catalog.go`）を通ることをコードで読んだ |
+| 書くコマンドの全部（要求は送らない） | UTF-8 でない値（「送る値 "…" が UTF-8 でない」に、値の先頭 40 バイトまで） | `issues new tools x --title` に、token の形と 0xFF を渡して流した（2026-12-31。`cmd/issuehub/write.go` の `checkStrings`） |
 
 要求の形の誤り（知らない欄の名前・`opId`・パスの ID・無い操作の名前）も、送られた字を写す。
 
