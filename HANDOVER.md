@@ -1,4 +1,4 @@
-# 引き継ぎ（2026-12-08）
+# 引き継ぎ（2026-12-31 更新）
 
 ai_edu のセッションで進めていた issuehub の計画を、このリポジトリに移した。ここからは、このフォルダを開いたセッションで計画・レビュー・実装を続ける。
 
@@ -28,16 +28,18 @@ ai_edu のセッションで進めていた issuehub の計画を、このリポ
 
 ### 1. 次の PR（PR 4・PR 5・PR 6）
 
-P-0001 の PR 1〜PR 3b は main にマージ済み。残りのコード行と、それぞれの前に要ることは [P-0001](outputs/plans/P-0001-extract-issueflow.md) の進捗表が正。
+P-0001 の PR 1〜PR 3b と、その後の直しの #8（検証台帳の行を見出しの列の名前で見分ける・コマンドの書き込みの 503 以外の 5xx）は main にマージ済み。残りのコード行と、それぞれの前に要ることは [P-0001](outputs/plans/P-0001-extract-issueflow.md) の進捗表が正。
 
 - PR 4（storage と添付・全文検索・埋め込み・ベクトル検索）は [P-0003](outputs/plans/P-0003-issuehub-storage-search.md) に統合した。P-0003 は計画レビューの前
 - PR 5（棚の画面と API・保存・forge の OAuth のログイン・自動の更新）は P-0001 の行で未着手。マージの前に人の確認（Gitea に OAuth2 のアプリ、GitHub に OAuth App を登録する）
 - PR 6（Dockerfile・compose・バックアップと復元・stg に立てる）は [P-0004](outputs/plans/P-0004-issuehub-deploy-backup.md) に統合した。P-0004 の計画レビューは承認済み（R-0317）で、PR 6 は未着手。検証 1a・1b・1e は PR 6 の compose ができた後
 - 切り替え（PR 7・PR 8）は [P-0002](outputs/plans/P-0002-issuehub-cutover.md)。計画レビューの前
-- 道具の棚（[P-0005](outputs/plans/P-0005-agent-catalog.md)）は PR 1a・PR 1b・PR 2a（改訂の候補を作る・読む・直す・付け替える・採る・断る API とコマンド）が main にマージ済み。計画は承認済みで、PR 2a-2（小さい直し。ブランチ `fix/agent-catalog-pr-2a-2`）は実装が済み、コードレビュー待ち。その次が PR 2b（取り込み `tools import`）で、どちらも migration は無い。次にすることは、上から順に:
-  1. PR 2a-2 のコードレビュー（Claude Code → Codex。Codex の依頼文の下書きは [R-new2-agent-catalog-pr2a2-code-review](outputs/reviews/R-new2-agent-catalog-pr2a2-code-review.md)）と PR。入れた起票は [I-0243](outputs/issues/I-0243-catalog-file-overlap-quadratic.md)・[I-0244](outputs/issues/I-0244-catalog-proposal-message-secret.md)・[I-0248](outputs/issues/I-0248-catalog-cut-values-other-cells.md)・[I-0249](outputs/issues/I-0249-catalog-secret-class-test-gaps.md)・[I-0250](outputs/issues/I-0250-catalog-secret-check-allocation.md)・[I-new-catalog-pr2a2-test-gaps](outputs/issues/I-new-catalog-pr2a2-test-gaps.md) と、[I-0217](outputs/issues/I-0217-catalog-pr1b-review-nice.md) の 10
-  2. PR 2b（[I-0251](outputs/issues/I-0251-catalog-import-message.md) のメッセージと、[I-new-catalog-import-from-trim-wording](outputs/issues/I-new-catalog-import-from-trim-wording.md) も）
-- 確認待ちの行: フローの `## 実施の対応` の #12 の 2 本（F-0202・F-0204）・#14 の 7 本（F-0202・F-0205・F-0212〜F-0214・F-0217・F-0218）・#16 の 11 本（F-0229・F-0231〜F-0235・F-0237〜F-0240・F-0247）は、条件を人が確かめたら `行` に確認の印を付ける
+- 道具の棚（[P-0005](outputs/plans/P-0005-agent-catalog.md)）は PR 1a・PR 1b・PR 2a（改訂の候補を作る・読む・直す・付け替える・採る・断る API とコマンド）・PR 2a-2（小さい直し）が main にマージ済み。計画は承認済み（R-0390）。次は PR 2b（取り込み `tools import`。migration は無い）で、未着手
+  - 作るもの: P-0005 の「取り込みと育てる」・「照合」と、実装計画の PR 2b の項。取り込みが書くメッセージと `--from` の名前の確かめ（[I-0251](outputs/issues/I-0251-catalog-import-message.md)）も本文に入っている
+  - 着手の前に読む起票: [I-0255](outputs/issues/I-0255-catalog-import-from-trim-wording.md)（`--from` の確かめで実装が守ること）
+  - PR 2b で一緒に直す案の起票: [I-0254](outputs/issues/I-0254-catalog-kits-new-placeholder.md)・[I-0260](outputs/issues/I-0260-catalog-promote-test-request-dump.md)・[I-0261](outputs/issues/I-0261-catalog-title-secret-wording.md)
+  - PR 3 の着手の前に決める起票: [I-0238](outputs/issues/I-0238-catalog-hook-key-no-command.md)（`command` の無いフックの登録の見分け方）
+- 確認待ちの行: フローの `## 実施の対応` の #12 の 2 本（F-0202・F-0204）・#14 の 8 本（F-0202・F-0205・F-0212〜F-0214・F-0217〜F-0219）・#16 の 11 本（F-0229・F-0231〜F-0235・F-0237〜F-0240・F-0247）・#18 の 8 本（F-0219・F-0222・F-0224・F-0230・F-0242・F-0245・F-0246・F-0254）は、条件を人が確かめたら `行` に確認の印を付ける
 
 ### 2. PR 3b（マージ済み）
 
@@ -73,16 +75,13 @@ DB の migration（`migrations/0001_records.sql`）・`issuehub migrate`・取�
 巻き取った 18 本の Plan の 42 行はスキップの理由つきで廃止。未マージのブランチ P-0383 PR 6・P-0362 PR 5 も廃止のまま（持ち主のセッションに知らせる）。
 残りは P-0435 と I-0729〜I-0734 の分で、ai_edu の #1257 が develop に入った後に洗い出し直して当てる。
 
-origin の `docs/extract-issueflow` は別の端末が push した v19 の下書きまで。手元はそれを merge した先にあり、push は fast-forward で済む（未 push）。push と GitHub の PR は人に確かめてから（仮の名前の記録は push の直前に `issueflow assign` で番号を振る）。
-
 ### 6. このリポジトリの整備（計画と並行してよい）
 
 - `.claude/rules/git-workflow.md`・`git-recovery.md`・`check-placement.md`・`agent-orchestration.md` の ai_edu 前提（develop・Gitea・`pnpm verify`・`/integration-verify`）を、このリポジトリに合わせて直す。直すまでは: 基準のブランチは `main`、PR は GitHub、検査は `pnpm issueflow check`
 - このリポジトリ（GitHub）では、PR は Draft で作る。git-workflow.md の「タイトルの先頭に `WIP:` を付ける」は「Draft で作る」に、「`WIP:` を外す」は「Ready for review にする」に読み替える。外す前の 3 つの確かめは同じ
   - **Why:** GitHub はタイトルの `WIP:` でマージを止めず、止めるのは Draft だけ。main に branch protection は無い
 - [ask-codex.md](.claude/commands/ask-codex.md) の worktree のパスを、このリポジトリに合わせて読み替える（`codex exec -C "C:/Users/NT-210174/temp2/issuehub" ...`。safe.directory も同じパス）
-- `issueflow` は ai_edu の `packages/issueflow` を手元のパスから流している（[package.json](package.json)）。PR 1 で記録の中核をこのリポジトリに写すまでの仮
-- GitHub のリポジトリを作り、remote を足して push する（人に確かめてから）
+- `issueflow` は ai_edu の `packages/issueflow` を手元のパスから流している（[package.json](package.json)）。このリポジトリの記録を issuehub に移すまでの仮
 
 ## 守ること
 
