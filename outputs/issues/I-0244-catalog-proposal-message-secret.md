@@ -117,6 +117,8 @@ main からある動きで、PR 2a で増えたものではない。文書でな
     | 本文の先頭の BOM | メモ | 422 `invalid` | 同じ（今回戻した） | ロックの後 |
     | 後ろの候補の形の誤り（道具の ID・改訂・文書なし・NUL） | 候補 | 422 `invalid` | 422 `check_failed` | ロックの前 |
     | サーバが止まる途中 | 起票・メモ・候補 | 503 `shutting_down` | 422 `check_failed` | ロックの前 |
+    | 題名が 1 MiB を超えるメモの昇格 | `notes promote` | 413 `too_large` | 422 `check_failed`（題名をサーバへ送らない） | ロックの前 |
+    | 代理の token で、その人の権限が外されている | 4 つとも | 403 `forbidden` | 422 `check_failed` | ロックの後 |
     | 認証の後の token の取り消し・プロジェクトの削除 | 4 つとも | 401 `unauthorized` | 422 `check_failed` | ロックの後 |
     | 違う世代 | 変更のまとまり・候補 | 409 `generation_mismatch` | 422 `check_failed` | ロックの後 |
     | `opId` の使い回し・凍結中 | 4 つとも | 409 `op_id_reused`・423 `frozen` | 422 `check_failed` | ロックの後 |
@@ -137,7 +139,7 @@ main からある動きで、PR 2a で増えたものではない。文書でな
     | DB の書き込みが落ちる（デッドロック・番号の重なり・内部の誤り） | 4 つとも | 503 `deadlock`・409 `duplicate_id`・500 `internal` | 422 `check_failed` | ロックの後 |
     | 記録の検査・本文の秘密 | 変更のまとまり・起票・候補 | 422 `check_failed` | 同じ `code` で、文が `message` か題名の断りになる | ロックの後 |
 
-    401・403・知らない欄（400）・`base` だけで世代なし（422 `generation_required`）・`message` と題名の NUL（422 `invalid`）・`opId` の形の違う候補（400）は、前から秘密の照らしより先で、変わらない
+    要求を読む前に決まる 401 と 403・要求の大きさ（413。昇格の題名を除く）・知らない欄（400）・`base` だけで世代なし（422 `generation_required`）・`message` と題名の NUL（422 `invalid`）・`opId` の形の違う候補（400）は、前から秘密の照らしより先で、変わらない
   - 試験: `internal/api/messages_test.go` の `TestSecretMessageAfterShape`
 - 2026-12-29 実装者（Claude Code）: Claude Code のコードレビュー 6 回目（R-new9-agent-catalog-pr2a2-code-review・APPROVE）の N3 を受けて、上の表に 2 行足した。どちらも 185 通りの外の組で、分岐元（5011936）と今の版（製品のコードは 1d3697c と同じ）の写しに、試験の DB で同じ要求を送って確かめた。コードは変えていない
   - BOM か `slug` の形に、`opId` の使い回しか凍結中が重なる組: メモは REST と MCP、起票は REST の `issues` で、4 つの組とも表のとおりに変わった。秘密らしい文字列を外すと、分岐元と同じ（409 か 423）。`records` と `create_record` で作る起票は、分岐元でも `invalid_slug` が先で、変わらない
@@ -156,3 +158,8 @@ main からある動きで、PR 2a で増えたものではない。文書でな
     | 断りの経路で、サーバか代理の応答の字を写す | **`notes promote` だけ（今回直した）**。サーバの断りの文は、欄の名前だけを言うか、値を伏せる | ほかの書き込みと読み出しのコマンドは、応答の誤りの文・`code`・詳細・状態の行をそのまま出す（競合の詳細などを見せるため）。応答の後ろの余りの字も、Go の HTTP の部品がログに写す。出うるのは、利用者が打った値か、認証なしで読める記録の字。起票は要らない |
   - 洗い出しの中で、前からある写し方をもう 1 つ見つけた。UTF-8 でない値を送る前に止める文は、値の先頭 40 バイトまでを写す。I-new-catalog-echoed-fields の表に足した（この PR では直さない）
   - 表に足した 5 行の確かめ方: `use_proposal`・`target_fixed`・Review の `revision_unavailable`・同じ文書の候補は、分岐元（5011936）と今の版の写しに、試験の DB で同じ要求を、秘密らしい文字列の無い `message` とある `message` で送った（store の `Submit` と `CreateProposals` を直に呼んだ。REST と MCP は流していない）。無い要求は 2 つの版で同じ。本文の失われた改訂は、前の改訂の行を消し、履歴の始まりを上げて作った。DB の書き込みが落ちる行は、コードを読んだだけ（`internal/store/write.go` の `write`）
+- 2026-12-31 実装者（Claude Code）: Claude Code のコードレビュー 7 回目（R-new11-agent-catalog-pr2a2-code-review・APPROVE）の軽い 2 件を直した（b1c565a）
+  - `notes promote` の確かめの要求: 送れない字のある token は、送る前に `ISSUEHUB_TOKEN` が原因だと言って終わる。サーバのもう 1 つの 401（「token が要る …」）も、手元の文として出す。応答の字は今までどおり写さない
+  - 題名が空の起票に、サーバが 422 `invalid` より先に返す誤りを、コードから全部並べた。決まった断りは 401 が 2 つ・429・403 が 2 つで、手元に全部ある。ほかは、口とパスの違い（404・405。直前にメモを同じサーバから読めているので起きない）と、DB の故障（500 `internal`。断りではないので、状態の番号だけを出す）
+  - 上の表に 2 行足した。1 MiB を超える題名は 7 回目の指摘。代理の token の行は、断りを並べ直して見つけた。人の権限（`users grant`）は、token と違って、ロックの後に初めて見る。分岐元と今の版の写しに、試験の DB で、権限を外した代理の token から `issues new`・`notes add`・`notes rm`・`tools propose` を流して確かめた（秘密らしい文字列が無ければ、2 つの版とも 403）。1 MiB の行は、`notes promote` を 2 つの版で流して確かめた
+  - 1 MiB の行は、ロックの前に決まる断りで、D176 で人が決めた 2 行（後ろの候補の形の誤り・サーバが止まる途中）には入っていない。題名をサーバへ送らないので、大きさの断りが起きなくなったもの
