@@ -16,8 +16,8 @@ import (
 func lineDiff(a, b []string) []string {
 	out := []string{}
 	walkLines(a, b, lineSteps{
-		onlyA: func(i int) { out = append(out, fmt.Sprintf("-%d: %s", i+1, hideSecret(a[i]))) },
-		onlyB: func(j int) { out = append(out, fmt.Sprintf("+%d: %s", j+1, hideSecret(b[j]))) },
+		onlyA: func(i int) { out = append(out, fmt.Sprintf("-%d: %s", i+1, HideSecret(a[i]))) },
+		onlyB: func(j int) { out = append(out, fmt.Sprintf("+%d: %s", j+1, HideSecret(b[j]))) },
 	})
 	return out
 }

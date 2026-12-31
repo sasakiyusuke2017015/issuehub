@@ -63,7 +63,7 @@ func checkCatalogInput(op string, in OpInput) error {
 	case in.Revision != nil && *in.Revision < 1:
 		return invalid("invalid", fmt.Sprintf("改訂は 1 以上の番号: %d", *in.Revision), nil)
 	case slices.Contains([]string{"kit-add", "kit-remove", "kit-pin"}, op) && !core.IsToolID(in.Tool):
-		return invalid("invalid", fmt.Sprintf("tool は道具の ID: %q", in.Tool), nil)
+		return invalid("invalid", fmt.Sprintf("tool は道具の ID: %q", core.HideSecret(in.Tool)), nil)
 	case op == "kit-value" && in.Value == nil:
 		return invalid("invalid", "value が要る", nil)
 	}

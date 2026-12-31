@@ -13,18 +13,24 @@ const KindNote Kind = "note"
 
 // NoteTitle はメモの題名 (最初の `# ` の行、無ければ本文の最初の空でない行)。
 func NoteTitle(text string) string {
+	title, _ := NoteTitleLine(text)
+	return title
+}
+
+// NoteTitleLine はメモの題名と、それを取った行 (書かれたまま)。
+func NoteTitleLine(text string) (title, line string) {
 	lines := splitLineBreaks(text)
 	for _, l := range lines {
 		if strings.HasPrefix(l, "# ") {
-			return oneLine(strings.TrimLeft(l, "# "))
+			return oneLine(strings.TrimLeft(l, "# ")), l
 		}
 	}
 	for _, l := range lines {
 		if t := jsTrim(l); t != "" {
-			return oneLine(t)
+			return oneLine(t), l
 		}
 	}
-	return ""
+	return "", ""
 }
 
 var mentionRe = regexp.MustCompile(`\b([PRIAFN]-\d{4,})\b`)

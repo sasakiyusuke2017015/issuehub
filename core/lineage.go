@@ -114,7 +114,12 @@ type lineageSection struct {
 
 func lineageSectionOf(lines []string) *lineageSection {
 	fenced := fencedLineIndexes(lines)
-	isHeading := func(i int) bool { return !fenced[i] && jsTrim(lines[i]) == lineageHeading }
+	return lineageSectionIn(lines, func(i int) bool { return fenced[i] })
+}
+
+// lineageSectionIn は、行がフェンスの中か (開く行と閉じる行も) を fenced で受けて、系譜の節を探す。
+func lineageSectionIn(lines []string, fenced func(i int) bool) *lineageSection {
+	isHeading := func(i int) bool { return !fenced(i) && jsTrim(lines[i]) == lineageHeading }
 	start := -1
 	headings := 0
 	for i := range lines {
@@ -129,10 +134,10 @@ func lineageSectionOf(lines []string) *lineageSection {
 		return nil
 	}
 	end := start + 1
-	for end < len(lines) && (fenced[end] || !isHeadingLine(lines[end], 1, 6)) {
+	for end < len(lines) && (fenced(end) || !isHeadingLine(lines[end], 1, 6)) {
 		end++
 	}
-	isRow := func(i int) bool { return !fenced[i] && startsWithPipe(lines[i]) }
+	isRow := func(i int) bool { return !fenced(i) && startsWithPipe(lines[i]) }
 	first := start + 1
 	for first < end && !isRow(first) {
 		first++

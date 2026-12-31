@@ -103,7 +103,7 @@ func withCatalogWriter(e env, as *string, fn func(w catalogWriter) error) error 
 	})
 }
 
-// directError は DB に直接書いたときの断りを、API から受けたときと同じ形の文 (状態と code と詳細) にする。
+// directError は DB に直接書いたときと、コマンドが自分で断るときの断りを、API から受けたときと同じ形の文 (状態と code と詳細) にする。
 func directError(err error) error {
 	var se *store.Error
 	if !errors.As(err, &se) {

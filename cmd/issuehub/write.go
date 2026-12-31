@@ -1075,7 +1075,8 @@ func cmdNotesAdd(e env, args []string) error {
 	return printWrite(e, res, *asJSON)
 }
 
-// cmdNotesPromote は `notes promote <project> <N-ID>`: メモの題名で起票を作り、本文にメモへの参照を入れる (メモは残す)。
+// cmdNotesPromote は `notes promote <project> <N-ID>`: メモの題名で起票を作り、本文にメモへの参照を入れる (メモは残す)。道具の棚では、題名か
+// 題名を取った行に秘密らしい文字列があれば、その字をサーバへ送らずに断る (認証と権限の断りが先)。
 func cmdNotesPromote(e env, args []string) error {
 	fs := flag.NewFlagSet("notes promote", flag.ContinueOnError)
 	asJSON := fs.Bool("json", false, "")
@@ -1098,11 +1099,82 @@ func cmdNotesPromote(e env, args []string) error {
 	if title == "" {
 		title = pos[1]
 	}
-	res, err := postJSON(e, projectPath(u, pos[0], "issues"), store.IssueInput{Title: title, Body: "メモ " + pos[1] + " から起こした。\n"})
+	endpoint, in := projectPath(u, pos[0], "issues"), store.IssueInput{Title: title, Body: "メモ " + pos[1] + " から起こした。\n"}
+	// 鍵の形は行の頭で見る。送る題名は見出しの印を外して空白を整えた字なので、サーバには元の行が見えない。サーバの照らす字 (題名と、空白を
+	// まとめた題名) と元の行をここで照らし、当たれば題名を送らずに断る
+	if pos[0] == core.CatalogProject {
+		_, line := core.NoteTitleLine(doc.Body)
+		for _, text := range []string{line, title, strings.Join(strings.Fields(title), " ")} {
+			if problem := core.SecretProblem("title", text); problem != "" {
+				if err := issueAllowed(e, pos[0], endpoint); err != nil {
+					return err
+				}
+				return directError(&store.Error{Status: http.StatusUnprocessableEntity, Code: "check_failed", Message: problem})
+			}
+		}
+	}
+	res, err := postJSON(e, endpoint, in)
 	if err != nil {
 		return err
 	}
 	return printWrite(e, res, *asJSON)
+}
+
+// issueAllowed は、token が起票の口 endpoint に書けるかをサーバに確かめ、書けなければ起票を送ったときと同じ断りを返す。送るのは題名が空の
+// 起票だけで、サーバは認証と権限の後、ロックの前に 422 invalid で断る (クエリが途中で落ちても保存されない)。応答の字は何が入っているか
+// 分からないので写さない: 断りは、手元の文と一字一句同じときだけ手元の文で出し、ほかは状態の番号だけを出す。
+func issueAllowed(e env, project, endpoint string) error {
+	token, err := required(e, "ISSUEHUB_TOKEN")
+	if err != nil {
+		return err
+	}
+	// 送れない字のある token は送る前に止まるが、その誤りはほかの送信の誤りと見分けられないので、先に見る
+	if strings.ContainsFunc(token, func(r rune) bool { return r < ' ' && r != '\t' || r == 0x7f }) {
+		return errors.New("ISSUEHUB_TOKEN に改行などの送れない字がある (起票は送っていない)")
+	}
+	const failed = "起票できるかをサーバに確かめられず、何も作らなかった"
+	for attempt := range postAttempts {
+		time.Sleep(postRetryWait * time.Duration(attempt))
+		var req *http.Request
+		if req, err = http.NewRequest("POST", endpoint+"?dryRun=1", strings.NewReader(`{"title":""}`)); err != nil {
+			return err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+token)
+		// 接続を使い回すと、Transport が応答の後ろの余りの字を標準エラーのログに写す
+		req.Close = true
+		r, sendErr := httpClient.Do(req)
+		if sendErr != nil {
+			// 誤りの文は、壊れた応答の字を含みうるので出さない
+			err = errors.New(failed + " (接続できないか、応答が読めない)")
+			continue
+		}
+		var got struct{ Error, Code string }
+		if json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&got) != nil {
+			got.Error, got.Code = "", ""
+		}
+		r.Body.Close()
+		if r.StatusCode == http.StatusUnprocessableEntity && got.Code == "invalid" {
+			return nil
+		}
+		for _, refusal := range []error{
+			&store.Error{Status: http.StatusUnauthorized, Code: "unauthorized", Message: "token が要る (Authorization: Bearer <token>)"},
+			&store.Error{Status: http.StatusUnauthorized, Code: "unauthorized", Message: "token が無いか、取り消されたか、期限が切れている"},
+			store.Principal{}.Allows(project),
+			store.Principal{Project: project}.Allows(project),
+			&store.Error{Status: http.StatusTooManyRequests, Code: "rate_limited", Message: "token ごとの回数の上限 (1 分 600 回) を超えた"},
+		} {
+			var known *store.Error
+			if errors.As(refusal, &known) && known.Status == r.StatusCode && known.Code == got.Code && known.Message == got.Error {
+				return directError(known)
+			}
+		}
+		err = fmt.Errorf("%s (応答の状態 %d)", failed, r.StatusCode)
+		if r.StatusCode < 500 {
+			return err
+		}
+	}
+	return err
 }
 
 // cmdNotesRm は `notes rm <project> <N-ID>`: メモを消す (変更のまとまりの削除)。

@@ -205,6 +205,8 @@ type writeOp struct {
 	base           *int64
 	baseGeneration string
 	message        string
+	// sent は、message が送られた字か (偽ならサーバが作った文)
+	sent bool
 	// targets は要求の時点で決まっている、変える記録 (操作の口の対象)。build が今の値を読む前に base の競合を見る
 	targets []string
 	// prepare は build の前に、書き込みのトランザクションの中で読むもの (操作の口の confirm が PR の状態の写しを読む)
@@ -231,7 +233,7 @@ var afterWriteTx func(project string)
 
 // Submit は変更のまとまりを書く。
 func (s *Store) Submit(ctx context.Context, project string, meta WriteMeta, in ChangesetInput) (WriteResult, error) {
-	return s.write(ctx, project, writeOp{meta: meta, opID: in.OpID, base: in.Base, baseGeneration: in.BaseGeneration, message: in.Message,
+	return s.write(ctx, project, writeOp{meta: meta, opID: in.OpID, base: in.Base, baseGeneration: in.BaseGeneration, message: in.Message, sent: true,
 		generic: in.Changes, build: func(*model) ([]Change, map[string]string, error) { return in.Changes, in.Images, nil }})
 }
 
@@ -273,6 +275,11 @@ func (s *Store) write(ctx context.Context, project string, op writeOp) (WriteRes
 	if err := checkOpID(op.opID); err != nil {
 		return WriteResult{}, err
 	}
+	if op.sent {
+		if err := checkSentText(project, "message", op.message); err != nil {
+			return WriteResult{}, err
+		}
+	}
 	op.opID = strings.ToLower(op.opID)
 	if beforeWriteLock != nil {
 		beforeWriteLock(project)
@@ -308,6 +315,31 @@ func (s *Store) write(ctx context.Context, project string, op writeOp) (WriteRes
 	}
 	s.keepModel(project, next)
 	return out, nil
+}
+
+// checkSentText は、版か候補のメッセージに写る送られた字 (欄 field の値) に、秘密らしい文字列があれば断る。メッセージは認証の無い読む口に出て、
+// 後から直せない。鍵の形は行の頭で見るので、送られた字を直してから写す (改行を空白に替える・見出しの印を外す) 口は、texts に送られたままの行と
+// 直した字の両方を渡す。見るのは道具の棚のプロジェクトだけ (ほかのプロジェクトは本文も照らしていない)。操作の名前・記録の ID・slug から作る文は
+// 渡さない (無い記録の ID を先に 422 にしない)。送られたほかの字をメッセージに写す口を足したら、その字を照らす。
+// opId の形と、題名を取った欄の形 (起票の slug・メモの BOM) の断りは、この断りより先に返す。
+func checkSentText(project, field string, texts ...string) error {
+	if project != core.CatalogProject {
+		return nil
+	}
+	for _, text := range texts {
+		if problem := core.SecretProblem(field, text); problem != "" {
+			return invalid("check_failed", problem, nil)
+		}
+	}
+	return nil
+}
+
+// badSlug は slug の形の誤り。tools では、秘密らしい文字列のある値を理由に写さない。
+func badSlug(project, format, slug string) error {
+	if project == core.CatalogProject {
+		slug = core.HideSecret(slug)
+	}
+	return invalid("invalid_slug", fmt.Sprintf("slug は英数字の語をハイフンでつなぐ (60 文字まで): "+format, slug), nil)
 }
 
 func checkOpID(id string) error {
@@ -772,7 +804,7 @@ func (w *writer) apply(changes []Change, images map[string]string) error {
 				return invalid("invalid_slug", "検証台帳の slug は変えない", nil)
 			}
 			if !core.SlugOK(c.Slug) {
-				return invalid("invalid_slug", fmt.Sprintf("slug は英数字の語をハイフンでつなぐ (60 文字まで): %q", c.Slug), nil)
+				return badSlug(w.p.ID, "%q", c.Slug)
 			}
 			rec.slug = c.Slug
 			pd.touched = true

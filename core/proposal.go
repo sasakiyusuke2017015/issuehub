@@ -30,14 +30,14 @@ func (p ToolPart) String() string {
 	case partPack:
 		return p.Part
 	case partFiles:
-		return "ファイル " + hideSecret(p.Path)
+		return "ファイル " + HideSecret(p.Path)
 	}
 	return "## " + p.Part
 }
 
 // shown は結果に出す形。パスは文書から写す値なので、秘密らしい文字列なら隠す。
 func (p ToolPart) shown() ToolPart {
-	p.Path = hideSecret(p.Path)
+	p.Path = HideSecret(p.Path)
 	return p
 }
 
@@ -406,7 +406,7 @@ func (p *Proposal) Contents() ProposalContents {
 	}
 	out := ProposalContents{Vars: count("変数"), Deps: count("依存"), Registrations: count("登録"), Files: []string{}}
 	for _, f := range p.doc.files {
-		out.Files = append(out.Files, hideSecret(f.Path))
+		out.Files = append(out.Files, HideSecret(f.Path))
 	}
 	return out
 }
@@ -680,7 +680,7 @@ func mergeLines(base, latest, doc []string) []string {
 func (p *Proposal) sidesOf(c PartConflict) PartSides {
 	out := PartSides{ToolPart: c.shown(), Latest: p.sideChange(c.ToolPart, p.latest, c.Latest), Proposal: p.sideChange(c.ToolPart, p.doc, c.Proposal)}
 	if c.Part == partName || c.Part == partPack {
-		value := func(side *partsDoc) string { return hideSecret(side.contents[c.ToolPart]) }
+		value := func(side *partsDoc) string { return HideSecret(side.contents[c.ToolPart]) }
 		out.Values = &PartValues{value(p.base), value(p.latest), value(p.doc)}
 	}
 	return out
@@ -704,9 +704,9 @@ func (p *Proposal) sideChange(part ToolPart, side *partsDoc, change string) Side
 func (p *Proposal) compose(want *placing) (string, error) {
 	text := p.write(want)
 	got := readParts(p.id, text).contents
-	lost := []ToolPart{}
+	lost, unwritable := []ToolPart{}, countOf(want.unwritable)
 	for _, part := range sortedParts(want.contents, got) {
-		if changeOf(want.contents, got, part) != "" || slices.Contains(want.unwritable, part) {
+		if changeOf(want.contents, got, part) != "" || unwritable[part] > 0 {
 			lost = append(lost, part)
 		}
 	}
@@ -725,9 +725,23 @@ type lineEdit struct {
 
 // write は、最新の文書の、want と中身の違う部分だけを書き換えた文書。
 func (p *Proposal) write(want *placing) string {
+	edits, missing := p.edits(want)
+	out := &lineDoc{slices.Clone(p.latest.lines), slices.Clone(p.latest.ends)}
+	out.plainEnds()
+	out.replace(edits)
+	at := len(out.lines)
+	for at > 0 && jsTrim(out.lines[at-1]) == "" {
+		at--
+	}
+	out.insert(at, missing...)
+	out.keepCR()
+	return out.String()
+}
+
+// edits は、最新の文書の、want と中身の違う部分の書き換え (前から順。重ならない) と、最新に無い節の行 (文書の終わりに足す)。
+func (p *Proposal) edits(want *placing) (edits []lineEdit, missing []string) {
 	d := p.latest
 	differs := func(part ToolPart) bool { return changeOf(d.contents, want.contents, part) != "" }
-	edits, missing := []lineEdit{}, []lineEdit{}
 	if name := (ToolPart{Part: partName}); differs(name) {
 		l := d.lines[d.titleAt]
 		edits = append(edits, lineEdit{d.titleAt, d.titleAt + 1, []string{l[:strings.Index(l, ":")+1] + " " + want.contents[name]}})
@@ -749,7 +763,7 @@ func (p *Proposal) write(want *placing) string {
 	section := func(name string, lines []string) {
 		s := d.section(name)
 		if s == nil {
-			missing = append(missing, lineEdit{lines: slices.Concat([]string{"", "## " + name, ""}, lines)})
+			missing = slices.Concat(missing, []string{"", "## " + name, ""}, lines)
 			return
 		}
 		from, to := d.filled(s.start, s.end)
@@ -794,22 +808,42 @@ func (p *Proposal) write(want *placing) string {
 			edits = append(edits, lineEdit{to, to, slices.Concat([]string{""}, added)})
 		}
 	}
-	out := &lineDoc{slices.Clone(d.lines), slices.Clone(d.ends)}
-	out.plainEnds()
-	slices.SortStableFunc(edits, func(a, b lineEdit) int { return b.from - a.from })
+	slices.SortFunc(edits, func(a, b lineEdit) int { return a.from - b.from })
+	return edits, missing
+}
+
+// replace は edits (前から順。重ならない) を 1 度の組み立てで当てる (1 つずつ当てると、そのたびに文書の全部の行を写す)。結果は、後ろの
+// 書き換えから順に insert と remove で当てたものと同じ。
+func (d *lineDoc) replace(edits []lineEdit) {
+	size, last := len(d.lines), len(d.lines)
 	for _, e := range edits {
-		out.insert(e.to, e.lines...)
-		out.remove(e.from, e.to)
+		size += len(e.lines)
 	}
-	at := len(out.lines)
-	for at > 0 && jsTrim(out.lines[at-1]) == "" {
-		at--
+	// last は、終わりの行が消えるときに残る行の数。残った最後の行には改行が無いので、その後ろに足す行は、本文で最初の改行にそろえる
+	for i := len(edits) - 1; i >= 0 && edits[i].to == last && len(edits[i].lines) == 0; i-- {
+		last = edits[i].from
 	}
-	for i := len(missing) - 1; i >= 0; i-- {
-		out.insert(at, missing[i].lines...)
+	switch {
+	case last == 1:
+		d.ends[0] = "\n"
+	case last > 1:
+		d.ends[last-1] = d.ends[0]
 	}
-	out.keepCR()
-	return out.String()
+	lines, ends := make([]string, 0, size), make([]string, 0, size)
+	at := 0
+	for _, e := range edits {
+		lines, ends = append(lines, d.lines[at:e.from]...), append(ends, d.ends[at:e.from]...)
+		end := d.ends[max(e.to-1, 0)]
+		for _, l := range e.lines {
+			lines, ends = append(lines, l), append(ends, end)
+		}
+		at = e.to
+	}
+	d.lines, d.ends = append(lines, d.lines[at:]...), append(ends, d.ends[at:]...)
+	if n := len(d.ends); n > 0 {
+		d.ends[n-1] = ""
+	}
+	worked("line", len(d.lines))
 }
 
 // plainEnds は、CR で終わる行の改行を前の行 (無ければ後ろの行) の改行にする。CR で終わる行の改行は、文書の改行の種類によらず `\r\n` なので、

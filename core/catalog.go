@@ -147,16 +147,22 @@ type catalogSection struct {
 // 決めた範囲を使う (別々に決めると、値として読むのに照らさない行ができる)。
 type docLines struct {
 	lines []string
-	ends  []string // 行ごとの改行 (最後の行は空)
+	ends  []string // 行ごとの改行 (最後の行は空。照らすだけのときは作らない)
 	marks []FenceMark
 	// headFirst・headLast はヘッダ表の最初と最後の行 (無ければ -1)
 	headFirst, headLast int
 }
 
 func readDocLines(text string) docLines {
-	split := newLineDoc(strings.TrimPrefix(text, "\xef\xbb\xbf"))
-	d := docLines{lines: split.lines, ends: split.ends, marks: computeFenceMarks(split.lines)}
-	d.headFirst, d.headLast, _ = headerBounds(d.lines)
+	lines, ends := splitLineEnds(strings.TrimPrefix(text, "\xef\xbb\xbf"))
+	d := docLinesOf(lines)
+	d.ends = ends
+	return d
+}
+
+func docLinesOf(lines []string) docLines {
+	d := docLines{lines: lines, marks: computeFenceMarks(lines)}
+	d.headFirst, d.headLast, _ = headerBounds(lines)
 	return d
 }
 
@@ -502,13 +508,7 @@ func (t *Tool) readFiles(d *catalogDoc) {
 	if t.Type == "agents-md" && (len(t.Files) != 1 || t.Files[0].Path != "AGENTS.md") {
 		d.bad("種類 agents-md の道具はファイル AGENTS.md の 1 つだけを持つ")
 	}
-	for i, a := range t.Files {
-		for _, b := range t.Files[i+1:] {
-			if PathsOverlap(a.Path, b.Path) {
-				d.bad("ファイルのパスが重なる: %s と %s", a.Path, b.Path)
-			}
-		}
-	}
+	t.checkFileOverlaps(d)
 }
 
 // checkVarUses は本文と登録が使う変数を宣言と照らす (登録とファイルを読んだ後に呼ぶ)。
@@ -627,7 +627,7 @@ type registrationKey struct{ event, matcher, run string }
 
 // String は理由に出す形 (イベントと matcher の空白は区切りと見分けられないので、比べるのには使わない)。
 func (k registrationKey) String() string {
-	return hideSecret(k.event) + " " + hideSecret(k.matcher) + " " + hideSecret(k.run)
+	return HideSecret(k.event) + " " + HideSecret(k.matcher) + " " + HideSecret(k.run)
 }
 
 // registrationKey は登録の鍵。項目が JSON のオブジェクトでなければ鍵は無い。
@@ -968,19 +968,6 @@ func foldedSuffix(name, suffix string) bool {
 	return strings.EqualFold(string(runes[len(runes)-n:]), suffix)
 }
 
-// PathsOverlap は 2 つのパスが重なるか: 名前ごとに比べて、全部同じ (同じパス)・一方が尽きるまで同じ (親子)・
-// ある所までが同じで次の名前が大文字小文字だけ違う。
-func PathsOverlap(a, b string) bool {
-	x, y := strings.Split(a, "/"), strings.Split(b, "/")
-	for i := 0; i < len(x) && i < len(y); i++ {
-		if x[i] == y[i] {
-			continue
-		}
-		return strings.EqualFold(x[i], y[i])
-	}
-	return true
-}
-
 func prefixAll(id string, msgs []string) []string {
 	out := make([]string, len(msgs))
 	for i, m := range msgs {
@@ -1050,6 +1037,14 @@ type CatalogDoc struct {
 	tool   *Tool
 	kit    *Kit
 	errs   []string
+	// was は、変える前の文書を After に持つもの (読んだ結果を使い回す)
+	was *CatalogDoc
+}
+
+// Next は、変えない文書 d の中身を text に替える、改訂の候補の文書。変える前の文書を読んだ結果は d のものを使い回すので、同じ d から候補を
+// 何件作って検査しても、変える前の文書を読むのは 1 度で済む。
+func (d *CatalogDoc) Next(text string) *CatalogDoc {
+	return &CatalogDoc{Kind: d.Kind, Before: d.After, After: &text, Revision: d.Revision + 1, Changed: true, Proposal: true, was: d}
 }
 
 // parse は After を読む (前に読んだ本文と同じなら読み直さない)。
@@ -1111,9 +1106,38 @@ type catalogCheck struct {
 	docErrs       []string
 	secret        bool // 秘密らしい文字列のある文書がある
 	errs, notices reasons
+	// clips は、理由に出した道具の値
+	clips map[toolValue]clipped
 }
 
 func (c *catalogCheck) bad(id, format string, a ...any) { c.errs.add(id+": ", format, a...) }
+
+// toolValue は道具の値 1 つの場所: 道具の ID と改訂と、その文書の部分 part の at 番目。
+type toolValue struct {
+	tool     string
+	revision int
+	part     string
+	at       int
+}
+
+// clip は道具の値を理由に出す形にする。道具 1 つの長い値は、重なる相手や、その道具を入れている構成の数だけ理由に写るので、値の全部を読むのは
+// 1 度だけにする (値そのものを鍵にすると、引くたびに全部を読む)。
+func (c *catalogCheck) clip(at toolValue, value func() string) clipped {
+	s, ok := c.clips[at]
+	if !ok {
+		if c.clips == nil {
+			c.clips = map[toolValue]clipped{}
+		}
+		s = clipped(clip(value()))
+		c.clips[at] = s
+	}
+	return s
+}
+
+// clipPath は、改訂 revision の道具 t の at 番目のファイルのパスを、理由に出す形にする。
+func (c *catalogCheck) clipPath(t *Tool, revision, at int) clipped {
+	return c.clip(toolValue{t.ID, revision, partFiles, at}, func() string { return t.Files[at].Path })
+}
 
 // refusal は集めた断り (無ければ nil)。
 func (c *catalogCheck) refusal() *CatalogRefusal {
@@ -1179,12 +1203,14 @@ func (c *catalogCheck) read(id string) {
 		}
 	}
 	if d.Before != nil {
-		switch d.Kind {
-		case KindTool:
-			c.toolsBefore[id], _ = ParseTool(id, *d.Before)
-		case KindKit:
-			c.kitsBefore[id], _ = ParseKit(id, *d.Before)
+		if d.was == nil || *d.was.After != *d.Before {
+			d.was = &CatalogDoc{Kind: d.Kind, After: d.Before}
 		}
+		if d.was.tool == nil && d.was.kit == nil {
+			worked("before", 1)
+		}
+		d.was.parse(id)
+		c.toolsBefore[id], c.kitsBefore[id] = d.was.tool, d.was.kit
 	}
 }
 
@@ -1303,25 +1329,6 @@ func (c *catalogCheck) checkToolRemovals() {
 	}
 }
 
-// checkPacks は、同じパックの中で入れ先のパスが重ならないこと。
-func (c *catalogCheck) checkPacks() {
-	for _, id := range c.ids {
-		t := c.tools[id]
-		if !c.docs[id].Changed || t == nil || t.Pack == "" {
-			continue
-		}
-		for _, oid := range c.ids {
-			o := c.tools[oid]
-			if oid == id || o == nil || o.Pack != t.Pack || (c.docs[oid].Changed && oid < id) {
-				continue
-			}
-			if a, b, ok := filesOverlap(t, o); ok {
-				c.bad(id, "パック %s の中でパスが重なる: %s (%s) と %s (%s)", t.Pack, a, id, b, oid)
-			}
-		}
-	}
-}
-
 // targetSet は、この書き込みが構成の入れ先を決めるか (作る・入れ先を変える)。
 func (c *catalogCheck) targetSet(id string) bool {
 	k, prev := c.kits[id], c.kitsBefore[id]
@@ -1329,18 +1336,44 @@ func (c *catalogCheck) targetSet(id string) bool {
 }
 
 // checkTargets は、構成が入れ先 1 つに 1 件なこと。入れ先を決めない変更は照らさない (先にできた重なりが、ほかの変更を止めない)。
+// 同じ入れ先の構成どうしを 1 組ずつ比べると、入れ先の字を構成の数の 2 乗だけ読むので、入れ先ごとに分けてから数える。
 func (c *catalogCheck) checkTargets() {
-	for _, id := range c.ids {
-		if !c.targetSet(id) {
+	// left はまだ見ていない構成、still は見た構成のうち入れ先を決めないもの (決めるものどうしの重なりは、先の構成の理由で言う)
+	type sameTarget struct{ left, still []string }
+	same := map[string]*sameTarget{}
+	of := make([]*sameTarget, len(c.ids))
+	for i, id := range c.ids {
+		k := c.kits[id]
+		if k == nil || k.Target == "" {
 			continue
 		}
-		for _, oid := range c.ids {
-			o := c.kits[oid]
-			if oid == id || o == nil || o.Target != c.kits[id].Target || (oid < id && c.targetSet(oid)) {
-				continue
-			}
-			c.bad(id, "入れ先 %s の構成が既にある (%s)。構成は入れ先 1 つに 1 件", o.Target, oid)
+		if same[k.Target] == nil {
+			same[k.Target] = &sameTarget{}
 		}
+		of[i] = same[k.Target]
+		of[i].left = append(of[i].left, id)
+	}
+	const format = "入れ先 %s の構成が既にある (%s)。構成は入れ先 1 つに 1 件"
+	for i, id := range c.ids {
+		s := of[i]
+		if s == nil {
+			continue
+		}
+		s.left = s.left[1:]
+		if !c.targetSet(id) {
+			s.still = append(s.still, id)
+			continue
+		}
+		others := slices.Concat(s.still[:min(len(s.still), reasonItems)], s.left[:min(len(s.left), reasonItems)])
+		others = others[:min(len(others), reasonItems)]
+		if len(others) == 0 {
+			continue
+		}
+		target := clipped(clip(c.kits[id].Target))
+		for _, oid := range others {
+			c.bad(id, format, target, oid)
+		}
+		c.errs.more(id+": ", format, int64(len(s.still)+len(s.left)-len(others)))
 	}
 }
 
@@ -1392,9 +1425,11 @@ func (c *catalogCheck) checkKit(k *Kit) error {
 		if at == nil {
 			continue
 		}
-		for _, v := range at.Vars {
+		for i, v := range at.Vars {
 			if !values[v.Name] {
-				c.bad(k.ID, "%s@%d の変数 %s の値が ## 値 に無い", r.Tool, r.Revision, v.Name)
+				c.bad(k.ID, "%s@%d の変数 %s の値が ## 値 に無い", r.Tool, r.Revision, func() clipped {
+					return c.clip(toolValue{r.Tool, r.Revision, "変数", i}, func() string { return v.Name })
+				})
 			}
 		}
 		was, had := prevRows[r.Tool]
@@ -1452,51 +1487,11 @@ func (c *catalogCheck) checkKitRow(k *Kit, r KitRow, fresh bool) error {
 		}
 	}
 	if name, limited := cur.Limited(); limited && name != k.Target {
-		c.bad(k.ID, "%s は `プロジェクト限定: %s` の `採用` の道具で、入れ先 %s の構成には入れない", r.Tool, name, k.Target)
+		c.bad(k.ID, "%s は `プロジェクト限定: %s` の `採用` の道具で、入れ先 %s の構成には入れない", r.Tool, func() clipped {
+			return c.clip(toolValue{r.Tool, c.docs[r.Tool].Revision, "範囲", 0}, func() string { return name })
+		}, k.Target)
 	}
 	return nil
-}
-
-// checkPinnedOverlap は、1 つの構成が入れる道具どうしのパスと登録が重ならないこと。
-func (c *catalogCheck) checkPinnedOverlap(k *Kit, pinned []pinnedTool) {
-	for i, a := range pinned {
-		for _, b := range pinned[i+1:] {
-			if pa, pb, ok := filesOverlap(a.tool, b.tool); ok {
-				c.bad(k.ID, "入れる道具のパスが重なる: %s (%s) と %s (%s)", pa, a.row.Tool, pb, b.row.Tool)
-			}
-			if reg, ok := registrationsOverlap(a.tool, b.tool); ok {
-				c.bad(k.ID, "入れる道具の登録が重なる: %s (%s と %s)", reg, a.row.Tool, b.row.Tool)
-			}
-		}
-	}
-}
-
-func filesOverlap(a, b *Tool) (string, string, bool) {
-	for _, x := range a.Files {
-		for _, y := range b.Files {
-			if PathsOverlap(x.Path, y.Path) {
-				return x.Path, y.Path, true
-			}
-		}
-	}
-	return "", "", false
-}
-
-// registrationsOverlap は 2 つの道具の登録の重なり: 同じ鍵のフックか、同じ名前の MCP。
-func registrationsOverlap(a, b *Tool) (string, bool) {
-	for _, key := range a.registrationKeys {
-		if slices.Contains(b.registrationKeys, key) {
-			return "フック " + key.String(), true
-		}
-	}
-	for _, x := range a.MCPs {
-		for _, y := range b.MCPs {
-			if x.Name == y.Name {
-				return "MCP " + hideSecret(x.Name), true
-			}
-		}
-	}
-	return "", false
 }
 
 // hiddenSecret は、理由に写さない値の代わりに出す文。
@@ -1516,15 +1511,41 @@ func secretInLine(l string) bool {
 	return strings.Contains(l, "ih_") && tokenRe.MatchString(l) || strings.HasPrefix(strings.TrimLeft(l, " \t"), "-----BEGIN")
 }
 
-// hideSecret は理由と検査の結果に出す値。前の改訂や変えない文書の値と、前からある分は断っていないので、出す所で見る。表の行と見出しを
-// そのまま出すことがあるので、行を読んだ値も見る。
-func hideSecret(s string) string {
-	read := lineValues(s, true)
-	if hasSecret(s) || slices.ContainsFunc(read, hasSecret) || slices.ContainsFunc(jsonStrings(s), hasSecret) ||
-		slices.ContainsFunc(cutValues(append(read, s)), hasSecret) {
+// HideSecret は理由と検査の結果に出す値。秘密らしい文字列があれば、値の代わりに決まった文を返す。前の改訂や変えない文書の値と、前からある分は
+// 断っていないので、出す所で見る。
+func HideSecret(value string) string {
+	worked("shown", len(value))
+	// 読む値は、value の一部か、`\` のエスケープを解いた字だけ。差分の行の数だけ呼ばれるので、どの形も出ない値は読まない
+	if !strings.Contains(value, "ih_") && !strings.Contains(value, "-----BEGIN") && !strings.Contains(value, `\`) {
+		return value
+	}
+	if slices.ContainsFunc(shownValues(value), hasSecret) {
 		return hiddenSecret
 	}
-	return s
+	return value
+}
+
+// shownValues は、どの欄のものか分からない字 s を写したときに読める値。中に JSON があれば、その中の文字列も s と同じに読む。
+func shownValues(s string) []string {
+	out := lineReadings(s)
+	// 2 行以上の JSON は、行に分けると読めない
+	for _, v := range append(slices.Clone(out), s) {
+		for _, inner := range jsonStrings(v) {
+			out = append(out, lineReadings(inner)...)
+		}
+	}
+	return out
+}
+
+// lineReadings は s の行ごとの、前後の空白を除いた字・表のセルと見出しの値・その途中から切り出す値。s は 1 行とは限らない (要求の値と、JSON の
+// 中の文字列)。全体を 1 つの値として読むと、値の頭でだけ見る形が 2 行目から後ろで見つからない。
+func lineReadings(s string) (out []string) {
+	for _, l := range splitLineBreaks(s) {
+		l = jsTrim(l)
+		read := append(lineValues(l, false), l)
+		out = append(append(out, read...), anyCutValues(read)...)
+	}
+	return out
 }
 
 // foundSecrets は文書の中の秘密らしい文字列: 場所 (出た順) と、場所ごとの、読んだ値 (行の字面に当たったものは空) の数。
@@ -1568,32 +1589,40 @@ func secretProblems(id, text string, before *string) (problems, kept []string) {
 	return problems, kept
 }
 
+// SecretProblem は、要求の欄 field で送られた字 text に秘密らしい文字列があるときの断り (無ければ空)。照らし方は道具の本文と同じで、比べる
+// 前の値は無い。欄の名前だけを言い、値は写さない。
+func SecretProblem(field, text string) string {
+	if len(findSecrets(text).places) == 0 {
+		return ""
+	}
+	return field + ": " + secretReason + "がある"
+}
+
 // findSecrets は文書の秘密らしい文字列を探す。文書を読んだ値は字面と違う形になる (セルと見出しの値は行の頭に無く、登録の JSON は
 // エスケープが解ける) ので、行の字面と読んだ値の両方を照らす。
 func findSecrets(text string) foundSecrets {
-	d := readDocLines(text)
-	lineage := lineageSectionOf(d.lines)
+	d := docLinesOf(splitLineBreaks(strings.TrimPrefix(text, "\xef\xbb\xbf")))
+	lineage := lineageSectionIn(d.lines, func(i int) bool { return d.marks[i] != FenceNone })
 	section := ""
 	out := foundSecrets{counts: map[string]map[string]int{}}
 	// here は今の節の数。節の名前は長いことがあるので、行ごとに場所から引き直さない
 	var here map[string]int
 	for i, l := range d.lines {
-		values := []string{jsTrim(l)}
+		var read []string
 		if d.hasValues(i) {
 			if isHeadingLine(l, 2, 2) {
 				section, here = jsTrim(strings.TrimLeft(l, "#")), nil
 			}
-			read := lineValues(l, section == "登録")
-			if d.inHeader(i) || lineage.inTable(i) {
-				read = append(read, cutValues(read)...)
-			}
-			values = append(values, read...)
+			read = append(lineValues(l, section == "登録"), d.cutValues(lineage, i)...)
 		}
 		var found []string
 		if secretInLine(l) {
 			found = append(found, "")
 		}
-		for _, v := range values {
+		if v := jsTrim(l); hasSecret(v) {
+			found = append(found, v)
+		}
+		for _, v := range read {
 			if hasSecret(v) {
 				found = append(found, v)
 			}
@@ -1619,7 +1648,7 @@ func findSecrets(text string) foundSecrets {
 func secretPlace(section, l string) string {
 	switch {
 	case section != "":
-		return "## " + hideSecret(section)
+		return "## " + HideSecret(section)
 	case isHeadingLine(l, 1, 1):
 		return "H1 の名前"
 	case startsWithPipe(l):
@@ -1649,9 +1678,24 @@ func lineValues(l string, withJSON bool) []string {
 	return nil
 }
 
-// cutValues は、読む側が値の途中から切り出す値: `範囲` の `プロジェクト限定:` の後ろの名前と、系譜の相手の行 ID。token の形は値のどこに
-// あっても切り出す前の値で見つかるので、値の頭でだけ見る鍵の形があるときだけ切り出す。
-func cutValues(values []string) []string {
+// cutValues は、読む側が i 行目の値の途中から切り出す値。切り出すのは、ヘッダ表の `範囲` の `プロジェクト限定:` の後ろの名前と、
+// 系譜の相手の行 ID だけ。token の形は値のどこにあっても切り出す前の値で見つかるので、値の頭でだけ見る鍵の形があるときだけ切り出す。
+func (d *docLines) cutValues(lineage *lineageSection, i int) (out []string) {
+	if !strings.Contains(d.lines[i], "-----BEGIN") {
+		return nil
+	}
+	cells := splitTableRow(d.lines[i])
+	if name, ok := limitedOf(cellAt(cells, 1)); ok && d.headFirst < i && i <= d.headLast && cellAt(cells, 0) == "範囲" {
+		out = append(out, name)
+	}
+	if r := lineageRowOf(cells, i); r.hasRow() && lineage.inTable(i) {
+		out = append(out, *r.Row)
+	}
+	return out
+}
+
+// anyCutValues は、どの欄のものか分からない値の全部から、cutValues と同じ 2 つの切り方で切り出した値。
+func anyCutValues(values []string) []string {
 	var out []string
 	for _, v := range values {
 		if !strings.Contains(v, "-----BEGIN") {

@@ -16,7 +16,8 @@ const (
 // 返すので、同じ種類の文は先頭の reasonItems 件だけを持ち、残りは数だけを持つ。
 type reasons struct {
 	lines []reason
-	count map[string]int
+	// count は種類ごとの数。重なる組の数は文書の大きさの 2 乗まであるので、int が 32 ビットの環境でもあふれない型で持つ
+	count map[string]int64
 }
 
 // reason は 1 件の文。rest と unit は、出さなかった残りの数を言う文の頭と、数の後の語。
@@ -25,13 +26,17 @@ type reason struct{ kind, text, rest, unit string }
 // room は種類 kind の文を 1 件数え、まだ並べられるかを返す。
 func (r *reasons) room(kind string) bool {
 	if r.count == nil {
-		r.count = map[string]int{}
+		r.count = map[string]int64{}
 	}
 	r.count[kind]++
 	return r.count[kind] <= reasonItems
 }
 
-// add は head に書式の文を続けて足す。種類は head と書式で決める。
+// clipped は、clip を通した値。
+type clipped string
+
+// add は head に書式の文を続けて足す。種類は head と書式で決める。値は並べるときだけ clip を通す。同じ値を何度も写す所は、1 度だけ通した
+// 値を求める func() clipped を渡す (並べるときだけ求める)。
 func (r *reasons) add(head, format string, a ...any) {
 	kind := head + format
 	if !r.room(kind) {
@@ -39,11 +44,21 @@ func (r *reasons) add(head, format string, a ...any) {
 	}
 	args := slices.Clone(a)
 	for i, v := range args {
-		if s, ok := v.(string); ok {
+		switch s := v.(type) {
+		case string:
 			args[i] = clip(s)
+		case func() clipped:
+			args[i] = s()
 		}
 	}
 	r.lines = append(r.lines, reason{kind, head + fmt.Sprintf(format, args...), head + "上と同じ種類の理由が", "件"})
+}
+
+// more は、add で並べきれない文を n 件、数だけ足す (先頭の reasonItems 件を並べた後に使う)。
+func (r *reasons) more(head, format string, n int64) {
+	if n > 0 {
+		r.count[head+format] += n
+	}
 }
 
 // quote は、決まった文 kind に文書の行 line を続けて足す。
@@ -81,7 +96,7 @@ func nameList(names []string) string {
 
 // clip は理由に出す値 (秘密らしい文字列は写さず、長い値は途中で切る)。
 func clip(s string) string {
-	s = hideSecret(s)
+	s = HideSecret(s)
 	n := 0
 	for i := range s {
 		if n == reasonRunes {

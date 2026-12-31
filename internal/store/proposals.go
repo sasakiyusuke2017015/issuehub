@@ -112,7 +112,7 @@ func (s *Store) CreateProposals(ctx context.Context, project string, meta WriteM
 		name := proposalName(i, p.Tool)
 		switch {
 		case !core.IsToolID(p.Tool):
-			return WriteResult{}, invalid("invalid", fmt.Sprintf("%s: tool は道具の ID: %q", name, p.Tool), nil)
+			return WriteResult{}, invalid("invalid", fmt.Sprintf("%s: tool は道具の ID: %q", name, core.HideSecret(p.Tool)), nil)
 		case p.Revision == nil:
 			return WriteResult{}, invalid("invalid", name+": 元にした改訂の番号 (revision) を付ける", nil)
 		case *p.Revision < 1:
@@ -121,6 +121,9 @@ func (s *Store) CreateProposals(ctx context.Context, project string, meta WriteM
 			return WriteResult{}, invalid("invalid", name+": 文書 (body) が要る", nil)
 		case !validText(p.Message):
 			return WriteResult{}, invalid("invalid", name+": message が UTF-8 でないか NUL を含む", nil)
+		}
+		if err := checkSentText(project, name+": message", p.Message); err != nil {
+			return WriteResult{}, err
 		}
 	}
 	return s.propose(ctx, project, writeOp{meta: meta, opID: in.OpID, baseGeneration: in.BaseGeneration}, func(w *proposalWriter) ([]Change, error) {
@@ -169,7 +172,7 @@ func proposalProject(project, op string) error {
 }
 
 func proposalName(i int, tool string) string {
-	return fmt.Sprintf("%d 件目の候補 (%s)", i+1, tool)
+	return fmt.Sprintf("%d 件目の候補 (%s)", i+1, core.HideSecret(tool))
 }
 
 // proposalWriter は候補の操作 1 回分。書き込みのトランザクションの中で、今の記録の集まりと候補の行を読み書きする。
@@ -349,7 +352,7 @@ func (w *proposalWriter) inspect(p *proposalRow, base string) error {
 			refusals = append(refusals, limit.Message)
 		}
 		docs := maps.Clone(w.docs)
-		docs[p.tool] = &core.CatalogDoc{Kind: core.KindTool, Before: &tool.stored, After: &text, Revision: tool.revision + 1, Changed: true, Proposal: true}
+		docs[p.tool] = w.docs[p.tool].Next(text)
 		// 人の門は検査の結果に入れないので、人として流す
 		notices, refusal, err := core.CheckCatalog(docs, true, catalogSource{w.ctx, w.q, docs})
 		if refusal != nil {

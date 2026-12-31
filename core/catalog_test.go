@@ -17,6 +17,8 @@ type toolSpec struct {
 	links, vars, deps, reg            string
 	files                             []ToolFile
 	extra                             string
+	// intro は `## 系譜` の前に、about は `## 説明` の本文の後ろに置く文
+	intro, about string
 	// fence はヘッダ表の前後に置くフェンスの行 (空なら囲まない)
 	fence string
 }
@@ -45,7 +47,7 @@ func (s toolSpec) text() string {
 	var b strings.Builder
 	b.WriteString("# " + id + ": " + name + "\n\n| 項目 | 値 |\n|---|---|\n")
 	b.WriteString("| 種類 | " + typ + " |\n| パック | " + s.pack + " |\n| 状態 | " + state + " |\n| 範囲 | " + scope + " |\n| 作成日時 | 2026-12-23 10:00 JST |\n\n")
-	b.WriteString("## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n" + s.links + "\n## 説明\n\n一言。\n\n")
+	b.WriteString(s.intro + "## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n" + s.links + "\n## 説明\n\n一言。\n\n" + s.about)
 	b.WriteString("## 変数\n\n| 名前 | 意味 | 例 |\n|---|---|---|\n" + s.vars + "\n")
 	b.WriteString("## 依存\n\n| 種類 | 相手 | 備考 |\n|---|---|---|\n" + s.deps + "\n")
 	if s.reg != "" {
@@ -737,6 +739,8 @@ func TestCatalogSecretsInReadValues(t *testing.T) {
 		"字下げした見出しでない見出しの行": {toolSpec{extra: "### " + key + "\n\n"}, "## 依存"},
 		"範囲の後ろの名前":         {toolSpec{scope: "プロジェクト限定: " + key}, "ヘッダ表"},
 		"系譜の相手の行 ID":       {toolSpec{links: "| 派生元 | P-0001 / " + key + " |  |\n"}, "## 系譜"},
+		"フェンスの中の系譜の例の後ろの、系譜の相手の行 ID": {toolSpec{intro: "~~~\n## 系譜\n\n| 関係 | 相手 | 備考 |\n|---|---|---|\n| 派生元 | P-0001 |  |\n~~~\n\n",
+			links: "| 派生元 | P-0001 / " + key + " |  |\n"}, "## 系譜"},
 	}
 	for _, fence := range []string{"~~~", "```"} {
 		for name, spec := range map[string]toolSpec{"種類": {typ: key}, "パック": {pack: key}, "状態": {state: key}, "範囲": {scope: key}, "範囲の後ろの名前": {scope: "プロジェクト限定: " + key}} {
@@ -768,6 +772,8 @@ func TestCatalogSecretsInReadValues(t *testing.T) {
 			t.Errorf("構成の %s = %+v", place, r)
 		}
 	}
+	// 秘密とは別の理由で断る組。ほかの組は、作成と更新の検査の全体を通る
+	otherRefusals := map[string]string{"登録のほかの節の JSON": "を宣言して使っていない", "節のフェンスの中の表": "表として読まない行が増えた"}
 	for name, spec := range map[string]toolSpec{
 		"値の途中の鍵の形":        hook(`{"command":"cat ` + key + `"}`),
 		"セルの途中の鍵の形":       {deps: "| env | HOME | 先頭が " + key + " の行 |\n"},
@@ -775,9 +781,29 @@ func TestCatalogSecretsInReadValues(t *testing.T) {
 		"登録のほかの節の JSON":   {vars: `| V1 | {"command":"` + token + `"} | x |` + "\n"},
 		"ファイルの本文の中の JSON": {files: []ToolFile{{".claude/commands/x.md", args(token, 1)}}},
 		"節のフェンスの中の表":      {extra: "~~~\n| パック | " + key + " |\n~~~\n\n"},
+		// 値の途中から読むのは、範囲の値と系譜の相手だけ
+		"パックの相手の形":        {pack: "P-0001 / " + key},
+		"パックの範囲の形":        {pack: "プロジェクト限定: " + key},
+		"フェンスの中のパックの相手の形": {pack: "P-0001 / " + key, fence: "~~~"},
+		"系譜の備考の相手の形":      {links: "| 派生元 | P-0001 | P-0001 / " + key + " |\n"},
+		"系譜の備考の範囲の形":      {links: "| 派生元 | P-0001 | プロジェクト限定: " + key + " |\n"},
+		"ヘッダ表の外の表の範囲の行":   {about: "| 項目 | 値 |\n|---|---|\n| 範囲 | プロジェクト限定: " + key + " |\n\n"},
 	} {
-		if got := ToolBodyProblems("T-0001", spec.text(), nil); len(got) != 0 {
+		text := spec.text()
+		if got := ToolBodyProblems("T-0001", text, nil); len(got) != 0 {
 			t.Errorf("%s = %q", name, got)
+		}
+		for how, before := range map[string]*string{"作る": nil, "更新": ptr(toolSpec{}.text())} {
+			notices, r, err := CheckCatalog(catalog("T-0001", &CatalogDoc{Kind: KindTool, Before: before, After: &text, Revision: 1, Changed: true}), true, fakeSource{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r != nil {
+				notices = append(notices, r.Details...)
+			}
+			if other := otherRefusals[name]; slices.ContainsFunc(notices, func(l string) bool { return other == "" || !strings.Contains(l, other) }) {
+				t.Errorf("%s (%s) = %q", name, how, notices)
+			}
 		}
 	}
 	// フェンスの中でも読むのはヘッダ表だけで、節の前にあるほかの表と見出しは例のまま
@@ -811,6 +837,9 @@ func TestCatalogSecretsGrown(t *testing.T) {
 		return d
 	}
 	extra := func(text string) toolSpec { return toolSpec{extra: text + "\n\n"} }
+	body := func(line string) toolSpec {
+		return toolSpec{files: []ToolFile{{".claude/commands/x.md", "A\n" + line + "\n"}}}
+	}
 	again := func(d toolSpec, cell string) toolSpec {
 		d.extra = "## 変数\n\n| 名前 | 意味 | 例 |\n|---|---|---|\n| W | " + cell + " | x |\n\n"
 		return d
@@ -842,6 +871,8 @@ func TestCatalogSecretsGrown(t *testing.T) {
 		"JSON の書き方を替える": {args(token), args("ih\\u005f" + token[8:]), kept + "## 登録"},
 		"見出し":           {extra("### " + key), extra("#### " + key), kept + "## 依存"},
 		"広い空白の後の行":      {extra("\u3000" + key), extra("\u00a0" + key), kept + "## 依存"},
+		"ファイルの広い空白の後の行": {body("\u3000" + key), body("\u3000" + key), kept + "## ファイル"},
+		"ファイルに広い空白で足す":  {body("x"), body("\u3000" + key), refused + "## ファイル"},
 		"字面にある行":        {extra(key), extra(key), refused + "## 依存"},
 		"字面にある token":   {vars("ih_" + strings.Repeat("A", 43)), vars("ih_" + strings.Repeat("A", 43)), refused + "## 変数"},
 		"字面の側だけを消す":     {extra(key + "\n\u3000" + key), extra("\u3000" + key), kept + "## 依存"},
@@ -897,8 +928,11 @@ func TestHideSecret(t *testing.T) {
 		"ih_" + strings.Repeat("A", 43), "x ih_" + strings.Repeat("A", 43) + " y", key, "\u3000" + key, "x\n" + key, "| a | " + key + " |", " |" + key, "### " + key, "# T-0001: " + key,
 		"プロジェクト限定: " + key, "| 範囲 | プロジェクト限定: " + key + " |", "P-0001 / " + key, "| 派生元 | P-0001 / " + key + " |  |",
 		`{"command":"` + token + `"}`, `["x","` + key + `"]`, `| Stop | a | {"args":["` + token + `"]} |`, `| Stop | a | {"` + key + `":1} |`,
+		// 値の頭でだけ見る形は、どの行の頭でも見る (行の頭の空白は、読む側が除く)
+		"x\nプロジェクト限定: " + key, "x\r\nP-0001 / " + key + "\ny", "x\n| a | " + key + " |", "x\n### " + key, "x\n| 派生元 | P-0001 / " + key + " |", " プロジェクト限定: " + key, "x\n\u3000P-0001 / " + key,
+		"{\"command\":\n\"" + token + "\"}", "x\n{\"command\":\"" + token + "\"}", `{"command":"x\nプロジェクト限定: ` + key + `"}`, `| Stop | a | {"command":"x\nP-0001 / ` + key + `"} |`,
 	} {
-		if got := hideSecret(s); got != hiddenSecret {
+		if got := HideSecret(s); got != hiddenSecret {
 			t.Errorf("%q = %q", s, got)
 		}
 		for _, l := range lineDiff([]string{s}, []string{"x", s + " "}) {
@@ -907,8 +941,8 @@ func TestHideSecret(t *testing.T) {
 			}
 		}
 	}
-	for _, s := range []string{"", "x", "cat " + key, "| a | cat " + key + " |", `{"command":"cat ` + key + `"}`, "ih_short", "###" + key, "| a | b |"} {
-		if got := hideSecret(s); got != s {
+	for _, s := range []string{"", "x", "x\ny\n", "x\ncat " + key, "cat " + key, "| a | cat " + key + " |", `{"command":"cat ` + key + `"}`, "ih_short", "###" + key, "| a | b |"} {
+		if got := HideSecret(s); got != s {
 			t.Errorf("%q = %q", s, got)
 		}
 	}

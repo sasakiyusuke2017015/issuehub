@@ -82,7 +82,8 @@ const usage = `使い方:
                                        --as <forge>:<ユーザー名> は、コンテナの中で (ISSUEHUB_DATABASE_URL・serve と同じ forge の設定) その人として
                                        DB に直接書く (users grant した人だけ)。採用・廃止・共通に触る変更は token では 403 で、--as なら通る
     issuehub tools propose <T-ID> --revision <元にした改訂> --generation <読んだ世代> --from <ファイル> [-m <メッセージ>]
-                                       道具の本文への変更案 (改訂の候補) を作り、候補の ID を標準出力に出す。道具は人が採るまで変わらない
+                                       道具の本文への変更案 (改訂の候補) を作り、候補の ID を標準出力に出す。道具は人が採るまで変わらない。
+                                       メッセージは後から直せないので、秘密らしい文字列 (token か鍵の形) があれば 422
     issuehub tools proposals list [--tool <T-ID>] [--state <open|accepted|rejected|all>]   省くと開いた候補だけ
     issuehub tools proposals get <候補の ID>
                                        文書を標準出力に、候補の版・世代・元の改訂・検査の結果 (採ると出る断り・知らせ)・触れた部分・

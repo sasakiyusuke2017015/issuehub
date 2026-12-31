@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -31,6 +32,13 @@ func (s *Store) CreateIssue(ctx context.Context, project string, meta WriteMeta,
 	// 題名は store が作る message (版の記録) にも入る。送っていない message の誤りにしないよう、元の欄で先に照らす
 	if !validText(title) {
 		return WriteResult{}, invalid("invalid", "題名が UTF-8 でないか NUL を含む", nil)
+	}
+	if err := checkSentText(project, "title", in.Title, title); err != nil {
+		// 題名を省いた起票は slug が題名になるので、slug の形の誤りは題名の断りに替えない
+		if in.Slug != "" && !core.SlugOK(in.Slug) {
+			err = badSlug(project, "%q", in.Slug)
+		}
+		return WriteResult{}, cmp.Or(checkOpID(in.OpID), err)
 	}
 	// 題名は人が書いたまま持つ (メモの題名から起こすときも、メモの文字を置き換えない)。置き換えるのは本文だけ (作る記録の決まり)
 	at := createdAt()
@@ -63,16 +71,19 @@ func (s *Store) CreateNote(ctx context.Context, project string, meta WriteMeta, 
 	if err := meta.Who.Allows(project); err != nil {
 		return WriteResult{}, err
 	}
-	if core.NoteTitle(in.Body) == "" {
+	title, line := core.NoteTitleLine(in.Body)
+	if title == "" {
 		return WriteResult{}, invalid("invalid", "メモの本文が空", nil)
 	}
 	// 1 行目の題名は store が作る message にも入る。送っていない message の誤りにしないよう、本文で先に照らす
 	if !validText(in.Body) {
 		return WriteResult{}, invalid("invalid", "本文が UTF-8 でないか NUL を含む", nil)
 	}
-	body := in.Body
-	return s.Submit(ctx, project, meta, ChangesetInput{OpID: in.OpID, Message: "メモ " + core.NoteTitle(body),
-		Changes: []Change{{Op: "create", Kind: "note", Key: "note", Slug: core.MemoSlug(core.NoteTitle(body), "issue"), Body: &body}}})
+	if err := checkSentText(project, "body の題名", line, title); err != nil {
+		return WriteResult{}, cmp.Or(checkOpID(in.OpID), checkText("note", in.Body), err)
+	}
+	return s.Submit(ctx, project, meta, ChangesetInput{OpID: in.OpID, Message: "メモ " + title,
+		Changes: []Change{{Op: "create", Kind: "note", Key: "note", Slug: core.MemoSlug(title, "issue"), Body: &in.Body}}})
 }
 
 // ReviewInput は Review の下書きの依頼 (`reviews new`)。Target (`<ID>@<改訂>`) か TargetSHA のどちらか 1 つ。
@@ -120,7 +131,7 @@ func (s *Store) CreateReview(ctx context.Context, project string, meta WriteMeta
 		return bad("種類は review か code-review (--target-sha には code-review だけ)")
 	}
 	if in.Slug != "" && !core.SlugOK(in.Slug) {
-		return WriteResult{}, invalid("invalid_slug", "slug は英数字の語をハイフンでつなぐ (60 文字まで): "+in.Slug, nil)
+		return WriteResult{}, badSlug(project, "%s", in.Slug)
 	}
 	w := writeOp{meta: meta, opID: in.OpID, message: "reviews new"}
 	w.build = func(m *model) ([]Change, map[string]string, error) {
@@ -210,7 +221,7 @@ func (s *Store) CreateRecord(ctx context.Context, project string, meta WriteMeta
 	case "issue":
 		// title を省くと slug を題名にするので、slug の検査を題名の検査より先にする
 		if in.Slug != "" && !core.SlugOK(in.Slug) {
-			return WriteResult{}, invalid("invalid_slug", fmt.Sprintf("slug は英数字の語をハイフンでつなぐ (60 文字まで): %q", in.Slug), nil)
+			return WriteResult{}, badSlug(project, "%q", in.Slug)
 		}
 		title := sentTitle
 		if title == "" {
@@ -230,7 +241,7 @@ func (s *Store) CreateRecord(ctx context.Context, project string, meta WriteMeta
 	}
 	// slug は store が作る message にも入る。送っていない message の誤りにしないよう、slug の検査を先にする
 	if !core.SlugOK(in.Slug) {
-		return WriteResult{}, invalid("invalid_slug", fmt.Sprintf("slug は英数字の語をハイフンでつなぐ (60 文字まで): %q", in.Slug), nil)
+		return WriteResult{}, badSlug(project, "%q", in.Slug)
 	}
 	// title を付けると本文の見出しを書き換え (BOM の後ろの # を見出しと読まずに、BOM の前に見出しを足す)、書く口の BOM の
 	// 検査を通り抜けるので、書き換える前の送られた本文で照らす
