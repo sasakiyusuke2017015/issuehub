@@ -173,6 +173,10 @@ func TestPromoteSecretAfterPermission(t *testing.T) {
 		}
 		r.Body.Close()
 	}
+	bare := relay(t, c.plain, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
+		r.Header.Del("Authorization")
+		next.ServeHTTP(w, r)
+	})
 
 	before := c.state()
 	for name, by := range map[string]struct {
@@ -184,12 +188,31 @@ func TestPromoteSecretAfterPermission(t *testing.T) {
 		"読むだけの token":      {with(readOnly), "(403 forbidden)"},
 		"ほかのプロジェクトの token": {with(client["ISSUEHUB_TOKEN"]), "(403 forbidden)"},
 		"回数の上限を超えた token":  {with(busy), "(429 rate_limited)"},
+		"途中にタブのある token":   {with("ih_c\tc"), "(401 unauthorized)"},
+		"token を落とす代理":     {bare, "token が要る (Authorization: Bearer <token>) (401 unauthorized)"},
 	} {
 		// 断りの文は、秘密らしい文字列の無いメモと同じ
 		same := runWith(by.vars, "notes", "promote", core.CatalogProject, clean)
 		for _, note := range secrets {
 			if r := runWith(by.vars, "notes", "promote", core.CatalogProject, note); r.code == 0 || !strings.Contains(r.stderr, by.want) || r != same {
 				t.Errorf("%s の notes promote %s = %+v (秘密らしい文字列の無いメモは %+v)", name, note, r, same)
+			}
+		}
+	}
+	// 送れない字のある token は、どのメモでも token が原因だと言い、起票の口へ何も送らない
+	prev := postRetryWait
+	postRetryWait = 0
+	defer func() { postRetryWait = prev }()
+	for _, token := range []string{"ih_zzz\nzzz", "ih_zzz\x7fzzz"} {
+		for i, note := range append([]string{clean}, secrets...) {
+			c.calls()
+			want := "ISSUEHUB_TOKEN に改行などの送れない字がある"
+			if i == 0 {
+				want = `invalid header field value for "Authorization"`
+			}
+			r := runWith(with(token), "notes", "promote", core.CatalogProject, note)
+			if calls := c.calls(); r.code == 0 || r.stdout != "" || !strings.Contains(r.stderr, want) || strings.Contains(r.stderr, "zzz") || leaked(r.stderr) || len(calls) != 1 {
+				t.Errorf("token %q の notes promote %s = %+v (要求 %q)", token, note, r, calls)
 			}
 		}
 	}

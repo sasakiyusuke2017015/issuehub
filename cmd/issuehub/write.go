@@ -1128,6 +1128,10 @@ func issueAllowed(e env, project, endpoint string) error {
 	if err != nil {
 		return err
 	}
+	// 送れない字のある token は送る前に止まるが、その誤りはほかの送信の誤りと見分けられないので、先に見る
+	if strings.ContainsFunc(token, func(r rune) bool { return r < ' ' && r != '\t' || r == 0x7f }) {
+		return errors.New("ISSUEHUB_TOKEN に改行などの送れない字がある (起票は送っていない)")
+	}
 	const failed = "起票できるかをサーバに確かめられず、何も作らなかった"
 	for attempt := range postAttempts {
 		time.Sleep(postRetryWait * time.Duration(attempt))
@@ -1154,6 +1158,7 @@ func issueAllowed(e env, project, endpoint string) error {
 			return nil
 		}
 		for _, refusal := range []error{
+			&store.Error{Status: http.StatusUnauthorized, Code: "unauthorized", Message: "token が要る (Authorization: Bearer <token>)"},
 			&store.Error{Status: http.StatusUnauthorized, Code: "unauthorized", Message: "token が無いか、取り消されたか、期限が切れている"},
 			store.Principal{}.Allows(project),
 			store.Principal{Project: project}.Allows(project),
